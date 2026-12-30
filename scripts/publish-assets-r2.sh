@@ -23,6 +23,20 @@ fi
 if [ -n "$SUBPATH" ]; then
   SUBPATH="${SUBPATH#/}"
   SUBPATH="${SUBPATH%/}"
+  if [ -z "$SUBPATH" ] || [[ "/$SUBPATH/" == *"/./"* ]] || [[ "/$SUBPATH/" == *"/../"* ]]; then
+    echo "Invalid SUBPATH (dot segments are not allowed): $SUBPATH" >&2
+    exit 1
+  fi
+  if [ "$SUBPATH" = "enemies-original" ] || [[ "$SUBPATH" == enemies-original/* ]]; then
+    echo "SUBPATH targets excluded directory enemies-original: $SUBPATH" >&2
+    exit 1
+  fi
+  if [ "$INCLUDE_MUSIC" != "1" ] && [ "$INCLUDE_MUSIC" != "true" ]; then
+    if [ "$SUBPATH" = "audio/music" ] || [[ "$SUBPATH" == audio/music/* ]]; then
+      echo "SUBPATH targets excluded directory audio/music (set INCLUDE_MUSIC=1 to include): $SUBPATH" >&2
+      exit 1
+    fi
+  fi
   if [ ! -e "$ASSETS_DIR/$SUBPATH" ]; then
     echo "SUBPATH not found under $ASSETS_DIR: $SUBPATH" >&2
     exit 1
@@ -89,16 +103,19 @@ if [ "$CONCURRENCY" -eq 1 ]; then
     bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
   done < <(find_non_manifest_assets)
 else
-  echo "Uploading $non_manifest_total non-manifest assets with CONCURRENCY=$CONCURRENCY..."
-  export ASSETS_DIR R2_BUCKET R2_PREFIX STATIC_CACHE_CONTROL
-  find_non_manifest_assets | xargs -0 -n 1 -P "$CONCURRENCY" bash -c '
-    set -euo pipefail
-    file="$1"
-    rel=${file#"$ASSETS_DIR"/}
-    key="$R2_PREFIX/$rel"
-    printf "  -> %s\n" "$key"
-    bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
-  ' _
+  if [ "$non_manifest_total" -gt 0 ]; then
+    echo "Uploading $non_manifest_total non-manifest assets with CONCURRENCY=$CONCURRENCY..."
+    export ASSETS_DIR R2_BUCKET R2_PREFIX STATIC_CACHE_CONTROL
+    find_non_manifest_assets | xargs -0 -n 1 -P "$CONCURRENCY" bash -c '
+      set -euo pipefail
+      file="${1:-}"
+      [ -n "$file" ] || exit 0
+      rel=${file#"$ASSETS_DIR"/}
+      key="$R2_PREFIX/$rel"
+      printf "  -> %s\n" "$key"
+      bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
+    ' _
+  fi
 fi
 
 if [ "$has_manifest" -eq 1 ]; then

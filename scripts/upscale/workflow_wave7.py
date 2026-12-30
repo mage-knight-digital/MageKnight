@@ -20,12 +20,27 @@ import shutil
 import subprocess
 from pathlib import Path
 
-MAIN_REPO = Path("/Users/erickshaffer/code/MageKnight")
+def resolve_main_repo(worktree: Path) -> Path:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(worktree), "worktree", "list", "--porcelain"],
+            text=True,
+        )
+        for line in out.splitlines():
+            if line.startswith("worktree "):
+                return Path(line.split(" ", 1)[1].strip())
+    except Exception:
+        pass
+    return worktree
+
+
 WORKTREE = Path(WORKSPACES[0]) if WORKSPACES else Path.cwd()
+MAIN_REPO = Path(args["main_repo"]) if args.get("main_repo") else resolve_main_repo(WORKTREE)
 MANIFEST_PATH = WORKTREE / "scripts" / "upscale" / "manifest.json"
 STAGED_ROOT = MAIN_REPO / "_local" / "asset-upscale"
+BRAIN_ROOT = Path.home() / ".gemini" / "antigravity" / "brain"
 
-BRAIN_DIR = Path(args.get("brain_dir", f"/Users/erickshaffer/.gemini/antigravity/brain/{CONVERSATION_ID}"))
+BRAIN_DIR = Path(args.get("brain_dir", str(BRAIN_ROOT / CONVERSATION_ID)))
 MAX_RETRIES = int(args.get("max_retries", 5))
 BACKOFF_SECONDS = [35, 60, 90, 120, 150]
 
@@ -50,7 +65,7 @@ def resolve_output_file(reported: str, conv_id: str | None) -> Path | None:
     names = [p.name, p.name.replace("-", "_")]
     dirs = [p.parent, BRAIN_DIR]
     if conv_id:
-        dirs.append(Path(f"/Users/erickshaffer/.gemini/antigravity/brain/{conv_id}"))
+        dirs.append(BRAIN_ROOT / conv_id)
     for d in dirs:
         for n in names:
             c = d / n
@@ -217,7 +232,21 @@ def postprocess_item(item: dict, raw_out: Path, alpha_mask: Path | None, dst: Pa
             )
         else:
             subprocess.run(
-                ["magick", str(raw_out), "-gravity", "center", "-crop", "891x1024+0+0", "+repage", "-strip", str(dst)],
+                [
+                    "magick",
+                    str(raw_out),
+                    "-filter",
+                    "Lanczos",
+                    "-resize",
+                    "1024x1024!",
+                    "-gravity",
+                    "center",
+                    "-crop",
+                    "891x1024+0+0",
+                    "+repage",
+                    "-strip",
+                    str(dst),
+                ],
                 check=True,
             )
         return
@@ -327,7 +356,11 @@ async def process_item(item: dict):
             )
             res = await a
         except Exception as exc:
-            log(f"  [WARN] {name} attempt {attempt} raised: {str(exc)[:160]}")
+            err_s = str(exc)
+            if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s or "quota" in err_s.lower():
+                log(f"  [QUOTA_429] {name}: {err_s[:200]}")
+                return "quota_429"
+            log(f"  [WARN] {name} attempt {attempt} raised: {err_s[:160]}")
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
                 continue
@@ -336,23 +369,28 @@ async def process_item(item: dict):
         if res.get("ok"):
             out_file = resolve_output_file(res.get("image_path", ""), a.conversation_id)
             if out_file is not None:
-                postprocess_item(item, out_file, alpha, dst)
-                subprocess.run(
-                    [
-                        "python3",
-                        "scripts/upscale/manifest_cli.py",
-                        "mark",
-                        "--id",
-                        item["id"],
-                        "--status",
-                        "generated",
-                        "--staged-rel",
-                        rel_staged,
-                    ],
-                    check=True,
-                )
-                log(f"  [OK] {item['id']} -> {dst.name}")
-                return True
+                try:
+                    postprocess_item(item, out_file, alpha, dst)
+                    subprocess.run(
+                        [
+                            "python3",
+                            "scripts/upscale/manifest_cli.py",
+                            "mark",
+                            "--id",
+                            item["id"],
+                            "--status",
+                            "generated",
+                            "--staged-rel",
+                            rel_staged,
+                        ],
+                        cwd=str(WORKTREE),
+                        check=True,
+                    )
+                    log(f"  [OK] {item['id']} -> {dst.name}")
+                    return True
+                except Exception as exc:
+                    log(f"  [FAIL] {name} postprocess/mark error: {str(exc)[:180]}")
+                    return False
             log(f"  [WARN] {name}: ok=True but output file not found ({res.get('image_path')})")
 
         if res.get("retryable_503") and attempt < MAX_RETRIES:
@@ -378,7 +416,11 @@ phase(f"Wave 7 Polish ({len(pending)} pending)")
 summary = {"succeeded": [], "failed": [], "quota_exhausted": False, "contact_sheets": []}
 
 for item in pending:
-    outcome = await process_item(item)
+    try:
+        outcome = await process_item(item)
+    except Exception as exc:
+        log(f"  [FAIL] {item['id']} preparation/processing error: {str(exc)[:180]}")
+        outcome = False
     if outcome is True:
         summary["succeeded"].append(item["id"])
     elif outcome == "quota_429":
@@ -414,6 +456,7 @@ for batch, tile_w, tile_h, cols in (
                 "--out",
                 str(cs_out),
             ],
+            cwd=str(WORKTREE),
             check=True,
         )
         if cs_out.exists():

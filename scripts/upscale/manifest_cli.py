@@ -13,12 +13,16 @@ packages/client/public/assets/ at:
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -87,10 +91,23 @@ def load_manifest(worktree: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@contextmanager
+def manifest_lock(worktree: Path) -> Iterator[None]:
+    """Serialize read-modify-write operations on manifest.json across concurrent workflows."""
+    key = hashlib.sha256(str(manifest_path(worktree).resolve()).encode("utf-8")).hexdigest()[:12]
+    lock_path = Path(tempfile.gettempdir()) / f"mk-upscale-manifest-{key}.lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def save_manifest(worktree: Path, data: dict[str, Any]) -> None:
     path = manifest_path(worktree)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
@@ -132,9 +149,14 @@ def discover_items(main_repo: Path) -> list[dict[str, Any]]:
         src_candidates = [
             enemies_orig / orig_name,
             orig_sprites / "enemies" / orig_name,
-            p,
         ]
-        src = next((c for c in src_candidates if c.exists()), p)
+        src = next((c for c in src_candidates if c.exists()), None)
+        if src is None:
+            raise SystemExit(
+                f"Untouched 512x512 enemy original not found for {p.name} "
+                f"(checked {[str(c) for c in src_candidates]}). "
+                "Refusing to fall back to active enemy asset."
+            )
         items.append(
             {
                 "id": f"enemies/{p.stem}",
@@ -377,31 +399,32 @@ def discover_items(main_repo: Path) -> list[dict[str, Any]]:
 def cmd_init(args: argparse.Namespace) -> None:
     worktree, main_repo = get_repo_roots()
     mpath = manifest_path(worktree)
-    existing_by_id: dict[str, dict[str, Any]] = {}
-    existing_meta: dict[str, Any] = {}
-    if mpath.exists():
-        old = json.loads(mpath.read_text(encoding="utf-8"))
-        existing_meta = {k: v for k, v in old.items() if k != "items"}
-        existing_by_id = {it["id"]: it for it in old.get("items", [])}
+    with manifest_lock(worktree):
+        existing_by_id: dict[str, dict[str, Any]] = {}
+        existing_meta: dict[str, Any] = {}
+        if mpath.exists():
+            old = json.loads(mpath.read_text(encoding="utf-8"))
+            existing_meta = {k: v for k, v in old.items() if k != "items"}
+            existing_by_id = {it["id"]: it for it in old.get("items", [])}
 
-    fresh = discover_items(main_repo)
-    merged: list[dict[str, Any]] = []
-    for item in fresh:
-        prev = existing_by_id.get(item["id"])
-        if prev:
-            for keep in ("status", "staged_rel", "output_dims", "output_sha256", "qa_notes"):
-                if keep in prev:
-                    item[keep] = prev[keep]
-        merged.append(item)
+        fresh = discover_items(main_repo)
+        merged: list[dict[str, Any]] = []
+        for item in fresh:
+            prev = existing_by_id.get(item["id"])
+            if prev:
+                for keep in ("status", "staged_rel", "output_dims", "output_sha256", "qa_notes"):
+                    if keep in prev:
+                        item[keep] = prev[keep]
+            merged.append(item)
 
-    data = {
-        "schema_version": 1,
-        "target_cdn_prefix": existing_meta.get("target_cdn_prefix", "mageknight/v2/assets"),
-        "gdrive_backup_folder_id": existing_meta.get("gdrive_backup_folder_id", ""),
-        "gdrive_backups": existing_meta.get("gdrive_backups", []),
-        "items": merged,
-    }
-    save_manifest(worktree, data)
+        data = {
+            "schema_version": 1,
+            "target_cdn_prefix": existing_meta.get("target_cdn_prefix", "mageknight/v2/assets"),
+            "gdrive_backup_folder_id": existing_meta.get("gdrive_backup_folder_id", ""),
+            "gdrive_backups": existing_meta.get("gdrive_backups", []),
+            "items": merged,
+        }
+        save_manifest(worktree, data)
     (staging_root(main_repo) / "staged").mkdir(parents=True, exist_ok=True)
     (staging_root(main_repo) / "contact-sheets").mkdir(parents=True, exist_ok=True)
     print(f"Initialized {mpath} with {len(merged)} items.")
@@ -441,65 +464,74 @@ def cmd_mark(args: argparse.Namespace) -> None:
     worktree, main_repo = get_repo_roots()
     if args.status not in VALID_STATUSES:
         raise SystemExit(f"Invalid status {args.status!r}; expected one of {VALID_STATUSES}")
-    data = load_manifest(worktree)
     sroot = staging_root(main_repo)
-    matched = 0
-    for it in data["items"]:
-        if args.id and it["id"] != args.id:
-            continue
-        if args.wave and it["wave"] != args.wave:
-            continue
-        if args.batch and it["batch"] != args.batch:
-            continue
-        if args.exclude and it["id"] in args.exclude:
-            continue
-        it["status"] = args.status
-        if args.staged_rel:
-            it["staged_rel"] = args.staged_rel
-        if args.qa_notes is not None:
-            it["qa_notes"] = args.qa_notes
-        if it.get("staged_rel"):
-            sp = sroot / it["staged_rel"]
-            if sp.exists():
-                it["output_dims"] = image_dims(sp)
-                it["output_sha256"] = sha256_file(sp)
-        matched += 1
-    if matched == 0:
-        raise SystemExit("No manifest entries matched the filter.")
-    save_manifest(worktree, data)
+    with manifest_lock(worktree):
+        data = load_manifest(worktree)
+        matched = 0
+        for it in data["items"]:
+            if args.id and it["id"] != args.id:
+                continue
+            if args.wave and it["wave"] != args.wave:
+                continue
+            if args.batch and it["batch"] != args.batch:
+                continue
+            if args.exclude and it["id"] in args.exclude:
+                continue
+            it["status"] = args.status
+            if args.staged_rel:
+                it["staged_rel"] = args.staged_rel
+            if args.qa_notes is not None:
+                it["qa_notes"] = args.qa_notes
+            if it.get("staged_rel"):
+                sp = sroot / it["staged_rel"]
+                if sp.exists():
+                    it["output_dims"] = image_dims(sp)
+                    it["output_sha256"] = sha256_file(sp)
+            matched += 1
+        if matched == 0:
+            raise SystemExit("No manifest entries matched the filter.")
+        save_manifest(worktree, data)
     print(f"Updated {matched} item(s) -> {args.status}")
 
 
 def cmd_install(args: argparse.Namespace) -> None:
-    """Install verified file-based assets (skills/enemies) into public/assets/."""
+    """Install verified file-based assets (skills/enemies/tiles/ruins/polish) into public/assets/."""
     worktree, main_repo = get_repo_roots()
-    data = load_manifest(worktree)
     sroot = staging_root(main_repo)
     assets_dir = main_repo / "packages" / "client" / "public" / "assets"
-    installed = 0
-    for it in data["items"]:
-        if it["wave"] != args.wave:
-            continue
-        if args.batch and it["batch"] != args.batch:
-            continue
-        if it["kind"] != "file":
-            raise SystemExit(f"Item {it['id']} is kind={it['kind']}; atlas repacking is handled separately.")
-        if it["status"] != "verified":
-            continue
-        staged_rel = it.get("staged_rel")
-        if not staged_rel:
-            raise SystemExit(f"Item {it['id']} is verified but has no staged_rel.")
-        src = sroot / staged_rel
-        if not src.exists():
-            raise SystemExit(f"Staged file missing: {src}")
-        dst = assets_dir / it["target_rel"]
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
-        shutil.copy2(src, tmp)
-        tmp.replace(dst)
-        it["status"] = "installed"
-        installed += 1
-    save_manifest(worktree, data)
+    with manifest_lock(worktree):
+        data = load_manifest(worktree)
+        installed = 0
+        for it in data["items"]:
+            if it["wave"] != args.wave:
+                continue
+            if args.batch and it["batch"] != args.batch:
+                continue
+            if it["kind"] != "file":
+                raise SystemExit(f"Item {it['id']} is kind={it['kind']}; atlas repacking is handled separately.")
+            if it["status"] != "verified":
+                continue
+            staged_rel = it.get("staged_rel")
+            if not staged_rel:
+                raise SystemExit(f"Item {it['id']} is verified but has no staged_rel.")
+            src = sroot / staged_rel
+            if not src.exists():
+                raise SystemExit(f"Staged file missing: {src}")
+            dst = assets_dir / it["target_rel"]
+            # Preserve untouched in-place source scans before first replacement so contact sheets stay accurate.
+            orig_src = main_repo / it["source_rel"] if it.get("source_rel") else None
+            if orig_src is not None and orig_src.resolve() == dst.resolve() and dst.exists():
+                backup = sroot / "originals" / it["batch"] / dst.name
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                if not backup.exists():
+                    shutil.copy2(dst, backup)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
+            shutil.copy2(src, tmp)
+            tmp.replace(dst)
+            it["status"] = "installed"
+            installed += 1
+        save_manifest(worktree, data)
     print(f"Installed {installed} verified file(s) into {assets_dir}")
 
 

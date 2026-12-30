@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from manifest_cli import get_repo_roots, load_manifest, staging_root
+from manifest_cli import get_repo_roots, load_manifest, manifest_lock, save_manifest, staging_root
 
 CARD_W = 1000
 CARD_H = 1400
@@ -59,6 +59,8 @@ def cmd_extract(args: argparse.Namespace) -> None:
     extracted = 0
     for it in items:
         card_id = it["id"].split("/", 1)[-1]
+        # Both standard sheets (cardHeight=1400, rowSpan=1) and even/odd sheets
+        # (cardHeight=700, rowSpan=2 in cardAtlas.ts) index full 1000x1400 card cells at row * 1400.
         col, row = int(it["col"]), int(it["row"])
         x = col * CARD_W
         y = row * CARD_H
@@ -191,14 +193,17 @@ def cmd_repack(args: argparse.Namespace) -> None:
     staged_sheet = sroot / "repacked" / target_rel
     staged_sheet.parent.mkdir(parents=True, exist_ok=True)
 
-    allowed = {"verified", "installed"} if args.verified_only else {"generated", "verified", "installed"}
+    # Enforce verification gate whenever --install is requested; generated cards remain preview-only.
+    require_verified = args.verified_only or args.install
+    allowed = {"verified", "installed"} if require_verified else {"generated", "verified", "installed"}
     to_paste = [it for it in items if it["status"] in allowed and it.get("staged_rel")]
     if not to_paste:
         raise SystemExit(f"No staged cards ready to repack for sheet={args.sheet!r}")
 
     with tempfile.TemporaryDirectory() as td:
-        work_sheet = Path(td) / f"sheet{base_sheet.suffix}"
-        shutil.copy2(base_sheet, work_sheet)
+        # Use a lossless PNG intermediate across composite batches so JPEG sheets are encoded only once.
+        work_sheet = Path(td) / "sheet.png"
+        subprocess.run(["magick", str(base_sheet), str(work_sheet)], check=True)
         # Composite cards in batches of 16 to keep ImageMagick memory modest
         for i in range(0, len(to_paste), 16):
             batch = to_paste[i : i + 16]
@@ -210,12 +215,14 @@ def cmd_repack(args: argparse.Namespace) -> None:
                 x = int(it["col"]) * CARD_W
                 y = int(it["row"]) * CARD_H
                 cmd += [str(card_img), "-geometry", f"+{x}+{y}", "-composite"]
-            if base_sheet.suffix.lower() in (".jpg", ".jpeg"):
-                cmd += ["-quality", "94"]
             cmd.append(str(work_sheet))
             subprocess.run(cmd, check=True)
 
-        shutil.copy2(work_sheet, staged_sheet)
+        final_cmd = ["magick", str(work_sheet)]
+        if base_sheet.suffix.lower() in (".jpg", ".jpeg"):
+            final_cmd += ["-quality", "94"]
+        final_cmd += ["-strip", str(staged_sheet)]
+        subprocess.run(final_cmd, check=True)
 
     print(f"Repacked {len(to_paste)}/{len(items)} card(s) into {staged_sheet}")
 
@@ -227,6 +234,13 @@ def cmd_repack(args: argparse.Namespace) -> None:
         print(f"Installed repacked sheet -> {dst}")
         if args.sheet == "advanced_actions":
             subprocess.run(["./scripts/split-advanced-actions-sheet.sh"], cwd=worktree, check=True)
+        pasted_ids = {it["id"] for it in to_paste}
+        with manifest_lock(worktree):
+            fresh_data = load_manifest(worktree)
+            for it in fresh_data["items"]:
+                if it["id"] in pasted_ids and it["status"] == "verified":
+                    it["status"] = "installed"
+            save_manifest(worktree, fresh_data)
 
 
 def main() -> None:

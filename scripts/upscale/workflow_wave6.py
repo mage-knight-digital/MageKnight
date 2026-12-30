@@ -20,16 +20,31 @@ import shutil
 import subprocess
 from pathlib import Path
 
-MAIN_REPO = Path("/Users/erickshaffer/code/MageKnight")
+def resolve_main_repo(worktree: Path) -> Path:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(worktree), "worktree", "list", "--porcelain"],
+            text=True,
+        )
+        for line in out.splitlines():
+            if line.startswith("worktree "):
+                return Path(line.split(" ", 1)[1].strip())
+    except Exception:
+        pass
+    return worktree
+
+
 WORKTREE = Path(WORKSPACES[0]) if WORKSPACES else Path.cwd()
+MAIN_REPO = Path(args["main_repo"]) if args.get("main_repo") else resolve_main_repo(WORKTREE)
 MANIFEST_PATH = WORKTREE / "scripts" / "upscale" / "manifest.json"
 STAGED_ROOT = MAIN_REPO / "_local" / "asset-upscale"
+BRAIN_ROOT = Path.home() / ".gemini" / "antigravity" / "brain"
 
 BATCH = str(args["batch"])
 OFFSET = int(args.get("offset", 0))
 LIMIT = int(args.get("limit", 27))
 CHUNK_NAME = str(args.get("chunk_name", f"{BATCH}_{OFFSET}_{OFFSET + LIMIT}"))
-BRAIN_DIR = Path(args.get("brain_dir", f"/Users/erickshaffer/.gemini/antigravity/brain/{CONVERSATION_ID}"))
+BRAIN_DIR = Path(args.get("brain_dir", str(BRAIN_ROOT / CONVERSATION_ID)))
 MAX_RETRIES = int(args.get("max_retries", 5))
 BACKOFF_SECONDS = [35, 60, 90, 120, 150]
 
@@ -56,7 +71,7 @@ def resolve_output_file(reported: str, conv_id: str | None) -> Path | None:
     names = [p.name, p.name.replace("-", "_")]
     dirs = [p.parent, BRAIN_DIR]
     if conv_id:
-        dirs.append(Path(f"/Users/erickshaffer/.gemini/antigravity/brain/{conv_id}"))
+        dirs.append(BRAIN_ROOT / conv_id)
     for d in dirs:
         for n in names:
             c = d / n
@@ -115,7 +130,8 @@ def postprocess_tile(raw_out: Path, alpha_mask: Path, dst: Path) -> None:
     if use_trim:
         rgb_ops = ["(", str(raw_out), "-fuzz", "4%", "-trim", "+repage", "-filter", "Lanczos", "-resize", "1024x985!", ")"]
     else:
-        rgb_ops = ["(", str(raw_out), "-crop", "1024x985+0+19", "+repage", ")"]
+        # Normalize any square output resolution (e.g. 1024x1024 or 2048x2048) before exact mathematical crop.
+        rgb_ops = ["(", str(raw_out), "-filter", "Lanczos", "-resize", "1024x1024!", "-crop", "1024x985+0+19", "+repage", ")"]
 
     subprocess.run(
         [
@@ -201,6 +217,10 @@ def postprocess_ruin(raw_out: Path, dst: Path) -> None:
             [
                 "magick",
                 str(raw_out),
+                "-filter",
+                "Lanczos",
+                "-resize",
+                "1024x1024!",
                 "-gravity",
                 "center",
                 "-crop",
@@ -275,7 +295,11 @@ Otherwise call `finish` with `ok=true, retryable_503=false, image_path="<exact a
             )
             res = await a
         except Exception as exc:
-            log(f"  [WARN] {name} attempt {attempt} raised: {str(exc)[:160]}")
+            err_s = str(exc)
+            if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s or "quota" in err_s.lower():
+                log(f"  [QUOTA_429] {name}: {err_s[:200]}")
+                return "quota_429"
+            log(f"  [WARN] {name} attempt {attempt} raised: {err_s[:160]}")
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
                 continue
@@ -284,26 +308,31 @@ Otherwise call `finish` with `ok=true, retryable_503=false, image_path="<exact a
         if res.get("ok"):
             out_file = resolve_output_file(res.get("image_path", ""), a.conversation_id)
             if out_file is not None:
-                if BATCH == "tiles":
-                    postprocess_tile(out_file, alpha, dst)
-                else:
-                    postprocess_ruin(out_file, dst)
-                subprocess.run(
-                    [
-                        "python3",
-                        "scripts/upscale/manifest_cli.py",
-                        "mark",
-                        "--id",
-                        item["id"],
-                        "--status",
-                        "generated",
-                        "--staged-rel",
-                        rel_staged,
-                    ],
-                    check=True,
-                )
-                log(f"  [OK] {name} -> {dst.name}")
-                return True
+                try:
+                    if BATCH == "tiles":
+                        postprocess_tile(out_file, alpha, dst)
+                    else:
+                        postprocess_ruin(out_file, dst)
+                    subprocess.run(
+                        [
+                            "python3",
+                            "scripts/upscale/manifest_cli.py",
+                            "mark",
+                            "--id",
+                            item["id"],
+                            "--status",
+                            "generated",
+                            "--staged-rel",
+                            rel_staged,
+                        ],
+                        cwd=str(WORKTREE),
+                        check=True,
+                    )
+                    log(f"  [OK] {name} -> {dst.name}")
+                    return True
+                except Exception as exc:
+                    log(f"  [FAIL] {name} postprocess/mark error: {str(exc)[:180]}")
+                    return False
             log(f"  [WARN] {name}: ok=True but output file not found ({res.get('image_path')})")
 
         if res.get("retryable_503") and attempt < MAX_RETRIES:
@@ -331,7 +360,11 @@ phase(f"Wave 6 — {CHUNK_NAME} ({len(pending)} pending of {len(slice_items)})")
 summary = {"batch": BATCH, "chunk": CHUNK_NAME, "succeeded": [], "failed": [], "quota_exhausted": False, "contact_sheet": ""}
 
 for item in pending:
-    outcome = await process_item(item)
+    try:
+        outcome = await process_item(item)
+    except Exception as exc:
+        log(f"  [FAIL] {item['id']} preparation/processing error: {str(exc)[:180]}")
+        outcome = False
     if outcome is True:
         summary["succeeded"].append(item["id"])
     elif outcome == "quota_429":
@@ -367,6 +400,7 @@ try:
             "--out",
             str(cs_out),
         ],
+        cwd=str(WORKTREE),
         check=True,
     )
     if cs_out.exists():

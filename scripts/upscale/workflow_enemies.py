@@ -17,15 +17,30 @@ import shutil
 import subprocess
 from pathlib import Path
 
-MAIN_REPO = Path("/Users/erickshaffer/code/MageKnight")
+def resolve_main_repo(worktree: Path) -> Path:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(worktree), "worktree", "list", "--porcelain"],
+            text=True,
+        )
+        for line in out.splitlines():
+            if line.startswith("worktree "):
+                return Path(line.split(" ", 1)[1].strip())
+    except Exception:
+        pass
+    return worktree
+
+
 WORKTREE = Path(WORKSPACES[0]) if WORKSPACES else Path.cwd()
+MAIN_REPO = Path(args["main_repo"]) if args.get("main_repo") else resolve_main_repo(WORKTREE)
 MANIFEST_PATH = WORKTREE / "scripts" / "upscale" / "manifest.json"
 STAGED_ROOT = MAIN_REPO / "_local" / "asset-upscale"
+BRAIN_ROOT = Path.home() / ".gemini" / "antigravity" / "brain"
 
 OFFSET = int(args.get("offset", 0))
 LIMIT = int(args.get("limit", 24))
 CHUNK_NAME = str(args.get("chunk_name", f"chunk_{OFFSET}_{OFFSET + LIMIT}"))
-BRAIN_DIR = Path(args.get("brain_dir", f"/Users/erickshaffer/.gemini/antigravity/brain/{CONVERSATION_ID}"))
+BRAIN_DIR = Path(args.get("brain_dir", str(BRAIN_ROOT / CONVERSATION_ID)))
 MAX_RETRIES = int(args.get("max_retries", 5))
 BACKOFF_SECONDS = [35, 60, 90, 120, 150]
 
@@ -79,7 +94,7 @@ def resolve_output_file(reported: str, conv_id: str | None) -> Path | None:
     names = [p.name, p.name.replace("-", "_")]
     dirs = [p.parent, BRAIN_DIR]
     if conv_id:
-        dirs.append(Path(f"/Users/erickshaffer/.gemini/antigravity/brain/{conv_id}"))
+        dirs.append(BRAIN_ROOT / conv_id)
     for d in dirs:
         for n in names:
             c = d / n
@@ -131,7 +146,11 @@ Otherwise call `finish` with `ok=true, retryable_503=false, image_path="<exact a
             )
             res = await a
         except Exception as exc:
-            log(f"  [WARN] {enemy_name} attempt {attempt} raised: {str(exc)[:160]}")
+            err_s = str(exc)
+            if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s or "quota" in err_s.lower():
+                log(f"  [QUOTA_429] {enemy_name}: {err_s[:200]}")
+                return "quota_429"
+            log(f"  [WARN] {enemy_name} attempt {attempt} raised: {err_s[:160]}")
             if attempt < MAX_RETRIES:
                 wait = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
                 await asyncio.sleep(wait)
@@ -141,24 +160,29 @@ Otherwise call `finish` with `ok=true, retryable_503=false, image_path="<exact a
         if res.get("ok"):
             out_file = resolve_output_file(res.get("image_path", ""), a.conversation_id)
             if out_file is not None:
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(out_file, dst)
-                subprocess.run(
-                    [
-                        "python3",
-                        "scripts/upscale/manifest_cli.py",
-                        "mark",
-                        "--id",
-                        item["id"],
-                        "--status",
-                        "generated",
-                        "--staged-rel",
-                        rel_staged,
-                    ],
-                    check=True,
-                )
-                log(f"  [OK] {enemy_name} -> {dst.name}")
-                return True
+                try:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(out_file, dst)
+                    subprocess.run(
+                        [
+                            "python3",
+                            "scripts/upscale/manifest_cli.py",
+                            "mark",
+                            "--id",
+                            item["id"],
+                            "--status",
+                            "generated",
+                            "--staged-rel",
+                            rel_staged,
+                        ],
+                        cwd=str(WORKTREE),
+                        check=True,
+                    )
+                    log(f"  [OK] {enemy_name} -> {dst.name}")
+                    return True
+                except Exception as exc:
+                    log(f"  [FAIL] {enemy_name} postprocess/mark error: {str(exc)[:180]}")
+                    return False
             log(f"  [WARN] {enemy_name}: ok=True but output file not found ({res.get('image_path')})")
 
         if res.get("retryable_503") and attempt < MAX_RETRIES:
@@ -221,6 +245,7 @@ try:
             "--out",
             str(cs_out),
         ],
+        cwd=str(WORKTREE),
         check=True,
     )
     if cs_out.exists():
