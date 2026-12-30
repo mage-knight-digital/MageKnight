@@ -38,6 +38,7 @@ const BOUNDARY_RAY_LEAD_IN = TILE_WIDTH * 0.34;
 const BOUNDARY_RAY_OVERSHOOT = TILE_WIDTH * 0.42;
 
 const CLUSTER_VERTICES = get7HexClusterVertices(HEX_SIZE);
+const CARTOGRAPHY_CORNERS = ["tl", "tr", "bl", "br"] as const;
 
 export interface MapPreviewViewBox {
   readonly x: number;
@@ -272,6 +273,17 @@ export function ScenarioMapPreview({
       className="setup-adventure__map-frame"
       data-map-shape={effectiveShape ?? "unknown"}
     >
+      {CARTOGRAPHY_CORNERS.map((corner) => (
+        <img
+          key={corner}
+          className={`setup-map-corner setup-map-corner--${corner}`}
+          data-testid={`map-cartography-corner-${corner}`}
+          src={UI_ART.mapCartographyCorner}
+          alt=""
+          aria-hidden="true"
+        />
+      ))}
+
       <div
         className="setup-map-caption"
         data-testid="map-cartography-caption"

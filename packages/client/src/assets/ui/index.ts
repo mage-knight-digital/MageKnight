@@ -47,6 +47,13 @@ import ctaBrassPlate from "./cta-brass-plate.webp";
 import offerCardSocket from "./offer-card-socket.webp";
 import victoryCrestEmblem from "./victory-crest-emblem.webp";
 import replayChronicleHeader from "./replay-chronicle-header.webp";
+import manaSourceTrayFrame from "./mana-source-tray-frame.webp";
+import manaDieBezelSlim from "./mana-die-bezel-slim.webp";
+import combatTraitChitPlate from "./combat-trait-chit-plate.webp";
+import emblemColdFire from "./emblem-cold-fire.webp";
+import emblemDefend from "./emblem-defend.webp";
+import emblemFortified from "./emblem-fortified.webp";
+import mapCartographyCorner from "./map-cartography-corner.webp";
 
 export const UI_ART = {
   tableSurfaceDay,
@@ -83,6 +90,13 @@ export const UI_ART = {
   offerCardSocket,
   victoryCrestEmblem,
   replayChronicleHeader,
+  manaSourceTrayFrame,
+  manaDieBezelSlim,
+  combatTraitChitPlate,
+  emblemColdFire,
+  emblemDefend,
+  emblemFortified,
+  mapCartographyCorner,
 } as const;
 
 export const MANA_CRYSTAL_ART: Readonly<Record<ManaColor, string>> = {
@@ -119,6 +133,10 @@ export const UI_CSS_ASSET_VARS: readonly (readonly [string, string])[] = [
   ["--ui-cta-brass", ctaBrassPlate],
   ["--ui-offer-socket", offerCardSocket],
   ["--ui-replay-header", replayChronicleHeader],
+  ["--ui-mana-tray-frame", manaSourceTrayFrame],
+  ["--ui-mana-die-bezel-slim", manaDieBezelSlim],
+  ["--ui-combat-chit-plate", combatTraitChitPlate],
+  ["--ui-map-cartography-corner", mapCartographyCorner],
 ];
 
 let installed = false;

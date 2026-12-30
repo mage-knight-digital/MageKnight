@@ -8,11 +8,11 @@ import {
   type CombatPhase,
 } from "@mage-knight/shared";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { GameIcon } from "../Icons";
 import {
   TableGlyph,
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
-  TABLE_GLYPH_FORTIFIED,
   TABLE_GLYPH_RANGED,
   TABLE_GLYPH_WOUND,
   type TableGlyphName,
@@ -167,7 +167,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
         )}
         {fortificationLabel && (
           <span className="phase-track__fortification" data-testid="combat-fortification-badge" role="status">
-            <TableGlyph name={TABLE_GLYPH_FORTIFIED} />
+            <GameIcon type="fortified" size="sm" className="phase-track__fortification-emblem" />
             {fortificationLabel}
           </span>
         )}

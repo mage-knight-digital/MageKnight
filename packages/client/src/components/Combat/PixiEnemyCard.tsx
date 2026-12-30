@@ -6,8 +6,8 @@
  * moves are listed in the page for keyboards and screen readers (CombatOverlay).
  */
 
-import { memo, useCallback, useEffect, useId, useRef } from "react";
-import { Container, Graphics, Text, type TextStyleOptions } from "pixi.js";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Assets, Container, Graphics, NineSliceSprite, Text, Texture, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import {
   ABILITY_AMBUSH,
@@ -38,6 +38,7 @@ import {
 } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust/types";
 import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
+import { UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
@@ -52,6 +53,7 @@ export interface EnemyCardTheme {
   readonly plate: number;
   readonly plateEdge: number;
   readonly plateEdgeMuted: number;
+  readonly chitPlateTint: number;
   readonly text: number;
   readonly textQuiet: number;
   readonly moveQuiet: number;
@@ -66,6 +68,7 @@ const ENEMY_CARD_THEME_DAY: EnemyCardTheme = {
   plate: 0x1b212e,
   plateEdge: 0x9a8150,
   plateEdgeMuted: 0x5c687c,
+  chitPlateTint: 0xfaf0dc,
   text: 0xf6f1db,
   textQuiet: 0xc8d0d6,
   moveQuiet: 0x2a3346,
@@ -80,6 +83,7 @@ const ENEMY_CARD_THEME_NIGHT: EnemyCardTheme = {
   plate: 0x0e1222,
   plateEdge: 0x96a4c2,
   plateEdgeMuted: 0x5a688c,
+  chitPlateTint: 0xcad8f5,
   text: 0xeef1f8,
   textQuiet: 0xcfd6e6,
   moveQuiet: 0x1d2540,
@@ -89,6 +93,30 @@ const ENEMY_CARD_THEME_NIGHT: EnemyCardTheme = {
   fortifiedEdge: 0x96a4c2,
   fortifiedText: 0xeef1f8,
 };
+
+/** Safe 9-slice insets for `combat-trait-chit-plate.webp` (256x64; TL rivet at (13, 11)). */
+export const COMBAT_CHIT_NINE_SLICE_INSETS = {
+  leftWidth: 18,
+  rightWidth: 18,
+  topHeight: 15,
+  bottomHeight: 15,
+} as const;
+
+/** Render the 64px-tall chit texture at 2x resolution so 22-28px nameplates keep crisp, undistorted caps. */
+export const COMBAT_CHIT_RENDER_SCALE = 0.5;
+
+function isValidChitPlateTexture(texture: unknown): texture is Texture {
+  if (!(texture instanceof Texture)) return false;
+  const minW = COMBAT_CHIT_NINE_SLICE_INSETS.leftWidth + COMBAT_CHIT_NINE_SLICE_INSETS.rightWidth;
+  const minH = COMBAT_CHIT_NINE_SLICE_INSETS.topHeight + COMBAT_CHIT_NINE_SLICE_INSETS.bottomHeight;
+  return texture.width >= minW && texture.height >= minH;
+}
+
+function getCachedChitPlateTexture(): Texture | null {
+  if (!Assets.cache.has(UI_ART.combatTraitChitPlate)) return null;
+  const cached = Assets.get(UI_ART.combatTraitChitPlate);
+  return isValidChitPlateTexture(cached) ? cached : null;
+}
 
 /** Synchronize Pixi combat enemy plate and trim colors with Day (antique brass) vs Night (tarnished silver). */
 export function getEnemyCardTheme(isNight: boolean): EnemyCardTheme {
@@ -630,20 +658,40 @@ function createNamePlate(
   height: number,
   isFocused: boolean,
   theme: EnemyCardTheme,
+  chitPlateTexture: Texture | null,
   onClick: () => void,
 ): Container {
   const section = new Container();
   section.label = "name-section";
   section.layout = { width, height };
-  section.addChild(
-    createPlate(
-      width,
-      height,
-      theme.plate,
-      isFocused ? COLORS.MOVE_FOCUS : theme.plateEdge,
-      isFocused ? 2 : 1,
-    ),
-  );
+  if (chitPlateTexture) {
+    const chitPlate = new NineSliceSprite({
+      texture: chitPlateTexture,
+      ...COMBAT_CHIT_NINE_SLICE_INSETS,
+      width: Math.round(width / COMBAT_CHIT_RENDER_SCALE),
+      height: Math.round(height / COMBAT_CHIT_RENDER_SCALE),
+    });
+    chitPlate.label = "name-chit-plate";
+    chitPlate.scale.set(COMBAT_CHIT_RENDER_SCALE);
+    chitPlate.tint = isFocused ? COLORS.MOVE_FOCUS : theme.chitPlateTint;
+    section.addChild(chitPlate);
+    if (isFocused) {
+      const focusRing = new Graphics();
+      focusRing.roundRect(0, 0, width, height, PLATE_RADIUS);
+      focusRing.stroke({ color: COLORS.MOVE_FOCUS, width: 2 });
+      section.addChild(focusRing);
+    }
+  } else {
+    section.addChild(
+      createPlate(
+        width,
+        height,
+        theme.plate,
+        isFocused ? COLORS.MOVE_FOCUS : theme.plateEdge,
+        isFocused ? 2 : 1,
+      ),
+    );
+  }
 
   const name = createText(enemy.name, {
     fontSize: height <= NAME_HEIGHT_COMPACT ? 14 : 16,
@@ -977,7 +1025,11 @@ interface RenderedCardEntry {
   readonly container: Container;
 }
 
-function computeEnemyCardSignature(data: EnemyCardData, isNight: boolean): string {
+function computeEnemyCardSignature(
+  data: EnemyCardData,
+  isNight: boolean,
+  hasChitPlateTexture: boolean,
+): string {
   const {
     enemy,
     position,
@@ -1006,6 +1058,7 @@ function computeEnemyCardSignature(data: EnemyCardData, isNight: boolean): strin
     : "";
   return [
     isNight ? 1 : 0,
+    hasChitPlateTexture ? 1 : 0,
     enemy.instanceId,
     enemy.name,
     enemy.armor,
@@ -1067,8 +1120,28 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
 
   // Enemies whose plate has already faded in, so later redraws don't flicker.
   const arrivedRef = useRef<Set<string>>(new Set());
+  const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
+    getCachedChitPlateTexture,
+  );
 
-  const buildEnemyCard = useCallback((data: EnemyCardData, nightMode: boolean): Container => {
+  useEffect(() => {
+    if (chitPlateTexture) return;
+    let isActive = true;
+    Assets.load(UI_ART.combatTraitChitPlate)
+      .then((loaded) => {
+        if (isActive && isValidChitPlateTexture(loaded)) {
+          setChitPlateTexture(loaded);
+        }
+      })
+      .catch(() => {
+        // Headless/offline fallback stays on crisp procedural createPlate.
+      });
+    return () => {
+      isActive = false;
+    };
+  }, [chitPlateTexture]);
+
+  const buildEnemyCard = useCallback((data: EnemyCardData, nightMode: boolean, chitTexture: Texture | null): Container => {
     const {
       enemy,
       position,
@@ -1093,7 +1166,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     card.layout = { ...enemyCardRootLayout(rowGap), width };
 
     card.addChild(
-      createNamePlate(enemy, width, nameHeight, isNameFocused, theme, () =>
+      createNamePlate(enemy, width, nameHeight, isNameFocused, theme, chitTexture, () =>
         onEnemyClickRef.current?.(enemy.instanceId),
       ),
     );
@@ -1162,9 +1235,10 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     }
 
     let rebuiltAny = false;
+    const activeChitTexture = isValidChitPlateTexture(chitPlateTexture) ? chitPlateTexture : null;
     for (const data of enemies) {
       const id = data.enemy.instanceId;
-      const signature = computeEnemyCardSignature(data, isNight);
+      const signature = computeEnemyCardSignature(data, isNight, activeChitTexture !== null);
       const existing = renderedCards.get(id);
       if (
         existing &&
@@ -1185,7 +1259,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
         renderedCards.delete(id);
       }
 
-      const card = buildEnemyCard(data, isNight);
+      const card = buildEnemyCard(data, isNight, activeChitTexture);
       root.addChild(card);
       renderedCards.set(id, { signature, container: card });
       if (arrived.has(id) || prefersReducedMotion()) continue;
@@ -1215,6 +1289,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
     scheduleTimeout,
     enemies,
     isNight,
+    chitPlateTexture,
     buildEnemyCard,
   ]);
 

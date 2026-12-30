@@ -1,10 +1,12 @@
 /**
- * GameIcon - Renders game icons from individual PNG files
+ * GameIcon - Renders game icons from bespoke UI emblems, TableGlyph vectors, or PNG tokens.
  *
  * These are the core game icons used throughout the UI:
  * - attack (fist)
  * - block (shield)
- * - fortified (tower)
+ * - defend (forged bastion shield emblem)
+ * - fortified (battlement turret emblem)
+ * - cold_fire (dual flame + ice emblem)
  * - fame (red banner)
  * - heal (heart)
  * - spell (scroll)
@@ -13,12 +15,19 @@
  * - Resistances: fire_resist, ice_resist, physical_resist
  */
 
+import {
+  ABILITY_COLD_FIRE_ATTACK,
+  ABILITY_DEFEND,
+  ABILITY_FORTIFIED,
+  ABILITY_UNFORTIFIED,
+  type EnemyAbilityType,
+} from "@mage-knight/shared";
 import { assetUrl } from "../../assets/assetPaths";
+import { UI_ART } from "../../assets/ui";
 import {
   TableGlyph,
   TABLE_GLYPH_ATTACK,
   TABLE_GLYPH_BLOCK,
-  TABLE_GLYPH_FORTIFIED,
   TABLE_GLYPH_HEAL,
   TABLE_GLYPH_INFLUENCE,
   TABLE_GLYPH_MANA,
@@ -31,6 +40,7 @@ export type GameIconType =
   | "attack"
   | "combat"
   | "block"
+  | "defend"
   | "fortified"
   | "fame"
   | "heal"
@@ -60,10 +70,16 @@ export type GameIconType =
 
 const icon = (file: string): string => assetUrl(`icons/${file}`);
 
+/** Bespoke painted hardware emblems bundled via static ES imports (zero CSS base64). */
+const EMBLEM_ICONS: Partial<Record<GameIconType, string>> = {
+  cold_fire: UI_ART.emblemColdFire,
+  defend: UI_ART.emblemDefend,
+  fortified: UI_ART.emblemFortified,
+};
+
 const GLYPH_TYPES: Partial<Record<GameIconType, TableGlyphName>> = {
   attack: TABLE_GLYPH_ATTACK,
   block: TABLE_GLYPH_BLOCK,
-  fortified: TABLE_GLYPH_FORTIFIED,
   heal: TABLE_GLYPH_HEAL,
   influence: TABLE_GLYPH_INFLUENCE,
   mana: TABLE_GLYPH_MANA,
@@ -88,12 +104,28 @@ const ICON_PATHS: Partial<Record<GameIconType, string>> = {
   // Attack elements
   fire: icon("fire_attack.png"),
   ice: icon("ice_attack.png"),
-  cold_fire: icon("cold_fire_attack.png"),
   // Resistances
   fire_resist: icon("fire_resist.png"),
   ice_resist: icon("ice_resist.png"),
   physical_resist: icon("physical_resist.png"),
 };
+
+const ABILITY_ICON_OVERRIDES: Partial<Record<EnemyAbilityType, GameIconType>> = {
+  [ABILITY_FORTIFIED]: "fortified",
+  [ABILITY_UNFORTIFIED]: "unfortified",
+  [ABILITY_DEFEND]: "defend",
+  [ABILITY_COLD_FIRE_ATTACK]: "cold_fire",
+};
+
+/** Resolve the icon type for an enemy ability, preferring bespoke client emblems over shared fallbacks. */
+export function getEnemyAbilityIconType(
+  ability: string,
+  fallbackIcon?: string,
+): GameIconType | undefined {
+  const override = ABILITY_ICON_OVERRIDES[ability as EnemyAbilityType];
+  if (override) return override;
+  return fallbackIcon as GameIconType | undefined;
+}
 
 /** Preset sizes for responsive icons */
 export type GameIconSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -113,6 +145,24 @@ export function GameIcon({ type, size = "md", className, title }: GameIconProps)
   // If size is a number, use pixels; otherwise use CSS class for responsive sizing
   const isPixelSize = typeof size === "number";
   const sizeClass = isPixelSize ? "" : `game-icon--size-${size}`;
+
+  const emblemSrc = EMBLEM_ICONS[type];
+  if (emblemSrc) {
+    return (
+      <span
+        className={`game-icon game-icon--emblem game-icon--${type} ${sizeClass} ${className ?? ""}`}
+        style={isPixelSize ? { width: size, height: size } : undefined}
+        title={title ?? type}
+      >
+        <img
+          className="game-icon__emblem"
+          src={emblemSrc}
+          alt=""
+          aria-hidden="true"
+        />
+      </span>
+    );
+  }
 
   const glyph = GLYPH_TYPES[type];
   if (glyph) {

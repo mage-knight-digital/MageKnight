@@ -39,7 +39,7 @@ export const ManaPiece = memo(function ManaPiece({ color, alt = "", className, v
       <span className={classNames} data-variant="die">
         <span className="mana-piece__die-window" aria-hidden="true" />
         <img className="mana-piece__symbol" src={getManaIconUrl(color)} alt={alt} />
-        <img className="mana-piece__bezel" src={UI_ART.manaDieBezel} alt="" aria-hidden="true" />
+        <img className="mana-piece__bezel" src={UI_ART.manaDieBezelSlim} alt="" aria-hidden="true" />
       </span>
     );
   }

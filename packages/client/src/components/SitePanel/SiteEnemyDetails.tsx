@@ -13,7 +13,7 @@ import {
   getEnemyAttacks,
   groupEnemyAttacks,
 } from "../../utils/enemyAttacks";
-import { GameIcon, type GameIconType } from "../Icons";
+import { GameIcon, getEnemyAbilityIconType, type GameIconType } from "../Icons";
 
 export const TOKEN_BACK_PATHS: Record<string, string> = {
   green: getEnemyTokenBackUrl("green"),
@@ -168,7 +168,7 @@ export function EnemyDetails({ enemies, hasVariantAmbush = false }: EnemyDetails
               <div className="site-panel__enemy-traits">
                 {effectiveAbilities.map((ability) => {
                   const desc = ABILITY_DESCRIPTIONS[ability as EnemyAbilityType];
-                  const iconType = desc?.icon as GameIconType | undefined;
+                  const iconType = getEnemyAbilityIconType(ability, desc?.icon);
                   return (
                     <span key={ability} className="site-panel__enemy-trait">
                       {iconType && <GameIcon type={iconType} size={16} />}
@@ -216,10 +216,11 @@ export function EnemyDetails({ enemies, hasVariantAmbush = false }: EnemyDetails
           {Array.from(uniqueAbilities).map((ability) => {
             const desc = ABILITY_DESCRIPTIONS[ability as EnemyAbilityType];
             if (!desc) return null;
+            const iconType = getEnemyAbilityIconType(ability, desc.icon);
             return (
               <div key={ability} className="site-panel__trait-entry">
                 <span className="site-panel__trait-entry-header">
-                  <GameIcon type={desc.icon as GameIconType} size={18} /> {desc.name}
+                  {iconType && <GameIcon type={iconType} size={18} />} {desc.name}
                 </span>
                 <span className="site-panel__trait-entry-desc">{desc.fullDesc}</span>
               </div>
