@@ -635,6 +635,10 @@ impl SingleEnv {
         mk_features::encode_step_v2(&self.state, 0, &self.action_set.actions)
     }
 
+    fn ends_on_combat_exit(&self) -> bool {
+        matches!(self.scenario, TrainingScenario::CombatDrill { .. })
+    }
+
     /// Apply an action by index. Returns (game_ended, panicked, clamped_index).
     fn step(&mut self, action_index: usize) -> (bool, bool, usize) {
         let idx = action_index.min(self.action_set.actions.len().saturating_sub(1));
@@ -671,8 +675,7 @@ impl SingleEnv {
 
                 // In CombatDrill, end episode when combat resolves
                 let combat_drill_done =
-                    matches!(self.scenario, TrainingScenario::CombatDrill { .. })
-                        && self.state.combat.is_none();
+                    self.ends_on_combat_exit() && self.state.combat.is_none();
                 if combat_drill_done {
                     self.state.game_ended = true;
                 }
@@ -1133,6 +1136,17 @@ impl VecEnv {
     /// Get the active hero for each environment (parallel to `seeds()`).
     pub fn heroes(&self) -> Vec<Hero> {
         self.envs.iter().map(|e| e.hero).collect()
+    }
+
+    /// Borrow the live state, current legal actions, and combat-exit termination flag
+    /// for environment `index` as a read-only search root.
+    ///
+    /// Returns `None` if `index >= self.envs.len()`. The 3rd element (`end_on_combat_exit`)
+    /// is `true` for [`TrainingScenario::CombatDrill`], where episodes terminate as soon
+    /// as `state.combat.is_none()`.
+    pub fn env_search_root(&self, index: usize) -> Option<(&GameState, &LegalActionSet, bool)> {
+        let env = self.envs.get(index)?;
+        Some((&env.state, &env.action_set, env.ends_on_combat_exit()))
     }
 
     /// Fork independently owned hypothetical roots from current real environments.
@@ -3068,5 +3082,58 @@ mod tests {
         let step_v1 = env_v1.step_batch(&[0]);
         assert!(step_v1.bootstrap_batch.is_some());
         assert!(step_v1.bootstrap_batch_v2.is_none());
+    }
+
+    #[test]
+    fn env_search_root_exposes_state_actions_and_combat_drill_flag() {
+        let mut full_env = VecEnv::new(test_config(2, 42, 50));
+        assert!(full_env.env_search_root(2).is_none());
+        assert!(full_env.env_search_root(99).is_none());
+
+        let (state0, actions0, end_on_combat_exit0) = full_env
+            .env_search_root(0)
+            .expect("index 0 must return Some");
+        assert!(!end_on_combat_exit0);
+        assert!(state0.combat.is_none());
+        assert!(!actions0.actions.is_empty());
+        assert_eq!(actions0.epoch, state0.action_epoch);
+        assert_eq!(actions0.actions.len() as i32, full_env.action_counts()[0]);
+
+        // Stepping updates the borrowed root cleanly.
+        let prev_epoch = state0.action_epoch;
+        let _ = full_env.step_batch(&[0, 0]);
+        let (state0_after, actions0_after, _) = full_env.env_search_root(0).unwrap();
+        assert!(state0_after.action_epoch > prev_epoch);
+        assert_eq!(actions0_after.epoch, state0_after.action_epoch);
+
+        // CombatDrill reports end_on_combat_exit == true and starts in combat.
+        let drill_scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+            player_level: None,
+            city_color: None,
+        };
+        let drill_env = VecEnv::new(VecEnvConfig {
+            scenario: drill_scenario,
+            ..test_config(2, 77, 50)
+        });
+        assert!(drill_env.env_search_root(2).is_none());
+
+        let (drill_state, drill_actions, drill_end_on_combat_exit) = drill_env
+            .env_search_root(1)
+            .expect("index 1 must return Some");
+        assert!(drill_end_on_combat_exit);
+        assert!(drill_state.combat.is_some());
+        assert!(!drill_actions.actions.is_empty());
+        assert_eq!(drill_actions.epoch, drill_state.action_epoch);
+        assert_eq!(
+            drill_actions.actions.len() as i32,
+            drill_env.action_counts()[1]
+        );
     }
 }
