@@ -1135,6 +1135,16 @@ impl VecEnv {
         self.envs.iter().map(|e| e.hero).collect()
     }
 
+    /// Borrow the live search root `(state, legal_actions, end_on_combat_exit)` for env `index`.
+    ///
+    /// `end_on_combat_exit` mirrors `SingleEnv::step`'s `CombatDrill` termination rule so
+    /// external tree-search callers terminate drill branches when `state.combat.is_none()`.
+    pub fn env_search_root(&self, index: usize) -> Option<(&GameState, &LegalActionSet, bool)> {
+        let env = self.envs.get(index)?;
+        let end_on_combat_exit = matches!(env.scenario, TrainingScenario::CombatDrill { .. });
+        Some((&env.state, &env.action_set, end_on_combat_exit))
+    }
+
     /// Fork independently owned hypothetical roots from current real environments.
     ///
     /// Repeated indices produce distinct roots. Cloning is parallelized with Rayon.
@@ -3068,5 +3078,59 @@ mod tests {
         let step_v1 = env_v1.step_batch(&[0]);
         assert!(step_v1.bootstrap_batch.is_some());
         assert!(step_v1.bootstrap_batch_v2.is_none());
+    }
+
+    #[test]
+    fn env_search_root_reports_state_actions_and_combat_drill_flag() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_data::enemy_piles::format_enemy_token_id;
+        use mk_data::scenarios::SCENARIO_SOLO_CONQUEST;
+
+        let full_env = VecEnv::try_new(VecEnvConfig {
+            num_envs: 2,
+            base_seed: 77,
+            scenario_id: SCENARIO_SOLO_CONQUEST.to_string(),
+            scenario: TrainingScenario::FullGame,
+            ..VecEnvConfig::default()
+        })
+        .expect("FullGame VecEnv should initialize");
+
+        for idx in 0..2 {
+            let (state, legal_actions, end_on_combat_exit) = full_env
+                .env_search_root(idx)
+                .expect("in-bounds FullGame env must return Some");
+            assert!(!end_on_combat_exit);
+            assert!(!legal_actions.actions.is_empty());
+            assert_eq!(state.action_epoch, full_env.envs[idx].state.action_epoch);
+            assert_eq!(legal_actions.actions, full_env.envs[idx].action_set.actions);
+        }
+        assert!(full_env.env_search_root(2).is_none());
+        assert!(full_env.env_search_root(usize::MAX).is_none());
+
+        let drill_env = VecEnv::try_new(VecEnvConfig {
+            num_envs: 1,
+            base_seed: 88,
+            scenario: TrainingScenario::CombatDrill {
+                enemy_tokens: vec![format_enemy_token_id(ENEMY_PROWLERS, 1)],
+                is_fortified: false,
+                hand_override: None,
+                extra_cards: None,
+                units: None,
+                skills: None,
+                crystals: None,
+                player_level: None,
+                city_color: None,
+            },
+            ..VecEnvConfig::default()
+        })
+        .expect("CombatDrill VecEnv should initialize");
+
+        let (drill_state, drill_actions, drill_end_on_combat_exit) = drill_env
+            .env_search_root(0)
+            .expect("in-bounds CombatDrill env must return Some");
+        assert!(drill_end_on_combat_exit);
+        assert!(drill_state.combat.is_some());
+        assert!(!drill_actions.actions.is_empty());
+        assert!(drill_env.env_search_root(1).is_none());
     }
 }
