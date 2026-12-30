@@ -22,7 +22,7 @@
   animation: spectator-dock-arrive 0.24s var(--ease-out-expo);
 }
 
-.spectator-dock--below-combat {
+.waiting-overlay.spectator-dock--below-combat {
   min-height: 34px;
   max-height: 36px;
   padding: 0.18rem 0.5rem;
@@ -30,7 +30,7 @@
   border-radius: var(--radius-sm);
 }
 
-.spectator-dock--behind-offers {
+.waiting-overlay.spectator-dock--behind-offers {
   opacity: 0;
   pointer-events: none;
 }
@@ -181,7 +181,7 @@
 }
 
 /* Narrow HUD gap guardrail (960x640, 1024x768): compact single-row <= 38px height. */
-.spectator-dock--narrow {
+.waiting-overlay.spectator-dock--narrow {
   gap: 0.42rem;
   min-height: 36px;
   max-height: 38px;

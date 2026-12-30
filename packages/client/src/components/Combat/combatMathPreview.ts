@@ -32,6 +32,10 @@ import { getEnemyAttacks } from "../../utils/enemyAttacks";
 
 export type EnemyMovePreviewTone = "pass" | "warn" | "muted";
 
+/** Canonical Ranged & Siege status labels shared by live status readouts and War-Chit deduplication. */
+export const STATUS_LABEL_NO_RANGED_SIEGE = "No Ranged/Siege";
+export const STATUS_LABEL_NEEDS_SIEGE = "Needs Siege";
+
 export interface EnemyMovePreview {
   /** Full readout displayed on button hover or keyboard focus. */
   readonly label: string;
@@ -184,7 +188,7 @@ export function getAttackMovePreview(
 
   if (isRangedPhase && isFortified && attack.siege === 0 && attack.ranged > 0) {
     return {
-      label: "Needs Siege",
+      label: STATUS_LABEL_NEEDS_SIEGE,
       shortBadge: "Siege",
       tone: "warn",
     };
@@ -433,10 +437,10 @@ export function getEnemyStatusMathReadout(
     const isFortified = hasFortifiedAbility || hasSiteOrWallFort;
 
     if (isDoubleFortified) {
-      return { label: "No Ranged/Siege", progress: 0, tone: "muted" };
+      return { label: STATUS_LABEL_NO_RANGED_SIEGE, progress: 0, tone: "muted" };
     }
     if (isFortified && accumulator.attack.siege === 0) {
-      return { label: "Needs Siege", progress: 0, tone: "warn" };
+      return { label: STATUS_LABEL_NEEDS_SIEGE, progress: 0, tone: "warn" };
     }
   }
 

@@ -60,6 +60,7 @@ function formatInteractiveDieColor(color: string): string {
 
 interface CombatOverlayProps {
   combat: ClientCombatState;
+  readonly isOfferViewVisible?: boolean;
 }
 
 interface FocusedMove {
@@ -91,7 +92,10 @@ function describeEnemy(enemy: ClientCombatEnemy, isTargeted: boolean): string {
   return enemy.isBlocked ? `${enemy.name}, blocked` : enemy.name;
 }
 
-export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverlayProps) {
+export const CombatOverlay = memo(function CombatOverlay({
+  combat,
+  isOfferViewVisible = false,
+}: CombatOverlayProps) {
   const { enemies, phase } = combat;
   const { state, sendAction, legalActions } = useGame();
   const cardInteraction = useContext(CardInteractionContext);
@@ -467,6 +471,7 @@ export const CombatOverlay = memo(function CombatOverlay({ combat }: CombatOverl
         isWallFortified={combat.isWallFortified}
         isGhostlyAttack={combat.isGhostlyAttack}
         incomingDamage={incomingDamage}
+        isOfferViewVisible={isOfferViewVisible}
         trackRef={phaseTrackRef}
       />
       {interactiveCombat && interactiveColorOptions.length > 0 && (

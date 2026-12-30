@@ -67,6 +67,8 @@ interface CombatPhaseTrackProps {
   readonly isGhostlyAttack?: boolean;
   /** Remaining unblocked incoming damage summary during Assign Damage. */
   readonly incomingDamage?: IncomingDamageSummary | null;
+  /** True while OfferView covers the table so the phase track yields cleanly without blocking tabs. */
+  readonly isOfferViewVisible?: boolean;
   /** Optional ref for measuring the rendered bottom edge so enemy rows always clear it. */
   readonly trackRef?: Ref<HTMLElement>;
 }
@@ -96,6 +98,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   isWallFortified = false,
   isGhostlyAttack = false,
   incomingDamage = null,
+  isOfferViewVisible = false,
   trackRef,
 }: CombatPhaseTrackProps) {
   const { gap } = useTopHudGap(true);
@@ -107,6 +110,13 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
     ? getFortificationBadgeLabel(isAtFortifiedSite, isWallFortified)
     : null;
   const isCompact = gap.width < COMPACT_TRACK_THRESHOLD_PX;
+  const trackClassName = [
+    "phase-track",
+    isCompact && "phase-track--compact",
+    isOfferViewVisible && "phase-track--behind-offers",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const trackStyle: CSSProperties = {
     left: `${gap.center}px`,
     maxWidth: `${gap.width}px`,
@@ -114,9 +124,10 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
 
   return (
     <section
-      className={isCompact ? "phase-track phase-track--compact" : "phase-track"}
+      className={trackClassName}
       style={trackStyle}
       aria-label="Combat phase"
+      aria-hidden={isOfferViewVisible || undefined}
       ref={trackRef}
     >
       <ol className="phase-track__steps">

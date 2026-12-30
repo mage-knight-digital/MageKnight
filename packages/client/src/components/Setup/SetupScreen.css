@@ -215,11 +215,13 @@
   user-select: all;
 }
 .setup-spine__context { justify-self: end; display: flex; align-items: center; gap: 0.65rem; min-width: 0; }
+.setup-spine .setup-button--ghost { white-space: nowrap; flex-shrink: 0; }
 .setup-spine__context-value { max-width: 14rem; overflow: hidden; font-size: max(12px, 1rem); color: var(--day-text-soft); white-space: nowrap; text-overflow: ellipsis; }
 .setup-spine__context-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  min-width: 0;
   min-height: 32px;
   max-width: 16rem;
   padding: 0.28rem 0.68rem;
@@ -424,12 +426,12 @@
 }
 .setup-adventure__compass {
   position: absolute;
-  right: 1.45rem;
-  bottom: 1.45rem;
+  right: 0.85rem;
+  bottom: 0.85rem;
   z-index: 0;
-  width: clamp(72px, 7.5vw, 108px);
+  width: clamp(48px, 4.6vw, 72px);
   height: auto;
-  opacity: 0.18;
+  opacity: 0.14;
   pointer-events: none;
   filter: drop-shadow(0 3px 10px rgb(6 9 16 / 0.5));
 }
@@ -1577,11 +1579,11 @@ button.setup-choice:hover:not(.is-selected) {
   column-gap: clamp(1rem, 2vw, 2rem);
 }
 .setup-party {
-  grid-template-columns: clamp(19rem, 36vw, 40rem) minmax(0, 1fr);
+  grid-template-columns: clamp(21.5rem, 37vw, 40rem) minmax(0, 1fr);
   grid-template-areas: "detail heroes" "next heroes";
 }
 .setup-party--shared {
-  grid-template-columns: clamp(14.5rem, 21vw, 22rem) clamp(19rem, 29vw, 32rem) minmax(0, 1fr);
+  grid-template-columns: clamp(14.5rem, 21vw, 22rem) clamp(21.5rem, 31vw, 32rem) minmax(0, 1fr);
   grid-template-areas: "seats detail heroes" "seats next heroes";
 }
 .setup-party:not(.setup-party--shared) .setup-feature { padding-left: var(--day-gutter); }
@@ -1617,11 +1619,18 @@ button.setup-choice:hover:not(.is-selected) {
   cursor: pointer;
 }
 
+.setup-feature-wrap--hero::after {
+  height: 2.35rem;
+}
 .setup-feature--hero {
   border-bottom: 0;
   gap: clamp(0.55rem, 1.6vh, 1.15rem);
   padding-top: clamp(0.5rem, 2vh, 1.5rem);
-  padding-bottom: 0.75rem;
+  /* Constant bottom padding reserves room for the overlaid scroll scrim & cue (0px scroll jump). */
+  padding-bottom: 2.2rem;
+}
+.setup-feature--hero .setup-feature__body {
+  gap: clamp(0.55rem, 1.6vh, 1.15rem);
 }
 .setup-feature--hero .setup-feature__title {
   font-size: clamp(2rem, min(3.6vw, 6.2vh), 3.9rem);
@@ -2010,9 +2019,14 @@ button.setup-choice:hover:not(.is-selected) {
 .setup-party__next { grid-area: next; display: grid; justify-items: start; gap: 0.55rem; padding: 0.55rem 0.25rem clamp(0.7rem, 2.6vh, 1.55rem); }
 .setup-party__actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.55rem 0.75rem;
+  min-width: 0;
+}
+.setup-party__actions .setup-button--primary {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .setup-party__back-btn {
   display: inline-flex;
@@ -2658,16 +2672,80 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 .setup-lobby__connection.is-connected { color: var(--day-text-soft); }
 .setup-lobby__invite { width: 100%; max-width: 30rem; display: grid; justify-items: start; gap: 0.75rem; }
 
-@media (max-width: 1180px) {
+@media (max-width: 1440px) {
+  .setup-party--shared {
+    grid-template-columns: clamp(11.5rem, 16vw, 17.5rem) clamp(21.5rem, 32.5vw, 33rem) minmax(0, 1fr);
+    column-gap: clamp(0.75rem, 1.5vw, 1.4rem);
+  }
+  .setup-party__actions {
+    gap: 0.48rem 0.55rem;
+  }
   .setup-party__actions .setup-button--primary {
-    padding: 0.56rem 1.35rem 0.62rem;
-    font-size: 1.32rem;
+    padding: 0.54rem 1.35rem 0.58rem;
+    font-size: 1.28rem;
     border-image-width: 10px 14px;
   }
   .setup-party__back-btn {
-    min-height: 38px;
-    padding: 0.36rem 0.78rem;
+    min-height: 40px;
+    padding: 0.38rem 0.76rem;
     font-size: max(12px, 0.92rem);
+  }
+}
+
+@media (max-width: 1280px) {
+  .setup-party__actions .setup-button--primary {
+    padding: 0.46rem 1.08rem 0.5rem;
+    font-size: 1.16rem;
+    border-image-width: 9px 12px;
+  }
+  .setup-party__back-btn {
+    min-height: 36px;
+    padding: 0.32rem 0.62rem;
+    font-size: max(12px, 0.86rem);
+  }
+}
+
+@media (max-width: 1180px) {
+  .setup-spine {
+    gap: 0.5rem;
+  }
+  .setup-spine__context {
+    gap: 0.45rem;
+  }
+  .setup-spine__context-btn {
+    max-width: 10.5rem;
+    padding: 0.24rem 0.5rem;
+  }
+  .setup-spine .setup-button--ghost {
+    padding: 0.3rem 0.62rem;
+    font-size: max(12px, 0.9rem);
+  }
+  .setup-party--shared .setup-choice {
+    padding: 0.36rem 0.55rem 0.42rem 0.75rem;
+  }
+  .setup-party--shared .setup-choice__name {
+    font-size: 1.18rem;
+  }
+  .setup-party--shared .setup-choice__note {
+    font-size: max(12px, 0.88rem);
+  }
+  .setup-party--shared .setup-party__clear {
+    right: 0.35rem;
+    padding: 0.2rem 0.45rem;
+    font-size: 12px;
+  }
+  .setup-party__actions {
+    gap: 0.4rem;
+  }
+  .setup-party__actions .setup-button--primary {
+    padding: 0.42rem 0.92rem 0.46rem;
+    font-size: 1.08rem;
+    border-image-width: 8px 11px;
+  }
+  .setup-party__back-btn {
+    min-height: 36px;
+    padding: 0.3rem 0.54rem;
+    font-size: max(12px, 0.82rem);
   }
   .setup-sig-card {
     gap: 0.5rem;
@@ -2682,9 +2760,37 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 }
 
 @media (max-height: 760px) {
+  .setup-adventure__compass {
+    right: 0.65rem;
+    bottom: 0.65rem;
+    width: clamp(42px, 3.8vw, 56px);
+  }
   .setup-feature {
     padding-top: 0.45rem;
     padding-bottom: 2.4rem;
+  }
+  .setup-feature--hero {
+    gap: 0.46rem;
+    padding-top: 0.45rem;
+    padding-bottom: 2.2rem;
+  }
+  .setup-feature--hero .setup-feature__body {
+    gap: 0.46rem;
+  }
+  .setup-hero-profile {
+    gap: 0.42rem;
+    padding: 0.52rem 0.78rem 0.58rem;
+  }
+  .setup-sig-card__thumb {
+    height: 66px;
+  }
+  .setup-hero-profile__card-list[data-card-count="3"] .setup-sig-card__thumb {
+    height: 58px;
+  }
+  .setup-party__next {
+    gap: 0.36rem;
+    padding-top: 0.42rem;
+    padding-bottom: 0.65rem;
   }
   .setup-feature__body {
     gap: 0.44rem;
@@ -2715,42 +2821,55 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 
 @media (max-height: 680px) {
   .setup-spine {
-    padding: 0.5rem var(--day-gutter);
+    padding: 0.45rem var(--day-gutter);
   }
   .setup-feature--hero {
-    gap: 0.42rem;
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
+    gap: 0.38rem;
+    padding-top: 0.4rem;
+    padding-bottom: 2.2rem;
+  }
+  .setup-feature--hero .setup-feature__body {
+    gap: 0.38rem;
+  }
+  .setup-hero__head {
+    gap: 0.14rem;
+  }
+  .setup-hero__status-row {
+    gap: 0.35rem 0.5rem;
+    margin-bottom: 0.08rem;
   }
   .setup-feature--hero .setup-feature__title {
-    font-size: clamp(1.75rem, 3vw, 2.4rem);
+    font-size: clamp(1.65rem, 2.8vw, 2.25rem);
   }
   .setup-party__title {
-    margin-top: 0.1rem;
-    font-size: 1.02rem;
-    line-height: 1.18;
+    margin-top: 0.08rem;
+    font-size: 0.96rem;
+    line-height: 1.15;
   }
   .setup-hero__state {
     margin-bottom: 0.08rem;
     padding: 0.12rem 0.5rem 0.14rem;
   }
   .setup-hero-profile {
-    gap: 0.36rem;
-    padding: 0.46rem 0.72rem 0.52rem;
+    gap: 0.32rem;
+    padding: 0.42rem 0.68rem 0.46rem;
   }
   .setup-hero-profile__stats {
-    gap: 0.3rem 1rem;
-    padding-bottom: 0.34rem;
+    gap: 0.25rem 0.9rem;
+    padding-bottom: 0.28rem;
+  }
+  .setup-hero-profile__card-list {
+    gap: 0.32rem;
   }
   .setup-sig-card {
-    gap: 0.48rem;
-    padding: 0.26rem 0.4rem 0.26rem 0.32rem;
+    gap: 0.45rem;
+    padding: 0.24rem 0.38rem 0.24rem 0.3rem;
   }
   .setup-sig-card__thumb {
-    height: 64px;
+    height: 58px;
   }
   .setup-hero-profile__card-list[data-card-count="3"] .setup-sig-card__thumb {
-    height: 56px;
+    height: 52px;
   }
   .setup-hero-profile__playstyle {
     font-size: max(12px, 0.86rem);
@@ -2760,10 +2879,20 @@ button.setup-hex.is-seated:hover:not(:disabled) {
     font-size: max(12px, 0.88rem);
     line-height: 1.3;
   }
+  .setup-party__actions .setup-button--primary {
+    padding: 0.42rem 0.92rem 0.46rem;
+    font-size: 1.08rem;
+    border-image-width: 8px 11px;
+  }
+  .setup-party__back-btn {
+    min-height: 36px;
+    padding: 0.3rem 0.54rem;
+    font-size: max(12px, 0.82rem);
+  }
   .setup-party__next {
-    gap: 0.32rem;
-    padding-top: 0.38rem;
-    padding-bottom: 0.6rem;
+    gap: 0.28rem;
+    padding-top: 0.34rem;
+    padding-bottom: 0.52rem;
   }
   .setup-sig-zoom {
     grid-template-columns: auto minmax(13rem, 20rem);
@@ -2848,6 +2977,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
     padding: 0.75rem var(--day-gutter) 1rem; background: var(--day-ground);
   }
   .setup-party__next .setup-join__actions { width: 100%; flex-wrap: nowrap; }
+  .setup-party__actions { flex-wrap: wrap; }
   .setup-party__next .setup-button--primary { width: 100%; }
   .setup-party__next .setup-button--ghost { flex-shrink: 0; }
   .setup-march__brief { padding-right: var(--day-gutter); }
@@ -2865,6 +2995,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   .setup-menu__scene { position: relative; inset: auto; clip-path: none; }
   .setup-menu__art { width: 100%; background-position: 68% 35%; }
   .setup-menu__panel { height: auto; overflow: visible; gap: 1rem; padding-top: 1.25rem; }
+  .setup-lobby .setup-feature-wrap,
   .setup-lobby .setup-feature { order: 0; }
   .setup-lobby .setup-party__seats { order: 1; padding-top: 1.25rem; }
   .setup-lobby .setup-heroes { order: 2; padding-bottom: 1.5rem; }

@@ -416,7 +416,10 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       {activeCombat && (
         <ChunkErrorBoundary surfaceLabel="combat stage" onReturnToMenu={onReturnToMenu}>
           <Suspense fallback={null}>
-            <LazyCombatStage combat={activeCombat} />
+            <LazyCombatStage
+              combat={activeCombat}
+              isOfferViewVisible={effectiveOfferViewVisible}
+            />
           </Suspense>
         </ChunkErrorBoundary>
       )}
