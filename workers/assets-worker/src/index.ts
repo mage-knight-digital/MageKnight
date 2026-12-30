@@ -1,6 +1,7 @@
-const PRIMARY_ASSET_PREFIX = "mageknight/v2/assets/";
+const PRIMARY_ASSET_PREFIX = "mageknight/v3/assets/";
 const ALLOWED_ASSET_PREFIXES = [
   PRIMARY_ASSET_PREFIX,
+  "mageknight/v2/assets/",
   "mageknight/v1/assets/",
 ] as const;
 const HEALTH_PATH = "/healthz";

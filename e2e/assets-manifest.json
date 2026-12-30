@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v2/assets",
-  "manifestSha256": "0af137d8f419622c6c5df6e81caf0e4f88c6fb78bf76195ef8d204cce20fb788",
+  "sourceBaseUrl": "https://assets.mageknightdigital.app/mageknight/v3/assets",
+  "manifestSha256": "aec37f67b672d5c281d41e4cac304a98bd1fb75b307dcf76ef9c5e454094afb5",
   "files": [
     {
       "path": "atlas.json",
@@ -170,33 +170,33 @@
     },
     {
       "path": "mana_icons/flat/black.png",
-      "sha256": "afc6f16a5ee87fb11998d48765eba4a49352b4ebfcdb65c6e1555a0290ed5f3d",
-      "bytes": 1435502
+      "sha256": "ffdf4d46c1ab27124930b494b2adf4ab566e496ef30f5b385e0fde0fcd50e4b4",
+      "bytes": 794697
     },
     {
       "path": "mana_icons/flat/gold.png",
-      "sha256": "6868dea0c5fe3d41ae6dd5a02d230609f5e9840937860480a55c22025b016148",
-      "bytes": 138935
+      "sha256": "5ade8672804653ebf275c6c46fb6e36c9ce4ff9035f612791f42ec1b26c2b8fa",
+      "bytes": 503474
     },
     {
       "path": "mana_icons/flat/green.png",
-      "sha256": "da21f47e086f70c9267ea099649530a863ca672e85ce96681072e501437c8151",
-      "bytes": 807300
+      "sha256": "d87a361656de66c29bc20f11bda219309043c8a50812cf2af0a8bdb2e6d460a9",
+      "bytes": 470094
     },
     {
       "path": "mana_icons/flat/red.png",
-      "sha256": "307841ab79dd7b24cfce7f7481af2272bd7521a1af664ad92a7d06c4e99d3537",
-      "bytes": 264057
+      "sha256": "a8341c6198ed2318d267d7aee035c035e0461b82250ef141dfd28b69f8d0e5b3",
+      "bytes": 431132
     },
     {
       "path": "mana_icons/glossy/blue.png",
-      "sha256": "36b6745c270d819e7522dcadd8c609efb605dbaec62501c30a515bfcf89f77ba",
-      "bytes": 325101
+      "sha256": "4946e7bc6c86f40c261850210b10ffd228b95efe1119663c9a8c4350fd05ae25",
+      "bytes": 455207
     },
     {
       "path": "mana_icons/glossy/red.png",
-      "sha256": "2e15a0a7e202b8bdc9dff71edda76d72597007f525d49194cf12561267603f66",
-      "bytes": 210582
+      "sha256": "a8341c6198ed2318d267d7aee035c035e0461b82250ef141dfd28b69f8d0e5b3",
+      "bytes": 431132
     },
     {
       "path": "tiles/core_1.png",
