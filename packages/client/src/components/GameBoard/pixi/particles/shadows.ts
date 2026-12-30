@@ -2,6 +2,8 @@
  * Shadow Effects
  *
  * Drop shadows for 3D rising effects on tiles and small objects.
+ * Geometry is built ONCE in the constructor and driven purely via Pixi
+ * transform/alpha properties (zero per-frame allocations or tessellation rebuilds).
  */
 
 import { Container, Graphics } from "pixi.js";
@@ -9,15 +11,16 @@ import type { PixelPosition } from "../types";
 import { get7HexClusterVertices } from "./outlineTracers";
 import { rotatePoint } from "../hexMath";
 
+const DROP_SHADOW_BASE_ALPHA = 0.25;
+
 /**
- * Drop shadow for 3D rising effect - uses hex cluster shape
+ * Drop shadow for 3D rising effect - uses hex cluster shape.
  */
 export class DropShadow {
   private graphics: Graphics;
   private _scale = 1;
   private _alpha = 0.3;
-  private _offsetY = 0; // Vertical offset for shadow (increases as tile rises)
-  private vertices: PixelPosition[];
+  private _offsetY = 0;
 
   constructor(
     private container: Container,
@@ -26,16 +29,32 @@ export class DropShadow {
   ) {
     this.graphics = new Graphics();
     this.graphics.zIndex = -1; // Below other content
-    this.container.addChild(this.graphics);
-    // Get the hex cluster vertices for the shadow shape, rotated to match map
+
+    // Build the rotated 18-vertex hex-cluster polygon ONCE at local origin (0, 0).
     const rawVertices = get7HexClusterVertices(hexSize);
-    this.vertices = rawVertices.map(v => rotatePoint(v.x, v.y));
-    this.render();
+    const localPoints: number[] = new Array(rawVertices.length * 2);
+    for (let i = 0; i < rawVertices.length; i++) {
+      const v = rawVertices[i]!;
+      const rotated = rotatePoint(v.x, v.y);
+      localPoints[i * 2] = rotated.x;
+      localPoints[i * 2 + 1] = rotated.y;
+    }
+    this.graphics.poly(localPoints).fill({ color: 0x000000, alpha: 1 });
+
+    this.applyTransform();
+    this.container.addChild(this.graphics);
+  }
+
+  getGraphics(): Graphics {
+    return this.graphics;
   }
 
   set scale(value: number) {
+    if (this._scale === value) return;
     this._scale = value;
-    this.render();
+    if (!this.graphics.destroyed) {
+      this.graphics.scale.set(value);
+    }
   }
 
   get scale(): number {
@@ -43,8 +62,11 @@ export class DropShadow {
   }
 
   set alpha(value: number) {
+    if (this._alpha === value) return;
     this._alpha = value;
-    this.render();
+    if (!this.graphics.destroyed) {
+      this.graphics.alpha = Math.max(0, Math.min(1, value)) * (DROP_SHADOW_BASE_ALPHA / 0.3);
+    }
   }
 
   get alpha(): number {
@@ -52,42 +74,40 @@ export class DropShadow {
   }
 
   set offsetY(value: number) {
+    if (this._offsetY === value) return;
     this._offsetY = value;
-    this.render();
+    if (!this.graphics.destroyed) {
+      this.graphics.position.set(this.center.x, this.center.y + value);
+    }
   }
 
   get offsetY(): number {
     return this._offsetY;
   }
 
-  private render(): void {
-    this.graphics.clear();
-
-    // Shadow centered directly under tile - no offset
-    const shadowPoints = this.vertices.map((v) => ({
-      x: this.center.x + v.x * this._scale,
-      y: this.center.y + v.y * this._scale,
-    }));
-
-    // Soft dark shadow
-    this.graphics.poly(shadowPoints).fill({ color: 0x000000, alpha: 0.25 });
+  private applyTransform(): void {
+    this.graphics.position.set(this.center.x, this.center.y + this._offsetY);
+    this.graphics.scale.set(this._scale);
+    this.graphics.alpha = Math.max(0, Math.min(1, this._alpha)) * (DROP_SHADOW_BASE_ALPHA / 0.3);
   }
 
   destroy(): void {
     if (this.graphics.destroyed) return;
-    this.container.removeChild(this.graphics);
+    if (!this.container.destroyed) {
+      this.container.removeChild(this.graphics);
+    }
     this.graphics.destroy();
   }
 }
 
 /**
- * Simple circular drop shadow for small objects like enemies
+ * Simple circular drop shadow for small objects like enemies.
+ * Geometry is built ONCE and scaled/faded via Pixi transform properties.
  */
 export class CircleShadow {
   private graphics: Graphics;
   private _scale = 1;
   private _alpha = 0.3;
-  private radius: number;
 
   constructor(
     private container: Container,
@@ -96,14 +116,23 @@ export class CircleShadow {
   ) {
     this.graphics = new Graphics();
     this.graphics.zIndex = -1;
+    this.graphics.circle(0, 0, radius).fill({ color: 0x000000, alpha: 1 });
+    this.graphics.position.set(this.center.x, this.center.y);
+    this.graphics.scale.set(this._scale);
+    this.graphics.alpha = this._alpha;
     this.container.addChild(this.graphics);
-    this.radius = radius;
-    this.render();
+  }
+
+  getGraphics(): Graphics {
+    return this.graphics;
   }
 
   set scale(value: number) {
+    if (this._scale === value) return;
     this._scale = value;
-    this.render();
+    if (!this.graphics.destroyed) {
+      this.graphics.scale.set(value);
+    }
   }
 
   get scale(): number {
@@ -111,25 +140,22 @@ export class CircleShadow {
   }
 
   set alpha(value: number) {
+    if (this._alpha === value) return;
     this._alpha = value;
-    this.render();
+    if (!this.graphics.destroyed) {
+      this.graphics.alpha = Math.max(0, Math.min(1, value));
+    }
   }
 
   get alpha(): number {
     return this._alpha;
   }
 
-  private render(): void {
-    this.graphics.clear();
-    // Simple circular shadow
-    this.graphics
-      .circle(this.center.x, this.center.y, this.radius * this._scale)
-      .fill({ color: 0x000000, alpha: this._alpha });
-  }
-
   destroy(): void {
     if (this.graphics.destroyed) return;
-    this.container.removeChild(this.graphics);
+    if (!this.container.destroyed) {
+      this.container.removeChild(this.graphics);
+    }
     this.graphics.destroy();
   }
 }

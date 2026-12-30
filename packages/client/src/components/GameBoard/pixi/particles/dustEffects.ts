@@ -562,6 +562,10 @@ export class ConquestStampEffect {
     return this.sparks.length;
   }
 
+  getParticleCount(): number {
+    return this.sparks.length;
+  }
+
   isAlive(): boolean {
     return this.isActive;
   }

@@ -281,9 +281,28 @@ interface NoiseSpec {
   readonly q?: number;
 }
 
+interface VoiceGainHandle {
+  readonly node: GainNode;
+  activeChildren: number;
+}
+
+function attachVoiceGainCleanup(handle: VoiceGainHandle): () => void {
+  handle.activeChildren += 1;
+  return () => {
+    handle.activeChildren -= 1;
+    if (handle.activeChildren <= 0) {
+      try {
+        handle.node.disconnect();
+      } catch {
+        // Ignore cleanup errors on closed context
+      }
+    }
+  };
+}
+
 function scheduleOsc(
   graph: AudioGraph,
-  voiceGain: GainNode,
+  voice: VoiceGainHandle,
   baseTime: number,
   jitter: number,
   spec: OscSpec,
@@ -320,8 +339,9 @@ function scheduleOsc(
   } else {
     osc.connect(env);
   }
-  env.connect(voiceGain);
+  env.connect(voice.node);
 
+  const releaseVoice = attachVoiceGainCleanup(voice);
   osc.onended = () => {
     try {
       osc.disconnect();
@@ -330,6 +350,7 @@ function scheduleOsc(
     } catch {
       // Ignore cleanup errors on closed context
     }
+    releaseVoice();
   };
 
   osc.start(startTime);
@@ -338,7 +359,7 @@ function scheduleOsc(
 
 function scheduleNoise(
   graph: AudioGraph,
-  voiceGain: GainNode,
+  voice: VoiceGainHandle,
   baseTime: number,
   jitter: number,
   spec: NoiseSpec,
@@ -374,8 +395,9 @@ function scheduleNoise(
 
   source.connect(filter);
   filter.connect(env);
-  env.connect(voiceGain);
+  env.connect(voice.node);
 
+  const releaseVoice = attachVoiceGainCleanup(voice);
   source.onended = () => {
     try {
       source.disconnect();
@@ -384,6 +406,7 @@ function scheduleNoise(
     } catch {
       // Ignore cleanup errors on closed context
     }
+    releaseVoice();
   };
 
   // Start at a random offset within the pre-baked 1.0s buffer so bursts vary organically.
@@ -414,9 +437,10 @@ export function triggerSynthSound(
 
   const t0 = ctx.currentTime;
   const jitter = randomPitchJitter();
-  const voiceGain = ctx.createGain();
-  voiceGain.gain.value = Math.max(0, Math.min(1.5, eventVolume));
-  voiceGain.connect(masterGain);
+  const voiceGainNode = ctx.createGain();
+  voiceGainNode.gain.value = Math.max(0, Math.min(1.5, eventVolume));
+  voiceGainNode.connect(masterGain);
+  const voiceGain: VoiceGainHandle = { node: voiceGainNode, activeChildren: 0 };
 
   switch (event) {
     case "cardStage":

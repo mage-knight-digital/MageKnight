@@ -5,6 +5,12 @@
  */
 
 import { Container, Graphics } from "pixi.js";
+import {
+  getParticleDensityScale,
+  scaleParticleCount,
+  shouldUseGlowHalos,
+} from "../../../../utils/juiceCapabilities";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 import type { PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
 import { getHexVertices, rotatePoint } from "../hexMath";
@@ -130,6 +136,14 @@ export class TileOutlineTracer {
     this.onComplete = onComplete;
   }
 
+  getParticleCount(): number {
+    return this.sparkles.length;
+  }
+
+  isAlive(): boolean {
+    return this.isActive;
+  }
+
   /**
    * Move graphics to a lower z-index layer (call when tile starts dropping)
    */
@@ -143,12 +157,15 @@ export class TileOutlineTracer {
   update(deltaMs: number): boolean {
     if (!this.isActive) return false;
 
+    const densityScale = getParticleDensityScale();
+    const reducedMotion = prefersReducedMotion();
+
     // Phase 1: Drawing the trace
     if (!this.isCircuitComplete) {
       this.progress += deltaMs / this.duration;
 
-      // Spawn sparkles along the drawing path
-      if (this.progress < 1) {
+      // Spawn sparkles along the drawing path (scaled for SwiftShader; 0 on reduced-motion)
+      if (!reducedMotion && densityScale > 0 && this.progress < 1) {
         const totalLength = this.numVertices; // 18 edges around the cluster
         const currentPos = this.progress * totalLength;
         const sideIndex = Math.floor(currentPos) % this.numVertices;
@@ -164,7 +181,7 @@ export class TileOutlineTracer {
           this.center.y + v1.y + (v2.y - v1.y) * sideProgress;
 
         // Add sparkles at trace point with varied behavior
-        if (Math.random() < 0.7) {
+        if (Math.random() < 0.7 * densityScale) {
           // Slightly more particles
           // Determine particle type for variety
           const particleType = Math.random();
@@ -234,8 +251,9 @@ export class TileOutlineTracer {
       if (this.progress >= 1 && !this.isCircuitComplete) {
         this.isCircuitComplete = true;
         this.pulseProgress = 0;
-        // Spawn burst of sparkles around the whole outline
-        for (let i = 0; i < 24; i++) {
+        // Spawn burst of sparkles around the whole outline (scaled for SwiftShader; 0 on reduced-motion)
+        const burstCount = scaleParticleCount(24, 10);
+        for (let i = 0; i < burstCount; i++) {
           const v = this.vertices[i % this.numVertices];
           if (!v) continue;
           this.sparkles.push({
@@ -279,14 +297,18 @@ export class TileOutlineTracer {
       this.lingerAlpha = 1 - Math.pow(this.lingerProgress, 1.5);
     }
 
-    // Update sparkles
+    // Update sparkles using O(1) swap-with-last removal
     const dt = Math.min(deltaMs, 100) / 1000;
     for (let i = this.sparkles.length - 1; i >= 0; i--) {
       const s = this.sparkles[i];
       if (!s) continue;
       s.life -= deltaMs;
       if (s.life <= 0) {
-        this.sparkles.splice(i, 1);
+        const last = this.sparkles.length - 1;
+        if (i !== last) {
+          this.sparkles[i] = this.sparkles[last]!;
+        }
+        this.sparkles.pop();
         continue;
       }
       s.vy += s.gravity * dt * 100;
@@ -314,13 +336,22 @@ export class TileOutlineTracer {
     const firstVertex = this.vertices[0];
     if (!firstVertex) return;
 
+    const reducedMotion = prefersReducedMotion();
+    const useGlow = shouldUseGlowHalos();
+
     // Calculate line properties based on phase
     let lineWidth: number;
     let lineAlpha: number;
     let glowWidth: number;
     let glowAlpha: number;
 
-    if (this.isLingering) {
+    if (reducedMotion) {
+      // Static crisp outline ring with gentle fade during linger (zero pulse wobble)
+      lineWidth = 2;
+      lineAlpha = this.isLingering ? 0.65 * this.lingerAlpha : 0.75;
+      glowWidth = 0;
+      glowAlpha = 0;
+    } else if (this.isLingering) {
       // Linger phase: solid line that fades out
       lineWidth = 2;
       lineAlpha = 0.7 * this.lingerAlpha;
@@ -344,10 +375,10 @@ export class TileOutlineTracer {
       glowAlpha = 0.15;
     }
 
-    // Draw the outline up to current progress (or full if circuit complete/lingering)
+    // Draw the outline up to current progress (or full if reduced-motion / circuit complete / lingering)
     const totalLength = this.numVertices;
     const currentPos =
-      this.isCircuitComplete || this.isLingering
+      reducedMotion || this.isCircuitComplete || this.isLingering
         ? totalLength
         : Math.min(this.progress, 1) * totalLength;
 
@@ -386,49 +417,52 @@ export class TileOutlineTracer {
       alpha: lineAlpha,
     });
 
-    // Draw glow effect (wider, softer)
-    this.graphics.moveTo(
-      this.center.x + firstVertex.x,
-      this.center.y + firstVertex.y
-    );
+    // Draw glow effect only on hardware GPU (skipped on software WebGL & reduced-motion)
+    if (useGlow && glowWidth > 0 && glowAlpha > 0) {
+      this.graphics.moveTo(
+        this.center.x + firstVertex.x,
+        this.center.y + firstVertex.y
+      );
 
-    for (let i = 0; i < this.numVertices && i < currentPos; i++) {
-      const nextVertex = this.vertices[(i + 1) % this.numVertices];
-      if (!nextVertex) continue;
+      for (let i = 0; i < this.numVertices && i < currentPos; i++) {
+        const nextVertex = this.vertices[(i + 1) % this.numVertices];
+        if (!nextVertex) continue;
 
-      if (i + 1 <= currentPos) {
-        this.graphics.lineTo(
-          this.center.x + nextVertex.x,
-          this.center.y + nextVertex.y
-        );
-      } else {
-        const sideProgress = currentPos - i;
-        const v1 = this.vertices[i];
-        const v2 = nextVertex;
-        if (v1) {
+        if (i + 1 <= currentPos) {
           this.graphics.lineTo(
-            this.center.x + v1.x + (v2.x - v1.x) * sideProgress,
-            this.center.y + v1.y + (v2.y - v1.y) * sideProgress
+            this.center.x + nextVertex.x,
+            this.center.y + nextVertex.y
           );
+        } else {
+          const sideProgress = currentPos - i;
+          const v1 = this.vertices[i];
+          const v2 = nextVertex;
+          if (v1) {
+            this.graphics.lineTo(
+              this.center.x + v1.x + (v2.x - v1.x) * sideProgress,
+              this.center.y + v1.y + (v2.y - v1.y) * sideProgress
+            );
+          }
         }
       }
+
+      this.graphics.stroke({
+        width: glowWidth,
+        color: this.color,
+        alpha: glowAlpha,
+      });
     }
 
-    // Glow
-    this.graphics.stroke({
-      width: glowWidth,
-      color: this.color,
-      alpha: glowAlpha,
-    });
-
     // Draw sparkles with twinkle effect (also fade during linger)
-    for (const s of this.sparkles) {
+    for (let i = 0; i < this.sparkles.length; i++) {
+      const s = this.sparkles[i];
+      if (!s) continue;
       // Twinkle: modulate alpha based on rotation for shimmer
       const twinkle = 0.7 + 0.3 * Math.sin(s.rotation * 3);
       const effectiveAlpha = s.alpha * twinkle * this.lingerAlpha;
 
-      // Draw glow halo for brighter particles
-      if (s.size > 2 && effectiveAlpha > 0.4) {
+      // Draw glow halo for brighter particles (hardware GPU only)
+      if (useGlow && s.size > 2 && effectiveAlpha > 0.4) {
         this.graphics
           .circle(s.x, s.y, s.size * 2)
           .fill({ color: s.color, alpha: effectiveAlpha * 0.15 });
@@ -439,8 +473,8 @@ export class TileOutlineTracer {
         .circle(s.x, s.y, s.size)
         .fill({ color: s.color, alpha: effectiveAlpha });
 
-      // Bright core for larger particles
-      if (s.size > 1.5) {
+      // Bright core for larger particles (hardware GPU only)
+      if (useGlow && s.size > 1.5) {
         this.graphics
           .circle(s.x, s.y, s.size * 0.4)
           .fill({ color: 0xffffff, alpha: effectiveAlpha * 0.6 });
@@ -449,12 +483,17 @@ export class TileOutlineTracer {
   }
 
   destroy(): void {
+    if (!this.isActive) return;
     this.isActive = false;
-    this.container.removeChild(this.graphics);
-    this.graphics.destroy();
-    if (this.onComplete) {
-      this.onComplete();
+    if (!this.container.destroyed && !this.graphics.destroyed) {
+      this.container.removeChild(this.graphics);
     }
+    if (!this.graphics.destroyed) {
+      this.graphics.destroy();
+    }
+    const cb = this.onComplete;
+    this.onComplete = undefined;
+    cb?.();
   }
 }
 
@@ -486,13 +525,22 @@ export class HexOutlineTracer {
     this.onComplete = onComplete;
   }
 
+  getParticleCount(): number {
+    return this.sparkles.length;
+  }
+
+  isAlive(): boolean {
+    return this.isActive;
+  }
+
   update(deltaMs: number): boolean {
     if (!this.isActive) return false;
 
     this.progress += deltaMs / this.duration;
+    const densityScale = getParticleDensityScale();
 
-    // Spawn sparkles along the drawing path
-    if (this.progress < 1) {
+    // Spawn sparkles along the drawing path (scaled for SwiftShader; 0 on reduced-motion)
+    if (densityScale > 0 && this.progress < 1) {
       const totalLength = 6; // 6 sides
       const currentPos = this.progress * totalLength;
       const sideIndex = Math.floor(currentPos) % 6;
@@ -506,7 +554,7 @@ export class HexOutlineTracer {
       const sparkleY = this.center.y + v1.y + (v2.y - v1.y) * sideProgress;
 
       // Add sparkle at trace point
-      if (Math.random() < 0.4) {
+      if (Math.random() < 0.4 * densityScale) {
         this.sparkles.push({
           x: sparkleX + (Math.random() - 0.5) * 4,
           y: sparkleY + (Math.random() - 0.5) * 4,
@@ -528,14 +576,18 @@ export class HexOutlineTracer {
       }
     }
 
-    // Update sparkles
+    // Update sparkles using O(1) swap-with-last removal
     const dt = Math.min(deltaMs, 100) / 1000;
     for (let i = this.sparkles.length - 1; i >= 0; i--) {
       const s = this.sparkles[i];
       if (!s) continue;
       s.life -= deltaMs;
       if (s.life <= 0) {
-        this.sparkles.splice(i, 1);
+        const last = this.sparkles.length - 1;
+        if (i !== last) {
+          this.sparkles[i] = this.sparkles[last]!;
+        }
+        this.sparkles.pop();
         continue;
       }
       s.vy += s.gravity * dt * 100;
@@ -560,9 +612,12 @@ export class HexOutlineTracer {
   private render(): void {
     this.graphics.clear();
 
-    // Draw the outline up to current progress
+    const reducedMotion = prefersReducedMotion();
+    const useGlow = shouldUseGlowHalos();
+
+    // Draw the outline up to current progress (static full hex under reduced-motion)
     const totalLength = 6;
-    const currentPos = Math.min(this.progress, 1) * totalLength;
+    const currentPos = reducedMotion ? totalLength : Math.min(this.progress, 1) * totalLength;
 
     const firstVertex = this.vertices[0];
     if (!firstVertex) return;
@@ -597,40 +652,45 @@ export class HexOutlineTracer {
       }
     }
 
-    this.graphics.stroke({ width: 2, color: this.color, alpha: 0.8 });
+    const lineAlpha = reducedMotion ? Math.max(0, 0.75 * (1 - Math.min(this.progress, 1))) : 0.8;
+    this.graphics.stroke({ width: 2, color: this.color, alpha: lineAlpha });
 
-    // Draw glow effect
-    this.graphics.moveTo(
-      this.center.x + firstVertex.x,
-      this.center.y + firstVertex.y
-    );
+    // Draw glow effect only on hardware GPU
+    if (useGlow) {
+      this.graphics.moveTo(
+        this.center.x + firstVertex.x,
+        this.center.y + firstVertex.y
+      );
 
-    for (let i = 0; i < 6 && i < currentPos; i++) {
-      const nextVertex = this.vertices[(i + 1) % 6];
-      if (!nextVertex) continue;
+      for (let i = 0; i < 6 && i < currentPos; i++) {
+        const nextVertex = this.vertices[(i + 1) % 6];
+        if (!nextVertex) continue;
 
-      if (i + 1 <= currentPos) {
-        this.graphics.lineTo(
-          this.center.x + nextVertex.x,
-          this.center.y + nextVertex.y
-        );
-      } else {
-        const sideProgress = currentPos - i;
-        const v1 = this.vertices[i];
-        const v2 = nextVertex;
-        if (v1) {
+        if (i + 1 <= currentPos) {
           this.graphics.lineTo(
-            this.center.x + v1.x + (v2.x - v1.x) * sideProgress,
-            this.center.y + v1.y + (v2.y - v1.y) * sideProgress
+            this.center.x + nextVertex.x,
+            this.center.y + nextVertex.y
           );
+        } else {
+          const sideProgress = currentPos - i;
+          const v1 = this.vertices[i];
+          const v2 = nextVertex;
+          if (v1) {
+            this.graphics.lineTo(
+              this.center.x + v1.x + (v2.x - v1.x) * sideProgress,
+              this.center.y + v1.y + (v2.y - v1.y) * sideProgress
+            );
+          }
         }
       }
+
+      this.graphics.stroke({ width: 6, color: this.color, alpha: 0.2 });
     }
 
-    this.graphics.stroke({ width: 6, color: this.color, alpha: 0.2 });
-
     // Draw sparkles
-    for (const s of this.sparkles) {
+    for (let i = 0; i < this.sparkles.length; i++) {
+      const s = this.sparkles[i];
+      if (!s) continue;
       this.graphics
         .circle(s.x, s.y, s.size)
         .fill({ color: s.color, alpha: s.alpha });
@@ -638,11 +698,16 @@ export class HexOutlineTracer {
   }
 
   destroy(): void {
+    if (!this.isActive) return;
     this.isActive = false;
-    this.container.removeChild(this.graphics);
-    this.graphics.destroy();
-    if (this.onComplete) {
-      this.onComplete();
+    if (!this.container.destroyed && !this.graphics.destroyed) {
+      this.container.removeChild(this.graphics);
     }
+    if (!this.graphics.destroyed) {
+      this.graphics.destroy();
+    }
+    const cb = this.onComplete;
+    this.onComplete = undefined;
+    cb?.();
   }
 }
