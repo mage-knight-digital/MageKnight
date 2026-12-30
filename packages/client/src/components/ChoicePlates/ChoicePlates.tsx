@@ -10,6 +10,7 @@ import { ManaPiece } from "../ManaPiece";
 import { TableGlyph, TABLE_GLYPH_UNDO } from "../TableGlyph";
 import { getChoiceManaVariant, getChoicePicture } from "./choicePicture";
 import { getAnswerTexts } from "./answerWords";
+import { playSound } from "../../utils/audioManager";
 import { observeElementsResize } from "../../utils/observeResize";
 import "./ChoicePlates.css";
 
@@ -141,7 +142,10 @@ export function ChoicePlates({
             key={plate.id}
             type="button"
             className="choice-plates__plate"
-            onClick={() => onSelect(plate.id)}
+            onClick={() => {
+              playSound("uiClick");
+              onSelect(plate.id);
+            }}
             disabled={plate.isDisabled}
             aria-pressed={plate.isPicked}
             data-testid={plate.testId}
@@ -169,20 +173,39 @@ export function ChoicePlates({
         <button
           type="button"
           className="choice-plates__plate choice-plates__plate--confirm"
-          onClick={confirm.onConfirm}
+          onClick={() => {
+            playSound("uiClick");
+            confirm.onConfirm();
+          }}
           data-testid={confirm.testId}
         >
           {confirm.label}
         </button>
       )}
       {onUndo && (
-        <button type="button" className="choice-plates__undo" onClick={onUndo} data-testid={undoTestId}>
+        <button
+          type="button"
+          className="choice-plates__undo"
+          onClick={() => {
+            playSound("uiUndo");
+            onUndo();
+          }}
+          data-testid={undoTestId}
+        >
           <TableGlyph name={TABLE_GLYPH_UNDO} />
           Undo
         </button>
       )}
       {onCancel && (
-        <button type="button" className="choice-plates__undo" onClick={onCancel} data-testid={cancelTestId}>
+        <button
+          type="button"
+          className="choice-plates__undo"
+          onClick={() => {
+            playSound("uiClick");
+            onCancel();
+          }}
+          data-testid={cancelTestId}
+        >
           {cancelLabel}
         </button>
       )}

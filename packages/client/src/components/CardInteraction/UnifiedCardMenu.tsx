@@ -308,10 +308,15 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
     return () => clearTimeout(timeout);
   }, [completingEpoch, dispatch]);
 
-  const handleUndo = useCallback(() => {
+  const handleUndo = useCallback((shouldPlayUndoSound = true) => {
     if (sendAction(ACTION_UNDO, epoch) === false) return;
+    if (shouldPlayUndoSound) playSound("uiUndo");
     dispatch({ type: CARD_INTERACTION_ACTION_COMPLETED });
   }, [sendAction, dispatch, epoch]);
+
+  const handleUndoFromButton = useCallback(() => {
+    handleUndo(false);
+  }, [handleUndo]);
 
   const handleCancel = useCallback((restoreFocus = true) => {
     if (interactionState.type === CARD_INTERACTION_STATE_ACTION_SELECT) {
@@ -320,7 +325,7 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
       }
       dispatch({ type: CARD_INTERACTION_CLOSE_MENU });
     } else if (interactionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE && canUndo) {
-      handleUndo();
+      handleUndo(true);
     }
   }, [interactionState.type, canUndo, dispatch, handleUndo]);
 
@@ -345,6 +350,7 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
         return;
       }
       if (sendAction(selection.action, selection.epoch) === false) return;
+      playSound("uiClick");
       // Payment is part of the action, so a powered play completes like a basic one.
       dispatch(
         option.sidewaysAs
@@ -470,7 +476,7 @@ export const UnifiedCardMenu = memo(function UnifiedCardMenu() {
             question={getChoiceQuestion(pendingChoice.label, answers)}
             plates={answers}
             onSelect={handleChoice}
-            onUndo={canUndo ? handleUndo : undefined}
+            onUndo={canUndo ? handleUndoFromButton : undefined}
           />
         </div>
       </CardStage>

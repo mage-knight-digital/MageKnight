@@ -10,6 +10,7 @@ import {
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractSiteActions, formatUnitDisplayName } from "../../rust/legalActionUtils";
+import { playSound } from "../../utils/audioManager";
 import { getTacticMetadata } from "../Hand/tacticCatalog";
 import {
   OFFER_PANE_ADVANCED_ACTIONS,
@@ -115,18 +116,45 @@ export function FreeMoves({ onOpenOffer, isParleyTrayVisible = false }: FreeMove
 
   const buttons = siteItems.flatMap(({ id, label, detail, siteAction }) => {
     if (siteAction.kind === "legalAction") {
-      return [{ id, label, detail, onClick: () => sendAction(siteAction.action) }];
+      return [
+        {
+          id,
+          label,
+          detail,
+          onClick: () => {
+            playSound("uiClick");
+            sendAction(siteAction.action);
+          },
+        },
+      ];
     }
     const pane = SITE_OFFER_PANES[siteAction.kind];
-    return pane && onOpenOffer ? [{ id, label, detail, onClick: () => onOpenOffer(pane) }] : [];
+    return pane && onOpenOffer
+      ? [
+          {
+            id,
+            label,
+            detail,
+            onClick: () => {
+              playSound("uiClick");
+              onOpenOffer(pane);
+            },
+          },
+        ]
+      : [];
   });
   const free = player ? getFreeMoves(legalActions, player) : [];
-  buttons.push(...free.map(({ label, detail, action }, index) => ({
-    id: `free-${index}`,
-    label,
-    detail,
-    onClick: () => sendAction(action),
-  })));
+  buttons.push(
+    ...free.map(({ label, detail, action }, index) => ({
+      id: `free-${index}`,
+      label,
+      detail,
+      onClick: () => {
+        playSound("uiClick");
+        sendAction(action);
+      },
+    })),
+  );
 
   if (buttons.length === 0) return null;
   return (

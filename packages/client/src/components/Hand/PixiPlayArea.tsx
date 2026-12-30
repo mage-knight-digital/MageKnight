@@ -9,6 +9,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, type Texture } from "pixi.js";
 import {
   formatEntityName,
+  MANA_BLACK,
   MANA_BLUE,
   MANA_GOLD,
   MANA_GREEN,
@@ -20,13 +21,16 @@ import {
 import { MANA_CRYSTAL_ART, UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { useViewport } from "../../hooks/useViewport";
+import { playSound } from "../../utils/audioManager";
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
+import { scaleParticleCount, shouldUseGlowHalos } from "../../utils/juiceCapabilities";
+import { viewportPointToCanvasPoint } from "../../utils/pixiCoordinates";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { getCachedCardTexture, getCardTexture } from "../../utils/pixiTextureLoader";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
-import { Easing } from "../GameBoard/pixi/animations";
+import { Easing, type AnimationManager } from "../GameBoard/pixi/animations";
 import {
   getPlayedCardHeight,
   getPlayedCardSlots,
@@ -36,6 +40,11 @@ import {
 
 /** Unified Stage -> Mat glide duration across Basic, Powered, Sideways, and Choice plays. */
 export const LAY_DOWN_DURATION_MS = 320;
+/** Tactile landing settle overshoot duration after card touches down on the leather mat. */
+export const LAY_DOWN_SETTLE_DURATION_MS = 110;
+export const LAY_DOWN_SETTLE_OVERSHOOT = 1.045;
+const MANA_ARC_DURATION_MS = 260;
+const MANA_BURST_DURATION_MS = 280;
 const SHIFT_DURATION_MS = 220;
 /** Fade effect pill & powered crystal in strictly during the final 30% of flight (never 3.8x mid-air). */
 export const DECORATION_REVEAL_START_PROGRESS = 0.7;
@@ -70,6 +79,186 @@ const MANA_TOKEN_COLORS: Record<BasicManaColor, number> = {
   [MANA_GREEN]: 0x3c8f4c,
   [MANA_WHITE]: 0xe8e9e4,
 };
+
+const MANA_SPARK_COLORS: Record<ManaColor, number> = {
+  [MANA_RED]: 0xe04f3e,
+  [MANA_BLUE]: 0x4ca3e8,
+  [MANA_GREEN]: 0x48c26d,
+  [MANA_WHITE]: 0xf4f7ff,
+  [MANA_GOLD]: 0xf7c948,
+  [MANA_BLACK]: 0x9b7be8,
+};
+
+function resolveManaOriginCanvasPoint(
+  stage: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  canvas: HTMLCanvasElement | undefined,
+  screen: { readonly width: number; readonly height: number } | undefined,
+): { readonly x: number; readonly y: number } {
+  if (typeof document !== "undefined") {
+    const sourceEl =
+      document.querySelector(".mana-source-overlay__die--taken") ??
+      document.querySelector(".hero-mat__crystal-slot--spent");
+    if (sourceEl) {
+      const elRect = sourceEl.getBoundingClientRect();
+      if (elRect.width > 0 && elRect.height > 0) {
+        const vx = elRect.left + elRect.width / 2;
+        const vy = elRect.top + elRect.height / 2;
+        if (canvas && screen) {
+          return viewportPointToCanvasPoint(canvas.getBoundingClientRect(), screen, vx, vy);
+        }
+        return { x: vx, y: vy };
+      }
+    }
+  }
+  return {
+    x: stage.left + stage.width / 2,
+    y: stage.top + stage.height * 0.14,
+  };
+}
+
+function spawnManaInfusionBurst(params: {
+  readonly fxRoot: Container;
+  readonly animationManager: AnimationManager;
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+  readonly color: number;
+}): void {
+  const { fxRoot, animationManager, key, x, y, color } = params;
+  if (fxRoot.destroyed || prefersReducedMotion()) return;
+
+  const sparkCount = scaleParticleCount(8, 3);
+  const useGlow = shouldUseGlowHalos();
+  const burst = new Graphics();
+  burst.label = `mana-infusion-burst-${key}`;
+  burst.eventMode = "none";
+  fxRoot.addChild(burst);
+
+  // Pre-compute unit ray vectors once (zero per-frame allocations inside onUpdate).
+  const dirX = new Float32Array(sparkCount);
+  const dirY = new Float32Array(sparkCount);
+  const dist = new Float32Array(sparkCount);
+  for (let i = 0; i < sparkCount; i++) {
+    const angle = (i / Math.max(1, sparkCount)) * Math.PI * 2 + (i % 2 === 0 ? 0.14 : -0.1);
+    dirX[i] = Math.cos(angle);
+    dirY[i] = Math.sin(angle);
+    dist[i] = 22 + (i % 3) * 7;
+  }
+
+  const cleanup = () => {
+    if (!burst.destroyed) {
+      burst.parent?.removeChild(burst);
+      burst.destroy();
+    }
+  };
+
+  animationManager.animate(`mana-burst-${key}`, burst, {
+    duration: MANA_BURST_DURATION_MS,
+    easing: Easing.easeOutCubic,
+    onUpdate: (eased) => {
+      if (burst.destroyed) return;
+      burst.clear();
+      const ringRadius = 10 + eased * 24;
+      const ringAlpha = Math.max(0, (1 - eased) * 0.85);
+      if (useGlow) {
+        burst.circle(x, y, ringRadius + 2.5);
+        burst.stroke({ color, width: 3.5, alpha: ringAlpha * 0.35 });
+      }
+      burst.circle(x, y, ringRadius);
+      burst.stroke({ color, width: Math.max(1, 2.6 * (1 - eased * 0.65)), alpha: ringAlpha });
+
+      const sparkAlpha = Math.max(0, 1 - eased);
+      const sparkRadius = Math.max(1.2, 3.2 * (1 - eased * 0.65));
+      for (let i = 0; i < sparkCount; i++) {
+        const travel = 6 + dist[i]! * eased;
+        const sx = x + dirX[i]! * travel;
+        const sy = y + dirY[i]! * travel;
+        burst.circle(sx, sy, sparkRadius);
+        burst.fill({ color: i % 2 === 0 ? 0xffffff : color, alpha: sparkAlpha * 0.92 });
+      }
+    },
+    onComplete: cleanup,
+    onCancel: cleanup,
+  });
+}
+
+function spawnManaSparkArc(params: {
+  readonly fxRoot: Container;
+  readonly animationManager: AnimationManager;
+  readonly key: string;
+  readonly startX: number;
+  readonly startY: number;
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly color: number;
+}): void {
+  const { fxRoot, animationManager, key, startX, startY, targetX, targetY, color } = params;
+  if (fxRoot.destroyed || prefersReducedMotion()) return;
+
+  const trailCount = scaleParticleCount(6, 3);
+  const useGlow = shouldUseGlowHalos();
+  const arcGfx = new Graphics();
+  arcGfx.label = `mana-spark-arc-${key}`;
+  arcGfx.eventMode = "none";
+  fxRoot.addChild(arcGfx);
+
+  const midX = (startX + targetX) * 0.5;
+  const arcLift = Math.min(110, Math.max(36, Math.hypot(targetX - startX, targetY - startY) * 0.24));
+  const ctrlX = midX;
+  const ctrlY = Math.min(startY, targetY) - arcLift;
+
+  const cleanup = () => {
+    if (!arcGfx.destroyed) {
+      arcGfx.parent?.removeChild(arcGfx);
+      arcGfx.destroy();
+    }
+  };
+
+  animationManager.animate(`mana-arc-${key}`, arcGfx, {
+    duration: MANA_ARC_DURATION_MS,
+    easing: Easing.easeOutCubic,
+    onUpdate: (eased) => {
+      if (arcGfx.destroyed) return;
+      arcGfx.clear();
+
+      // Trailing micro-sparks sampled slightly behind the leading orb on the same Bezier curve.
+      for (let i = trailCount; i >= 1; i--) {
+        const lag = Math.max(0, eased - i * 0.055);
+        const inv = 1 - lag;
+        const px = inv * inv * startX + 2 * inv * lag * ctrlX + lag * lag * targetX;
+        const py = inv * inv * startY + 2 * inv * lag * ctrlY + lag * lag * targetY;
+        const fade = (1 - i / (trailCount + 1)) * 0.72;
+        const radius = Math.max(1.2, 4.2 * (1 - i / (trailCount + 2)));
+        arcGfx.circle(px, py, radius);
+        arcGfx.fill({ color, alpha: fade });
+      }
+
+      const inv = 1 - eased;
+      const headX = inv * inv * startX + 2 * inv * eased * ctrlX + eased * eased * targetX;
+      const headY = inv * inv * startY + 2 * inv * eased * ctrlY + eased * eased * targetY;
+      if (useGlow) {
+        arcGfx.circle(headX, headY, 9.5);
+        arcGfx.fill({ color, alpha: 0.34 });
+      }
+      arcGfx.circle(headX, headY, 5.2);
+      arcGfx.fill({ color, alpha: 0.95 });
+      arcGfx.circle(headX, headY, 2.4);
+      arcGfx.fill({ color: 0xffffff, alpha: 0.95 });
+    },
+    onComplete: () => {
+      cleanup();
+      spawnManaInfusionBurst({
+        fxRoot,
+        animationManager,
+        key,
+        x: targetX,
+        y: targetY,
+        color,
+      });
+    },
+    onCancel: cleanup,
+  });
+}
 
 const PLAY_AREA_CRYSTAL_COLORS: readonly ManaColor[] = [
   MANA_RED,
@@ -151,6 +340,7 @@ function drawCard(
   container.eventMode = "none";
 
   const shadow = new Graphics();
+  shadow.label = "played-card-shadow";
   shadow.roundRect(-width / 2 + 2, -height / 2 + 4, width + 2, height + 2, width * 0.048);
   shadow.fill({ color: CARD_SHADOW_COLOR, alpha: 0.44 });
   container.addChild(shadow);
@@ -326,6 +516,17 @@ export const PixiPlayArea = memo(function PixiPlayArea({
     onTeardown: handleTeardown,
   });
 
+  const {
+    app: fxApp,
+    overlayLayer: fxOverlayLayer,
+    isReady: isFxReady,
+    rootContainerRef: fxRootRef,
+  } = usePixiOverlay({
+    label: "play-area-fx",
+    zIndex: PIXI_Z_INDEX.PLAY_AREA_FX,
+    interactive: false,
+  });
+
   useEffect(() => {
     if (rowRef.current && !rowRef.current.destroyed) {
       rowRef.current.visible = isVisible;
@@ -333,7 +534,24 @@ export const PixiPlayArea = memo(function PixiPlayArea({
     if (trayRootRef.current && !trayRootRef.current.destroyed) {
       trayRootRef.current.visible = isVisible;
     }
-  }, [isVisible, app, overlayLayer, isReady, rowRef, trayApp, trayOverlayLayer, isTrayReady, trayRootRef]);
+    if (fxRootRef.current && !fxRootRef.current.destroyed) {
+      fxRootRef.current.visible = isVisible;
+    }
+  }, [
+    isVisible,
+    app,
+    overlayLayer,
+    isReady,
+    rowRef,
+    trayApp,
+    trayOverlayLayer,
+    isTrayReady,
+    trayRootRef,
+    fxApp,
+    fxOverlayLayer,
+    isFxReady,
+    fxRootRef,
+  ]);
 
   useLayoutEffect(() => {
     if (!isReady || !rowRef.current) return;
@@ -349,6 +567,9 @@ export const PixiPlayArea = memo(function PixiPlayArea({
       for (const [key, entry] of drawnCards) {
         if (currentKeys.has(key)) continue;
         animationManager.cancel(`played-${key}`);
+        animationManager.cancel(`played-settle-${key}`);
+        animationManager.cancel(`mana-arc-${key}`);
+        animationManager.cancel(`mana-burst-${key}`);
         entry.container.parent?.removeChild(entry.container);
         entry.container.destroy({ children: true });
         drawnCards.delete(key);
@@ -358,7 +579,8 @@ export const PixiPlayArea = memo(function PixiPlayArea({
       const height = getPlayedCardHeight(viewport);
       const slots = getPlayedCardSlots(cards, viewport, viewMode);
       const stage = getCardStageRect(viewport, { inCombat });
-      const skipsMotion = isFirstDrawRef.current || prefersReducedMotion();
+      const wasFirstDraw = isFirstDrawRef.current;
+      const skipsMotion = wasFirstDraw || prefersReducedMotion();
       const night = isDomNight();
       isFirstDrawRef.current = false;
 
@@ -481,6 +703,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           container = drawCard(card, height, texture, effectLabel, crystalTexture, night);
           if (existing) {
             animationManager.cancel(`played-${card.key}`);
+            animationManager.cancel(`played-settle-${card.key}`);
             container.position.copyFrom(existing.container.position);
             container.rotation = existing.container.rotation;
             // Drawn at another height now, but it starts from the size it was shown at.
@@ -511,6 +734,33 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         row.setChildIndex(container, index);
 
         const decorations = container.getChildByLabel("played-card-decorations");
+        const isFreshLivePlay = !existing && !wasFirstDraw;
+        if (isFreshLivePlay && card.isPowered) {
+          const manaColor: ManaColor = card.manaColor ?? MANA_GOLD;
+          playSound("manaInfuse", { manaColor });
+          const fxRoot = fxRootRef.current;
+          if (!skipsMotion && fxRoot && !fxRoot.destroyed) {
+            const cardWidth = height * CARD_ASPECT;
+            const gemSize = Math.max(20, Math.round(height * 0.28));
+            const localGemX = cardWidth / 2 - gemSize * 0.36;
+            const localGemY = -height / 2 + gemSize * 0.36;
+            const cosR = Math.cos(slot.rotation);
+            const sinR = Math.sin(slot.rotation);
+            const targetX = slot.x + (localGemX * cosR - localGemY * sinR) * slot.scale;
+            const targetY = slot.y + (localGemX * sinR + localGemY * cosR) * slot.scale;
+            const origin = resolveManaOriginCanvasPoint(stage, app?.canvas, app?.screen);
+            spawnManaSparkArc({
+              fxRoot,
+              animationManager,
+              key: card.key,
+              startX: origin.x,
+              startY: origin.y,
+              targetX,
+              targetY,
+              color: MANA_SPARK_COLORS[manaColor],
+            });
+          }
+        }
         if (!existing && !skipsMotion) {
           arrivingKeysRef.current.add(card.key);
         }
@@ -519,6 +769,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         if (
           !isNewArrival &&
           !animationManager.isAnimating(`played-${card.key}`) &&
+          !animationManager.isAnimating(`played-settle-${card.key}`) &&
           Math.abs(container.x - slot.x) < 0.1 &&
           Math.abs(container.y - slot.y) < 0.1 &&
           Math.abs(container.rotation - slot.rotation) < 0.001 &&
@@ -528,6 +779,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           return;
         }
         animationManager.cancel(`played-${card.key}`);
+        animationManager.cancel(`played-settle-${card.key}`);
         if (skipsMotion) {
           arrivingKeysRef.current.delete(card.key);
           container.position.set(slot.x, slot.y);
@@ -569,6 +821,33 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           onComplete: () => {
             arrivingKeysRef.current.delete(card.key);
             if (decorations && !decorations.destroyed) decorations.alpha = 1;
+            if (!isNewArrival || prefersReducedMotion() || container.destroyed || isDestroyedRef.current) {
+              return;
+            }
+            // Stage 2: weighted tactile landing settle (1.045 -> 1.0 over 110ms) with subtle shadow expand-and-settle.
+            const shadow = container.getChildByLabel("played-card-shadow");
+            container.scale.set(slot.scale * LAY_DOWN_SETTLE_OVERSHOOT);
+            if (shadow && !shadow.destroyed) {
+              shadow.scale.set(1.035);
+            }
+            animationManager.animate(`played-settle-${card.key}`, container, {
+              endScale: slot.scale,
+              duration: LAY_DOWN_SETTLE_DURATION_MS,
+              easing: Easing.easeOutBack,
+              onUpdate: (p) => {
+                if (shadow && !shadow.destroyed) {
+                  shadow.scale.set(1 + (1 - Math.min(1, Math.max(0, p))) * 0.035);
+                }
+              },
+              onComplete: () => {
+                if (!container.destroyed) container.scale.set(slot.scale);
+                if (shadow && !shadow.destroyed) shadow.scale.set(1);
+              },
+              onCancel: () => {
+                if (!container.destroyed) container.scale.set(slot.scale);
+                if (shadow && !shadow.destroyed) shadow.scale.set(1);
+              },
+            });
           },
         });
       });
@@ -608,8 +887,10 @@ export const PixiPlayArea = memo(function PixiPlayArea({
     overlayLayer,
     isReady,
     isTrayReady,
+    isFxReady,
     rowRef,
     trayRootRef,
+    fxRootRef,
     animationManagerRef,
     isDestroyedRef,
   ]);

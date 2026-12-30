@@ -15,6 +15,7 @@ import {
 } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { MANA_BLACK, MANA_GOLD, TIME_OF_DAY_NIGHT, type ManaColor, type TimeOfDay } from "@mage-knight/shared";
+import { playSound } from "../../utils/audioManager";
 import { ManaPiece } from "../ManaPiece";
 import "./ManaSourceOverlay.css";
 
@@ -82,6 +83,7 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
   // Track which dice are currently animating
   const [rollingDieIds, setRollingDieIds] = useState<Set<string>>(new Set());
   const [takenDieIds, setTakenDieIds] = useState<Set<string>>(new Set());
+  const [lastTakenColor, setLastTakenColor] = useState<ManaColor | undefined>(undefined);
 
   // Keep the previous dice snapshot in state so animation changes are derived
   // during render rather than triggering a synchronous effect update.
@@ -93,17 +95,21 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
     const changedDieIds = (dice ?? [])
       .filter((die) => previousById.get(die.id)?.color !== undefined && previousById.get(die.id)?.color !== die.color)
       .map((die) => die.id);
-    const newlyTakenDieIds = (dice ?? [])
-      .filter((die) => previousById.get(die.id)?.takenByPlayerId === null && die.takenByPlayerId !== null)
-      .map((die) => die.id);
+    const newlyTakenDice = (dice ?? [])
+      .filter((die) => previousById.get(die.id)?.takenByPlayerId === null && die.takenByPlayerId !== null);
+    const newlyTakenDieIds = newlyTakenDice.map((die) => die.id);
 
     setPreviousDice(dice);
     if (changedDieIds.length > 0) setRollingDieIds(new Set(changedDieIds));
-    if (newlyTakenDieIds.length > 0) setTakenDieIds(new Set(newlyTakenDieIds));
+    if (newlyTakenDieIds.length > 0) {
+      setTakenDieIds(new Set(newlyTakenDieIds));
+      setLastTakenColor(newlyTakenDice[0]?.color);
+    }
   }
 
   useEffect(() => {
     if (rollingDieIds.size === 0) return;
+    playSound("manaDiceRoll");
     const duration = ROLL_ANIMATION_MS + rollingDieIds.size * STAGGER_DELAY_MS;
     const timeout = setTimeout(() => setRollingDieIds(new Set()), duration);
     return () => clearTimeout(timeout);
@@ -111,9 +117,10 @@ export const ManaSourceOverlay = memo(function ManaSourceOverlay() {
 
   useEffect(() => {
     if (takenDieIds.size === 0) return;
+    playSound("manaInfuse", lastTakenColor ? { manaColor: lastTakenColor } : undefined);
     const timeout = setTimeout(() => setTakenDieIds(new Set()), TAKEN_ANIMATION_MS);
     return () => clearTimeout(timeout);
-  }, [takenDieIds]);
+  }, [takenDieIds, lastTakenColor]);
 
   // Trigger reveal animation when shouldRevealManaSource becomes true
   useEffect(() => {

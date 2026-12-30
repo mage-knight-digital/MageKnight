@@ -27,6 +27,7 @@ import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { playSound } from "../../utils/audioManager";
+import { shouldUseHoverTilt } from "../../utils/juiceCapabilities";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { useOverlayFlags } from "../../contexts/OverlayContext";
@@ -63,6 +64,9 @@ import {
 } from "./handFan";
 
 const HOVER_DURATION_MS = CARD_FAN_HOVER.durationSec * 1000; // matches the card slide sound
+const HOVER_SOUND_THROTTLE_MS = 45;
+const HOVER_TILT_MAX_RAD = 0.022;
+const HOVER_SHEEN_DURATION_MS = 190;
 const CARD_TO_STAGE_DURATION_MS = 300;
 const CARD_RETURN_DURATION_MS = 300;
 const CARD_HANDOVER_DURATION_MS = 150;
@@ -142,12 +146,47 @@ function getOrCreateFrameContext(
   return ctx;
 }
 
+const MAX_HAND_SHEEN_CONTEXT_CACHE = 16;
+const handSheenContextCache = new Map<string, GraphicsContext>();
+
+function getOrCreateSheenContext(width: number, height: number): GraphicsContext {
+  const key = `${width}|${height}`;
+  const existing = handSheenContextCache.get(key);
+  if (existing) {
+    handSheenContextCache.delete(key);
+    handSheenContextCache.set(key, existing);
+    return existing;
+  }
+  if (handSheenContextCache.size >= MAX_HAND_SHEEN_CONTEXT_CACHE) {
+    const oldestKey = handSheenContextCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = handSheenContextCache.get(oldestKey);
+      handSheenContextCache.delete(oldestKey);
+      oldest?.destroy();
+    }
+  }
+  const radius = width * CARD_CORNER_RADIUS_SHARE;
+  const stripWidth = width * 0.28;
+  const skewX = width * 0.14;
+  const topY = radius;
+  const botY = Math.max(topY + 4, height - radius);
+  const ctx = new GraphicsContext();
+  ctx.poly([skewX, topY, skewX + stripWidth, topY, stripWidth, botY, 0, botY], true);
+  ctx.fill({ color: 0xffffff, alpha: 0.18 });
+  handSheenContextCache.set(key, ctx);
+  return ctx;
+}
+
 /** Dispose shared hand-card GraphicsContexts (useful for tests & session teardown). */
 export function disposeHandFrameContexts(): void {
   for (const ctx of handFrameContextCache.values()) {
     ctx.destroy();
   }
   handFrameContextCache.clear();
+  for (const ctx of handSheenContextCache.values()) {
+    ctx.destroy();
+  }
+  handSheenContextCache.clear();
 }
 
 /** Current cached shared hand-card GraphicsContext count (for diagnostics & tests). */
@@ -396,6 +435,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   /** The card on its way to the stage. Set before React renders, so a hand update cannot destroy it. */
   const stagedIndexRef = useRef<number | null>(null);
   const hoveredIndexRef = useRef<number | null>(null);
+  const lastHoverSoundAtRef = useRef<number>(-Infinity);
   /** The card last hovered stays on top of its neighbours after the pointer leaves. */
   const topIndexRef = useRef<number | null>(null);
   const prevViewModeRef = useRef<HandViewMode>(viewMode);
@@ -636,10 +676,86 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     sidewaysPreviewStateRef.current = { hand, playableCards, viewport, inCombat };
   }, [hand, playableCards, viewport, inCombat]);
 
+  const cancelCardSheen = useCallback(
+    (index: number | null) => {
+      if (index === null) return;
+      animationManagerRef.current?.cancel(`hand-sheen-${index}`);
+      const container = cardContainersRef.current.get(index);
+      if (!container || container.destroyed) return;
+      const sheen = container.getChildByLabel("card-hover-sheen");
+      if (sheen && !sheen.destroyed) {
+        sheen.alpha = 0;
+        sheen.visible = false;
+      }
+    },
+    [animationManagerRef],
+  );
+
+  const triggerCardSheen = useCallback(
+    (index: number) => {
+      if (!shouldUseHoverTilt()) return;
+      const animManager = animationManagerRef.current;
+      const container = cardContainersRef.current.get(index);
+      if (!animManager || !container || container.destroyed) return;
+      const { width, height } = drawnCardSizeRef.current;
+      if (width <= 0 || height <= 0) return;
+
+      let sheen = container.getChildByLabel("card-hover-sheen") as Graphics | null;
+      if (!sheen || sheen.destroyed) {
+        sheen = new Graphics(getOrCreateSheenContext(width, height));
+        sheen.label = "card-hover-sheen";
+        sheen.eventMode = "none";
+        sheen.visible = false;
+        sheen.alpha = 0;
+        container.addChild(sheen);
+      }
+
+      const travelX = Math.max(0, width * 0.58);
+      sheen.visible = true;
+      sheen.position.set(0, 0);
+      sheen.alpha = 0;
+
+      const sheenRef = sheen;
+      animManager.animate(`hand-sheen-${index}`, sheenRef, {
+        endX: travelX,
+        duration: HOVER_SHEEN_DURATION_MS,
+        easing: Easing.easeOutQuad,
+        onUpdate: (progress) => {
+          if (!sheenRef.destroyed) {
+            sheenRef.alpha = Math.sin(progress * Math.PI) * 0.85;
+          }
+        },
+        onComplete: () => {
+          if (!sheenRef.destroyed) {
+            sheenRef.alpha = 0;
+            sheenRef.visible = false;
+          }
+        },
+        onCancel: () => {
+          if (!sheenRef.destroyed) {
+            sheenRef.alpha = 0;
+            sheenRef.visible = false;
+          }
+        },
+      });
+    },
+    [animationManagerRef],
+  );
+
   const hoverCard = useCallback(
     (index: number | null) => {
-      if (hoveredIndexRef.current === index) return;
-      if (hoveredIndexRef.current === null) playSound("cardHover");
+      const prevHovered = hoveredIndexRef.current;
+      if (prevHovered === index) return;
+      if (prevHovered !== null) {
+        cancelCardSheen(prevHovered);
+      }
+      if (index !== null) {
+        const now = performance.now();
+        if (now - lastHoverSoundAtRef.current >= HOVER_SOUND_THROTTLE_MS) {
+          lastHoverSoundAtRef.current = now;
+          playSound("cardHover");
+        }
+      }
       hoveredIndexRef.current = index;
       if (index !== null) {
         topIndexRef.current = index;
@@ -671,11 +787,16 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
             sidewaysHeight,
           );
         }
+        const comp = hoverPoseStateRef.current.compaction;
+        const isStackedWound = comp.isCompacted && comp.stackedIndices.has(index);
+        if (!isStackedWound) {
+          triggerCardSheen(index);
+        }
       }
       applyHoverAnimations(index);
       onHoverChange?.(index);
     },
-    [applyHoverAnimations, onHoverChange],
+    [applyHoverAnimations, cancelCardSheen, triggerCardSheen, onHoverChange],
   );
 
   useEffect(() => {
@@ -948,6 +1069,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       cardInteractionState.type === CARD_INTERACTION_STATE_COMPLETING || cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE;
     if (!wasSelected || selectedIndex !== null || isBeingPlayed) return;
 
+    playSound("cardCancel");
     stagedIndexRef.current = null;
     topIndexRef.current = null;
     const shouldRebuild = needsRebuildAfterReturnRef.current;
@@ -1046,10 +1168,12 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     }
 
     container.zIndex = STAGED_CARD_Z_INDEX;
+    cancelCardSheen(index);
     setCardFrameMode(container, "staged");
     const parleyBadge = container.getChildByLabel("parley-card-badge");
     if (parleyBadge) parleyBadge.visible = false;
     handContainer.sortChildren();
+    playSound("cardStage");
     poseCard(
       index,
       {
@@ -1067,7 +1191,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
 
     onCardClick({ index });
     return true;
-  }, [hand, playableCards, viewport, inCombat, placement, card, restPoses, poseCard, onCardClick, handContainerRef]);
+  }, [hand, playableCards, viewport, inCombat, placement, card, restPoses, poseCard, cancelCardSheen, onCardClick, handContainerRef]);
 
   // Keep a staged card aligned with the DOM stage if the viewport resizes while it is held up.
   useEffect(() => {
@@ -1247,7 +1371,32 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         const handCeilingY = rectTop + placement.y - card.height * placement.scale * 1.75;
         if (event.clientY < handCeilingY) return;
       }
-      hoverCard(isOverControl(event) ? null : findCardAt(event.clientX, event.clientY));
+      const nextHovered = isOverControl(event) ? null : findCardAt(event.clientX, event.clientY);
+      hoverCard(nextHovered);
+
+      // Hardware-GPU-only subtle micro-tilt (±0.022 rad) written imperatively to Pixi rotation (zero React state).
+      if (
+        nextHovered !== null &&
+        shouldUseHoverTilt() &&
+        stagedIndexRef.current === null &&
+        !isReturningRef.current
+      ) {
+        const container = cardContainersRef.current.get(nextHovered);
+        const raisedPose = hoverPoseStateRef.current.raisedPoses[nextHovered];
+        if (
+          container &&
+          !container.destroyed &&
+          raisedPose &&
+          !animationManagerRef.current?.isAnimating(`hand-card-${nextHovered}`)
+        ) {
+          const canvasPoint = toCanvasPoint(event.clientX, event.clientY);
+          const localX = (canvasPoint.x - placement.x) / placement.scale;
+          const cardW = drawnCardSizeRef.current.width || card.width;
+          const halfW = Math.max(1, cardW * raisedPose.scale * 0.5);
+          const normOffset = Math.max(-1, Math.min(1, (localX - raisedPose.x) / halfW));
+          container.rotation = raisedPose.rotation + normOffset * HOVER_TILT_MAX_RAD;
+        }
+      }
     };
 
     const handleClick = (event: MouseEvent) => {
@@ -1270,14 +1419,18 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     isAppReady,
     ignoresPointer,
     viewMode,
+    placement.x,
     placement.y,
     placement.scale,
+    card.width,
     card.height,
+    toCanvasPoint,
     findCardAt,
     findClickedCardAt,
     hoverCard,
     stageCard,
     playableCards,
+    animationManagerRef,
   ]);
 
   // These buttons leave while a card is held up, and the keyboard with them.

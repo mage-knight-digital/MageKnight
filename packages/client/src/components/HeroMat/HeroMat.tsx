@@ -15,10 +15,12 @@ import { useGame } from "../../hooks/useGame";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useRollingNumber } from "../../hooks/useRollingNumber";
 import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractManaSearchOptions, extractTurnOptions } from "../../rust/legalActionUtils";
 import type { ClientPlayer, ClientStolenDie, LegalAction, TacticId } from "../../rust/types";
+import { playSound } from "../../utils/audioManager";
 import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTacticMetadata, resolveHeldTacticStatus } from "../Hand/tacticCatalog";
@@ -239,17 +241,22 @@ export const HeroMat = memo(function HeroMat({
     crystals: currentCrystals,
   });
   const [spentSlots, setSpentSlots] = useState<ReadonlySet<string>>(() => new Set());
+  const [lastSpentColor, setLastSpentColor] = useState<
+    (typeof CRYSTAL_COLORS)[number] | undefined
+  >(undefined);
   if (
     currentPlayerId !== prevCrystalSnapshot.playerId ||
     currentCrystals !== prevCrystalSnapshot.crystals
   ) {
     const isSamePlayer = currentPlayerId === prevCrystalSnapshot.playerId;
     const newlySpent = new Set<string>();
+    let firstSpentColor: (typeof CRYSTAL_COLORS)[number] | undefined;
     if (isSamePlayer && prevCrystalSnapshot.crystals && currentCrystals) {
       for (const color of CRYSTAL_COLORS) {
         const before = prevCrystalSnapshot.crystals[color];
         const after = currentCrystals[color];
         if (after < before) {
+          if (firstSpentColor === undefined) firstSpentColor = color;
           for (let slot = after + 1; slot <= before; slot++) {
             newlySpent.add(`${color}-${slot}`);
           }
@@ -259,16 +266,24 @@ export const HeroMat = memo(function HeroMat({
     setPrevCrystalSnapshot({ playerId: currentPlayerId, crystals: currentCrystals });
     if (!isSamePlayer) {
       if (spentSlots.size > 0) setSpentSlots(new Set());
+      setLastSpentColor(undefined);
     } else if (newlySpent.size > 0) {
       setSpentSlots(newlySpent);
+      setLastSpentColor(firstSpentColor);
     }
   }
 
   useEffect(() => {
     if (spentSlots.size === 0) return;
+    if (!isSpectating) {
+      playSound("manaInfuse", lastSpentColor ? { manaColor: lastSpentColor } : undefined);
+    }
     const timeout = setTimeout(() => setSpentSlots(new Set()), 420);
     return () => clearTimeout(timeout);
-  }, [spentSlots]);
+  }, [spentSlots, isSpectating, lastSpentColor]);
+
+  const rolledFame = useRollingNumber(player?.fame ?? 0, { resetKey: currentPlayerId });
+  const rolledReputation = useRollingNumber(player?.reputation ?? 0, { resetKey: currentPlayerId });
 
   // Online multiplayer lets non-active players return interactive skills while waiting.
   const isOwner = !isSpectating && (!state?.viewerPlayerId || state.viewerPlayerId === player?.id);
@@ -294,8 +309,27 @@ export const HeroMat = memo(function HeroMat({
   const heroName = HERO_NAMES[player.hero as HeroId];
   const nextLevelFame = getNextLevelFame(player.level, player.fame);
   const progression = getLevelProgressionInfo(player.level, player.fame);
-  const reputation = player.reputation > 0 ? `+${player.reputation}` : `${player.reputation}`;
+  const displayedReputation =
+    rolledReputation.value > 0 ? `+${rolledReputation.value}` : `${rolledReputation.value}`;
   const isXSpaceReputation = player.reputation === X_SPACE_REPUTATION;
+  const reputationClassName = [
+    "hero-mat__rep-value",
+    rolledReputation.pulseKey > 0 &&
+      rolledReputation.direction === "up" &&
+      "hero-mat__rep-value--up",
+    rolledReputation.pulseKey > 0 &&
+      rolledReputation.direction === "down" &&
+      "hero-mat__rep-value--down",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const fameValueClassName = [
+    "hero-mat__fame-value",
+    rolledFame.pulseKey > 0 && rolledFame.direction === "up" && "hero-mat__fame-value--up",
+    rolledFame.pulseKey > 0 && rolledFame.direction === "down" && "hero-mat__fame-value--down",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const borrowedUsableSkills = isSpectating
     ? []
     : extractBorrowedUsableSkills(skillActions.usable, player.skills);
@@ -381,7 +415,10 @@ export const HeroMat = memo(function HeroMat({
                 : undefined
             }
           >
-            Level {player.level}, reputation {isXSpaceReputation ? `${reputation} (X)` : reputation}
+            Level {player.level}, reputation{" "}
+            <span key={rolledReputation.pulseKey} className={reputationClassName}>
+              {isXSpaceReputation ? `${displayedReputation} (X)` : displayedReputation}
+            </span>
             <span
               className="hero-mat__hand-limit"
               data-testid="hero-mat-hand-limit"
@@ -422,7 +459,9 @@ export const HeroMat = memo(function HeroMat({
               }
             >
               <span className="visually-hidden">Fame </span>
-              {player.fame}
+              <span key={rolledFame.pulseKey} className={fameValueClassName}>
+                {rolledFame.value}
+              </span>
             </span>
             {nextLevelFame !== null && (
               <span className="hero-mat__next">

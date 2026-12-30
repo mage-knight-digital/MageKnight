@@ -21,6 +21,7 @@ import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { useViewport } from "../../hooks/useViewport";
+import { playSound } from "../../utils/audioManager";
 import { isEditableHotkeyTarget, isUnhandledEscapeKey, matchesHotkey } from "../../utils/hotkeys";
 import { observeElementsResize } from "../../utils/observeResize";
 import { loadWarmedSheetSource } from "../../utils/pixiTextureLoader";
@@ -245,11 +246,13 @@ function OfferTable({
       }
       const offer = OFFERS.find(({ hotkey, code }) => matchesHotkey(event, [hotkey], [code]));
       if (offer) {
+        playSound("uiClick");
         setPane(offer.pane);
         tabRefs.current[offer.pane]?.focus();
       } else if (!isRewardMode && isUnhandledEscapeKey(event)) {
         event.preventDefault();
         event.stopPropagation();
+        playSound("uiClick");
         onClose();
       }
     };
@@ -502,7 +505,10 @@ function OfferTable({
                 className="offer-view__tab"
                 data-offer-pane={offer.pane}
                 aria-pressed={offer.pane === pane}
-                onClick={() => setPane(offer.pane)}
+                onClick={() => {
+                  playSound("uiClick");
+                  setPane(offer.pane);
+                }}
                 onMouseEnter={() => warmOfferPaneSheets(offer.pane, state?.offers, height)}
                 onFocus={() => warmOfferPaneSheets(offer.pane, state?.offers, height)}
               >
@@ -528,7 +534,10 @@ function OfferTable({
               data-testid="offer-view-close"
               aria-label="Close offers"
               title="Close offers (Esc)"
-              onClick={onClose}
+              onClick={() => {
+                playSound("uiClick");
+                onClose();
+              }}
             >
               <span>Close</span>
               <kbd className="offer-view__close-key">Esc</kbd>
