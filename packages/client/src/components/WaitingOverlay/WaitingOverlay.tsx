@@ -1,91 +1,197 @@
-import { memo } from "react";
+import { memo, useEffect, useState, type CSSProperties } from "react";
+import type { HeroId } from "@mage-knight/shared";
+import { getHeroTokenUrl } from "../../assets/assetPaths";
 import { useGame } from "../../hooks/useGame";
 import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
+import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { observeElementsResize } from "../../utils/observeResize";
 import {
-  extractInteractiveCombatColorActions,
-  isCooperativeAssaultResponder,
-  isVolkareCoopActiveParticipant,
-} from "../../rust/legalActionUtils";
-import {
-  PVP_PHASE_DEFENDER_ATTENDANCE,
-  PVP_SUB_PHASE_ASSIGN_DAMAGE,
-  PVP_SUB_PHASE_BLOCK,
-  VOLKARE_COOP_PHASE_AWAITING_RESPONSES,
-  VOLKARE_COOP_PHASE_PROPOSING,
-} from "../../rust/types";
+  resolveSpectatorContext,
+  SPECTATOR_VIEW_MY_HAND,
+  SPECTATOR_VIEW_WATCHING,
+  type SpectatorViewMode,
+} from "./spectatorState";
 import "./WaitingOverlay.css";
 
+const NARROW_DOCK_GAP_PX = 460;
+const TALLY_DOCK_GAP_PX = 520;
+const DOCK_MAX_WIDTH_PX = 560;
+const DOCK_MIN_WIDTH_PX = 240;
+
+export interface TurnSpectatorDockProps {
+  readonly spectatorViewMode?: SpectatorViewMode;
+  readonly onSpectatorViewModeChange?: (mode: SpectatorViewMode) => void;
+  readonly hasNewOpponentPlay?: boolean;
+  readonly isOfferViewVisible?: boolean;
+}
+
 /**
- * Semi-transparent overlay shown when it is not the local player's turn.
- * Displays a waiting message with the current player's name.
- *
- * Uses pointer-events: none to allow viewing the game state without interaction.
+ * Non-blocking top-center Turn Spectator Dock shown while another player acts.
+ * Keeps the board at 100% brightness and full pan/zoom/scouting interactivity,
+ * and lets the waiting player toggle between Watching <Hero> and My Hand.
  */
-export const WaitingOverlay = memo(function WaitingOverlay() {
+export const TurnSpectatorDock = memo(function TurnSpectatorDock({
+  spectatorViewMode = SPECTATOR_VIEW_WATCHING,
+  onSpectatorViewModeChange,
+  hasNewOpponentPlay = false,
+  isOfferViewVisible = false,
+}: TurnSpectatorDockProps = {}) {
   const { state, legalActions } = useGame();
   const isMyTurn = useIsMyTurn();
   const myPlayer = useMyPlayer();
+  const context = resolveSpectatorContext(state, myPlayer, isMyTurn, legalActions);
+  const inCombat = state?.combat != null;
+  const { gap } = useTopHudGap(context.isWaiting);
+  const [combatTrackBottom, setCombatTrackBottom] = useState(0);
 
-  const interactiveCombat = state?.combat?.interactiveCombat;
-  const isInteractiveOverseer = extractInteractiveCombatColorActions(legalActions).length > 0;
-  const isWaitingForOverseer =
-    interactiveCombat?.revealStatus === "awaiting_selection" &&
-    legalActions.length === 0;
+  // Drop cleanly below CombatPhaseTrack whenever a spectated combat occupies the top gap.
+  useEffect(() => {
+    if (!context.isWaiting || !inCombat || typeof document === "undefined") {
+      return;
+    }
+    const measureTrack = () => {
+      const track = document.querySelector(".phase-track");
+      if (!track) {
+        setCombatTrackBottom(0);
+        return;
+      }
+      const rect = track.getBoundingClientRect();
+      setCombatTrackBottom(rect.height > 0 ? Math.ceil(rect.bottom) : 0);
+    };
+    measureTrack();
+    const trackEl = document.querySelector(".phase-track");
+    const stop = trackEl ? observeElementsResize([trackEl], measureTrack) : () => {};
+    window.addEventListener("resize", measureTrack, { passive: true });
+    return () => {
+      stop();
+      window.removeEventListener("resize", measureTrack);
+    };
+  }, [context.isWaiting, inCombat]);
 
-  // Don't show overlay if it's my turn (unless waiting on overseer die pick),
-  // if I own an active pending choice / cooperative assault response / overseer pick,
-  // if no state is loaded, or if the game ended.
-  const isCoopResponder =
-    isCooperativeAssaultResponder(state, myPlayer?.id, legalActions) ||
-    isVolkareCoopActiveParticipant(state, myPlayer?.id, legalActions);
-  const hasOwnPending =
-    (myPlayer?.pending != null && legalActions.length > 0) ||
-    isCoopResponder ||
-    isInteractiveOverseer;
-  if (((isMyTurn && !isWaitingForOverseer) || hasOwnPending) || !state || state.gameEnded) {
+  if (!context.isWaiting) {
     return null;
   }
 
-  // Find current player's hero name
-  const currentPlayer = state.players.find(
-    (p) => p.id === state.currentPlayerId
-  );
-  const playerName = currentPlayer?.hero ?? "another player";
-  const overseerPlayer = interactiveCombat
-    ? state.players.find((p) => p.id === interactiveCombat.overseerId)
-    : undefined;
-  const overseerName = overseerPlayer?.hero ?? "the overseer";
-  const pvp = state.pvpCombat;
-  const pvpMessage = pvp
-    ? pvp.phase === PVP_PHASE_DEFENDER_ATTENDANCE
-      ? `Waiting for ${playerName} to choose Defender Attendance...`
-      : pvp.subPhase === PVP_SUB_PHASE_BLOCK
-        ? `Waiting for ${playerName} to block in PvP combat...`
-        : pvp.subPhase === PVP_SUB_PHASE_ASSIGN_DAMAGE
-          ? `Waiting for ${playerName} to assign PvP damage...`
-          : `Waiting for ${playerName} to declare a PvP attack...`
-    : null;
+  const isNarrow = gap.width < NARROW_DOCK_GAP_PX;
+  const showInlineTally =
+    !isNarrow &&
+    !inCombat &&
+    gap.width >= TALLY_DOCK_GAP_PX &&
+    context.inlineTally.length > 0;
+  const topOffset = inCombat && combatTrackBottom > 0 ? combatTrackBottom + 4 : 0;
+  const maxWidth = Math.min(DOCK_MAX_WIDTH_PX, Math.max(DOCK_MIN_WIDTH_PX, gap.width - 16));
+
+  const dockStyle: CSSProperties = {
+    left: `${gap.center}px`,
+    top: `${topOffset}px`,
+    maxWidth: `${maxWidth}px`,
+    ...(context.heroAccentColor
+      ? ({ "--spectator-hero-accent": context.heroAccentColor } as CSSProperties)
+      : {}),
+  };
+
+  const dockClassName = [
+    "waiting-overlay",
+    "spectator-dock",
+    isNarrow && "spectator-dock--narrow",
+    inCombat && "spectator-dock--below-combat",
+    isOfferViewVisible && "spectator-dock--behind-offers",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const isWatching = spectatorViewMode === SPECTATOR_VIEW_WATCHING;
+  const showDetailedMessage =
+    context.isWaitingForOverseer ||
+    Boolean(state?.pvpCombat) ||
+    Boolean(state?.pendingCooperativeAssault) ||
+    Boolean(state?.pendingVolkareCoop);
+  const titleText = showDetailedMessage
+    ? context.waitingMessage
+    : isNarrow
+      ? context.heroDisplayName
+      : `${context.heroDisplayName}'s Turn`;
 
   return (
-    <div className="waiting-overlay">
-      <div className="waiting-overlay__message">
-        {isWaitingForOverseer
-          ? `Waiting for ${overseerName} to select interactive combat die...`
-          : pvpMessage
-            ? pvpMessage
-            : state.pendingCooperativeAssault
-              ? "Waiting for cooperative assault responses..."
-              : state.pendingVolkareCoop
-                ? state.pendingVolkareCoop.phase === VOLKARE_COOP_PHASE_PROPOSING
-                  ? "Waiting for Volkare defense split proposal..."
-                  : state.pendingVolkareCoop.phase === VOLKARE_COOP_PHASE_AWAITING_RESPONSES
-                    ? "Waiting for Volkare cooperative responses..."
-                    : `Waiting for ${playerName}'s Volkare cooperative battle...`
-                : state.cooperativeAssault
-                  ? `Waiting for ${playerName}'s cooperative city assault...`
-                  : `Waiting for ${playerName}'s turn...`}
+    <aside
+      className={dockClassName}
+      style={dockStyle}
+      data-testid="turn-spectator-dock"
+      data-spectator-mode={context.canSpectateOpponent ? spectatorViewMode : undefined}
+      role="status"
+      aria-live="polite"
+      aria-label={context.waitingMessage}
+    >
+      {!showDetailedMessage && (
+        <span className="visually-hidden">{context.waitingMessage}</span>
+      )}
+
+      <div className="spectator-dock__identity">
+        {context.activePlayer && (
+          <span className="spectator-dock__portrait" aria-hidden="true">
+            <img
+              src={getHeroTokenUrl(context.activePlayer.hero as HeroId)}
+              alt=""
+            />
+          </span>
+        )}
+        <span className="spectator-dock__live-dot" aria-hidden="true" />
+        <span className="spectator-dock__title waiting-overlay__message">{titleText}</span>
+        {context.statusBadge && !context.isWaitingForOverseer && (
+          <span className="spectator-dock__badge" data-testid="spectator-status-badge">
+            {context.statusBadge}
+          </span>
+        )}
       </div>
-    </div>
+
+      {showInlineTally && (
+        <div className="spectator-dock__tally" data-testid="spectator-inline-tally">
+          {context.inlineTally.map((item) => (
+            <span key={item} className="spectator-dock__tally-item">
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {context.canSpectateOpponent && (
+        <div
+          className="spectator-dock__switcher"
+          role="group"
+          aria-label="Tabletop view"
+          data-testid="spectator-view-toggle"
+        >
+          <button
+            type="button"
+            className="spectator-dock__switch-btn"
+            data-testid="spectator-watch-btn"
+            aria-pressed={isWatching}
+            onClick={() => onSpectatorViewModeChange?.(SPECTATOR_VIEW_WATCHING)}
+          >
+            {isNarrow ? "Watch" : `Watching ${context.heroDisplayName}`}
+            {!isWatching && hasNewOpponentPlay && (
+              <span
+                className="spectator-dock__activity-dot"
+                data-testid="spectator-activity-dot"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            className="spectator-dock__switch-btn"
+            data-testid="spectator-my-hand-btn"
+            aria-pressed={!isWatching}
+            onClick={() => onSpectatorViewModeChange?.(SPECTATOR_VIEW_MY_HAND)}
+          >
+            {isNarrow ? "Mine" : "My Hand"}
+          </button>
+        </div>
+      )}
+    </aside>
   );
 });
+
+/** Backwards-compatible alias for `TurnSpectatorDock`. */
+export const WaitingOverlay = TurnSpectatorDock;

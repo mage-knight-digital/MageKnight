@@ -17,16 +17,24 @@
 
 import { Texture, Rectangle, Assets } from "pixi.js";
 import type { CardId } from "../rust/types";
-import { assetUrl } from "../assets/assetPaths";
+import { assetUrl, getCardBackUrl } from "../assets/assetPaths";
 import {
   getBackgroundWarmSheetFiles,
   getCardSpriteData,
+  getInsetSpriteSourceRect,
   loadAtlas,
+  SPRITE_INSET_FRACTION,
   type SpriteData,
 } from "./cardAtlas";
 import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
 import { clearCroppedSpriteCache, getDrawableImageSize } from "./warmedSpriteCanvas";
 import { disposeCircularTokenTextures } from "./circularTokenTexture";
+import {
+  disposeRoundedCardTexture,
+  disposeRoundedCardTextures,
+  getRoundedCardTexture,
+  isOwnedRoundedCardTexture,
+} from "./roundedCardTexture";
 
 // ============================================================================
 // Types
@@ -109,9 +117,61 @@ export function getPlaceholderTexture(): Texture {
 // Texture Loading - SpriteData Based (PixiFloatingHand/PixiPlayArea style)
 // ============================================================================
 
+const CARD_BACK_CACHE_KEY = "card:__back__";
+
+function buildInsetCardTextureSync(
+  cacheKey: string,
+  baseTexture: Texture,
+  spriteData: SpriteData,
+): Texture {
+  const inset = getInsetSpriteSourceRect(spriteData);
+  const rounded = getRoundedCardTexture(cacheKey, baseTexture, inset);
+  if (rounded) {
+    textureCache.set(cacheKey, rounded);
+    return rounded;
+  }
+
+  const maxW = baseTexture.source?.width || spriteData.sheetWidth;
+  const maxH = baseTexture.source?.height || spriteData.sheetHeight;
+  const frameX = Math.max(0, Math.min(Math.round(inset.sx), Math.max(0, maxW - 1)));
+  const frameY = Math.max(0, Math.min(Math.round(inset.sy), Math.max(0, maxH - 1)));
+  const frameW = Math.max(1, Math.min(Math.round(inset.sw), Math.max(1, maxW - frameX)));
+  const frameH = Math.max(1, Math.min(Math.round(inset.sh), Math.max(1, maxH - frameY)));
+  const subTexture = new Texture({
+    source: baseTexture.source,
+    frame: new Rectangle(frameX, frameY, frameW, frameH),
+  });
+  textureCache.set(cacheKey, subTexture);
+  return subTexture;
+}
+
+function buildInsetCardBackTextureSync(baseTexture: Texture): Texture {
+  const rounded = getRoundedCardTexture(CARD_BACK_CACHE_KEY, baseTexture);
+  if (rounded) {
+    textureCache.set(CARD_BACK_CACHE_KEY, rounded);
+    return rounded;
+  }
+
+  const width = baseTexture.width || baseTexture.source?.width || 1;
+  const height = baseTexture.height || baseTexture.source?.height || 1;
+  const insetX = Math.floor(width * SPRITE_INSET_FRACTION);
+  const insetY = Math.floor(height * SPRITE_INSET_FRACTION);
+  const subTexture = new Texture({
+    source: baseTexture.source,
+    frame: new Rectangle(
+      insetX,
+      insetY,
+      Math.max(1, width - insetX * 2),
+      Math.max(1, height - insetY * 2),
+    ),
+  });
+  textureCache.set(CARD_BACK_CACHE_KEY, subTexture);
+  return subTexture;
+}
+
 /**
  * Create a texture from SpriteData (cardAtlas.ts format).
- * Shared helper used by card and unit texture loading.
+ * Applies shared `SPRITE_INSET_FRACTION` crop and pre-clips anti-aliased rounded corners.
  */
 async function createTextureFromSpriteData(
   cacheKey: string,
@@ -119,7 +179,7 @@ async function createTextureFromSpriteData(
 ): Promise<Texture> {
   // Check cache first
   const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached && !cached.destroyed) return cached;
 
   // Check if already loading
   const existingPromise = loadingTextures.get(cacheKey);
@@ -127,18 +187,10 @@ async function createTextureFromSpriteData(
 
   const loadPromise = (async () => {
     try {
-      const baseTexture = await Assets.load(spriteData.src);
-      const x = spriteData.col * spriteData.spriteWidth;
-      // Use rowHeight for Y position (important for even/odd layout sheets where row is physical)
-      const y = spriteData.row * spriteData.rowHeight;
-      const frame = new Rectangle(x, y, spriteData.spriteWidth, spriteData.spriteHeight);
-      const subTexture = new Texture({
-        source: baseTexture.source,
-        frame,
-      });
-      textureCache.set(cacheKey, subTexture);
+      const baseTexture = await Assets.load<Texture>(spriteData.src);
+      const result = buildInsetCardTextureSync(cacheKey, baseTexture, spriteData);
       loadingTextures.delete(cacheKey);
-      return subTexture;
+      return result;
     } catch (error) {
       console.warn(`[pixiTextureLoader] Failed to load texture for ${cacheKey}:`, error);
       loadingTextures.delete(cacheKey);
@@ -152,16 +204,36 @@ async function createTextureFromSpriteData(
 }
 
 /**
+ * Synchronous fast-path returning an already-cached (or synchronously buildable
+ * from a warmed sheet in `Assets.cache`) card texture without awaiting microtasks.
+ */
+export function getCachedCardTexture(cardId: CardId): Texture | null {
+  const cacheKey = `card:${cardId}`;
+  const cached = textureCache.get(cacheKey);
+  if (cached && !cached.destroyed && !cached.source?.destroyed) {
+    return cached;
+  }
+
+  const spriteData = getCardSpriteData(cardId);
+  if (!spriteData || !Assets.cache.has(spriteData.src)) {
+    return null;
+  }
+  const baseTexture = Assets.cache.get<Texture>(spriteData.src);
+  if (!baseTexture || baseTexture.destroyed || baseTexture.source?.destroyed) {
+    return null;
+  }
+  return buildInsetCardTextureSync(cacheKey, baseTexture, spriteData);
+}
+
+/**
  * Get a PixiJS texture for a card (spell, AA, basic/advanced action).
  * Uses cardAtlas.ts for sprite data lookup.
  */
 export async function getCardTexture(cardId: CardId): Promise<Texture> {
+  const syncHit = getCachedCardTexture(cardId);
+  if (syncHit) return syncHit;
+
   const cacheKey = `card:${cardId}`;
-
-  // Check cache first
-  const cached = textureCache.get(cacheKey);
-  if (cached) return cached;
-
   const spriteData = getCardSpriteData(cardId);
 
   if (!spriteData) {
@@ -171,6 +243,47 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
   }
 
   return createTextureFromSpriteData(cacheKey, spriteData);
+}
+
+/** Synchronous fast-path for the shared rounded card-back texture (used by Spectator fan). */
+export function getCachedCardBackTexture(): Texture | null {
+  const cached = textureCache.get(CARD_BACK_CACHE_KEY);
+  if (cached && !cached.destroyed && !cached.source?.destroyed) {
+    return cached;
+  }
+  const backUrl = getCardBackUrl();
+  if (!Assets.cache.has(backUrl)) return null;
+  const baseTexture = Assets.cache.get<Texture>(backUrl);
+  if (!baseTexture || baseTexture.destroyed || baseTexture.source?.destroyed) {
+    return null;
+  }
+  return buildInsetCardBackTextureSync(baseTexture);
+}
+
+/** Load and cache the shared rounded card-back texture (`atlas/cards/card_back.jpg`). */
+export async function getCardBackTexture(): Promise<Texture> {
+  const syncHit = getCachedCardBackTexture();
+  if (syncHit) return syncHit;
+
+  const existingPromise = loadingTextures.get(CARD_BACK_CACHE_KEY);
+  if (existingPromise) return existingPromise;
+
+  const loadPromise = (async () => {
+    try {
+      const baseTexture = await Assets.load<Texture>(getCardBackUrl());
+      const result = buildInsetCardBackTextureSync(baseTexture);
+      loadingTextures.delete(CARD_BACK_CACHE_KEY);
+      return result;
+    } catch (error) {
+      console.warn("[pixiTextureLoader] Failed to load card back texture:", error);
+      loadingTextures.delete(CARD_BACK_CACHE_KEY);
+      placeholderFallbackCount += 1;
+      return getPlaceholderTexture();
+    }
+  })();
+
+  loadingTextures.set(CARD_BACK_CACHE_KEY, loadPromise);
+  return loadPromise;
 }
 
 // ============================================================================
@@ -293,11 +406,11 @@ async function warmSpriteSheetsPolitely(generation: number): Promise<void> {
  * PixiJS Assets retains ownership of the base textures for sprite sheets.
  */
 export function disposeAllTextures(): void {
-  // Dispose all cached sub-textures
+  // Dispose borrowed sheet sub-textures (owned rounded textures are destroyed with their canvas source below).
   for (const texture of textureCache.values()) {
-    // Don't destroy the texture source (base texture) as it's shared
-    // Just destroy the sub-texture frame reference
-    texture.destroy(false);
+    if (!isOwnedRoundedCardTexture(texture) && !texture.destroyed) {
+      texture.destroy(false);
+    }
   }
   textureCache.clear();
 
@@ -307,6 +420,7 @@ export function disposeAllTextures(): void {
   failedSheetLoads.clear();
   clearCroppedSpriteCache();
   disposeCircularTokenTextures();
+  disposeRoundedCardTextures();
 
   // Dispose placeholder texture and canvas
   if (placeholderTexture) {
@@ -347,7 +461,11 @@ export function getPlaceholderFallbackCount(): number {
 export function disposeTexture(cacheKey: string): void {
   const texture = textureCache.get(cacheKey);
   if (texture) {
-    texture.destroy(false);
+    if (isOwnedRoundedCardTexture(texture)) {
+      disposeRoundedCardTexture(cacheKey);
+    } else if (!texture.destroyed) {
+      texture.destroy(false);
+    }
     textureCache.delete(cacheKey);
   }
 }

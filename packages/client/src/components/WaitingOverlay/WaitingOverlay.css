@@ -1,63 +1,221 @@
-/* Waiting Overlay - shown when not player's turn */
-.waiting-overlay {
+/* Non-blocking top-center Turn Spectator Dock (replaces full-screen WaitingOverlay scrim). */
+.waiting-overlay.spectator-dock {
   position: fixed;
-  inset: 0;
-  z-index: 1000; /* Above most UI, but below critical overlays */
-  background: var(--scrim-soft);
-  display: flex;
+  top: 0;
+  left: 50%;
+  z-index: 150;
+  box-sizing: border-box;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  pointer-events: none; /* Allow viewing game state */
-  animation: waiting-overlay-fade-in 0.3s ease;
-}
-
-.waiting-overlay__message {
-  position: relative;
-  font-family: var(--font-title);
-  font-size: 1.85rem;
-  font-weight: 400;
-  line-height: 1.15;
+  gap: 0.65rem;
+  min-height: 40px;
+  max-height: 44px;
+  padding: 0.28rem 0.55rem 0.3rem 0.5rem;
   color: var(--text-primary);
-  pointer-events: none;
-  padding: 1.15rem 2.1rem;
   background: var(--plate-surface);
   border: 1px solid var(--brass-rim);
-  border-radius: var(--radius-md);
-  box-shadow: var(--elev-plate), var(--elev-3);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  box-shadow: var(--bevel-highlight), var(--elev-plate);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  animation: spectator-dock-arrive 0.24s var(--ease-out-expo);
 }
 
-.waiting-overlay__message::before,
-.waiting-overlay__message::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  width: 22px;
-  height: 22px;
-  background: var(--ui-brass-corner) center / contain no-repeat;
-  opacity: 0.72;
+.spectator-dock--below-combat {
+  min-height: 34px;
+  max-height: 36px;
+  padding: 0.18rem 0.5rem;
+  border-top: 1px solid var(--brass-rim);
+  border-radius: var(--radius-sm);
+}
+
+.spectator-dock--behind-offers {
+  opacity: 0;
   pointer-events: none;
 }
 
-.waiting-overlay__message::before {
-  left: 3px;
+.spectator-dock__identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
 }
 
-.waiting-overlay__message::after {
-  right: 3px;
-  transform: scaleX(-1);
+.spectator-dock__portrait {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  box-sizing: border-box;
+  background: var(--spectator-hero-accent, var(--brass-trim));
+  clip-path: var(--hex-clip);
 }
 
-@keyframes waiting-overlay-fade-in {
+.spectator-dock__portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  clip-path: var(--hex-clip);
+}
+
+.spectator-dock__live-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgb(239 195 55 / 0.7);
+  animation: spectator-live-pulse 2.2s ease-in-out infinite;
+}
+
+.spectator-dock__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-title);
+  font-size: max(14px, 1.02rem);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-weight: 400;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.spectator-dock__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem 0.12rem;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-xs);
+}
+
+.spectator-dock__tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding-left: 0.55rem;
+  border-left: 1px solid var(--brass-subtle);
+}
+
+.spectator-dock__tally-item {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.spectator-dock__tally-item + .spectator-dock__tally-item::before {
+  content: "·";
+  margin-right: 0.32rem;
+  color: var(--brass-subtle);
+}
+
+.spectator-dock__switcher {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--table-deep);
+  border: 1px solid var(--brass-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.spectator-dock__switch-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 26px;
+  padding: 0.14rem 0.56rem 0.18rem;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.spectator-dock__switch-btn:hover {
+  color: var(--text-primary);
+  background: rgb(255 244 214 / 0.08);
+}
+
+.spectator-dock__switch-btn[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--table-lit);
+  box-shadow: inset 0 0 0 1px var(--brass-rim);
+}
+
+.spectator-dock__switch-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.spectator-dock__activity-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgb(239 195 55 / 0.85);
+}
+
+/* Narrow HUD gap guardrail (960x640, 1024x768): compact single-row <= 38px height. */
+.spectator-dock--narrow {
+  gap: 0.42rem;
+  min-height: 36px;
+  max-height: 38px;
+  padding: 0.18rem 0.38rem;
+}
+
+.spectator-dock--narrow .spectator-dock__portrait {
+  width: 24px;
+  height: 24px;
+}
+
+.spectator-dock--narrow .spectator-dock__badge {
+  display: none;
+}
+
+.spectator-dock--narrow .spectator-dock__switch-btn {
+  padding: 0.12rem 0.42rem 0.14rem;
+}
+
+@keyframes spectator-dock-arrive {
   from {
     opacity: 0;
+    transform: translate(-50%, -100%);
   }
-  to {
-    opacity: 1;
-  }
+}
+
+@keyframes spectator-live-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .waiting-overlay {
+  .waiting-overlay.spectator-dock,
+  .spectator-dock__live-dot {
     animation: none;
   }
 }

@@ -75,6 +75,7 @@ export {
   formatCombatPhase,
   formatTimeOfDay,
   formatTimeOfDayGlyph,
+  humanizeEffectDescription,
   parseDarknessCheckEvent,
   parseManaPaymentText,
   type ParsedDarknessCheckEvent,

@@ -1,6 +1,11 @@
 /** The cards lying in front of the player this turn, and how each was played. */
 
-import { parseManaPaymentText, type BasicManaColor, type RustEvent } from "@mage-knight/shared";
+import {
+  humanizeEffectDescription,
+  parseManaPaymentText,
+  type BasicManaColor,
+  type RustEvent,
+} from "@mage-knight/shared";
 import { RUST_EVENT_ROUND_ENDED, RUST_EVENT_TURN_STARTED, type CardId } from "../../rust/types";
 import type { GameEvent } from "../../rust/generated/GameEvent";
 import { CARD_ASPECT, type Viewport } from "../CardInteraction/cardStageGeometry";
@@ -204,9 +209,10 @@ export function formatPlayedCardEffect(
   effectDescription: string | undefined,
   mode?: CardPlayedEvent["mode"],
 ): string | null {
-  const raw = effectDescription?.trim();
+  const trimmed = effectDescription?.trim();
+  const raw = trimmed ? humanizeEffectDescription(trimmed) : undefined;
   if (raw) {
-    const rangedOrSiege = raw.match(/^(Ranged|Siege)\s+Attack\s+(\d+)(?:\s+(Fire|Ice|ColdFire))?$/i);
+    const rangedOrSiege = raw.match(/^(Ranged|Siege)\s+Attack\s+(\d+)(?:\s+(Fire|Ice|Cold\s*Fire))?$/i);
     if (rangedOrSiege) {
       const kind = rangedOrSiege[1]!;
       const amount = rangedOrSiege[2]!;
@@ -214,7 +220,7 @@ export function formatPlayedCardEffect(
       return `+${amount}${elem} ${kind}`;
     }
 
-    const attack = raw.match(/^Attack\s+(\d+)(?:\s+(Fire|Ice|ColdFire))?$/i);
+    const attack = raw.match(/^Attack\s+(\d+)(?:\s+(Fire|Ice|Cold\s*Fire))?$/i);
     if (attack) {
       const amount = attack[1]!;
       const elem = attack[2];
@@ -236,8 +242,8 @@ export function formatPlayedCardEffect(
       if (rest.length <= 14) return `+${rest}`;
     }
 
-    if (raw.length <= 16) return raw;
-    return `${raw.slice(0, 15).trimEnd()}…`;
+    if (raw.length <= 18) return raw;
+    return `${raw.slice(0, 17).trimEnd()}…`;
   }
 
   if (mode && typeof mode === "object" && "sideways" in mode) {

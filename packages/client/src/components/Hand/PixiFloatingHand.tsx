@@ -11,10 +11,17 @@
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Container, Graphics, Sprite, Text } from "pixi.js";
+import { Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
 import { CARD_WOUND, formatEntityName, type PlayableCard } from "@mage-knight/shared";
 import type { CardId } from "../../rust/types";
-import { getCardTexture, getPlaceholderTexture, getWarmedSheetSource } from "../../utils/pixiTextureLoader";
+import {
+  getCachedCardBackTexture,
+  getCachedCardTexture,
+  getCardBackTexture,
+  getCardTexture,
+  getPlaceholderTexture,
+  getWarmedSheetSource,
+} from "../../utils/pixiTextureLoader";
 import { getCardSpriteData, getInsetSpriteSourceRect } from "../../utils/cardAtlas";
 import { requestCroppedSprite } from "../../utils/warmedSpriteCanvas";
 import { calculateZIndex, CARD_FAN_BASE_SCALE, CARD_FAN_HOVER, type CardFanViewMode } from "../../utils/cardFanLayout";
@@ -59,22 +66,200 @@ const HOVER_DURATION_MS = CARD_FAN_HOVER.durationSec * 1000; // matches the card
 const CARD_TO_STAGE_DURATION_MS = 300;
 const CARD_RETURN_DURATION_MS = 300;
 const CARD_HANDOVER_DURATION_MS = 150;
+/** Smooth upward glide for surviving hand cards after a staged card lands on the played mat. */
+export const CARD_LIFT_AFTER_PLAY_DURATION_MS = 240;
 /** While a card is held up, the rest of the hand sinks by this share of its height. */
 const LOWERED_HAND_SHARE = 0.5;
 const STAGED_CARD_Z_INDEX = 1000;
 
-const CARD_EDGE_WIDTH = 3;
-const PARLEY_DIRECT_EDGE_WIDTH = 3.5;
-const PLAYABLE_EDGE_COLOR = 0xf6f4d6;
-const PARLEY_DIRECT_EDGE_COLOR = 0xefc337;
-const IDLE_EDGE_COLOR = 0x1b2438;
-const IDLE_CARD_TINT = 0x9aa5b8;
+const CARD_CORNER_RADIUS_SHARE = 0.046;
+const PLAYABLE_BEVEL_WIDTH = 1.75;
+const HOVER_BEVEL_WIDTH = 2.25;
+const IDLE_BEVEL_WIDTH = 1.5;
+const PARLEY_DIRECT_EDGE_WIDTH = 2.5;
+const STAGED_BEVEL_LOCAL_WIDTH = 0.9;
+const CASING_WIDTH = 1;
+
+const CARD_FRAME_PALETTE = {
+  day: {
+    playableAura: 0xefc337,
+    playableAuraAlpha: 0.2,
+    playableRim: 0xc6a04e,
+    casing: 0x121722,
+    idleRim: 0x182030,
+    idleTint: 0x8d97aa,
+  },
+  night: {
+    playableAura: 0x9eb8e8,
+    playableAuraAlpha: 0.24,
+    playableRim: 0xa2b6d8,
+    casing: 0x0a0e1a,
+    idleRim: 0x0d1222,
+    idleTint: 0x7f8ba6,
+  },
+} as const;
+
+const ACTIVE_GOLD_RIM = 0xefc337;
 const PARLEY_PILL_BG = 0x171e2c;
 const PARLEY_PILL_TEXT = 0xf6f1db;
 const PARLEY_SIDEWAYS_EDGE = 0x9a8150;
 const WOUND_BADGE_BG = 0x7a2a31;
 const WOUND_BADGE_EDGE = 0xe89c8a;
 const WOUND_BADGE_TEXT = 0xfff1e6;
+
+function isDomNight(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-time-of-day") === "night"
+  );
+}
+
+/** Draw grounding shadow + burnished brass/silver bevel framing (zero flat white borders). */
+function buildHandCardFrames(params: {
+  readonly width: number;
+  readonly height: number;
+  readonly isPlayable: boolean;
+  readonly isParleyDirect: boolean;
+  readonly isStackedWound: boolean;
+  readonly isNight: boolean;
+}): {
+  readonly restFrame: Graphics;
+  readonly hoverFrame: Graphics | null;
+  readonly stagedFrame: Graphics | null;
+} {
+  const { width, height, isPlayable, isParleyDirect, isStackedWound, isNight } = params;
+  const radius = width * CARD_CORNER_RADIUS_SHARE;
+  const palette = isNight ? CARD_FRAME_PALETTE.night : CARD_FRAME_PALETTE.day;
+
+  const restFrame = new Graphics();
+  restFrame.label = "card-frame-rest";
+
+  if (isParleyDirect) {
+    // Grounding shadow
+    restFrame.roundRect(-2, 4, width + 4, height + 4, radius + 2);
+    restFrame.fill({ color: 0x050810, alpha: 0.48 });
+    // Warm amber aura
+    restFrame.roundRect(-5, -5, width + 10, height + 10, radius + 5);
+    restFrame.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.3 });
+    // Dark hairline outer casing
+    const outer = PARLEY_DIRECT_EDGE_WIDTH + CASING_WIDTH;
+    restFrame.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
+    restFrame.fill({ color: palette.casing });
+    // Active Sun gold bevel
+    restFrame.roundRect(
+      -PARLEY_DIRECT_EDGE_WIDTH,
+      -PARLEY_DIRECT_EDGE_WIDTH,
+      width + PARLEY_DIRECT_EDGE_WIDTH * 2,
+      height + PARLEY_DIRECT_EDGE_WIDTH * 2,
+      radius + PARLEY_DIRECT_EDGE_WIDTH,
+    );
+    restFrame.fill({ color: ACTIVE_GOLD_RIM });
+  } else if (isPlayable) {
+    // Grounding contact shadow (y+4)
+    restFrame.roundRect(-2, 4, width + 4, height + 4, radius + 2);
+    restFrame.fill({ color: 0x050810, alpha: 0.48 });
+    // Subtle warm gold (Day) / cool moonlight-silver (Night) outer aura
+    const aura = PLAYABLE_BEVEL_WIDTH + 2.5;
+    restFrame.roundRect(-aura, -aura, width + aura * 2, height + aura * 2, radius + aura);
+    restFrame.fill({ color: palette.playableAura, alpha: palette.playableAuraAlpha });
+    // 1px dark hairline casing
+    const outer = PLAYABLE_BEVEL_WIDTH + CASING_WIDTH;
+    restFrame.roundRect(-outer, -outer, width + outer * 2, height + outer * 2, radius + outer);
+    restFrame.fill({ color: palette.casing });
+    // 1.75px burnished antique-gold (Day) / moonlit-brass (Night) bevel
+    restFrame.roundRect(
+      -PLAYABLE_BEVEL_WIDTH,
+      -PLAYABLE_BEVEL_WIDTH,
+      width + PLAYABLE_BEVEL_WIDTH * 2,
+      height + PLAYABLE_BEVEL_WIDTH * 2,
+      radius + PLAYABLE_BEVEL_WIDTH,
+    );
+    restFrame.fill({ color: palette.playableRim });
+  } else {
+    // Slim 1.5px oiled-iron (Day) / deep-slate (Night) rim + soft grounding shadow
+    restFrame.roundRect(-2, 3, width + 4, height + 4, radius + 2);
+    restFrame.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
+    restFrame.roundRect(
+      -IDLE_BEVEL_WIDTH,
+      -IDLE_BEVEL_WIDTH,
+      width + IDLE_BEVEL_WIDTH * 2,
+      height + IDLE_BEVEL_WIDTH * 2,
+      radius + IDLE_BEVEL_WIDTH,
+    );
+    restFrame.fill({ color: palette.idleRim });
+  }
+
+  let hoverFrame: Graphics | null = null;
+  let stagedFrame: Graphics | null = null;
+  if (isPlayable) {
+    hoverFrame = new Graphics();
+    hoverFrame.label = "card-frame-hover";
+    hoverFrame.visible = false;
+    // Elevated hover shadow (y+8)
+    hoverFrame.roundRect(-2, 8, width + 4, height + 4, radius + 2);
+    hoverFrame.fill({ color: 0x050810, alpha: 0.56 });
+    // Soft golden lift halo
+    const hoverAura = HOVER_BEVEL_WIDTH + 3;
+    hoverFrame.roundRect(-hoverAura, -hoverAura, width + hoverAura * 2, height + hoverAura * 2, radius + hoverAura);
+    hoverFrame.fill({ color: ACTIVE_GOLD_RIM, alpha: 0.32 });
+    const hoverOuter = HOVER_BEVEL_WIDTH + CASING_WIDTH;
+    hoverFrame.roundRect(
+      -hoverOuter,
+      -hoverOuter,
+      width + hoverOuter * 2,
+      height + hoverOuter * 2,
+      radius + hoverOuter,
+    );
+    hoverFrame.fill({ color: palette.casing });
+    hoverFrame.roundRect(
+      -HOVER_BEVEL_WIDTH,
+      -HOVER_BEVEL_WIDTH,
+      width + HOVER_BEVEL_WIDTH * 2,
+      height + HOVER_BEVEL_WIDTH * 2,
+      radius + HOVER_BEVEL_WIDTH,
+    );
+    hoverFrame.fill({ color: ACTIVE_GOLD_RIM });
+
+    // Scale-compensated slim bevel for staged card (never bloats to 6px at ~2.1x stage scale)
+    stagedFrame = new Graphics();
+    stagedFrame.label = "card-frame-staged";
+    stagedFrame.visible = false;
+    stagedFrame.roundRect(-1.5, 3, width + 3, height + 3, radius + 1.5);
+    stagedFrame.fill({ color: 0x050810, alpha: 0.44 });
+    const stagedOuter = STAGED_BEVEL_LOCAL_WIDTH + 0.5;
+    stagedFrame.roundRect(
+      -stagedOuter,
+      -stagedOuter,
+      width + stagedOuter * 2,
+      height + stagedOuter * 2,
+      radius + stagedOuter,
+    );
+    stagedFrame.fill({ color: palette.casing });
+    stagedFrame.roundRect(
+      -STAGED_BEVEL_LOCAL_WIDTH,
+      -STAGED_BEVEL_LOCAL_WIDTH,
+      width + STAGED_BEVEL_LOCAL_WIDTH * 2,
+      height + STAGED_BEVEL_LOCAL_WIDTH * 2,
+      radius + STAGED_BEVEL_LOCAL_WIDTH,
+    );
+    stagedFrame.fill({ color: palette.playableRim });
+  }
+
+  return { restFrame, hoverFrame, stagedFrame };
+}
+
+function setCardFrameMode(
+  container: Container,
+  mode: "rest" | "hover" | "staged",
+): void {
+  const restFrame = container.getChildByLabel("card-frame-rest");
+  const hoverFrame = container.getChildByLabel("card-frame-hover");
+  const stagedFrame = container.getChildByLabel("card-frame-staged");
+  if (!hoverFrame && !stagedFrame) return;
+  if (restFrame) restFrame.visible = mode === "rest";
+  if (hoverFrame) hoverFrame.visible = mode === "hover";
+  if (stagedFrame) stagedFrame.visible = mode === "staged";
+}
 
 const INTERACTIVE_SELECTOR = 'button, [role="button"], input, select, a, [data-interactive="true"]';
 
@@ -100,6 +285,13 @@ interface PixiFloatingHandProps {
   parleyCardModes?: ReadonlyMap<number, ParleyCardMode>;
   /** Latest engine snapshot epoch rendered onto the Pixi hand (used by E2E bridge). */
   epoch?: number;
+  /** True when the tabletop is in Night mode (shifts playable rim to moonlit silver-brass). */
+  isNight?: boolean;
+  /**
+   * Read-only spectator card-back fan count (renders `cardBackCount` fanned `card_back.jpg`
+   * backs with zero secret hand IDs and zero pointer/keyboard interaction).
+   */
+  cardBackCount?: number;
   /** Notifies parent when pointer/keyboard hover changes so overlays like Expand Hand yield cleanly. */
   onHoverChange?: (hoveredIndex: number | null) => void;
 }
@@ -139,8 +331,19 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   isParleying = false,
   parleyCardModes,
   epoch,
+  isNight,
+  cardBackCount,
   onHoverChange,
 }: PixiFloatingHandProps) {
+  const effectiveNight = isNight ?? isDomNight();
+  const isSpectatorCardBacks = typeof cardBackCount === "number";
+  const effectiveHand = useMemo<readonly CardId[]>(
+    () =>
+      isSpectatorCardBacks
+        ? Array.from({ length: Math.max(0, cardBackCount) }, (_, idx) => `__card_back_${idx}` as CardId)
+        : hand,
+    [isSpectatorCardBacks, cardBackCount, hand],
+  );
   const { isOverlayActive, hasDismissiblePanel } = useOverlayFlags();
   const { state: cardInteractionState } = useCardInteraction();
 
@@ -159,9 +362,11 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   const needsRebuildAfterReturnRef = useRef(false);
   /** True while a cancelled card is animating back before a deferred geometry rebuild. */
   const isReturningRef = useRef(false);
+  /** Smoothly lift surviving cards back from sunken pose after a staged card commits to PlayArea. */
+  const shouldLiftRemainingAfterPlayRef = useRef(false);
   /** Height at which the currently retained card sprites were drawn. */
   const drawnCardHeightRef = useRef(0);
-  /** The hand those sprites show. It lags behind `hand` while new textures load. */
+  /** The hand those sprites show. It lags behind `effectiveHand` while new textures load. */
   const drawnHandRef = useRef<readonly CardId[]>([]);
   const epochRef = useRef<number | null>(epoch ?? null);
   const renderedEpochRef = useRef<number | null>(null);
@@ -173,6 +378,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     cardContainersRef.current.clear();
     needsRebuildAfterReturnRef.current = false;
     isReturningRef.current = false;
+    shouldLiftRemainingAfterPlayRef.current = false;
   }, []);
 
   const {
@@ -197,18 +403,26 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   /** Bumped to redraw the hand once a staged card has left it. */
   const [rebuildCount, setRebuildCount] = useState(0);
 
-  const cardCount = hand.length;
+  const cardCount = effectiveHand.length;
 
   const card = useMemo(() => {
     const height = Math.round(viewport.height * CARD_FAN_BASE_SCALE);
     return { height, width: Math.round(height * CARD_ASPECT) };
   }, [viewport.height]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     epochRef.current = epoch ?? null;
     viewModeRef.current = viewMode;
     isActiveRef.current = isActive;
-  }, [epoch, viewMode, isActive]);
+    if (
+      stagedIndexRef.current === null &&
+      !isReturningRef.current &&
+      drawnHandRef.current === effectiveHand &&
+      (effectiveHand.length === 0 || cardContainersRef.current.size === effectiveHand.length)
+    ) {
+      renderedEpochRef.current = epochRef.current;
+    }
+  }, [epoch, viewMode, isActive, effectiveHand]);
 
   const focusBottomClearance = useMemo(() => {
     if (viewMode !== "focus" || typeof document === "undefined") return undefined;
@@ -224,32 +438,47 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     return maxHeight > 0 ? maxHeight : undefined;
   }, [viewMode, viewport.height]);
 
-  const playableIndices = useMemo(() => new Set(playableCards.keys()), [playableCards]);
+  const playableIndices = useMemo(
+    () => (isSpectatorCardBacks ? new Set<number>() : new Set(playableCards.keys())),
+    [isSpectatorCardBacks, playableCards],
+  );
   const compaction = useMemo(
-    () => computeHandCompaction(hand, playableIndices, viewMode),
-    [hand, playableIndices, viewMode],
+    () => computeHandCompaction(effectiveHand, playableIndices, viewMode),
+    [effectiveHand, playableIndices, viewMode],
   );
 
   const restPoses = useMemo(
-    () => getCompactedRestPoses(hand, compaction, card.width, viewMode, viewport, card.height),
-    [hand, compaction, card.width, card.height, viewMode, viewport],
+    () => getCompactedRestPoses(effectiveHand, compaction, card.width, viewMode, viewport, card.height),
+    [effectiveHand, compaction, card.width, card.height, viewMode, viewport],
   );
 
-  // Tuck the fanned hand softly downward while a right-docked scouting panel (e.g. SitePanel)
-  // is open on tighter screens so cards are never chopped mid-face across the panel border.
+  // Tuck the fanned hand softly downward and clear of right-docked scouting panels (e.g. SitePanel)
+  // so rightmost cards are never sliced mid-face on 960x640 or 1024x768 viewports.
   const isTuckedForPanel = hasDismissiblePanel && !inCombat && viewMode === "ready";
 
   const placement = useMemo(() => {
+    const handWidth = getHandWidth(compaction.primaryIndices.length, card.width, viewMode, viewport, card.height);
     const base = getHandPlacement(
       viewMode,
       viewport,
-      getHandWidth(compaction.primaryIndices.length, card.width, viewMode, viewport, card.height),
+      handWidth,
       card.height,
       focusBottomClearance,
     );
     if (!isTuckedForPanel) return base;
+    let shiftedX = base.x;
+    if (viewport.width > 768) {
+      const sitePanelWidth = Math.min(Math.max(viewport.width * 0.34, 300), 396);
+      const panelLeft = viewport.width - sitePanelWidth;
+      const visualHalfW = (handWidth * base.scale) / 2 + 16;
+      const maxCenterX = panelLeft - visualHalfW;
+      if (shiftedX > maxCenterX) {
+        shiftedX = Math.max(visualHalfW + 8, maxCenterX);
+      }
+    }
     return {
       ...base,
+      x: Math.round(shiftedX),
       y: base.y + Math.round(card.height * 0.42),
     };
   }, [viewMode, viewport, compaction.primaryIndices.length, card, focusBottomClearance, isTuckedForPanel]);
@@ -320,7 +549,9 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       cardContainersRef.current.forEach((container, index) => {
         const isStackedWound = comp.isCompacted && comp.stackedIndices.has(index);
         container.zIndex = isStackedWound ? -10 - index : calculateZIndex(index, count, topIndexRef.current);
-        const pose = !isStackedWound && index === nextHovered ? raised[index] : rest[index];
+        const isRaised = !isStackedWound && index === nextHovered;
+        setCardFrameMode(container, isRaised ? "hover" : "rest");
+        const pose = isRaised ? raised[index] : rest[index];
         if (!pose) return;
         // Skip scheduling no-op tweens on cards already resting at their exact pose.
         if (isAtPose(container, pose) && !animManager?.isAnimating(`hand-card-${index}`)) {
@@ -414,18 +645,13 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     }
   }, [app, overlayLayer, isAppReady, handContainerRef, animationManagerRef, isActive, viewMode, isTuckedForPanel, placement]);
 
-  // Draw the cards.
-  useEffect(() => {
+  // Draw the cards (synchronous fast-path when cached so post-play hand lift has zero frame gap).
+  useLayoutEffect(() => {
     const handContainer = handContainerRef.current;
     if (!handContainer || handContainer.destroyed || !isAppReady) return;
     let isStale = false;
 
-    const drawCards = async () => {
-      if (stagedIndexRef.current !== null) {
-        needsRebuildAfterReturnRef.current = true;
-        return;
-      }
-      const textures = await Promise.all(hand.map((cardId) => getCardTexture(cardId)));
+    const renderWithTextures = (textures: readonly Texture[]) => {
       if (isStale || isDestroyedRef.current || handContainer.destroyed) return;
       // A staged card belongs to the stage until its play resolves.
       if (stagedIndexRef.current !== null) {
@@ -434,9 +660,13 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       }
       needsRebuildAfterReturnRef.current = false;
       isReturningRef.current = false;
+      const shouldLiftFromLowered =
+        shouldLiftRemainingAfterPlayRef.current && !isSpectatorCardBacks && !prefersReducedMotion();
+      shouldLiftRemainingAfterPlayRef.current = false;
+
       drawnCardHeightRef.current = card.height;
       drawnCardSizeRef.current = card;
-      drawnHandRef.current = hand;
+      drawnHandRef.current = effectiveHand;
       renderedEpochRef.current = epochRef.current;
 
       for (const child of handContainer.removeChildren()) child.destroy({ children: true });
@@ -446,56 +676,54 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         if (compaction.isCompacted && compaction.stackedIndices.has(index)) {
           return -10 - index;
         }
-        return calculateZIndex(index, hand.length, topIndexRef.current);
+        return calculateZIndex(index, effectiveHand.length, topIndexRef.current);
       };
 
-      hand.forEach((cardId, index) => {
+      const palette = effectiveNight ? CARD_FRAME_PALETTE.night : CARD_FRAME_PALETTE.day;
+
+      effectiveHand.forEach((cardId, index) => {
         const rest = restPoses[index];
         const raised = raisedPoses[index];
         if (!rest || !raised) return;
-        const isPlayable = playableCards.has(index);
+        const isPlayable = !isSpectatorCardBacks && playableCards.has(index);
         const isStackedWound = compaction.isCompacted && compaction.stackedIndices.has(index);
-        const parleyMode = isParleying ? parleyCardModes?.get(index) : undefined;
+        const parleyMode = !isSpectatorCardBacks && isParleying ? parleyCardModes?.get(index) : undefined;
         const isParleyDirect = parleyMode === "direct";
-        const edgeWidth = isParleyDirect ? PARLEY_DIRECT_EDGE_WIDTH : CARD_EDGE_WIDTH;
+        const isHovered = !isSpectatorCardBacks && !isStackedWound && hoveredIndexRef.current === index;
+        const targetPose = isHovered ? raised : rest;
 
         const cardContainer = new Container();
         cardContainer.pivot.set(card.width / 2, card.height);
         cardContainer.eventMode = "none";
         cardContainer.zIndex = computeCardZIndex(index);
-        applyPose(cardContainer, !isStackedWound && hoveredIndexRef.current === index ? raised : rest);
+        if (shouldLiftFromLowered) {
+          applyPose(cardContainer, {
+            ...rest,
+            y: rest.y + card.height * LOWERED_HAND_SHARE,
+          });
+        } else {
+          applyPose(cardContainer, targetPose);
+        }
 
-        const radius = card.width * 0.045;
-        // Combine drop shadow and card edge into a single Graphics node (halves hand Graphics draw calls).
-        const frame = new Graphics();
-        frame.roundRect(
-          -edgeWidth - 3,
-          -edgeWidth + 3,
-          card.width + edgeWidth * 2,
-          card.height + edgeWidth * 2,
-          radius + edgeWidth
-        );
-        frame.fill({ color: 0x050810, alpha: isStackedWound ? 0.24 : 0.36 });
-        frame.roundRect(
-          -edgeWidth,
-          -edgeWidth,
-          card.width + edgeWidth * 2,
-          card.height + edgeWidth * 2,
-          radius + edgeWidth
-        );
-        frame.fill({
-          color: isParleyDirect
-            ? PARLEY_DIRECT_EDGE_COLOR
-            : isPlayable
-              ? PLAYABLE_EDGE_COLOR
-              : IDLE_EDGE_COLOR,
+        const { restFrame, hoverFrame, stagedFrame } = buildHandCardFrames({
+          width: card.width,
+          height: card.height,
+          isPlayable,
+          isParleyDirect,
+          isStackedWound,
+          isNight: effectiveNight,
         });
-        cardContainer.addChild(frame);
+        cardContainer.addChild(restFrame);
+        if (hoverFrame) cardContainer.addChild(hoverFrame);
+        if (stagedFrame) cardContainer.addChild(stagedFrame);
+        if (isHovered) setCardFrameMode(cardContainer, "hover");
 
         const sprite = new Sprite(textures[index] ?? getPlaceholderTexture());
         sprite.width = card.width;
         sprite.height = card.height;
-        if (!isPlayable && cardId !== CARD_WOUND) sprite.tint = IDLE_CARD_TINT;
+        if (!isSpectatorCardBacks && !isPlayable && cardId !== CARD_WOUND) {
+          sprite.tint = palette.idleTint;
+        }
         if (isStackedWound) sprite.tint = 0xbfc6d4;
         cardContainer.addChild(sprite);
 
@@ -521,7 +749,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
           pill.roundRect(-badgeW / 2, -badgeH / 2, badgeW, badgeH, 5);
           pill.fill({ color: PARLEY_PILL_BG, alpha: 0.96 });
           pill.stroke({
-            color: isDirect ? PARLEY_DIRECT_EDGE_COLOR : PARLEY_SIDEWAYS_EDGE,
+            color: isDirect ? ACTIVE_GOLD_RIM : PARLEY_SIDEWAYS_EDGE,
             width: isDirect ? 1.4 : 1.1,
           });
           if (label.width > badgeW - 8) {
@@ -533,7 +761,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
           cardContainer.addChild(badge);
         }
 
-        if (compaction.isCompacted && compaction.anchorIndex === index) {
+        if (!isSpectatorCardBacks && compaction.isCompacted && compaction.anchorIndex === index) {
           const badge = new Container();
           badge.label = "hand-wound-stack-badge";
           const label = new Text({
@@ -564,15 +792,68 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
 
         handContainer.addChild(cardContainer);
         cardContainersRef.current.set(index, cardContainer);
+        if (shouldLiftFromLowered) {
+          poseCard(index, targetPose, CARD_LIFT_AFTER_PLAY_DURATION_MS);
+        }
       });
       handContainer.sortChildren();
     };
 
-    void drawCards();
+    if (stagedIndexRef.current !== null) {
+      needsRebuildAfterReturnRef.current = true;
+      return;
+    }
+
+    if (effectiveHand.length === 0) {
+      renderWithTextures([]);
+      return;
+    }
+
+    if (isSpectatorCardBacks) {
+      const cachedBack = getCachedCardBackTexture();
+      if (cachedBack) {
+        renderWithTextures(effectiveHand.map(() => cachedBack));
+        return;
+      }
+      void getCardBackTexture().then((backTex) => {
+        renderWithTextures(effectiveHand.map(() => backTex));
+      });
+      return () => {
+        isStale = true;
+      };
+    }
+
+    const syncTextures = effectiveHand.map((cardId) => getCachedCardTexture(cardId));
+    if (syncTextures.every((tex): tex is Texture => tex !== null)) {
+      renderWithTextures(syncTextures);
+      return;
+    }
+
+    void Promise.all(effectiveHand.map((cardId) => getCardTexture(cardId))).then((textures) => {
+      renderWithTextures(textures);
+    });
     return () => {
       isStale = true;
     };
-  }, [app, overlayLayer, hand, compaction, restPoses, raisedPoses, card, isAppReady, handContainerRef, isDestroyedRef, playableCards, isParleying, parleyCardModes, rebuildCount]);
+  }, [
+    app,
+    overlayLayer,
+    effectiveHand,
+    isSpectatorCardBacks,
+    effectiveNight,
+    compaction,
+    restPoses,
+    raisedPoses,
+    card,
+    isAppReady,
+    handContainerRef,
+    isDestroyedRef,
+    playableCards,
+    isParleying,
+    parleyCardModes,
+    poseCard,
+    rebuildCount,
+  ]);
 
   // Re-sync hover poses if card geometry changes while a card is already hovered.
   useEffect(() => {
@@ -621,6 +902,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       const container = cardContainersRef.current.get(index);
       if (container && !container.destroyed) {
         container.zIndex = calculateZIndex(index, cardCount, topIndexRef.current);
+        setCardFrameMode(container, "rest");
         const badge = container.getChildByLabel("parley-card-badge");
         if (badge) badge.visible = true;
       }
@@ -639,18 +921,19 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     const stagedIndex = stagedIndexRef.current;
     if (stagedIndex === null) return;
 
-    const releaseStagedCard = () => {
+    const releaseStagedCard = (liftRemaining: boolean) => {
       stagedIndexRef.current = null;
       needsRebuildAfterReturnRef.current = false;
+      shouldLiftRemainingAfterPlayRef.current = liftRemaining;
       topIndexRef.current = null;
       hoverCard(null);
       setRebuildCount((count) => count + 1);
     };
 
     if (cardInteractionState.type === CARD_INTERACTION_STATE_EFFECT_CHOICE) {
-      poseCard(stagedIndex, { alpha: 0 }, CARD_HANDOVER_DURATION_MS, releaseStagedCard);
+      poseCard(stagedIndex, { alpha: 0 }, CARD_HANDOVER_DURATION_MS, () => releaseStagedCard(false));
     } else if (cardInteractionState.type === CARD_INTERACTION_STATE_IDLE && selectedIndex === null) {
-      releaseStagedCard();
+      releaseStagedCard(true);
     }
   }, [cardInteractionState.type, selectedIndex, poseCard, hoverCard]);
 
@@ -673,6 +956,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     const spriteHeight = drawnCardHeightRef.current || card.height;
 
     container.zIndex = STAGED_CARD_Z_INDEX;
+    setCardFrameMode(container, "staged");
     const parleyBadge = container.getChildByLabel("parley-card-badge");
     if (parleyBadge) parleyBadge.visible = false;
     handContainer.sortChildren();
@@ -841,13 +1125,15 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     });
   }, [app, animationManagerRef]);
 
-  const ignoresPointer = shouldIgnoreHandClick({
-    viewMode,
-    isActive,
-    isOverlayActive,
-    inCombat,
-    cardInteractionType: cardInteractionState.type,
-  });
+  const ignoresPointer =
+    isSpectatorCardBacks ||
+    shouldIgnoreHandClick({
+      viewMode,
+      isActive,
+      isOverlayActive,
+      inCombat,
+      cardInteractionType: cardInteractionState.type,
+    });
 
   useEffect(() => {
     if (!ignoresPointer) return;

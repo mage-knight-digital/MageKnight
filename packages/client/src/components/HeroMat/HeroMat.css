@@ -33,6 +33,29 @@
 
 .hero-mat--arriving { animation: hero-mat-arrive 0.45s var(--ease-out-expo); }
 
+/* Distinct cool tarnished-silver slate trim when spectating another hero's mat read-only. */
+.hero-mat--spectating {
+  border-top-color: #8294b4;
+  border-right-color: #8294b4;
+  box-shadow: inset 0 2px 0 rgb(150 172 212 / 0.24), var(--elev-plate);
+}
+
+.hero-mat__spectating-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-bottom: 0.45em;
+  padding: 0.12em 0.56em 0.16em;
+  font-family: var(--font-ui);
+  font-size: max(12px, 0.8em);
+  font-weight: 700;
+  line-height: 1.2;
+  color: #dbe6fa;
+  background: linear-gradient(90deg, rgb(36 48 72 / 0.94) 0%, rgb(24 32 48 / 0.88) 100%);
+  border: 1px solid #7d91b5;
+  border-radius: var(--radius-xs);
+}
+
 @keyframes hero-mat-arrive {
   from { transform: translateY(100%); }
 }

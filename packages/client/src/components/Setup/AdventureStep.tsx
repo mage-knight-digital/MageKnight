@@ -2494,7 +2494,7 @@ export function AdventureStep({
                                   {(customMapModified || customMapError) && (
                                     <button
                                       type="button"
-                                      className="setup-toggle"
+                                      className="setup-button setup-button--ghost setup-custom-map__reset"
                                       onClick={onResetCustomMap}
                                     >
                                       Reset to scenario defaults

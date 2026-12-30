@@ -162,9 +162,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.34em;
-  padding: 0.12em 0.68em;
-  border-radius: 999px;
+  padding: 0.16em 0.68em 0.18em;
+  border-radius: 0;
   border: 1px solid #b84440;
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
   background: linear-gradient(180deg, rgb(66 24 24 / 0.94) 0%, rgb(46 16 18 / 0.96) 100%);
   font-size: max(12px, 0.85em);
   font-weight: 700;
@@ -172,7 +173,7 @@
   line-height: 1.3;
   white-space: nowrap;
   color: #fde8e4;
-  box-shadow: 0 1px 6px rgb(6 9 16 / 0.45);
+  box-shadow: inset 0 1px 0 rgb(255 244 214 / 0.18), 0 1px 6px rgb(6 9 16 / 0.45);
   pointer-events: none;
 }
 

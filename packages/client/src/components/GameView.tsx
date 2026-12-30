@@ -13,7 +13,13 @@ import { useCinematic } from "../contexts/CinematicContext";
 import { useIsOverlayActive, useRegisterOverlay } from "../contexts/OverlayContext";
 import { ChunkErrorBoundary } from "./ChunkErrorBoundary";
 import { UnifiedCardMenu } from "./CardInteraction";
-import { WaitingOverlay } from "./WaitingOverlay";
+import {
+  resolveSpectatorContext,
+  SPECTATOR_VIEW_MY_HAND,
+  SPECTATOR_VIEW_WATCHING,
+  WaitingOverlay,
+  type SpectatorViewMode,
+} from "./WaitingOverlay";
 import { PixiHexGrid } from "./GameBoard/PixiHexGrid";
 import { ManaSourceOverlay } from "./GameBoard/ManaSourceOverlay";
 import { RoundBoard } from "./RoundBoard";
@@ -125,6 +131,47 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   const [wasParleying, setWasParleying] = useState(false);
   const [assaultLauncherHost, setAssaultLauncherHost] = useState<HTMLElement | null>(null);
   const [preAttendanceTacticSessionKey, setPreAttendanceTacticSessionKey] = useState<string | null>(null);
+  const [spectatorViewMode, setSpectatorViewMode] = useState<SpectatorViewMode>(SPECTATOR_VIEW_WATCHING);
+  const [prevSpectateSessionKey, setPrevSpectateSessionKey] = useState<string | null>(null);
+  const [lastSeenOpponentPlayCount, setLastSeenOpponentPlayCount] = useState(0);
+
+  const spectatorContext = useMemo(
+    () => resolveSpectatorContext(state, myPlayer, isMyTurn, legalActions),
+    [state, myPlayer, isMyTurn, legalActions],
+  );
+  const spectateSessionKey = spectatorContext.canSpectateOpponent
+    ? `${spectatorContext.activePlayer?.id ?? ""}:${state?.round ?? 0}`
+    : null;
+  const opponentPlayCount = spectatorContext.activePlayer?.playArea.length ?? 0;
+
+  // Reset to "Watching <Hero>" automatically whenever a new opponent's turn begins,
+  // and clear the activity dot whenever the player switches back to Watching.
+  if (spectateSessionKey !== prevSpectateSessionKey) {
+    setPrevSpectateSessionKey(spectateSessionKey);
+    setSpectatorViewMode(SPECTATOR_VIEW_WATCHING);
+    setLastSeenOpponentPlayCount(opponentPlayCount);
+  } else if (spectatorViewMode === SPECTATOR_VIEW_WATCHING && lastSeenOpponentPlayCount !== opponentPlayCount) {
+    setLastSeenOpponentPlayCount(opponentPlayCount);
+  }
+
+  const handleSpectatorViewModeChange = useCallback(
+    (nextMode: SpectatorViewMode) => {
+      setSpectatorViewMode(nextMode);
+      if (nextMode === SPECTATOR_VIEW_WATCHING) {
+        setLastSeenOpponentPlayCount(opponentPlayCount);
+      }
+    },
+    [opponentPlayCount],
+  );
+
+  const spectatedPlayer =
+    spectatorContext.canSpectateOpponent && spectatorViewMode === SPECTATOR_VIEW_WATCHING
+      ? spectatorContext.activePlayer
+      : null;
+  const hasNewOpponentPlay =
+    spectatorContext.canSpectateOpponent &&
+    spectatorViewMode === SPECTATOR_VIEW_MY_HAND &&
+    opponentPlayCount > lastSeenOpponentPlayCount;
 
   const chronicleNode = useMemo(() => <ActivityFeed />, []);
   const actionOverlayFlags = useMemo(() => {
@@ -279,8 +326,13 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
 
   return (
     <div className={appClassName}>
-      {/* Waiting overlay - shown when not player's turn */}
-      <WaitingOverlay />
+      {/* Non-blocking Turn Spectator Dock - shown when another player acts */}
+      <WaitingOverlay
+        spectatorViewMode={spectatorViewMode}
+        onSpectatorViewModeChange={handleSpectatorViewModeChange}
+        hasNewOpponentPlay={hasNewOpponentPlay}
+        isOfferViewVisible={effectiveOfferViewVisible}
+      />
 
       {/* Always-eligible / core overlays */}
       <UnifiedCardMenu />
@@ -407,7 +459,11 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         </div>
       </main>
 
-      <PlayerHand isOfferViewVisible={effectiveOfferViewVisible} onOfferViewChange={handleOfferViewChange} />
+      <PlayerHand
+        isOfferViewVisible={effectiveOfferViewVisible}
+        onOfferViewChange={handleOfferViewChange}
+        spectatedPlayer={spectatedPlayer}
+      />
       <TurnActions
         onOpenHealing={handleOpenHealing}
         onOpenOffer={handleOpenOffer}
@@ -415,6 +471,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
         isParleyTrayVisible={isParleyTrayVisible}
         chronicle={chronicleNode}
         assaultLauncherRef={setAssaultLauncherHost}
+        spectatedPlayer={spectatedPlayer}
       />
       {sessionMode === SESSION_MODE_REPLAY && (
         <ChunkErrorBoundary surfaceLabel="replay controls" onReturnToMenu={onReturnToMenu}>

@@ -11,6 +11,7 @@ import {
   getUnitSpriteStyle,
   loadAtlas,
   resetAtlasCache,
+  SPRITE_INSET_FRACTION,
 } from "../src/utils/cardAtlas";
 import {
   armBackgroundSpriteWarming,
@@ -51,7 +52,6 @@ const PART_SHEET_WIDTH = 8000;
 const PART_SHEET_HEIGHT = 4200;
 const WEBGL_MAX_TEXTURE_SIZE = 8192;
 const DISPLAY_HEIGHT = 180;
-const SPRITE_INSET_FRACTION = 0.015;
 
 interface FixturePart {
   file: string;
@@ -332,10 +332,12 @@ describe("advanced actions split sprite sheet", () => {
         });
 
         const texture = await getCardTexture(testCase.cardId);
-        expect(texture.frame.x).toBe(testCase.col * CARD_WIDTH);
-        expect(texture.frame.y).toBe(testCase.localRow * CARD_HEIGHT);
-        expect(texture.frame.width).toBe(CARD_WIDTH);
-        expect(texture.frame.height).toBe(CARD_HEIGHT);
+        const insetX = Math.round(CARD_WIDTH * SPRITE_INSET_FRACTION);
+        const insetY = Math.round(CARD_HEIGHT * SPRITE_INSET_FRACTION);
+        expect(texture.frame.x).toBe(testCase.col * CARD_WIDTH + insetX);
+        expect(texture.frame.y).toBe(testCase.localRow * CARD_HEIGHT + insetY);
+        expect(texture.frame.width).toBe(CARD_WIDTH - insetX * 2);
+        expect(texture.frame.height).toBe(CARD_HEIGHT - insetY * 2);
       }
 
       const loadedUrls = assetsSpy.mock.calls.map((call) => String(call[0]));
@@ -463,8 +465,10 @@ describe("advanced actions split sprite sheet", () => {
         });
 
         const texture = await getCardTexture(CARD_CHILLING_STARE);
-        expect(texture.frame.x).toBe(3000);
-        expect(texture.frame.y).toBe(7000);
+        const insetX = Math.round(CARD_WIDTH * SPRITE_INSET_FRACTION);
+        const insetY = Math.round(CARD_HEIGHT * SPRITE_INSET_FRACTION);
+        expect(texture.frame.x).toBe(3000 + insetX);
+        expect(texture.frame.y).toBe(7000 + insetY);
       } finally {
         setSoftwareWebGLRendererForTests(null);
         if (prevIdle === undefined) delete win.requestIdleCallback;
@@ -703,11 +707,11 @@ describe("advanced actions split sprite sheet", () => {
           style: getCardSpriteStyle(CARD_MAXIMAL_EFFECT, DISPLAY_HEIGHT),
           displayHeight: DISPLAY_HEIGHT,
           expectedRect: {
-            sx: 15,
-            sy: 21,
-            sw: 970,
-            sh: 1358,
-            aspectRatio: 970 / 1358,
+            sx: 20,
+            sy: 28,
+            sw: 960,
+            sh: 1344,
+            aspectRatio: 960 / 1344,
           },
         },
         {
@@ -715,11 +719,11 @@ describe("advanced actions split sprite sheet", () => {
           style: getUnitSpriteStyle(UNIT_PEASANTS_ID, 140),
           displayHeight: 140,
           expectedRect: {
-            sx: 2015,
-            sy: 4221,
-            sw: 970,
-            sh: 1358,
-            aspectRatio: 970 / 1358,
+            sx: 2020,
+            sy: 4228,
+            sw: 960,
+            sh: 1344,
+            aspectRatio: 960 / 1344,
           },
         },
       ];

@@ -171,20 +171,26 @@ const PREVIEW_PALETTES: Record<
   muted: { bg: COLORS.PREVIEW_MUTED_BG, edge: COLORS.PREVIEW_MUTED_EDGE, text: COLORS.PREVIEW_MUTED_TEXT },
 };
 
-const PLATE_RADIUS = 3;
+const PLATE_CHAMFER = 4;
+const CHIT_CHAMFER = 4;
 const NAME_HEIGHT = 28;
 const NAME_HEIGHT_COMPACT = 22;
 const BADGE_HEIGHT = 22;
 const BADGE_HEIGHT_COMPACT = 18;
 const TRAIT_FONT_SIZE = 12;
-const TRAIT_HEIGHT = 22;
-const TRAIT_HEIGHT_COMPACT = 20;
+const TRAIT_HEIGHT = 23;
+const TRAIT_HEIGHT_COMPACT = 21;
+const TRAIT_WELL_WIDTH = 18;
+const TRAIT_WELL_WIDTH_COMPACT = 14;
+const TRAIT_COMPACT_PLATE_WIDTH_THRESHOLD = 190;
+const TRAIT_ICON_SIZE = 11;
+const TRAIT_ICON_SIZE_COMPACT = 9;
+const TRAIT_TEXT_PAD_LEFT = 5;
+const TRAIT_TEXT_PAD_RIGHT = 6;
+const TRAIT_TEXT_PAD_COMPACT = 4;
+const TRAIT_CHAR_WIDTH_ESTIMATE = 6.1;
 const TRAIT_GAP = 4;
 const TRAIT_ROW_GAP = 4;
-const TRAIT_ICON_SIZE = 8;
-const TRAIT_PILL_PAD_X = 6;
-const TRAIT_ICON_GAP = 3;
-const TRAIT_MAX_ROWS = 2;
 const ROW_GAP = 6;
 const ROW_GAP_COMPACT = 4;
 const BADGE_MIN_WIDTH = 92;
@@ -194,6 +200,36 @@ const MOVE_HEIGHT = 32;
 const MOVE_HEIGHT_COMPACT = 28;
 const TOKEN_TO_PLATE_GAP = 10;
 const TOKEN_TO_PLATE_GAP_COMPACT = 5;
+/** Floor for Pixi 12px label horizontal compression (12 * 0.96 = 11.52px effective height). */
+const MIN_TRAIT_TEXT_SCALE = 0.96;
+
+/** Resolve War-Chit left emblem well width (14px compact on tight/5-enemy plates, 18px standard). */
+export function getTraitWellWidth(isCompact: boolean, plateWidth: number): number {
+  return isCompact || plateWidth < TRAIT_COMPACT_PLATE_WIDTH_THRESHOLD
+    ? TRAIT_WELL_WIDTH_COMPACT
+    : TRAIT_WELL_WIDTH;
+}
+
+/** Trace a crisp 8-point chamfered octagon path (Mage Knight forged iron/hex hardware silhouette). */
+function traceChamferedRect(
+  g: Graphics,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  chamfer: number,
+): void {
+  const c = Math.max(0, Math.min(chamfer, w / 2, h / 2));
+  g.moveTo(x + c, y)
+    .lineTo(x + w - c, y)
+    .lineTo(x + w, y + c)
+    .lineTo(x + w, y + h - c)
+    .lineTo(x + w - c, y + h)
+    .lineTo(x + c, y + h)
+    .lineTo(x, y + h - c)
+    .lineTo(x, y + c)
+    .closePath();
+}
 
 const ENTRY_DELAY_MS = 200;
 const ENTRY_DURATION_MS = 300;
@@ -276,9 +312,18 @@ function createText(text: string, style: TextStyleOptions): Text {
 
 function createPlate(width: number, height: number, fill: number, stroke?: number, strokeWidth = 1): Graphics {
   const plate = new Graphics();
-  plate.roundRect(0, 0, width, height, PLATE_RADIUS);
+  // Grounding lip + chamfered forged-iron plaque matching combat-trait-chit-plate.webp hardware.
+  traceChamferedRect(plate, 0, 1, width, height, PLATE_CHAMFER);
+  plate.fill({ color: 0x050810, alpha: 0.45 });
+  traceChamferedRect(plate, 0, 0, width, height, PLATE_CHAMFER);
   plate.fill({ color: fill });
-  if (stroke !== undefined) plate.stroke({ color: stroke, width: strokeWidth });
+  // Subtle top specular bevel + bottom recess bevel
+  plate.moveTo(PLATE_CHAMFER, 1).lineTo(width - PLATE_CHAMFER, 1).stroke({ color: 0xfff4d6, width: 1, alpha: 0.14 });
+  plate.moveTo(PLATE_CHAMFER, height - 1).lineTo(width - PLATE_CHAMFER, height - 1).stroke({ color: 0x060910, width: 1, alpha: 0.5 });
+  if (stroke !== undefined) {
+    traceChamferedRect(plate, 0, 0, width, height, PLATE_CHAMFER);
+    plate.stroke({ color: stroke, width: strokeWidth });
+  }
   return plate;
 }
 
@@ -454,19 +499,26 @@ export function getEnemyTraitTags(
   return tags;
 }
 
-function estimateTraitPillWidth(label: string): number {
-  return Math.ceil(label.length * 5.5) + TRAIT_ICON_SIZE + TRAIT_ICON_GAP + TRAIT_PILL_PAD_X * 2;
+/** Real measured width estimate for a chamfered War-Chit (12px Spectral bold + recessed emblem well). */
+export function estimateTraitPillWidth(
+  label: string,
+  isCompact = false,
+  plateWidth = 216,
+): number {
+  const wellWidth = getTraitWellWidth(isCompact, plateWidth);
+  const compactPad = wellWidth === TRAIT_WELL_WIDTH_COMPACT;
+  const padLeft = compactPad ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_LEFT;
+  const padRight = compactPad ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_RIGHT;
+  return Math.ceil(label.length * TRAIT_CHAR_WIDTH_ESTIMATE) + wellWidth + padLeft + padRight;
 }
 
 /**
- * Group trait pills into up to `TRAIT_MAX_ROWS` legible >= 12px rows (never shrinking text below 12px).
- * If a rare 6+ trait enemy exceeds 2 rows at a narrow width, overflows gently into a 3rd row so
- * zero lethal traits are ever silently dropped.
+ * Group War-Chit trait badges into legible >= 12px rows without silently dropping lethal traits.
  */
 export function partitionTraitRows(
   tags: readonly EnemyTraitTag[],
   maxWidth: number,
-  measureWidth: (tag: EnemyTraitTag) => number = (tag) => estimateTraitPillWidth(tag.label),
+  measureWidth: (tag: EnemyTraitTag) => number = (tag) => estimateTraitPillWidth(tag.label, false, maxWidth),
 ): EnemyTraitTag[][] {
   if (tags.length === 0) return [];
   const budget = Math.max(120, maxWidth);
@@ -504,6 +556,7 @@ export function estimateEnemyPlateHeight(data: {
   readonly isCompact?: boolean;
 }): number {
   const compact = Boolean(data.isCompact);
+  const plateWidth = data.plateWidth ?? 216;
   const gap = compact ? TOKEN_TO_PLATE_GAP_COMPACT : TOKEN_TO_PLATE_GAP;
   const nameH = compact ? NAME_HEIGHT_COMPACT : NAME_HEIGHT;
   const badgeH = compact ? BADGE_HEIGHT_COMPACT : BADGE_HEIGHT;
@@ -513,9 +566,11 @@ export function estimateEnemyPlateHeight(data: {
   let total = gap + nameH;
   const traitTags = getEnemyTraitTags(data);
   if (traitTags.length > 0) {
-    const traitRowCount = Math.min(
-      Math.max(1, partitionTraitRows(traitTags, data.plateWidth ?? 216).length),
-      TRAIT_MAX_ROWS + 1,
+    const traitRowCount = Math.max(
+      1,
+      partitionTraitRows(traitTags, plateWidth, (tag) =>
+        estimateTraitPillWidth(tag.label, compact, plateWidth),
+      ).length,
     );
     total += rowGap + traitRowCount * traitH + Math.max(0, traitRowCount - 1) * TRAIT_ROW_GAP;
   }
@@ -532,122 +587,129 @@ function drawTraitGlyphAt(
   color: number,
   ox: number,
   oy: number,
+  size: number,
 ): void {
-  const s = TRAIT_ICON_SIZE;
+  const s = size;
   const half = s / 2;
   switch (icon) {
     case "fortified":
     case "unfortified":
-      // Battlement crenellations
-      g.rect(ox + 0.5, oy + 3, s - 1, s - 3.5);
-      g.rect(ox + 0.5, oy + 0.5, 2.2, 2.5);
-      g.rect(ox + 3.4, oy + 0.5, 2.2, 2.5);
-      g.rect(ox + 6.3, oy + 0.5, 2.2, 2.5);
+      // Riveted 3-merlon stone turret battlement
+      g.rect(ox + s * 0.08, oy + s * 0.36, s * 0.84, s * 0.56);
+      g.rect(ox + s * 0.08, oy + s * 0.08, s * 0.22, s * 0.3);
+      g.rect(ox + s * 0.39, oy + s * 0.08, s * 0.22, s * 0.3);
+      g.rect(ox + s * 0.7, oy + s * 0.08, s * 0.22, s * 0.3);
       g.fill({ color });
       break;
     case "siege":
-      // Aimed diamond crosshair
-      g.moveTo(ox + half, oy + 0.5)
-        .lineTo(ox + s - 0.5, oy + half)
-        .lineTo(ox + half, oy + s - 0.5)
-        .lineTo(ox + 0.5, oy + half)
+      // Aimed diamond siege reticle
+      g.moveTo(ox + half, oy + 0.6)
+        .lineTo(ox + s - 0.6, oy + half)
+        .lineTo(ox + half, oy + s - 0.6)
+        .lineTo(ox + 0.6, oy + half)
         .closePath();
-      g.stroke({ color, width: 1.4 });
-      g.circle(ox + half, oy + half, 1.4).fill({ color });
+      g.stroke({ color, width: 1.5 });
+      g.circle(ox + half, oy + half, s * 0.18).fill({ color });
       break;
     case "swift":
-      // Twin speed chevrons
-      g.moveTo(ox + 1, oy + 1.5).lineTo(ox + 4.5, oy + half).lineTo(ox + 1, oy + s - 1.5);
-      g.moveTo(ox + 4.5, oy + 1.5).lineTo(ox + 8, oy + half).lineTo(ox + 4.5, oy + s - 1.5);
-      g.stroke({ color, width: 1.5 });
+      // Twin forward-swept blade chevrons
+      g.moveTo(ox + s * 0.1, oy + s * 0.16).lineTo(ox + s * 0.5, oy + half).lineTo(ox + s * 0.1, oy + s * 0.84);
+      g.moveTo(ox + s * 0.48, oy + s * 0.16).lineTo(ox + s * 0.88, oy + half).lineTo(ox + s * 0.48, oy + s * 0.84);
+      g.stroke({ color, width: 1.65 });
       break;
     case "brutal":
     case "vampiric":
-      // Twin fangs / crossed blades
-      g.moveTo(ox + 1.5, oy + 1).lineTo(ox + 3.5, oy + s - 1).lineTo(ox + 4.5, oy + 3.5);
-      g.moveTo(ox + 7.5, oy + 1).lineTo(ox + 5.5, oy + s - 1).lineTo(ox + 4.5, oy + 3.5);
-      g.stroke({ color, width: 1.4 });
+      // Bold twin-fang axe / lethal crest
+      g.moveTo(ox + s * 0.14, oy + s * 0.14).lineTo(ox + s * 0.36, oy + s * 0.86).lineTo(ox + half, oy + s * 0.44);
+      g.moveTo(ox + s * 0.86, oy + s * 0.14).lineTo(ox + s * 0.64, oy + s * 0.86).lineTo(ox + half, oy + s * 0.44);
+      g.stroke({ color, width: 1.65 });
+      g.circle(ox + half, oy + s * 0.24, s * 0.12).fill({ color });
       break;
     case "poison":
-      // Venom droplet
-      g.moveTo(ox + half, oy + 0.5)
-        .quadraticCurveTo(ox + s - 0.5, oy + 4.5, ox + half, oy + s - 0.5)
-        .quadraticCurveTo(ox + 0.5, oy + 4.5, ox + half, oy + 0.5);
+      // Glowing venom droplet
+      g.moveTo(ox + half, oy + s * 0.06)
+        .quadraticCurveTo(ox + s * 0.94, oy + s * 0.58, ox + half, oy + s * 0.94)
+        .quadraticCurveTo(ox + s * 0.06, oy + s * 0.58, ox + half, oy + s * 0.06);
       g.fill({ color });
       break;
     case "paralyze":
-      // Lightning bolt
-      g.moveTo(ox + 5.5, oy + 0.5)
-        .lineTo(ox + 1.5, oy + 5)
-        .lineTo(ox + 4.5, oy + 5)
-        .lineTo(ox + 3.5, oy + s - 0.5)
-        .lineTo(ox + 7.5, oy + 4)
-        .lineTo(ox + 4.5, oy + 4)
+      // High-voltage jagged arc bolt
+      g.moveTo(ox + s * 0.62, oy + s * 0.06)
+        .lineTo(ox + s * 0.16, oy + s * 0.54)
+        .lineTo(ox + s * 0.48, oy + s * 0.54)
+        .lineTo(ox + s * 0.36, oy + s * 0.94)
+        .lineTo(ox + s * 0.84, oy + s * 0.44)
+        .lineTo(ox + s * 0.52, oy + s * 0.44)
         .closePath();
       g.fill({ color });
       break;
     case "assassination":
-      // Dagger blade
-      g.moveTo(ox + 7.5, oy + 1)
-        .lineTo(ox + 2, oy + 6.5)
-        .lineTo(ox + 1, oy + 8)
-        .lineTo(ox + 2.5, oy + 7)
-        .lineTo(ox + 8, oy + 1.5);
-      g.stroke({ color, width: 1.5 });
-      g.moveTo(ox + 1.5, oy + 5.2).lineTo(ox + 3.8, oy + 7.5).stroke({ color, width: 1.3 });
+      // Crossed curved dagger with guard
+      g.moveTo(ox + s * 0.84, oy + s * 0.12)
+        .lineTo(ox + s * 0.22, oy + s * 0.74)
+        .lineTo(ox + s * 0.1, oy + s * 0.9)
+        .lineTo(ox + s * 0.28, oy + s * 0.78)
+        .lineTo(ox + s * 0.9, oy + s * 0.18);
+      g.stroke({ color, width: 1.65 });
+      g.moveTo(ox + s * 0.18, oy + s * 0.56).lineTo(ox + s * 0.44, oy + s * 0.82).stroke({ color, width: 1.5 });
       break;
     case "arcane":
     case "summon":
-      // Arcane star ring
-      g.circle(ox + half, oy + half, 3.4).stroke({ color, width: 1.3 });
-      g.circle(ox + half, oy + half, 1.3).fill({ color });
+      // Hexagram rune star ring
+      g.circle(ox + half, oy + half, s * 0.38).stroke({ color, width: 1.4 });
+      g.circle(ox + half, oy + half, s * 0.16).fill({ color });
       break;
     case "fire":
-      // Flame
-      g.moveTo(ox + half, oy + 0.5)
-        .lineTo(ox + s - 1, oy + 5.8)
-        .lineTo(ox + half, oy + s - 0.5)
-        .lineTo(ox + 1, oy + 5.8)
+      // Bold flame tongue
+      g.moveTo(ox + half, oy + s * 0.06)
+        .lineTo(ox + s * 0.86, oy + s * 0.64)
+        .lineTo(ox + half, oy + s * 0.94)
+        .lineTo(ox + s * 0.14, oy + s * 0.64)
         .closePath();
       g.fill({ color });
       break;
     case "ice":
-      // Six-spoke frost star
-      g.moveTo(ox + half, oy + 0.5).lineTo(ox + half, oy + s - 0.5);
-      g.moveTo(ox + 0.8, oy + 2.6).lineTo(ox + s - 0.8, oy + s - 2.6);
-      g.moveTo(ox + s - 0.8, oy + 2.6).lineTo(ox + 0.8, oy + s - 2.6);
-      g.stroke({ color, width: 1.3 });
+      // Six-spoke glacial crystal star
+      g.moveTo(ox + half, oy + s * 0.06).lineTo(ox + half, oy + s * 0.94);
+      g.moveTo(ox + s * 0.1, oy + s * 0.28).lineTo(ox + s * 0.9, oy + s * 0.72);
+      g.moveTo(ox + s * 0.9, oy + s * 0.28).lineTo(ox + s * 0.1, oy + s * 0.72);
+      g.stroke({ color, width: 1.45 });
       break;
     case "cold_fire":
-      // Split crystal diamond
-      g.moveTo(ox + half, oy + 0.5)
-        .lineTo(ox + s - 0.5, oy + half)
-        .lineTo(ox + half, oy + s - 0.5)
-        .lineTo(ox + 0.5, oy + half)
+      // Dual Ember-top + Frost-bottom faceted crystal diamond
+      g.moveTo(ox + half, oy + s * 0.06)
+        .lineTo(ox + s * 0.92, oy + half)
+        .lineTo(ox + s * 0.08, oy + half)
         .closePath();
-      g.fill({ color });
+      g.fill({ color: 0xf4a261 });
+      g.moveTo(ox + s * 0.08, oy + half)
+        .lineTo(ox + s * 0.92, oy + half)
+        .lineTo(ox + half, oy + s * 0.94)
+        .closePath();
+      g.fill({ color: 0x8ad8f8 });
       break;
     case "physical":
     case "defend":
-      // Heater shield
-      g.moveTo(ox + 1.2, oy + 1)
-        .lineTo(ox + s - 1.2, oy + 1)
-        .lineTo(ox + s - 1.2, oy + 5.2)
-        .lineTo(ox + half, oy + s - 0.5)
-        .lineTo(ox + 1.2, oy + 5.2)
+      // Riveted heater bastion shield with raised ridge
+      g.moveTo(ox + s * 0.14, oy + s * 0.1)
+        .lineTo(ox + s * 0.86, oy + s * 0.1)
+        .lineTo(ox + s * 0.86, oy + s * 0.56)
+        .lineTo(ox + half, oy + s * 0.92)
+        .lineTo(ox + s * 0.14, oy + s * 0.56)
         .closePath();
-      g.stroke({ color, width: 1.4 });
+      g.stroke({ color, width: 1.55 });
+      g.moveTo(ox + half, oy + s * 0.2).lineTo(ox + half, oy + s * 0.78).stroke({ color, width: 1.25 });
       break;
     case "elusive":
     case "cumbersome":
     case "ambush":
-      // Diamond pip
-      g.moveTo(ox + half, oy + 1)
-        .lineTo(ox + s - 1, oy + half)
-        .lineTo(ox + half, oy + s - 1)
-        .lineTo(ox + 1, oy + half)
+      // Faceted diamond pip
+      g.moveTo(ox + half, oy + s * 0.1)
+        .lineTo(ox + s * 0.88, oy + half)
+        .lineTo(ox + half, oy + s * 0.9)
+        .lineTo(ox + s * 0.12, oy + half)
         .closePath();
-      g.stroke({ color, width: 1.4 });
+      g.stroke({ color, width: 1.5 });
       break;
   }
 }
@@ -677,7 +739,7 @@ function createNamePlate(
     section.addChild(chitPlate);
     if (isFocused) {
       const focusRing = new Graphics();
-      focusRing.roundRect(0, 0, width, height, PLATE_RADIUS);
+      traceChamferedRect(focusRing, 0, 0, width, height, PLATE_CHAMFER);
       focusRing.stroke({ color: COLORS.MOVE_FOCUS, width: 2 });
       section.addChild(focusRing);
     }
@@ -709,7 +771,18 @@ function createNamePlate(
   return section;
 }
 
-function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, traitHeight: number = TRAIT_HEIGHT): Container {
+function createTraitRows(
+  tags: readonly EnemyTraitTag[],
+  maxWidth: number,
+  traitHeight: number = TRAIT_HEIGHT,
+  isCompact = false,
+): Container {
+  const wellWidth = getTraitWellWidth(isCompact, maxWidth);
+  const compactWell = wellWidth === TRAIT_WELL_WIDTH_COMPACT;
+  const iconSize = compactWell ? TRAIT_ICON_SIZE_COMPACT : TRAIT_ICON_SIZE;
+  const padLeft = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_LEFT;
+  const padRight = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_RIGHT;
+
   const measured = new Map<EnemyTraitTag, { label: Text; pillWidth: number }>();
   for (const tag of tags) {
     const label = createText(tag.label, {
@@ -717,20 +790,23 @@ function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, trait
       fontWeight: "600",
       fill: tag.textColor,
     });
-    const pillWidth = Math.ceil(label.width + TRAIT_ICON_SIZE + TRAIT_ICON_GAP + TRAIT_PILL_PAD_X * 2);
+    const pillWidth = Math.ceil(label.width + wellWidth + padLeft + padRight);
     measured.set(tag, { label, pillWidth });
   }
 
-  const rows = partitionTraitRows(tags, maxWidth, (tag) => measured.get(tag)?.pillWidth ?? estimateTraitPillWidth(tag.label));
+  const rows = partitionTraitRows(
+    tags,
+    maxWidth,
+    (tag) => measured.get(tag)?.pillWidth ?? estimateTraitPillWidth(tag.label, isCompact, maxWidth),
+  );
   const totalHeight = rows.length * traitHeight + Math.max(0, rows.length - 1) * TRAIT_ROW_GAP;
 
   const container = new Container();
   container.label = "trait-badges";
   container.layout = { ...enemyCardBadgeLayout(), width: maxWidth, height: totalHeight };
 
-  // Merge all trait pill backgrounds and glyphs into a single Graphics object
-  // (collapsing 2*N Graphics draw calls down to 1 per enemy card) and force
-  // PixiJS batch mode so multi-trait enemies stay batched past the 400-vertex auto cutoff.
+  // Merge all chamfered octagonal War-Chit bodies, emblem wells, bevels, and glyphs into
+  // a single Graphics object per enemy card for 60fps batching.
   const batchGraphics = new Graphics();
   batchGraphics.context.batchMode = "batch";
   container.addChild(batchGraphics);
@@ -747,24 +823,82 @@ function createTraitRows(tags: readonly EnemyTraitTag[], maxWidth: number, trait
     let x = Math.max(0, (maxWidth - rowWidth) / 2);
 
     for (const { tag, label, pillWidth } of items) {
-      batchGraphics.roundRect(x, rowY, pillWidth, traitHeight, traitHeight / 2);
-      batchGraphics.fill({ color: tag.fill });
-      batchGraphics.stroke({ color: tag.stroke, width: 1 });
+      const c = CHIT_CHAMFER;
+      // 1. Grounding drop-shadow lip (+1px Y)
+      traceChamferedRect(batchGraphics, x, rowY + 1, pillWidth, traitHeight, c);
+      batchGraphics.fill({ color: 0x050810, alpha: 0.65 });
 
-      drawTraitGlyphAt(
-        batchGraphics,
-        tag.icon,
-        tag.stroke,
-        x + TRAIT_PILL_PAD_X,
-        rowY + (traitHeight - TRAIT_ICON_SIZE) / 2,
-      );
+      // 2. Deep enamel body fill (dual diagonal Ember + Frost split for Cold Fire!)
+      if (tag.icon === "cold_fire") {
+        // Upper-left Ember half
+        batchGraphics
+          .moveTo(x + c, rowY)
+          .lineTo(x + pillWidth - c, rowY)
+          .lineTo(x + pillWidth, rowY + c)
+          .lineTo(x, rowY + traitHeight - c)
+          .lineTo(x, rowY + c)
+          .closePath();
+        batchGraphics.fill({ color: 0x462119 });
+        // Lower-right Glacial Frost half
+        batchGraphics
+          .moveTo(x + pillWidth, rowY + c)
+          .lineTo(x + pillWidth, rowY + traitHeight - c)
+          .lineTo(x + pillWidth - c, rowY + traitHeight)
+          .lineTo(x + c, rowY + traitHeight)
+          .lineTo(x, rowY + traitHeight - c)
+          .closePath();
+        batchGraphics.fill({ color: 0x183044 });
+        // Subtle diagonal frost-ember sheen
+        batchGraphics
+          .moveTo(x + wellWidth, rowY + traitHeight - 2)
+          .lineTo(x + pillWidth - c, rowY + 2)
+          .stroke({ color: 0xc9b2f0, width: 1, alpha: 0.35 });
+      } else {
+        traceChamferedRect(batchGraphics, x, rowY, pillWidth, traitHeight, c);
+        batchGraphics.fill({ color: tag.fill });
+      }
 
-      const textX = x + TRAIT_PILL_PAD_X + TRAIT_ICON_SIZE + TRAIT_ICON_GAP;
-      const textBudget = Math.max(24, pillWidth - (TRAIT_PILL_PAD_X * 2 + TRAIT_ICON_SIZE + TRAIT_ICON_GAP));
+      // 3. Recessed left dark-iron emblem well + vertical metallic divider
+      const wellRight = x + wellWidth;
+      batchGraphics
+        .moveTo(x + c, rowY)
+        .lineTo(wellRight, rowY)
+        .lineTo(wellRight, rowY + traitHeight)
+        .lineTo(x + c, rowY + traitHeight)
+        .lineTo(x, rowY + traitHeight - c)
+        .lineTo(x, rowY + c)
+        .closePath();
+      batchGraphics.fill({ color: 0x0d121c, alpha: 0.58 });
+      batchGraphics
+        .moveTo(wellRight, rowY + 1)
+        .lineTo(wellRight, rowY + traitHeight - 1)
+        .stroke({ color: tag.stroke, width: 1, alpha: 0.38 });
+
+      // 4. Sculpted inner top highlight + bottom shadow bevel
+      batchGraphics
+        .moveTo(x + c, rowY + 1)
+        .lineTo(x + pillWidth - c, rowY + 1)
+        .stroke({ color: 0xfff4d6, width: 1, alpha: 0.22 });
+      batchGraphics
+        .moveTo(x + c, rowY + traitHeight - 1)
+        .lineTo(x + pillWidth - c, rowY + traitHeight - 1)
+        .stroke({ color: 0x060910, width: 1, alpha: 0.55 });
+
+      // 5. Outer 1.25px threat-tier metallic rim
+      traceChamferedRect(batchGraphics, x, rowY, pillWidth, traitHeight, c);
+      batchGraphics.stroke({ color: tag.stroke, width: 1.25 });
+
+      // 6. Bold sculpted emblem centered inside the left iron well
+      const glyphX = x + Math.round((wellWidth - iconSize) / 2);
+      const glyphY = rowY + Math.round((traitHeight - iconSize) / 2);
+      drawTraitGlyphAt(batchGraphics, tag.icon, tag.stroke, glyphX, glyphY, iconSize);
+
+      const textX = wellRight + padLeft;
+      const textBudget = Math.max(24, pillWidth - wellWidth - padLeft - padRight);
       label.anchor.set(0, 0.5);
-      // Preserve >= 12px legibility; only clamp horizontally if a single long tag exceeds full plate width.
+      // Guardrail S1-6: keep >= 11.5px effective Pixi text floor (scale >= 0.96 on 12px text).
       if (label.width > textBudget) {
-        label.scale.set(Math.max(0.88, textBudget / label.width));
+        label.scale.set(Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / label.width));
       }
       label.position.set(textX, rowY + traitHeight / 2);
       container.addChild(label);
@@ -791,7 +925,7 @@ function createStatusReadoutBadge(
   if (readout.progress > 0) {
     const fillW = Math.max(4, Math.round((width - 2) * Math.min(1, readout.progress)));
     const bar = new Graphics();
-    bar.roundRect(1, 1, fillW, height - 2, Math.max(1, PLATE_RADIUS - 1));
+    traceChamferedRect(bar, 1, 1, fillW, height - 2, Math.max(1, PLATE_CHAMFER - 1));
     bar.fill({ color: palette.edge, alpha: 0.24 });
     badge.addChild(bar);
   }
@@ -802,7 +936,7 @@ function createStatusReadoutBadge(
     fill: palette.text,
   });
   label.anchor.set(0.5);
-  label.scale.set(Math.min(1, (width - 12) / Math.max(label.width, 1)));
+  label.scale.set(Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(label.width, 1))));
   label.position.set(width / 2, height / 2);
   badge.addChild(label);
   return badge;
@@ -1173,7 +1307,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({ enemies, isNight = fa
 
     const traitTags = getEnemyTraitTags(data, nightMode);
     if (traitTags.length > 0) {
-      card.addChild(createTraitRows(traitTags, width, traitHeight));
+      card.addChild(createTraitRows(traitTags, width, traitHeight, isCompact));
     }
     const effectiveArmor = enemy.effectiveArmor;
     if (!enemy.isDefeated && effectiveArmor !== enemy.armor) {

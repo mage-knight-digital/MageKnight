@@ -133,7 +133,7 @@ export function getCardSheetUrl(sheet: "basic_actions" | "advanced_actions" | "s
 }
 
 export function getCardBackUrl(): string {
-  return assetUrl("cards/card_back.jpg");
+  return assetUrl("atlas/cards/card_back.jpg");
 }
 
 export function getManaIconUrl(color: ManaColor, variant: ManaIconVariant = "flat"): string {

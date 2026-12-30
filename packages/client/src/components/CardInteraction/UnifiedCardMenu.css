@@ -24,11 +24,10 @@
 .card-stage__face {
   display: block;
   overflow: hidden;
-  border-radius: 4.5% / 3.2%;
+  border-radius: 4.6% / 3.3%;
   box-shadow:
-    0 0 0 2px var(--brass-trim),
-    0 0 0 4px rgb(242 232 204 / 0.34),
-    0 0 0 5px var(--table-ink),
+    0 0 0 1px var(--table-ink),
+    0 0 0 2.5px var(--brass-trim),
     var(--elev-3);
   animation: card-stage-appear 0.15s ease-out;
 }

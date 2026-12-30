@@ -129,9 +129,13 @@
   display: block;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   overflow: hidden;
-  box-shadow: 0 0 0 2px var(--text-primary), var(--elev-2);
+  box-shadow:
+    0 0 0 1px var(--table-ink),
+    0 0 0 2.5px var(--brass-trim),
+    0 0 12px rgb(239 195 55 / 0.2),
+    var(--elev-2);
   cursor: pointer;
   transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast);
   animation: tactic-deal 0.45s calc(var(--deal-order) * 70ms) var(--ease-out-expo) backwards;

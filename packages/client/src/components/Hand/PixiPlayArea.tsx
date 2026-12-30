@@ -5,7 +5,7 @@
  * hand passes over them. A newly played card arrives from the card stage.
  */
 
-import { memo, useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, type Texture } from "pixi.js";
 import {
   formatEntityName,
@@ -23,7 +23,7 @@ import { useViewport } from "../../hooks/useViewport";
 import type { CardFanViewMode } from "../../utils/cardFanLayout";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
-import { getCardTexture } from "../../utils/pixiTextureLoader";
+import { getCachedCardTexture, getCardTexture } from "../../utils/pixiTextureLoader";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { CARD_ASPECT, getCardStageRect } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
@@ -34,10 +34,15 @@ import {
   type PlayedCard,
 } from "./playedCards";
 
-const LAY_DOWN_DURATION_MS = 380;
+/** Unified Stage -> Mat glide duration across Basic, Powered, Sideways, and Choice plays. */
+export const LAY_DOWN_DURATION_MS = 320;
 const SHIFT_DURATION_MS = 220;
+/** Fade effect pill & powered crystal in strictly during the final 30% of flight (never 3.8x mid-air). */
+export const DECORATION_REVEAL_START_PROGRESS = 0.7;
 
-const EDGE_COLOR = 0x1b212e;
+const EDGE_COLOR = 0x171d29;
+const PLAYED_CARD_EDGE_WIDTH = 1.5;
+const EMPTY_PLAY_AREA_ART: PlayAreaArtTextures = { matTexture: null, crystals: {} };
 const TRAY_BG_DAY = 0x151b28;
 const TRAY_BG_NIGHT = 0x0e1222;
 const TRAY_BORDER_DAY = 0x9a8150;
@@ -146,12 +151,18 @@ function drawCard(
   container.eventMode = "none";
 
   const shadow = new Graphics();
-  shadow.roundRect(-width / 2 + 2, -height / 2 + 4, width + 2, height + 2, width * 0.05);
+  shadow.roundRect(-width / 2 + 2, -height / 2 + 4, width + 2, height + 2, width * 0.048);
   shadow.fill({ color: CARD_SHADOW_COLOR, alpha: 0.44 });
   container.addChild(shadow);
 
   const edge = new Graphics();
-  edge.roundRect(-width / 2 - 2, -height / 2 - 2, width + 4, height + 4, width * 0.05);
+  edge.roundRect(
+    -width / 2 - PLAYED_CARD_EDGE_WIDTH,
+    -height / 2 - PLAYED_CARD_EDGE_WIDTH,
+    width + PLAYED_CARD_EDGE_WIDTH * 2,
+    height + PLAYED_CARD_EDGE_WIDTH * 2,
+    width * 0.048 + PLAYED_CARD_EDGE_WIDTH,
+  );
   edge.fill({ color: EDGE_COLOR });
   container.addChild(edge);
 
@@ -160,6 +171,11 @@ function drawCard(
   sprite.width = width;
   sprite.height = height;
   container.addChild(sprite);
+
+  // Group powered crystal badge + yielded-effect pill so they fade in upon arrival (progress >= 0.7).
+  const decorations = new Container();
+  decorations.label = "played-card-decorations";
+  container.addChild(decorations);
 
   if (card.isPowered) {
     const gemSize = Math.max(20, Math.round(height * 0.28));
@@ -170,21 +186,21 @@ function drawCard(
       halo.circle(badgeX, badgeY, gemSize * 0.56);
       halo.fill({ color: CARD_SHADOW_COLOR, alpha: 0.72 });
       halo.stroke({ color: night ? PILL_BORDER_NIGHT : PILL_BORDER_DAY, width: 1.25, alpha: 0.85 });
-      container.addChild(halo);
+      decorations.addChild(halo);
 
       const gem = new Sprite(crystalTexture);
       gem.anchor.set(0.5);
       gem.position.set(badgeX, badgeY);
       gem.width = gemSize;
       gem.height = gemSize;
-      container.addChild(gem);
+      decorations.addChild(gem);
     } else {
       const radius = height * 0.1;
       const token = new Graphics();
       token.circle(width / 2 - radius * 0.7, -height / 2 + radius * 0.7, radius);
       token.fill({ color: card.manaColor ? MANA_TOKEN_COLORS[card.manaColor] : FREE_POWER_COLOR });
       token.stroke({ color: TOKEN_RIM_COLOR, width: Math.max(2, radius * 0.24) });
-      container.addChild(token);
+      decorations.addChild(token);
     }
   }
 
@@ -222,7 +238,7 @@ function drawCard(
     } else {
       pill.position.set(0, height / 2 - pillH * 0.55);
     }
-    container.addChild(pill);
+    decorations.addChild(pill);
   }
 
   return container;
@@ -257,6 +273,20 @@ export const PixiPlayArea = memo(function PixiPlayArea({
   const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
   const trayRef = useRef<TrayVisuals | null>(null);
   const isFirstDrawRef = useRef(true);
+  const [artVersion, setArtVersion] = useState(0);
+
+  // Pre-warm the leather mat and crystal textures once on mount so the very first card play
+  // runs 100% synchronously on frame 0 with zero async microtask gap.
+  useEffect(() => {
+    if (cachedPlayAreaArt) return;
+    let isActive = true;
+    void loadPlayAreaArt().then(() => {
+      if (isActive) setArtVersion((v) => v + 1);
+    });
+    return () => {
+      isActive = false;
+    };
+  }, []);
 
   const handleTeardown = useCallback(() => {
     drawnCardsRef.current.clear();
@@ -302,15 +332,11 @@ export const PixiPlayArea = memo(function PixiPlayArea({
     }
   }, [isVisible, app, overlayLayer, isReady, rowRef, trayApp, trayOverlayLayer, isTrayReady, trayRootRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isReady || !rowRef.current) return;
     let isStale = false;
 
-    const layOut = async () => {
-      const [textures, playAreaArt] = await Promise.all([
-        Promise.all(cards.map((card) => getCardTexture(card.cardId))),
-        loadPlayAreaArt(),
-      ]);
+    const applyLayout = (textures: readonly Texture[], playAreaArt: PlayAreaArtTextures) => {
       const row = rowRef.current;
       const animationManager = animationManagerRef.current;
       if (isStale || isDestroyedRef.current || !row || row.destroyed || !animationManager) return;
@@ -454,7 +480,10 @@ export const PixiPlayArea = memo(function PixiPlayArea({
             existing.container.parent?.removeChild(existing.container);
             existing.container.destroy({ children: true });
           } else {
+            // Spawn upright at exact center-stage rect so Basic, Powered, Sideways, and Choice cards
+            // glide seamlessly from stage to mat (0deg -> +90deg for sideways) with zero flash.
             container.position.set(stage.left + stage.width / 2, stage.top + stage.height / 2);
+            container.rotation = 0;
             container.scale.set(stage.height / height);
           }
           row.addChild(container);
@@ -473,25 +502,69 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         }
         row.setChildIndex(container, index);
 
+        const decorations = container.getChildByLabel("played-card-decorations");
         animationManager.cancel(`played-${card.key}`);
         if (skipsMotion) {
           container.position.set(slot.x, slot.y);
           container.rotation = slot.rotation;
           container.scale.set(slot.scale);
+          if (decorations) decorations.alpha = 1;
           return;
         }
+
+        const isNewArrival = !existing;
+        if (decorations) {
+          decorations.alpha = isNewArrival ? 0 : 1;
+        }
+
         animationManager.animate(`played-${card.key}`, container, {
           endX: slot.x,
           endY: slot.y,
           endRotation: slot.rotation,
           endScale: slot.scale,
-          duration: existing ? SHIFT_DURATION_MS : LAY_DOWN_DURATION_MS,
+          duration: isNewArrival ? LAY_DOWN_DURATION_MS : SHIFT_DURATION_MS,
           easing: Easing.easeOutCubic,
+          onUpdate:
+            isNewArrival && decorations
+              ? (progress) => {
+                  if (decorations.destroyed) return;
+                  if (progress < DECORATION_REVEAL_START_PROGRESS) {
+                    decorations.alpha = 0;
+                  } else {
+                    const span = 1 - DECORATION_REVEAL_START_PROGRESS;
+                    decorations.alpha = Math.min(1, (progress - DECORATION_REVEAL_START_PROGRESS) / span);
+                  }
+                }
+              : undefined,
+          onComplete: decorations
+            ? () => {
+                if (!decorations.destroyed) decorations.alpha = 1;
+              }
+            : undefined,
         });
       });
     };
 
-    void layOut();
+    if (cards.length === 0) {
+      applyLayout([], cachedPlayAreaArt ?? EMPTY_PLAY_AREA_ART);
+      return;
+    }
+
+    // Synchronous frame-0 fast-path: every card played from PixiFloatingHand is already cached.
+    const syncTextures = cards.map((card) => getCachedCardTexture(card.cardId));
+    if (syncTextures.every((tex): tex is Texture => tex !== null)) {
+      applyLayout(syncTextures, cachedPlayAreaArt ?? EMPTY_PLAY_AREA_ART);
+      return;
+    }
+
+    // Async fallback only for uncached cards (e.g. initial mid-turn load or spectating opponent plays).
+    void Promise.all([
+      Promise.all(cards.map((card) => getCardTexture(card.cardId))),
+      loadPlayAreaArt(),
+    ]).then(([textures, playAreaArt]) => {
+      applyLayout(textures, playAreaArt);
+    });
+
     return () => {
       isStale = true;
     };
@@ -501,6 +574,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
     viewport,
     viewMode,
     inCombat,
+    artVersion,
     app,
     overlayLayer,
     isReady,
