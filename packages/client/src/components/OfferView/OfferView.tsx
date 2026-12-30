@@ -108,6 +108,21 @@ export function warmOfferPaneSheets(
 const OFFER_TOP_SAFE_MIN = 12;
 const OFFER_EDGE_CLEARANCE = 10;
 const OFFER_HEADER_FALLBACK_HEIGHT = 96;
+export const OFFER_HOVER_AUDIO_THROTTLE_MS = 55;
+
+let lastOfferHoverAudioAt = -Infinity;
+
+/** Reset OfferView hover audio throttle clock (for deterministic unit tests). */
+export function resetOfferHoverAudioThrottleForTests(): void {
+  lastOfferHoverAudioAt = -Infinity;
+}
+
+function playThrottledOfferHoverSound(): void {
+  const now = performance.now();
+  if (now - lastOfferHoverAudioAt < OFFER_HOVER_AUDIO_THROTTLE_MS) return;
+  lastOfferHoverAudioAt = now;
+  playSound("cardHover");
+}
 
 export interface OfferViewProps {
   isVisible: boolean;
@@ -307,6 +322,7 @@ function OfferTable({
   // server state update closes the overlay (or advances to the next reward).
   const takeCard = (card: OfferCardData) => {
     if (!isRewardMode && card.recruitSlotOptions && card.recruitSlotOptions.length > 1) {
+      playSound("uiClick");
       setRecruitSlotSelection({
         unitId: card.id,
         options: card.recruitSlotOptions,
@@ -315,7 +331,10 @@ function OfferTable({
       return;
     }
     if (isRewardMode) setSelection(null);
-    card.onAcquire?.();
+    if (card.onAcquire) {
+      playSound("offerAcquire");
+      card.onAcquire();
+    }
     if (!isRewardMode) onClose();
   };
 
@@ -617,6 +636,7 @@ function OfferTable({
             !card.isAction &&
             Boolean(card.recruitSiteDetails && card.recruitSiteDetails.length > 0);
           const isInspected = activeInspected?.key === slotKey;
+          const isHoverResponsive = hasRecruitCallout || card.canAcquire;
           return (
             <li
               key={slotKey}
@@ -633,7 +653,14 @@ function OfferTable({
               tabIndex={hasRecruitCallout && !card.canAcquire ? 0 : undefined}
               aria-describedby={isInspected ? "offer-unit-recruit-callout" : undefined}
               onMouseEnter={
-                hasRecruitCallout ? (event) => inspectUnitSlot(slotKey, event.currentTarget) : undefined
+                isHoverResponsive
+                  ? (event) => {
+                      playThrottledOfferHoverSound();
+                      if (hasRecruitCallout) {
+                        inspectUnitSlot(slotKey, event.currentTarget);
+                      }
+                    }
+                  : undefined
               }
               onMouseLeave={hasRecruitCallout ? () => clearInspectedSlot(slotKey) : undefined}
               onFocus={
@@ -747,6 +774,7 @@ function OfferTable({
           handleEscape={false}
           onPick={(option, selectionEpoch) => {
             setRecruitSlotSelection(null);
+            playSound("offerAcquire");
             sendAction(option.action, selectionEpoch);
             onClose();
           }}

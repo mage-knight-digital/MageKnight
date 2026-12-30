@@ -58,7 +58,7 @@ const NIGHT_PALETTE: ColorPalette = {
 const TIME_OF_DAY_ATTR = "data-time-of-day";
 const TABLE_TILE_SCALE = 1;
 const DUST_TEXTURE_SIZE = 32;
-const TRANSITION_DURATION_MS = 240;
+const TRANSITION_DURATION_MS = 320;
 /** Ambient dust drifts ~3px/s; updating at 30fps halves active GPU redraws with zero visual loss. */
 const AMBIENT_DUST_STEP_MS = 32;
 /** Pause ambient dust after brief tabletop inactivity so idle WebGL draw calls drop to 0/sec. */
@@ -609,7 +609,10 @@ export class BackgroundAtmosphere {
 
     // Demand-driven idle sleep: pause ambient dust drift after sustained inactivity
     // so idle tabletop WebGL draw calls drop to 0/sec even on Hardware GPUs.
-    if (!paletteChanged) {
+    if (paletteChanged) {
+      // Keep ambient dust briefly awake through the Day<->Night crossfade so dust tints visibly shift.
+      this.markActive();
+    } else {
       this.idleElapsedMs += Math.max(0, deltaMs);
       if (this.idleElapsedMs >= IDLE_DUST_SLEEP_MS) {
         this.dustAccumMs = 0;

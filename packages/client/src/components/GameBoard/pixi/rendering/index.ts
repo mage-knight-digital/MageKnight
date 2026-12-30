@@ -4,7 +4,14 @@
  * Re-exports all rendering functions for convenient imports.
  */
 
-export { renderTiles, renderStaticTileOutlines, applyScreenShake, type RenderTilesResult } from "./tiles";
+export {
+  renderTiles,
+  renderStaticTileOutlines,
+  applyScreenShake,
+  cancelScreenShake,
+  MAX_SCREEN_SHAKE_DURATION_MS,
+  type RenderTilesResult,
+} from "./tiles";
 export {
   renderCityMarkers,
   shouldRenderCityMarker,
@@ -20,7 +27,11 @@ export {
 export { renderEnemies, renderPursuingEnemies, animateEnemyFlips, type EnemyFlipTarget } from "./enemies";
 export { renderRuinsTokens, animateRuinsFlips, type RuinsFlipTarget } from "./ruinsTokens";
 export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
-export { renderShieldTokens } from "./shieldTokens";
+export {
+  renderShieldTokens,
+  collectNewlyStampedShieldKeys,
+  type RenderShieldTokensOptions,
+} from "./shieldTokens";
 export {
   renderSiteMarkers,
   clearSiteMarkers,

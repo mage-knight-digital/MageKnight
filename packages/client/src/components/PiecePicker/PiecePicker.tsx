@@ -49,6 +49,8 @@ interface PiecePickerProps {
   readonly note?: string;
   /** Optional heraldic crest emblem displayed above the header banner (e.g. Level-Up rewards). */
   readonly emblemSrc?: string;
+  /** Play a crisp 380ms celebratory entrance shimmer on the crest emblem (disabled on reduced-motion). */
+  readonly celebrateEmblem?: boolean;
   readonly groups: readonly PieceGroup[];
   /** Settles the question. Gold, as the thing to press next. */
   readonly confirm?: PickerButton;
@@ -77,7 +79,7 @@ function Group({ group, height }: { readonly group: PieceGroup; readonly height:
   );
 }
 
-export function PiecePicker({ question, note, emblemSrc, groups, confirm, decline, extraAction, undo, testId, phase }: PiecePickerProps) {
+export function PiecePicker({ question, note, emblemSrc, celebrateEmblem = false, groups, confirm, decline, extraAction, undo, testId, phase }: PiecePickerProps) {
   const viewport = useViewport();
   const height = getPieceHeight(
     viewport,
@@ -91,7 +93,11 @@ export function PiecePicker({ question, note, emblemSrc, groups, confirm, declin
       <div className="piece-picker" role="dialog" aria-modal="true" aria-label={question}>
         {emblemSrc && (
           <img
-            className="piece-picker__emblem"
+            className={
+              celebrateEmblem
+                ? "piece-picker__emblem piece-picker__emblem--celebrate"
+                : "piece-picker__emblem"
+            }
             src={emblemSrc}
             alt=""
             aria-hidden="true"

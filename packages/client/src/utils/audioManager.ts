@@ -133,9 +133,18 @@ let isMuted = false;
 const MANA_INFUSE_DEDUP_MS = 80;
 let lastManaInfuseAt = -Infinity;
 
+// Deduplicate simultaneous levelUp triggers (e.g., HeroMat level increment + LevelUpRewardSelection mount)
+const LEVEL_UP_DEDUP_MS = 400;
+let lastLevelUpAt = -Infinity;
+
 /** Reset manaInfuse dedup clock (for deterministic unit tests). */
 export function resetManaInfuseDedupForTests(): void {
   lastManaInfuseAt = -Infinity;
+}
+
+/** Reset levelUp dedup clock (for deterministic unit tests). */
+export function resetLevelUpDedupForTests(): void {
+  lastLevelUpAt = -Infinity;
 }
 
 function getSoundSrc(soundId: SoundId): string | undefined {
@@ -191,6 +200,10 @@ export function playSound(event: SoundEvent, options?: PlaySoundOptions): void {
     const now = performance.now();
     if (now - lastManaInfuseAt < MANA_INFUSE_DEDUP_MS) return;
     lastManaInfuseAt = now;
+  } else if (event === "levelUp") {
+    const now = performance.now();
+    if (now - lastLevelUpAt < LEVEL_UP_DEDUP_MS) return;
+    lastLevelUpAt = now;
   }
 
   const assignment = currentAssignments[event];

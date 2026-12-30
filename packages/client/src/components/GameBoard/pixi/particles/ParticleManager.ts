@@ -9,7 +9,12 @@ import type { PixelPosition } from "../types";
 import { ParticleEmitter, createMagicSparkles } from "./ParticleEmitter";
 import { TileOutlineTracer, HexOutlineTracer } from "./outlineTracers";
 import { DropShadow } from "./shadows";
-import { DustBurstEffect, MiniDustBurstEffect } from "./dustEffects";
+import {
+  ConquestStampEffect,
+  DustBurstEffect,
+  MiniDustBurstEffect,
+  type MiniDustBurstOptions,
+} from "./dustEffects";
 import { PortalEffect } from "./PortalEffect";
 
 // Union type for tracers
@@ -23,6 +28,7 @@ export class ParticleManager {
   private tracers: Set<OutlineTracer> = new Set();
   private dustEffects: Set<DustBurstEffect> = new Set();
   private miniDustEffects: Set<MiniDustBurstEffect> = new Set();
+  private conquestEffects: Set<ConquestStampEffect> = new Set();
   private portalEffects: Set<PortalEffect> = new Set();
   private shadows: Map<string, DropShadow> = new Map();
   private ticker: Ticker | null = null;
@@ -59,6 +65,7 @@ export class ParticleManager {
       this.tracers.size === 0 &&
       this.dustEffects.size === 0 &&
       this.miniDustEffects.size === 0 &&
+      this.conquestEffects.size === 0 &&
       this.portalEffects.size === 0
     ) {
       return;
@@ -89,6 +96,13 @@ export class ParticleManager {
     for (const dust of this.miniDustEffects) {
       if (!dust.update(deltaMs, nowMs)) {
         this.miniDustEffects.delete(dust);
+      }
+    }
+
+    // Update conquest stamp effects
+    for (const conquest of this.conquestEffects) {
+      if (!conquest.update(deltaMs, nowMs)) {
+        this.conquestEffects.delete(conquest);
       }
     }
 
@@ -175,22 +189,48 @@ export class ParticleManager {
     onComplete?: () => void
   ): DustBurstEffect {
     const dust = new DustBurstEffect(container, origin, onComplete);
-    this.dustEffects.add(dust);
+    if (dust.isAlive()) {
+      this.dustEffects.add(dust);
+    }
     return dust;
   }
 
   /**
-   * Create a mini dust burst effect for smaller objects (enemies, tokens)
+   * Create a mini dust burst effect for smaller objects (hero steps, enemies, tokens)
    */
   miniDustBurst(
     container: Container,
     origin: PixelPosition,
     radius: number = 20,
-    onComplete?: () => void
+    onComplete?: () => void,
+    options?: MiniDustBurstOptions
   ): MiniDustBurstEffect {
-    const dust = new MiniDustBurstEffect(container, origin, radius, onComplete);
-    this.miniDustEffects.add(dust);
+    const dust = new MiniDustBurstEffect(container, origin, radius, onComplete, options);
+    if (dust.isAlive()) {
+      this.miniDustEffects.add(dust);
+    }
     return dust;
+  }
+
+  /**
+   * Create a golden conquest stamp impact (expanding gold ring + sparks + warm dust puff)
+   */
+  conquestBurst(
+    container: Container,
+    origin: PixelPosition,
+    onComplete?: () => void
+  ): ConquestStampEffect {
+    const conquest = new ConquestStampEffect(container, origin, onComplete);
+    if (conquest.isAlive()) {
+      this.conquestEffects.add(conquest);
+    }
+    // Pair with a warm parchment-ochre mini dust puff (auto-skipped under reduced-motion)
+    this.miniDustBurst(container, origin, 20, undefined, {
+      warmOchre: true,
+      maxLifeMs: 360,
+      baseCount: 6,
+    });
+    return conquest;
   }
 
   /**
@@ -246,6 +286,11 @@ export class ParticleManager {
       dust.destroy();
     }
     this.miniDustEffects.clear();
+
+    for (const conquest of this.conquestEffects) {
+      conquest.destroy();
+    }
+    this.conquestEffects.clear();
 
     for (const portal of this.portalEffects) {
       portal.destroy();

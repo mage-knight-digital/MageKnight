@@ -11,8 +11,11 @@ import { useEffect, type MutableRefObject, type RefObject } from "react";
 import type { Container } from "pixi.js";
 import { HERO_NAMES, hexKey, type HexCoord } from "@mage-knight/shared";
 import type { ClientPlayer } from "../../../rust";
+import { playSound } from "../../../utils/audioManager";
+import { prefersReducedMotion } from "../../../utils/reducedMotion";
 import { Easing, HERO_MOVE_DURATION_MS, type AnimationManager } from "../pixi/animations";
 import { hexToPixel } from "../pixi/hexMath";
+import type { ParticleManager } from "../pixi/particles";
 import {
   cleanupStaleHeroContainers,
   getOrCreateHeroContainer,
@@ -20,6 +23,18 @@ import {
 } from "../pixi/rendering";
 import type { WorldLayers } from "../pixi/types";
 import { computeHeroVisualKey, getPositionedPlayerIds } from "./boardRenderState";
+
+export const HERO_STEP_AUDIO_THROTTLE_MS = 80;
+const HERO_STEP_HOP_SCALE = 0.075;
+const HERO_STEP_DUST_RADIUS = 18;
+const HERO_STEP_DUST_MAX_LIFE_MS = 380;
+
+let lastHeroStepAudioAt = -Infinity;
+
+/** Reset hero-step audio throttle (for deterministic unit tests). */
+export function resetHeroStepAudioThrottleForTests(): void {
+  lastHeroStepAudioAt = -Infinity;
+}
 
 /**
  * Group player IDs by their hex position for same-hex offset calculation.
@@ -42,6 +57,7 @@ export interface UseHeroTokenRendererParams {
   postIntroHeroCounter: number;
   layersRef: RefObject<WorldLayers | null>;
   animationManagerRef: RefObject<AnimationManager | null>;
+  particleManagerRef?: RefObject<ParticleManager | null>;
   heroContainersRef: MutableRefObject<Map<string, Container>>;
   latestPlayersRef: RefObject<readonly ClientPlayer[] | null>;
   latestMyPlayerIdRef: RefObject<string | null>;
@@ -59,6 +75,7 @@ export function useHeroTokenRenderer({
   postIntroHeroCounter,
   layersRef,
   animationManagerRef,
+  particleManagerRef,
   heroContainersRef,
   latestPlayersRef,
   latestMyPlayerIdRef,
@@ -110,16 +127,54 @@ export function useHeroTokenRenderer({
       const heroMoved =
         prevPos && (prevPos.q !== p.position.q || prevPos.r !== p.position.r);
 
-      if (heroMoved && animManager) {
-        animManager.moveTo(
-          `hero-move-${p.id}`,
-          heroContainer,
-          targetPixel,
-          HERO_MOVE_DURATION_MS,
-          Easing.easeOutQuad
-        );
+      if (heroMoved) {
+        const now = performance.now();
+        if (now - lastHeroStepAudioAt >= HERO_STEP_AUDIO_THROTTLE_MS) {
+          lastHeroStepAudioAt = now;
+          playSound("heroStep");
+        }
+      }
+
+      const moveTweenId = `hero-move-${p.id}`;
+      if (heroMoved && animManager && !prefersReducedMotion()) {
+        animManager.animate(moveTweenId, heroContainer, {
+          endX: targetPixel.x,
+          endY: targetPixel.y,
+          duration: HERO_MOVE_DURATION_MS,
+          easing: Easing.easeOutQuad,
+          onUpdate: (easedProgress) => {
+            const hop = Math.sin(easedProgress * Math.PI);
+            heroContainer.scale.set(1 + hop * HERO_STEP_HOP_SCALE);
+          },
+          onCancel: () => {
+            if (!heroContainer.destroyed) {
+              heroContainer.scale.set(1, 1);
+            }
+          },
+          onComplete: () => {
+            if (!heroContainer.destroyed) {
+              heroContainer.scale.set(1, 1);
+            }
+            const particleManager = particleManagerRef?.current;
+            if (particleManager && !layers.particles.destroyed) {
+              particleManager.miniDustBurst(
+                layers.particles,
+                targetPixel,
+                HERO_STEP_DUST_RADIUS,
+                undefined,
+                {
+                  warmOchre: true,
+                  maxLifeMs: HERO_STEP_DUST_MAX_LIFE_MS,
+                  baseCount: 6,
+                }
+              );
+            }
+          },
+        });
       } else {
+        animManager?.cancel(moveTweenId);
         heroContainer.position.set(targetPixel.x, targetPixel.y);
+        heroContainer.scale.set(1, 1);
       }
 
       const hKey = hexKey(p.position);
@@ -160,6 +215,7 @@ export function useHeroTokenRenderer({
     onHeroRightClickStable,
     layersRef,
     animationManagerRef,
+    particleManagerRef,
     heroContainersRef,
     latestPlayersRef,
     latestMyPlayerIdRef,

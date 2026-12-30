@@ -13,6 +13,9 @@ import { Container, Sprite, Assets, Texture, Graphics } from "pixi.js";
 import type { HexCoord } from "@mage-knight/shared";
 import type { ClientGameState, TileId } from "../../../../rust";
 import { getTileImageUrl } from "../../../../assets/assetPaths";
+import { playSound } from "../../../../utils/audioManager";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../../../utils/webglCapabilities";
 import { hexToPixel, MAP_ROTATION, rotatePoint } from "../hexMath";
 import type { WorldLayers, PixelPosition } from "../types";
 import { TILE_WIDTH, TILE_HEIGHT, HEX_SIZE } from "../types";
@@ -40,36 +43,78 @@ interface TileAnimData {
   tileId: string;
 }
 
+export const MAX_SCREEN_SHAKE_DURATION_MS = 220;
+const TILE_BOUNCE_DURATION_MS = 200;
+
+interface ActiveScreenShake {
+  rafId: number;
+  originalX: number;
+  originalY: number;
+}
+
+const activeScreenShakes = new WeakMap<Container, ActiveScreenShake>();
+
+/** Cancel any active screen shake on `world` and restore its exact pre-shake origin. */
+export function cancelScreenShake(world: Container): void {
+  const existing = activeScreenShakes.get(world);
+  if (!existing) return;
+  activeScreenShakes.delete(world);
+  if (typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(existing.rafId);
+  }
+  if (!world.destroyed) {
+    world.position.set(existing.originalX, existing.originalY);
+  }
+}
+
 /**
- * Apply screen shake effect to world container
+ * Apply screen shake effect to world container.
+ * - Immediately returns under `prefers-reduced-motion: reduce`.
+ * - Scales intensity 0.5x on software WebGL (SwiftShader) and caps duration <= 220ms.
+ * - Cancels any in-flight shake and restores exact origin before starting so `world.position` never drifts.
  */
 export function applyScreenShake(
   world: Container,
   intensity: number,
   duration: number
 ): void {
+  cancelScreenShake(world);
+  if (world.destroyed || prefersReducedMotion()) return;
+  if (typeof requestAnimationFrame !== "function") return;
+
+  const effectiveIntensity = isSoftwareWebGLRenderer() ? intensity * 0.5 : intensity;
+  const effectiveDuration = Math.min(Math.max(0, duration), MAX_SCREEN_SHAKE_DURATION_MS);
+  if (effectiveIntensity <= 0 || effectiveDuration <= 0) return;
+
   const originalX = world.position.x;
   const originalY = world.position.y;
   const startTime = performance.now();
+  const state: ActiveScreenShake = { rafId: 0, originalX, originalY };
+  activeScreenShakes.set(world, state);
 
   const shake = () => {
-    if (world.destroyed) return;
+    if (activeScreenShakes.get(world) !== state) return;
+    if (world.destroyed) {
+      activeScreenShakes.delete(world);
+      return;
+    }
     const elapsed = performance.now() - startTime;
-    if (elapsed >= duration) {
+    if (elapsed >= effectiveDuration) {
+      activeScreenShakes.delete(world);
       world.position.set(originalX, originalY);
       return;
     }
 
-    const progress = elapsed / duration;
-    const currentIntensity = intensity * (1 - progress); // Decay over time
+    const progress = elapsed / effectiveDuration;
+    const currentIntensity = effectiveIntensity * (1 - progress); // Decay over time
     const offsetX = (Math.random() - 0.5) * 2 * currentIntensity;
     const offsetY = (Math.random() - 0.5) * 2 * currentIntensity;
 
     world.position.set(originalX + offsetX, originalY + offsetY);
-    requestAnimationFrame(shake);
+    state.rafId = requestAnimationFrame(shake);
   };
 
-  requestAnimationFrame(shake);
+  state.rafId = requestAnimationFrame(shake);
 }
 
 /**
@@ -141,7 +186,6 @@ function animateTileIntro(
 ): void {
   const { sprite, targetScaleX, targetScaleY, position, tileId } = data;
   const TILE_STAGGER = 200;
-  const TILE_BOUNCE_DURATION_MS = 200;
   const delay = index * TILE_STAGGER;
   let introSettled = false;
   const notifyLastIntroComplete = () => {
@@ -224,9 +268,13 @@ function animateTileIntro(
             tintIntensity: 0.06,
           });
 
-          // Dust puff on impact
-          particleManager.dustBurst(layers.shadows, position);
+          // Dust puff on impact (skipped under reduced motion)
+          if (!prefersReducedMotion()) {
+            particleManager.dustBurst(layers.shadows, position);
+          }
         }
+
+        playSound("tileReveal");
 
         // Screen shake (only for first few tiles)
         if (index < 3 && !world.destroyed) {
@@ -279,10 +327,44 @@ function animateTileReveal(
   onTileRevealed?: () => void
 ): void {
   const { sprite, targetScaleX, targetScaleY, position, tileId } = data;
+  let revealSettled = false;
+  const notifyRevealed = () => {
+    if (revealSettled) return;
+    revealSettled = true;
+    onTileRevealed?.();
+  };
+
+  // Reduced-motion path: place tile immediately with effects & audio, zero drop/shake/dust.
+  if (prefersReducedMotion()) {
+    if (!sprite.destroyed && sprite.parent) {
+      sprite.position.set(position.x, position.y);
+      sprite.scale.set(targetScaleX, targetScaleY);
+      sprite.alpha = 1;
+      if (!layers.shadows.destroyed) {
+        applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
+          enableShadow: true,
+          enableBorder: true,
+          enableWarmTint: true,
+          shadowAlpha: 0.1,
+          borderAlpha: 0.45,
+          tintIntensity: 0.06,
+        });
+      }
+      playSound("tileReveal");
+    }
+    notifyRevealed();
+    return;
+  }
+
   const TILE_STAGGER = 200;
   const delay = index * TILE_STAGGER;
 
   setTimeout(() => {
+    if (layers.particles.destroyed || layers.shadows.destroyed || sprite.destroyed || !sprite.parent) {
+      notifyRevealed();
+      return;
+    }
+
     // Tile drops from above
     const shadow = new DropShadow(layers.particles, position, HEX_SIZE);
     shadow.alpha = 0;
@@ -315,44 +397,74 @@ function animateTileReveal(
           sprite.scale.y = targetScaleY * (1 - 0.08 * squashProgress);
         }
       },
+      onCancel: () => {
+        shadow.destroy();
+        if (!sprite.destroyed) {
+          sprite.scale.set(targetScaleX, targetScaleY);
+          sprite.position.set(position.x, position.y);
+          sprite.alpha = 1;
+        }
+        notifyRevealed();
+      },
       onComplete: () => {
         shadow.destroy();
+        if (sprite.destroyed || !sprite.parent) {
+          notifyRevealed();
+          return;
+        }
         sprite.scale.x = targetScaleX * 1.12;
         sprite.scale.y = targetScaleY * 0.92;
 
         // Apply tile effects now that tile is visible
-        applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
-          enableShadow: true,
-          enableBorder: true,
-          enableWarmTint: true,
-          shadowAlpha: 0.1,
-          borderAlpha: 0.45,
-          tintIntensity: 0.06,
+        if (!layers.shadows.destroyed) {
+          applyTileEffects(sprite, layers.shadows, position, HEX_SIZE, {
+            enableShadow: true,
+            enableBorder: true,
+            enableWarmTint: true,
+            shadowAlpha: 0.1,
+            borderAlpha: 0.45,
+            tintIntensity: 0.06,
+          });
+
+          if (!prefersReducedMotion()) {
+            particleManager.dustBurst(layers.shadows, position);
+          }
+        }
+
+        playSound("tileReveal");
+
+        // Wall-clock bounce-back via AnimationManager (zero frame-rate drift).
+        const bounceId = `tile-bounce-${tileId}`;
+        animManager.animate(bounceId, sprite, {
+          duration: TILE_BOUNCE_DURATION_MS,
+          easing: Easing.easeOutCubic,
+          onUpdate: (ease) => {
+            if (!sprite.parent) {
+              animManager.cancel(bounceId);
+              return;
+            }
+            sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
+            sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
+          },
+          onCancel: () => {
+            if (!sprite.destroyed) {
+              sprite.scale.set(targetScaleX, targetScaleY);
+              sprite.position.set(position.x, position.y);
+            }
+            notifyRevealed();
+          },
+          onComplete: () => {
+            if (!sprite.destroyed) {
+              sprite.scale.set(targetScaleX, targetScaleY);
+              sprite.position.set(position.x, position.y);
+            }
+            notifyRevealed();
+          },
         });
 
-        particleManager.dustBurst(layers.shadows, position);
-
-        let bounceProgress = 0;
-        const bounceStep = () => {
-          bounceProgress += 0.08;
-          if (bounceProgress >= 1) {
-            sprite.scale.set(targetScaleX, targetScaleY);
-            sprite.position.set(position.x, position.y);
-
-            // Tile is fully landed - notify caller
-            if (onTileRevealed) {
-              onTileRevealed();
-            }
-            return;
-          }
-          const ease = 1 - Math.pow(1 - bounceProgress, 3);
-          sprite.scale.x = targetScaleX * (1.12 - 0.12 * ease);
-          sprite.scale.y = targetScaleY * (0.92 + 0.08 * ease);
-          requestAnimationFrame(bounceStep);
-        };
-        requestAnimationFrame(bounceStep);
-
-        applyScreenShake(world, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION_MS);
+        if (!world.destroyed) {
+          applyScreenShake(world, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION_MS);
+        }
       },
     });
   }, delay);
