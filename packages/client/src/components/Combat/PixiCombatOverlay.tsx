@@ -88,7 +88,7 @@ function createCompositedBattleground(
   if (!info || typeof document === "undefined") return null;
   const width = Math.max(1, Math.round(viewport.width));
   const height = Math.max(1, Math.round(viewport.height));
-  const dpr = Math.max(1, Math.min(rendererResolution || 1, 2));
+  const dpr = isSoftwareWebGLRenderer() ? 1 : Math.max(1, Math.min(rendererResolution || 1, 2));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * dpr));
   canvas.height = Math.max(1, Math.round(height * dpr));

@@ -279,6 +279,7 @@
   background: transparent;
   box-shadow: none;
   filter: drop-shadow(0 5px 14px rgb(6 9 16 / 0.64));
+  contain: layout paint;
 }
 .offer-view__sites {
   display: flex;
@@ -329,3 +330,20 @@
 }
 .offer-view__forfeit:hover { filter: brightness(1.15); }
 .offer-view__forfeit:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 3px; }
+
+/* Swap expensive Gaussian filter drop-shadows for crisp rectangular box-shadows on SwiftShader. */
+:root[data-software-webgl="true"] .offer-view__slot {
+  filter: none;
+  box-shadow: 0 4px 12px rgb(6 9 16 / 0.64);
+}
+:root[data-software-webgl="true"] .offer-view__slot--acquirable {
+  filter: none;
+  box-shadow: 0 0 0 1px rgb(239 195 55 / 0.55), 0 4px 14px rgb(6 9 16 / 0.72);
+}
+:root[data-software-webgl="true"] .offer-view__slot--monastery {
+  filter: none;
+  box-shadow: 0 4px 12px rgb(6 9 16 / 0.68);
+}
+:root[data-software-webgl="true"] .offer-view__reward-banner {
+  filter: none;
+}

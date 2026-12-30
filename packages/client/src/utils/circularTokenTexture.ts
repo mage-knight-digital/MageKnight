@@ -16,11 +16,18 @@
 
 import { Texture } from "pixi.js";
 import { getDrawableImageSize } from "./warmedSpriteCanvas";
+import { isSoftwareWebGLRenderer } from "./webglCapabilities";
 
 const MAX_CIRCULAR_TOKEN_PX = 256;
+const MAX_CIRCULAR_TOKEN_PX_SOFTWARE = 160;
+
+interface CachedCircularTokenEntry {
+  readonly texture: Texture;
+  readonly canvas: HTMLCanvasElement;
+}
 
 let circularBySource = new WeakMap<object, Texture>();
-const ownedCircularTextures = new Set<Texture>();
+const ownedCircularTextures = new Set<CachedCircularTokenEntry>();
 
 /**
  * Return a cached circularly-clipped `Texture` derived from `sourceTexture`, or
@@ -46,7 +53,8 @@ export function getCircularTokenTexture(sourceTexture: Texture | null | undefine
     return null;
   }
 
-  const diameter = Math.max(2, Math.min(MAX_CIRCULAR_TOKEN_PX, Math.max(dims.width, dims.height)));
+  const maxPx = isSoftwareWebGLRenderer() ? MAX_CIRCULAR_TOKEN_PX_SOFTWARE : MAX_CIRCULAR_TOKEN_PX;
+  const diameter = Math.max(2, Math.min(maxPx, Math.max(dims.width, dims.height)));
   const canvas = document.createElement("canvas");
   canvas.width = diameter;
   canvas.height = diameter;
@@ -65,24 +73,27 @@ export function getCircularTokenTexture(sourceTexture: Texture | null | undefine
   ctx.closePath();
   ctx.clip();
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingQuality = isSoftwareWebGLRenderer() ? "medium" : "high";
   ctx.drawImage(dims.drawable, 0, 0, dims.width, dims.height, 0, 0, diameter, diameter);
   ctx.restore();
 
   const circularTex = Texture.from(canvas, true);
   circularBySource.set(sourceObj, circularTex);
-  ownedCircularTextures.add(circularTex);
+  ownedCircularTextures.add({ texture: circularTex, canvas });
   return circularTex;
 }
 
 /**
- * Destroy all cached circular token textures (called from `disposeAllTextures`).
+ * Destroy all cached circular token textures and release backing canvas memory
+ * (called from `disposeAllTextures`).
  */
 export function disposeCircularTokenTextures(): void {
-  for (const texture of ownedCircularTextures) {
-    if (!texture.destroyed) {
-      texture.destroy(true);
+  for (const entry of ownedCircularTextures) {
+    if (!entry.texture.destroyed) {
+      entry.texture.destroy(true);
     }
+    entry.canvas.width = 0;
+    entry.canvas.height = 0;
   }
   ownedCircularTextures.clear();
   circularBySource = new WeakMap();

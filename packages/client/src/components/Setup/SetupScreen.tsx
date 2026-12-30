@@ -201,7 +201,25 @@ import {
   type ScenarioMapDefaults,
   type ScenarioMapTile,
 } from "../../rust/generated/scenarioMaps";
+import {
+  SETUP_FILTER_ALL,
+  SETUP_FILTER_HOTSEAT,
+  SETUP_FILTER_SOLO,
+  SETUP_MODE_CREATE_ONLINE,
+  SETUP_MODE_LOCAL,
+  type SetupMode,
+  type SetupScenarioFilter,
+} from "./setupModes";
 import "./SetupScreen.css";
+
+export {
+  SETUP_FILTER_ALL,
+  SETUP_FILTER_HOTSEAT,
+  SETUP_FILTER_SOLO,
+  SETUP_MODE_CREATE_ONLINE,
+  SETUP_MODE_LOCAL,
+};
+export type { SetupMode, SetupScenarioFilter };
 
 const SETUP_MAX_PLAYERS = 5;
 const SETUP_PLAYER_ID_PREFIX = "player_" as const;
@@ -229,18 +247,6 @@ const SETUP_SCENARIO_EXPLORATION_TINY = "exploration_tiny" as const;
 const SETUP_CATEGORY_LEARNING = "learning" as const;
 const SETUP_CATEGORY_CONQUEST = "conquest" as const;
 const SETUP_CATEGORY_DRILLS = "drills" as const;
-
-export const SETUP_MODE_LOCAL = "local" as const;
-export const SETUP_MODE_CREATE_ONLINE = "create-online" as const;
-export type SetupMode = typeof SETUP_MODE_LOCAL | typeof SETUP_MODE_CREATE_ONLINE;
-
-export const SETUP_FILTER_ALL = "all" as const;
-export const SETUP_FILTER_SOLO = "solo" as const;
-export const SETUP_FILTER_HOTSEAT = "hotseat" as const;
-export type SetupScenarioFilter =
-  | typeof SETUP_FILTER_ALL
-  | typeof SETUP_FILTER_SOLO
-  | typeof SETUP_FILTER_HOTSEAT;
 
 export type SetupScenarioKey =
   | typeof SETUP_SCENARIO_STANDARD

@@ -29,10 +29,12 @@ import {
 import { shouldSkipSpeculativeAssetWarming } from "./webglCapabilities";
 import { clearCroppedSpriteCache, getDrawableImageSize } from "./warmedSpriteCanvas";
 import { disposeCircularTokenTextures } from "./circularTokenTexture";
+import { disposeCachedPixiTextTextures } from "./cachedPixiTextTexture";
 import {
   disposeRoundedCardTexture,
   disposeRoundedCardTextures,
   getRoundedCardTexture,
+  getRoundedCardTextureAsync,
   isOwnedRoundedCardTexture,
 } from "./roundedCardTexture";
 
@@ -119,18 +121,12 @@ export function getPlaceholderTexture(): Texture {
 
 const CARD_BACK_CACHE_KEY = "card:__back__";
 
-function buildInsetCardTextureSync(
+function buildFallbackSubTexture(
   cacheKey: string,
   baseTexture: Texture,
   spriteData: SpriteData,
+  inset: ReturnType<typeof getInsetSpriteSourceRect>,
 ): Texture {
-  const inset = getInsetSpriteSourceRect(spriteData);
-  const rounded = getRoundedCardTexture(cacheKey, baseTexture, inset);
-  if (rounded) {
-    textureCache.set(cacheKey, rounded);
-    return rounded;
-  }
-
   const maxW = baseTexture.source?.width || spriteData.sheetWidth;
   const maxH = baseTexture.source?.height || spriteData.sheetHeight;
   const frameX = Math.max(0, Math.min(Math.round(inset.sx), Math.max(0, maxW - 1)));
@@ -145,13 +141,38 @@ function buildInsetCardTextureSync(
   return subTexture;
 }
 
-function buildInsetCardBackTextureSync(baseTexture: Texture): Texture {
-  const rounded = getRoundedCardTexture(CARD_BACK_CACHE_KEY, baseTexture);
+function buildInsetCardTextureSync(
+  cacheKey: string,
+  baseTexture: Texture,
+  spriteData: SpriteData,
+): Texture {
+  const inset = getInsetSpriteSourceRect(spriteData);
+  const rounded = getRoundedCardTexture(cacheKey, baseTexture, inset);
   if (rounded) {
-    textureCache.set(CARD_BACK_CACHE_KEY, rounded);
+    textureCache.set(cacheKey, rounded);
     return rounded;
   }
+  return buildFallbackSubTexture(cacheKey, baseTexture, spriteData, inset);
+}
 
+async function buildInsetCardTextureAsync(
+  cacheKey: string,
+  baseTexture: Texture,
+  spriteData: SpriteData,
+): Promise<Texture> {
+  const inset = getInsetSpriteSourceRect(spriteData);
+  const rounded = await getRoundedCardTextureAsync(cacheKey, baseTexture, inset);
+  if (rounded) {
+    textureCache.set(cacheKey, rounded);
+    return rounded;
+  }
+  if (baseTexture.destroyed || baseTexture.source?.destroyed) {
+    return getPlaceholderTexture();
+  }
+  return buildFallbackSubTexture(cacheKey, baseTexture, spriteData, inset);
+}
+
+function buildFallbackCardBackSubTexture(baseTexture: Texture): Texture {
   const width = baseTexture.width || baseTexture.source?.width || 1;
   const height = baseTexture.height || baseTexture.source?.height || 1;
   const insetX = Math.floor(width * SPRITE_INSET_FRACTION);
@@ -169,9 +190,31 @@ function buildInsetCardBackTextureSync(baseTexture: Texture): Texture {
   return subTexture;
 }
 
+function buildInsetCardBackTextureSync(baseTexture: Texture): Texture {
+  const rounded = getRoundedCardTexture(CARD_BACK_CACHE_KEY, baseTexture);
+  if (rounded) {
+    textureCache.set(CARD_BACK_CACHE_KEY, rounded);
+    return rounded;
+  }
+  return buildFallbackCardBackSubTexture(baseTexture);
+}
+
+async function buildInsetCardBackTextureAsync(baseTexture: Texture): Promise<Texture> {
+  const rounded = await getRoundedCardTextureAsync(CARD_BACK_CACHE_KEY, baseTexture);
+  if (rounded) {
+    textureCache.set(CARD_BACK_CACHE_KEY, rounded);
+    return rounded;
+  }
+  if (baseTexture.destroyed || baseTexture.source?.destroyed) {
+    return getPlaceholderTexture();
+  }
+  return buildFallbackCardBackSubTexture(baseTexture);
+}
+
 /**
  * Create a texture from SpriteData (cardAtlas.ts format).
- * Applies shared `SPRITE_INSET_FRACTION` crop and pre-clips anti-aliased rounded corners.
+ * Applies shared `SPRITE_INSET_FRACTION` crop and pre-clips anti-aliased rounded corners
+ * off the main thread for large multi-MB sprite sheets.
  */
 async function createTextureFromSpriteData(
   cacheKey: string,
@@ -188,7 +231,7 @@ async function createTextureFromSpriteData(
   const loadPromise = (async () => {
     try {
       const baseTexture = await Assets.load<Texture>(spriteData.src);
-      const result = buildInsetCardTextureSync(cacheKey, baseTexture, spriteData);
+      const result = await buildInsetCardTextureAsync(cacheKey, baseTexture, spriteData);
       loadingTextures.delete(cacheKey);
       return result;
     } catch (error) {
@@ -204,16 +247,27 @@ async function createTextureFromSpriteData(
 }
 
 /**
- * Synchronous fast-path returning an already-cached (or synchronously buildable
- * from a warmed sheet in `Assets.cache`) card texture without awaiting microtasks.
+ * Pure O(1) lookup returning a card texture only if it is already materialized in
+ * `textureCache` (zero canvas allocations or main-thread sprite sheet crops).
  */
-export function getCachedCardTexture(cardId: CardId): Texture | null {
+export function getReadyCardTexture(cardId: CardId): Texture | null {
   const cacheKey = `card:${cardId}`;
   const cached = textureCache.get(cacheKey);
   if (cached && !cached.destroyed && !cached.source?.destroyed) {
     return cached;
   }
+  return null;
+}
 
+/**
+ * Synchronous fast-path returning an already-cached (or synchronously buildable
+ * from a warmed sheet in `Assets.cache`) card texture without awaiting microtasks.
+ */
+export function getCachedCardTexture(cardId: CardId): Texture | null {
+  const ready = getReadyCardTexture(cardId);
+  if (ready) return ready;
+
+  const cacheKey = `card:${cardId}`;
   const spriteData = getCardSpriteData(cardId);
   if (!spriteData || !Assets.cache.has(spriteData.src)) {
     return null;
@@ -227,11 +281,11 @@ export function getCachedCardTexture(cardId: CardId): Texture | null {
 
 /**
  * Get a PixiJS texture for a card (spell, AA, basic/advanced action).
- * Uses cardAtlas.ts for sprite data lookup.
+ * Uses cardAtlas.ts for sprite data lookup and off-main-thread cropping on cache miss.
  */
 export async function getCardTexture(cardId: CardId): Promise<Texture> {
-  const syncHit = getCachedCardTexture(cardId);
-  if (syncHit) return syncHit;
+  const ready = getReadyCardTexture(cardId);
+  if (ready) return ready;
 
   const cacheKey = `card:${cardId}`;
   const spriteData = getCardSpriteData(cardId);
@@ -245,12 +299,19 @@ export async function getCardTexture(cardId: CardId): Promise<Texture> {
   return createTextureFromSpriteData(cacheKey, spriteData);
 }
 
-/** Synchronous fast-path for the shared rounded card-back texture (used by Spectator fan). */
-export function getCachedCardBackTexture(): Texture | null {
+/** Pure O(1) lookup for an already-materialized shared card-back texture. */
+export function getReadyCardBackTexture(): Texture | null {
   const cached = textureCache.get(CARD_BACK_CACHE_KEY);
   if (cached && !cached.destroyed && !cached.source?.destroyed) {
     return cached;
   }
+  return null;
+}
+
+/** Synchronous fast-path for the shared rounded card-back texture (used by Spectator fan). */
+export function getCachedCardBackTexture(): Texture | null {
+  const ready = getReadyCardBackTexture();
+  if (ready) return ready;
   const backUrl = getCardBackUrl();
   if (!Assets.cache.has(backUrl)) return null;
   const baseTexture = Assets.cache.get<Texture>(backUrl);
@@ -262,8 +323,8 @@ export function getCachedCardBackTexture(): Texture | null {
 
 /** Load and cache the shared rounded card-back texture (`atlas/cards/card_back.jpg`). */
 export async function getCardBackTexture(): Promise<Texture> {
-  const syncHit = getCachedCardBackTexture();
-  if (syncHit) return syncHit;
+  const ready = getReadyCardBackTexture();
+  if (ready) return ready;
 
   const existingPromise = loadingTextures.get(CARD_BACK_CACHE_KEY);
   if (existingPromise) return existingPromise;
@@ -271,7 +332,7 @@ export async function getCardBackTexture(): Promise<Texture> {
   const loadPromise = (async () => {
     try {
       const baseTexture = await Assets.load<Texture>(getCardBackUrl());
-      const result = buildInsetCardBackTextureSync(baseTexture);
+      const result = await buildInsetCardBackTextureAsync(baseTexture);
       loadingTextures.delete(CARD_BACK_CACHE_KEY);
       return result;
     } catch (error) {
@@ -421,6 +482,7 @@ export function disposeAllTextures(): void {
   clearCroppedSpriteCache();
   disposeCircularTokenTextures();
   disposeRoundedCardTextures();
+  disposeCachedPixiTextTextures();
 
   // Dispose placeholder texture and canvas
   if (placeholderTexture) {

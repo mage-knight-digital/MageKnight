@@ -1,6 +1,6 @@
 /** The engine's example map for a scenario, drawn from the real map tiles with cartographic framing. */
 
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import {
   MAP_SHAPE_OPEN,
   MAP_SHAPE_OPEN3,
@@ -199,16 +199,20 @@ function buildClusterPolygonPoints(cx: number, cy: number): string {
   return CLUSTER_VERTICES.map((v) => `${(cx + v.x).toFixed(1)},${(cy + v.y).toFixed(1)}`).join(" ");
 }
 
-export function ScenarioMapPreview({
-  tiles,
-  mapShape,
-  children,
-}: {
+interface ScenarioMapCanvasProps {
   readonly tiles: readonly ScenarioMapTile[];
-  readonly mapShape?: MapShape;
-  readonly children?: ReactNode;
-}) {
-  const effectiveShape = inferMapShape(tiles, mapShape);
+  readonly effectiveShape?: MapShape;
+}
+
+/**
+ * Memoized SVG cartography layer decoupled from overlay `children` (such as
+ * `VariantDetailCard`) so variant hovers, pins, and non-map toggles never
+ * recompute rotated map geometry or re-render the SVG tile DOM.
+ */
+const ScenarioMapCanvas = memo(function ScenarioMapCanvas({
+  tiles,
+  effectiveShape,
+}: ScenarioMapCanvasProps) {
   const normalizedShape: MapShapeId | null = effectiveShape
     ? normalizeMapShapeId(effectiveShape)
     : null;
@@ -265,14 +269,16 @@ export function ScenarioMapPreview({
     });
   }, [normalizedShape, tiles]);
 
-  const portalTile = placed.find((tile) => tile.center.q === 0 && tile.center.r === 0);
-  const cityTiles = placed.filter((tile) => isCityTileId(tile.tileId));
+  const { portalTile, cityTiles } = useMemo(
+    () => ({
+      portalTile: placed.find((tile) => tile.center.q === 0 && tile.center.r === 0),
+      cityTiles: placed.filter((tile) => isCityTileId(tile.tileId)),
+    }),
+    [placed]
+  );
 
   return (
-    <div
-      className="setup-adventure__map-frame"
-      data-map-shape={effectiveShape ?? "unknown"}
-    >
+    <>
       {CARTOGRAPHY_CORNERS.map((corner) => (
         <img
           key={corner}
@@ -385,7 +391,28 @@ export function ScenarioMapPreview({
           </g>
         </g>
       </svg>
+    </>
+  );
+});
+
+export const ScenarioMapPreview = memo(function ScenarioMapPreview({
+  tiles,
+  mapShape,
+  children,
+}: {
+  readonly tiles: readonly ScenarioMapTile[];
+  readonly mapShape?: MapShape;
+  readonly children?: ReactNode;
+}) {
+  const effectiveShape = inferMapShape(tiles, mapShape);
+
+  return (
+    <div
+      className="setup-adventure__map-frame"
+      data-map-shape={effectiveShape ?? "unknown"}
+    >
+      <ScenarioMapCanvas tiles={tiles} effectiveShape={effectiveShape} />
       {children}
     </div>
   );
-}
+});

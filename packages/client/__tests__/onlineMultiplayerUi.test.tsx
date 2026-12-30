@@ -484,8 +484,9 @@ describe("online setup & lobby UI rendering", () => {
           return limit.signal;
         };
         globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === "string" ? input : input.toString();
-          if (url.includes("/assets/")) {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (!url.includes("/games/")) {
             return Promise.resolve(new Response(null, { status: 404 }));
           }
           return new Promise<Response>((resolve, reject) => {
@@ -1067,6 +1068,9 @@ describe("online setup & lobby UI rendering", () => {
 
       // 1. Create an online room with a custom Day/Night pattern -> POST /games includes dayNightSequence.
       clickButton("Create Game");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       clickButton("Custom");
       clickButton("Pattern slot 1: Day");
       clickButton("Choose your hero");
@@ -1230,6 +1234,9 @@ describe("online setup & lobby UI rendering", () => {
 
       // 1. Balanced Development ON -> POST /games includes balancedDevelopment: true and LobbyScreen shows suffix.
       clickButton("Create Game");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       clickButton("Full Cooperation");
       clickButton("Balanced Development");
       clickButton("Choose your hero");
@@ -1397,6 +1404,7 @@ describe("online setup & lobby UI rendering", () => {
       });
       await act(async () => {
         clickButton("Create Game");
+        await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await act(async () => {
         clickButton("Full Conquest");
@@ -1555,6 +1563,7 @@ describe("online setup & lobby UI rendering", () => {
       });
       await act(async () => {
         clickButton("Create Game");
+        await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await act(async () => {
         clickButton("Full Conquest");

@@ -92,7 +92,7 @@ async function build() {
     splitting: true,
     naming: {
       entry: "entry-[hash].[ext]",
-      chunk: "chunk-[hash].[ext]",
+      chunk: "chunk-[name]-[hash].[ext]",
       asset: "[name]-[hash].[ext]",
     },
     define: {

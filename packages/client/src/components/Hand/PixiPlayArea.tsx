@@ -259,6 +259,7 @@ interface TrayVisuals {
   readonly shadow: Graphics;
   readonly fallback: Graphics;
   mat: NineSliceSprite | null;
+  lastKey: string;
 }
 
 export const PixiPlayArea = memo(function PixiPlayArea({
@@ -383,7 +384,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
             const fallback = new Graphics();
             fallback.label = "play-area-tray-bg";
             fallback.eventMode = "none";
-            tray = { shadow, fallback, mat: null };
+            tray = { shadow, fallback, mat: null, lastKey: "" };
             trayRef.current = tray;
             trayRoot.addChild(shadow);
             trayRoot.addChild(fallback);
@@ -415,37 +416,41 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           const tx = Math.max(4, Math.min(viewport.width - tw - 4, centerX - tw / 2));
           const ty = Math.max(4, centerY - th / 2);
 
-          tray.shadow.clear();
-          tray.shadow.roundRect(tx + 2, ty + 4, tw, th, TRAY_RADIUS + 2);
-          tray.shadow.fill({ color: CARD_SHADOW_COLOR, alpha: 0.46 });
+          const trayKey = `${Math.round(tx)}|${Math.round(ty)}|${Math.round(tw)}|${Math.round(th)}|${night ? 1 : 0}|${playAreaArt.matTexture ? 1 : 0}`;
+          if (tray.lastKey !== trayKey) {
+            tray.lastKey = trayKey;
+            tray.shadow.clear();
+            tray.shadow.roundRect(tx + 2, ty + 4, tw, th, TRAY_RADIUS + 2);
+            tray.shadow.fill({ color: CARD_SHADOW_COLOR, alpha: 0.46 });
 
-          if (playAreaArt.matTexture) {
-            if (!tray.mat || tray.mat.destroyed) {
-              tray.mat = new NineSliceSprite({
-                texture: playAreaArt.matTexture,
-                leftWidth: TRAY_MAT_SLICE_X,
-                rightWidth: TRAY_MAT_SLICE_X,
-                topHeight: TRAY_MAT_SLICE_Y,
-                bottomHeight: TRAY_MAT_SLICE_Y,
-              });
-              tray.mat.label = "play-area-tray-mat";
-              tray.mat.eventMode = "none";
-              trayRoot.addChild(tray.mat);
+            if (playAreaArt.matTexture) {
+              if (!tray.mat || tray.mat.destroyed) {
+                tray.mat = new NineSliceSprite({
+                  texture: playAreaArt.matTexture,
+                  leftWidth: TRAY_MAT_SLICE_X,
+                  rightWidth: TRAY_MAT_SLICE_X,
+                  topHeight: TRAY_MAT_SLICE_Y,
+                  bottomHeight: TRAY_MAT_SLICE_Y,
+                });
+                tray.mat.label = "play-area-tray-mat";
+                tray.mat.eventMode = "none";
+                trayRoot.addChild(tray.mat);
+              }
+              tray.mat.position.set(tx, ty);
+              tray.mat.width = tw;
+              tray.mat.height = th;
+              tray.mat.tint = night ? TRAY_MAT_TINT_NIGHT : TRAY_MAT_TINT_DAY;
+              tray.mat.alpha = 0.96;
+              tray.mat.visible = true;
+              tray.fallback.visible = false;
+            } else {
+              if (tray.mat && !tray.mat.destroyed) tray.mat.visible = false;
+              tray.fallback.visible = true;
+              tray.fallback.clear();
+              tray.fallback.roundRect(tx, ty, tw, th, TRAY_RADIUS);
+              tray.fallback.fill({ color: night ? TRAY_BG_NIGHT : TRAY_BG_DAY, alpha: 0.82 });
+              tray.fallback.stroke({ color: night ? TRAY_BORDER_NIGHT : TRAY_BORDER_DAY, width: 1, alpha: 0.65 });
             }
-            tray.mat.position.set(tx, ty);
-            tray.mat.width = tw;
-            tray.mat.height = th;
-            tray.mat.tint = night ? TRAY_MAT_TINT_NIGHT : TRAY_MAT_TINT_DAY;
-            tray.mat.alpha = 0.96;
-            tray.mat.visible = true;
-            tray.fallback.visible = false;
-          } else {
-            if (tray.mat && !tray.mat.destroyed) tray.mat.visible = false;
-            tray.fallback.visible = true;
-            tray.fallback.clear();
-            tray.fallback.roundRect(tx, ty, tw, th, TRAY_RADIUS);
-            tray.fallback.fill({ color: night ? TRAY_BG_NIGHT : TRAY_BG_DAY, alpha: 0.82 });
-            tray.fallback.stroke({ color: night ? TRAY_BORDER_NIGHT : TRAY_BORDER_DAY, width: 1, alpha: 0.65 });
           }
         }
       }
@@ -503,6 +508,19 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         row.setChildIndex(container, index);
 
         const decorations = container.getChildByLabel("played-card-decorations");
+        const isNewArrival = !existing;
+        // Skip scheduling no-op shift animations for settled played cards already at their slot.
+        if (
+          !isNewArrival &&
+          !animationManager.isAnimating(`played-${card.key}`) &&
+          Math.abs(container.x - slot.x) < 0.1 &&
+          Math.abs(container.y - slot.y) < 0.1 &&
+          Math.abs(container.rotation - slot.rotation) < 0.001 &&
+          Math.abs(container.scale.x - slot.scale) < 0.001
+        ) {
+          if (decorations) decorations.alpha = 1;
+          return;
+        }
         animationManager.cancel(`played-${card.key}`);
         if (skipsMotion) {
           container.position.set(slot.x, slot.y);
@@ -512,7 +530,6 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           return;
         }
 
-        const isNewArrival = !existing;
         if (decorations) {
           decorations.alpha = isNewArrival ? 0 : 1;
         }

@@ -168,17 +168,20 @@ function createCompositedBackdropCanvas(
   palette: ColorPalette,
   lightingCanvas: HTMLCanvasElement
 ): HTMLCanvasElement {
+  // Software WebGL (SwiftShader) draws the soft table background at 0.5x and scales
+  // via bilinear sampling, cutting full-screen canvas fill & texImage2D upload 4x.
+  const resolutionScale = isSoftwareWebGLRenderer() ? 0.5 : 1;
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width));
-  canvas.height = Math.max(1, Math.round(height));
+  canvas.width = Math.max(1, Math.round(width * resolutionScale));
+  canvas.height = Math.max(1, Math.round(height * resolutionScale));
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return canvas;
 
   const dims = getDrawableImageSize(tileTexture?.source?.resource);
   if (dims) {
-    const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE);
-    const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE);
+    const tileW = Math.max(1, dims.width * TABLE_TILE_SCALE * resolutionScale);
+    const tileH = Math.max(1, dims.height * TABLE_TILE_SCALE * resolutionScale);
     for (let y = 0; y < canvas.height; y += tileH) {
       for (let x = 0; x < canvas.width; x += tileW) {
         ctx.drawImage(dims.drawable, x, y, tileW, tileH);
@@ -422,6 +425,8 @@ export class BackgroundAtmosphere {
       ),
       true
     );
+    this.dayBackdropSprite.width = this.width;
+    this.dayBackdropSprite.height = this.height;
     this.dayBackdropBuilt = true;
   }
 
@@ -440,6 +445,8 @@ export class BackgroundAtmosphere {
       ),
       true
     );
+    this.nightBackdropSprite.width = this.width;
+    this.nightBackdropSprite.height = this.height;
     this.nightBackdropBuilt = true;
   }
 

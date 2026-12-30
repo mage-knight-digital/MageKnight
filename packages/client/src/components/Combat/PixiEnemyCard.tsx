@@ -7,7 +7,7 @@
  */
 
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Assets, Container, Graphics, NineSliceSprite, Text, Texture, type TextStyleOptions } from "pixi.js";
+import { Assets, Container, Graphics, NineSliceSprite, Sprite, Text, Texture, type TextStyleOptions } from "pixi.js";
 import "@pixi/layout";
 import {
   ABILITY_AMBUSH,
@@ -40,6 +40,7 @@ import type { ClientCombatEnemy } from "../../rust/types";
 import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
 import { UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
+import { createCachedPixiLabelSprite } from "../../utils/cachedPixiTextTexture";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
 import { PIXI_Z_INDEX } from "../../utils/pixiLayers";
 import { enemyCardBadgeLayout, enemyCardRootLayout } from "../../utils/pixiLayout";
@@ -576,6 +577,8 @@ export function estimateEnemyPlateHeight(data: {
   readonly statusReadout?: EnemyStatusReadout | null;
   readonly plateWidth?: number;
   readonly isCompact?: boolean;
+  /** Optional precomputed trait tags (avoids redundant `getEnemyTraitTags` calls across layout passes). */
+  readonly precomputedTraitTags?: readonly EnemyTraitTag[];
 }): number {
   const compact = Boolean(data.isCompact);
   const plateWidth = data.plateWidth ?? 216;
@@ -586,7 +589,7 @@ export function estimateEnemyPlateHeight(data: {
   const moveH = compact ? MOVE_HEIGHT_COMPACT : MOVE_HEIGHT;
   const rowGap = compact ? ROW_GAP_COMPACT : ROW_GAP;
   let total = gap + nameH;
-  const traitTags = getEnemyTraitTags(data);
+  const traitTags = data.precomputedTraitTags ?? getEnemyTraitTags(data);
   if (traitTags.length > 0) {
     const traitRowCount = Math.max(
       1,
@@ -805,15 +808,29 @@ function createTraitRows(
   const padLeft = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_LEFT;
   const padRight = compactWell ? TRAIT_TEXT_PAD_COMPACT : TRAIT_TEXT_PAD_RIGHT;
 
-  const measured = new Map<EnemyTraitTag, { label: Text; pillWidth: number }>();
+  const measured = new Map<EnemyTraitTag, { label: Sprite | Text; labelWidth: number; pillWidth: number }>();
+  const resolution = getPixiTextResolution();
   for (const tag of tags) {
-    const label = createText(tag.label, {
+    const cached = createCachedPixiLabelSprite({
+      text: tag.label,
+      fontFamily: PIXI_FONT_UI,
       fontSize: TRAIT_FONT_SIZE,
       fontWeight: "600",
       fill: tag.textColor,
+      resolution,
     });
-    const pillWidth = Math.ceil(label.width + wellWidth + padLeft + padRight);
-    measured.set(tag, { label, pillWidth });
+    if (cached) {
+      const pillWidth = Math.ceil(cached.logicalWidth + wellWidth + padLeft + padRight);
+      measured.set(tag, { label: cached.sprite, labelWidth: cached.logicalWidth, pillWidth });
+    } else {
+      const label = createText(tag.label, {
+        fontSize: TRAIT_FONT_SIZE,
+        fontWeight: "600",
+        fill: tag.textColor,
+      });
+      const pillWidth = Math.ceil(label.width + wellWidth + padLeft + padRight);
+      measured.set(tag, { label, labelWidth: label.width, pillWidth });
+    }
   }
 
   const rows = partitionTraitRows(
@@ -838,13 +855,13 @@ function createTraitRows(
     const items = rowTags.map((tag) => {
       const entry = measured.get(tag)!;
       const clampedW = Math.min(maxWidth, entry.pillWidth);
-      return { tag, label: entry.label, pillWidth: clampedW };
+      return { tag, label: entry.label, labelWidth: entry.labelWidth, pillWidth: clampedW };
     });
     const rowWidth =
       items.reduce((sum, item) => sum + item.pillWidth, 0) + TRAIT_GAP * Math.max(0, items.length - 1);
     let x = Math.max(0, (maxWidth - rowWidth) / 2);
 
-    for (const { tag, label, pillWidth } of items) {
+    for (const { tag, label, labelWidth, pillWidth } of items) {
       const c = CHIT_CHAMFER;
       // 1. Grounding drop-shadow lip (+1px Y)
       traceChamferedRect(batchGraphics, x, rowY + 1, pillWidth, traitHeight, c);
@@ -919,8 +936,14 @@ function createTraitRows(
       const textBudget = Math.max(24, pillWidth - wellWidth - padLeft - padRight);
       label.anchor.set(0, 0.5);
       // Guardrail S1-6: keep >= 11.5px effective Pixi text floor (scale >= 0.96 on 12px text).
-      if (label.width > textBudget) {
-        label.scale.set(Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / label.width));
+      if (labelWidth > textBudget) {
+        const fitScale = Math.max(MIN_TRAIT_TEXT_SCALE, textBudget / labelWidth);
+        if (label instanceof Sprite) {
+          label.width = labelWidth * fitScale;
+          label.height = label.height * fitScale;
+        } else {
+          label.scale.set(fitScale);
+        }
       }
       label.position.set(textX, rowY + traitHeight / 2);
       container.addChild(label);
@@ -952,15 +975,33 @@ function createStatusReadoutBadge(
     badge.addChild(bar);
   }
 
-  const label = createText(readout.label, {
+  const cachedLabel = createCachedPixiLabelSprite({
+    text: readout.label,
+    fontFamily: PIXI_FONT_UI,
     fontSize: 12,
     fontWeight: "700",
     fill: palette.text,
+    resolution: getPixiTextResolution(),
   });
-  label.anchor.set(0.5);
-  label.scale.set(Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(label.width, 1))));
-  label.position.set(width / 2, height / 2);
-  badge.addChild(label);
+  if (cachedLabel) {
+    const label = cachedLabel.sprite;
+    label.anchor.set(0.5);
+    const fitScale = Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(cachedLabel.logicalWidth, 1)));
+    label.width = cachedLabel.logicalWidth * fitScale;
+    label.height = cachedLabel.logicalHeight * fitScale;
+    label.position.set(width / 2, height / 2);
+    badge.addChild(label);
+  } else {
+    const label = createText(readout.label, {
+      fontSize: 12,
+      fontWeight: "700",
+      fill: palette.text,
+    });
+    label.anchor.set(0.5);
+    label.scale.set(Math.min(1, Math.max(MIN_TRAIT_TEXT_SCALE, (width - 12) / Math.max(label.width, 1))));
+    label.position.set(width / 2, height / 2);
+    badge.addChild(label);
+  }
   return badge;
 }
 

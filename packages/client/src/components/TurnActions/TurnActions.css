@@ -319,3 +319,12 @@
   .turn-tally__points--changed,
   .end-turn-seal--intro-reveal { animation: none; }
 }
+
+:root[data-software-webgl="true"] .end-turn-seal,
+:root[data-software-webgl="true"] .end-turn-seal:hover:enabled,
+:root[data-software-webgl="true"] .end-turn-seal--demoted,
+:root[data-software-webgl="true"] .end-turn-seal--demoted:hover:enabled,
+:root[data-software-webgl="true"] .end-turn-seal:disabled,
+:root[data-software-webgl="true"] .end-turn-seal--spectating:disabled {
+  filter: none;
+}

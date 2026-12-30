@@ -177,6 +177,26 @@
     0 6px 22px rgb(4 6 14 / 0.74);
 }
 
+/*
+ * Software WebGL (SwiftShader/llvmpipe) surface fast-path:
+ * Full-viewport stacked radial gradients + repeating 1024px .webp tiles force
+ * CPU Skia to re-blend every pixel on every DOM hover/scroll repaint. Use clean
+ * matching linear-gradient surfaces on software rasterizers while preserving
+ * full tiled .webp textures on Hardware GPUs.
+ */
+:root[data-software-webgl="true"] {
+  --table-backdrop: linear-gradient(155deg, #2b3549 0%, #202939 55%, #161d2a 100%);
+  --plate-surface: linear-gradient(168deg, #212836 0%, #171c28 100%);
+  --plate-surface-raised: linear-gradient(170deg, #2b3446 0%, #1d2433 100%);
+  --parchment-surface: linear-gradient(168deg, #342d24 0%, #241f19 100%);
+}
+:root[data-software-webgl="true"][data-time-of-day="night"] {
+  --table-backdrop: linear-gradient(155deg, #19213a 0%, #12172a 55%, #0a0e1c 100%);
+  --plate-surface: linear-gradient(168deg, #151c32 0%, #0d1122 100%);
+  --plate-surface-raised: linear-gradient(170deg, #1e2744 0%, #13192e 100%);
+  --parchment-surface: linear-gradient(168deg, #1e2438 0%, #141828 100%);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
