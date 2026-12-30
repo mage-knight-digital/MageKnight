@@ -23,8 +23,8 @@ fi
 if [ -n "$SUBPATH" ]; then
   SUBPATH="${SUBPATH#/}"
   SUBPATH="${SUBPATH%/}"
-  if [ -z "$SUBPATH" ] || [[ "/$SUBPATH/" == *"/./"* ]] || [[ "/$SUBPATH/" == *"/../"* ]]; then
-    echo "Invalid SUBPATH (dot segments are not allowed): $SUBPATH" >&2
+  if [ -z "$SUBPATH" ] || [[ "$SUBPATH" == *"//"* ]] || [[ "/$SUBPATH/" == *"/./"* ]] || [[ "/$SUBPATH/" == *"/../"* ]]; then
+    echo "Invalid SUBPATH (empty or dot segments are not allowed): $SUBPATH" >&2
     exit 1
   fi
   if [ "$SUBPATH" = "enemies-original" ] || [[ "$SUBPATH" == enemies-original/* ]]; then
@@ -80,7 +80,7 @@ find_non_manifest_assets() {
 }
 
 has_manifest=0
-if [ -z "$SUBPATH" ] && [ -f "$ASSETS_DIR/$ATLAS_MANIFEST_REL" ]; then
+if { [ -z "$SUBPATH" ] || [ "$SUBPATH" = "$ATLAS_MANIFEST_REL" ]; } && [ -f "$ASSETS_DIR/$ATLAS_MANIFEST_REL" ]; then
   has_manifest=1
 fi
 

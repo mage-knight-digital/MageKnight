@@ -18,7 +18,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from manifest_cli import get_repo_roots, load_manifest, manifest_lock, save_manifest, staging_root
+from manifest_cli import (
+    get_repo_roots,
+    image_dims,
+    load_manifest,
+    manifest_lock,
+    save_manifest,
+    sha256_file,
+    staging_root,
+)
 
 CARD_W = 1000
 CARD_H = 1400
@@ -48,11 +56,12 @@ def cmd_extract(args: argparse.Namespace) -> None:
         raise SystemExit(f"No atlas_cell entries found for sheet={args.sheet!r}")
 
     target_rel = items[0]["target_rel"]
-    # Prefer untouched original sheet in _local/sprites if dimensions match, else live sheet
+    # Prefer untouched original sheet in _local/sprites if dimensions match the live sheet
     src_sheet = assets_dir / target_rel
     orig_candidate = orig_sprites / Path(target_rel).relative_to("atlas") if target_rel.startswith("atlas/") else None
     if orig_candidate and orig_candidate.exists():
-        src_sheet = orig_candidate
+        if not src_sheet.exists() or image_dims(orig_candidate) == image_dims(src_sheet):
+            src_sheet = orig_candidate
     if not src_sheet.exists():
         raise SystemExit(f"Source sheet not found: {src_sheet}")
 
@@ -173,74 +182,78 @@ def cmd_postprocess(args: argparse.Namespace) -> None:
 def cmd_repack(args: argparse.Namespace) -> None:
     """Repack all verified/generated cards into a full atlas sheet preserving untouched cells."""
     worktree, main_repo = get_repo_roots()
-    data = load_manifest(worktree)
     sroot = staging_root(main_repo)
     assets_dir = main_repo / "packages" / "client" / "public" / "assets"
 
-    items = [
-        it
-        for it in data["items"]
-        if it.get("kind") == "atlas_cell" and it.get("sheet") == args.sheet
-    ]
-    if not items:
-        raise SystemExit(f"No atlas_cell entries found for sheet={args.sheet!r}")
+    with manifest_lock(worktree):
+        data = load_manifest(worktree)
+        items = [
+            it
+            for it in data["items"]
+            if it.get("kind") == "atlas_cell" and it.get("sheet") == args.sheet
+        ]
+        if not items:
+            raise SystemExit(f"No atlas_cell entries found for sheet={args.sheet!r}")
 
-    target_rel = items[0]["target_rel"]
-    base_sheet = assets_dir / target_rel
-    if not base_sheet.exists():
-        raise SystemExit(f"Base sheet not found: {base_sheet}")
+        target_rel = items[0]["target_rel"]
+        base_sheet = assets_dir / target_rel
+        if not base_sheet.exists():
+            raise SystemExit(f"Base sheet not found: {base_sheet}")
 
-    staged_sheet = sroot / "repacked" / target_rel
-    staged_sheet.parent.mkdir(parents=True, exist_ok=True)
+        staged_sheet = sroot / "repacked" / target_rel
+        staged_sheet.parent.mkdir(parents=True, exist_ok=True)
 
-    # Enforce verification gate whenever --install is requested; generated cards remain preview-only.
-    require_verified = args.verified_only or args.install
-    allowed = {"verified", "installed"} if require_verified else {"generated", "verified", "installed"}
-    to_paste = [it for it in items if it["status"] in allowed and it.get("staged_rel")]
-    if not to_paste:
-        raise SystemExit(f"No staged cards ready to repack for sheet={args.sheet!r}")
+        # Enforce verification gate whenever --install is requested; generated cards remain preview-only.
+        require_verified = args.verified_only or args.install
+        allowed = {"verified", "installed"} if require_verified else {"generated", "verified", "installed"}
+        to_paste = [it for it in items if it["status"] in allowed and it.get("staged_rel")]
+        if not to_paste:
+            raise SystemExit(f"No staged cards ready to repack for sheet={args.sheet!r}")
 
-    with tempfile.TemporaryDirectory() as td:
-        # Use a lossless PNG intermediate across composite batches so JPEG sheets are encoded only once.
-        work_sheet = Path(td) / "sheet.png"
-        subprocess.run(["magick", str(base_sheet), str(work_sheet)], check=True)
-        # Composite cards in batches of 16 to keep ImageMagick memory modest
-        for i in range(0, len(to_paste), 16):
-            batch = to_paste[i : i + 16]
-            cmd = ["magick", str(work_sheet)]
-            for it in batch:
-                card_img = sroot / it["staged_rel"]
-                if not card_img.exists():
-                    raise SystemExit(f"Missing staged card: {card_img}")
-                x = int(it["col"]) * CARD_W
-                y = int(it["row"]) * CARD_H
-                cmd += [str(card_img), "-geometry", f"+{x}+{y}", "-composite"]
-            cmd.append(str(work_sheet))
-            subprocess.run(cmd, check=True)
+        with tempfile.TemporaryDirectory() as td:
+            # Use a lossless PNG intermediate across composite batches so JPEG sheets are encoded only once.
+            work_sheet = Path(td) / "sheet.png"
+            subprocess.run(["magick", str(base_sheet), str(work_sheet)], check=True)
+            # Composite cards in batches of 16 to keep ImageMagick memory modest
+            for i in range(0, len(to_paste), 16):
+                batch = to_paste[i : i + 16]
+                cmd = ["magick", str(work_sheet)]
+                for it in batch:
+                    card_img = sroot / it["staged_rel"]
+                    if not card_img.exists():
+                        raise SystemExit(f"Missing staged card: {card_img}")
+                    expected_sha = it.get("output_sha256")
+                    if require_verified and expected_sha and sha256_file(card_img) != expected_sha:
+                        raise SystemExit(
+                            f"Digest mismatch for {it['id']}: staged card bytes no longer match verified output_sha256."
+                        )
+                    x = int(it["col"]) * CARD_W
+                    y = int(it["row"]) * CARD_H
+                    cmd += [str(card_img), "-geometry", f"+{x}+{y}", "-composite"]
+                cmd.append(str(work_sheet))
+                subprocess.run(cmd, check=True)
 
-        final_cmd = ["magick", str(work_sheet)]
-        if base_sheet.suffix.lower() in (".jpg", ".jpeg"):
-            final_cmd += ["-quality", "94"]
-        final_cmd += ["-strip", str(staged_sheet)]
-        subprocess.run(final_cmd, check=True)
+            final_cmd = ["magick", str(work_sheet)]
+            if base_sheet.suffix.lower() in (".jpg", ".jpeg"):
+                final_cmd += ["-quality", "94"]
+            final_cmd += ["-strip", str(staged_sheet)]
+            subprocess.run(final_cmd, check=True)
 
-    print(f"Repacked {len(to_paste)}/{len(items)} card(s) into {staged_sheet}")
+        print(f"Repacked {len(to_paste)}/{len(items)} card(s) into {staged_sheet}")
 
-    if args.install:
-        dst = assets_dir / target_rel
-        tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
-        shutil.copy2(staged_sheet, tmp)
-        tmp.replace(dst)
-        print(f"Installed repacked sheet -> {dst}")
-        if args.sheet == "advanced_actions":
-            subprocess.run(["./scripts/split-advanced-actions-sheet.sh"], cwd=worktree, check=True)
-        pasted_ids = {it["id"] for it in to_paste}
-        with manifest_lock(worktree):
-            fresh_data = load_manifest(worktree)
-            for it in fresh_data["items"]:
+        if args.install:
+            dst = assets_dir / target_rel
+            tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
+            shutil.copy2(staged_sheet, tmp)
+            tmp.replace(dst)
+            print(f"Installed repacked sheet -> {dst}")
+            if args.sheet == "advanced_actions":
+                subprocess.run(["./scripts/split-advanced-actions-sheet.sh"], cwd=worktree, check=True)
+            pasted_ids = {it["id"] for it in to_paste}
+            for it in data["items"]:
                 if it["id"] in pasted_ids and it["status"] == "verified":
                     it["status"] = "installed"
-            save_manifest(worktree, fresh_data)
+            save_manifest(worktree, data)
 
 
 def main() -> None:

@@ -508,7 +508,7 @@ def cmd_install(args: argparse.Namespace) -> None:
             if args.batch and it["batch"] != args.batch:
                 continue
             if it["kind"] != "file":
-                raise SystemExit(f"Item {it['id']} is kind={it['kind']}; atlas repacking is handled separately.")
+                continue
             if it["status"] != "verified":
                 continue
             staged_rel = it.get("staged_rel")
@@ -528,6 +528,12 @@ def cmd_install(args: argparse.Namespace) -> None:
             dst.parent.mkdir(parents=True, exist_ok=True)
             tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
             shutil.copy2(src, tmp)
+            expected_sha = it.get("output_sha256")
+            if expected_sha and sha256_file(tmp) != expected_sha:
+                tmp.unlink(missing_ok=True)
+                raise SystemExit(
+                    f"Digest mismatch for {it['id']}: staged bytes no longer match verified output_sha256."
+                )
             tmp.replace(dst)
             it["status"] = "installed"
             installed += 1
