@@ -1872,11 +1872,9 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
         SiteReward::Fame { amount } => {
             crate::fame::award_fame(state, player_idx, amount);
         }
-        SiteReward::AllBasicCrystals => {
-            grant_all_basic_crystals(state, player_idx);
-        }
         SiteReward::CrystalRoll { .. }
         | SiteReward::CrystalChoice { .. }
+        | SiteReward::AllBasicCrystals
         | SiteReward::DungeonRoll
         | SiteReward::Artifact { .. }
         | SiteReward::Spell { .. }
