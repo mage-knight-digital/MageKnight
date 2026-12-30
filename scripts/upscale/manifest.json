@@ -26,7 +26,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_burning_power.jpg",
       "output_dims": "1248x832",
       "output_sha256": "0c2b522e6908fe2ddd3024e0f7afe50562d96c62f18938d739499979ca2b04ea"
@@ -42,7 +42,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_dark_fire_magic.jpg",
       "output_dims": "1248x832",
       "output_sha256": "4dc29d88e69ef8613841e3b94321905dbcc259c91c512f1042c7ed01a5c08b00"
@@ -58,7 +58,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_dark_negotiation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "79fa70f922f9c0a05a760d97d30a951b15007a7ca5770e2604381d6f1b399123"
@@ -74,7 +74,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_dark_paths.jpg",
       "output_dims": "1248x832",
       "output_sha256": "b44200677f110dda92a28ceaad260bf5cb51701bf55744adde05ce00e54260a3"
@@ -90,7 +90,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_hot_swordsmanship.jpg",
       "output_dims": "1248x832",
       "output_sha256": "aa78d239f781b4b63039aafecdbf8fa480cc873d825cd18893f573ff649fbc5e"
@@ -106,7 +106,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_invocation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "1b4b7691fbe801ebe7b61bd5d8827d5884756c2c1d5c77af0509145fb7fa8d75"
@@ -122,7 +122,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_motivation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "7ff8e8cf2f096ab53730b5efa3fd85ff98f9b3040659beecc6c746bb1d8d679b"
@@ -138,7 +138,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_polarization.jpg",
       "output_dims": "1248x832",
       "output_sha256": "7cf8f79f41ef1bc3a9622db6471e1a6994d09ac68671c4d2979b09713ae937bc"
@@ -154,7 +154,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_power_of_pain.jpg",
       "output_dims": "1248x832",
       "output_sha256": "794eaeb0e50be19adf4040151890f8ba38e0a3f67fc1ce917ea2b20c2c2dc45f"
@@ -170,7 +170,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/arythea_ritual_of_pain_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f8699831b18cf2bf3ae30c1ff3136cc8da84eac7139007bf54391d29d4a69d67"
@@ -186,7 +186,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_beguile.jpg",
       "output_dims": "1248x832",
       "output_sha256": "67c0f3c8c712e1003d8a1e20c2b377621f59f8c640ee915de56a4b419bc38b5c"
@@ -202,7 +202,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_elemental_resistance.jpg",
       "output_dims": "1248x832",
       "output_sha256": "9351d4e79694fea47624e9bff728b6ba72e8843e4be58c6904b0935b2b00556e"
@@ -218,7 +218,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_feral_allies.jpg",
       "output_dims": "1248x832",
       "output_sha256": "9f15787f90d6b2b18da7aeebd2674f73dbdd9a6c8c4c0c79b697b660e4ee61e6"
@@ -234,7 +234,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_forked_lightning.jpg",
       "output_dims": "1248x832",
       "output_sha256": "3aa3eba3f06d020d0477be6ebea43696c3ac0d9c02319fc4a8ac71d39fa81fe4"
@@ -250,7 +250,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_lightning_storm.jpg",
       "output_dims": "1248x832",
       "output_sha256": "16cf6b87878a6d134e9b6376966093c37dd9412f62a2cc9f9e37ec30be633916"
@@ -266,7 +266,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_natures_vengeance_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "249a966dcd1b1f0de80787808486c4b470c920d099f95ae5e2284a9f8e989e92"
@@ -282,7 +282,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_regenerate.jpg",
       "output_dims": "1248x832",
       "output_sha256": "83507e062f21e001c0557365fb0714bb6e6e3fceeac3d59e3f32e19329083195"
@@ -298,7 +298,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_secret_ways.jpg",
       "output_dims": "1248x832",
       "output_sha256": "cf57216858fe4fa659aa709c0dc738c4dca9804ecfd8ad38e036fa49268b9c82"
@@ -314,7 +314,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_shapeshift.jpg",
       "output_dims": "1248x832",
       "output_sha256": "66619e14a45dc21b85c126f56df07042e1e980543768af5d51e50d9396f1513d"
@@ -330,7 +330,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/braevalar_thunderstorm.jpg",
       "output_dims": "1248x832",
       "output_sha256": "09de6e390aeb1cd9009991b290bc78c896862f86280ac980d2393c17dd88587c"
@@ -346,7 +346,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_flight.jpg",
       "output_dims": "1248x832",
       "output_sha256": "604a4d61966f948177cbd79e5e9e9b8b8419fe80fcab67f5e3a12de9c85d93cf"
@@ -362,7 +362,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_freezing_power.jpg",
       "output_dims": "1248x832",
       "output_sha256": "1416d8a7882d0e388b7fa8df20f22c6e173548a9dfa85724c1d0af90eb9b2f17"
@@ -378,7 +378,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_glittering_fortune.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f7358b4837af61c2bea903285f61015f336d28a3830e661a17a1be0f1c7e1950"
@@ -394,7 +394,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_green_crystal_craft.jpg",
       "output_dims": "1248x832",
       "output_sha256": "675df5df48f572f23ca1dadb077b2caf883dab8f2f9c38a6a488f9cc36c7c9ab"
@@ -410,7 +410,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_motivation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "cd10f6e7dd12552f5b4c75a7b8ba5735d05600dbd156634e73ed50394c7ae6ed"
@@ -426,7 +426,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_potion_making.jpg",
       "output_dims": "1248x832",
       "output_sha256": "ebc8314d8e57111b14c17b074d9f50cc96ca99ab23e6d2ab80df56a0799f2e61"
@@ -442,7 +442,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_red_crystal_craft.jpg",
       "output_dims": "1248x832",
       "output_sha256": "c8638f245cdaae91bc5a121ba5be333aef654cf2c762987bf8be8384674acba7"
@@ -458,7 +458,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_source_opening_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "3c2b6d64566368f14e107e287f3c4ea37024615a4758687287cd51cc8cf99fdf"
@@ -474,7 +474,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_universal_power.jpg",
       "output_dims": "1248x832",
       "output_sha256": "fd9ab5a3daeb0dca26d5b1a6ff086bfa0f5cfe74397ddcd85ecf595bc1654e11"
@@ -490,7 +490,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/goldyx_white_crystal_craft.jpg",
       "output_dims": "1248x832",
       "output_sha256": "d33e83cd16c0bd6e07a6062b2f57a1feb960478340ee75f81fabe5a79bc2ffa8"
@@ -506,7 +506,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_arcane_disguise.jpg",
       "output_dims": "1248x832",
       "output_sha256": "05013857e621789305c994549403d3027cf5dba66165055a3b8aa7e4130f4833"
@@ -522,7 +522,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_battle_frenzy.jpg",
       "output_dims": "1248x832",
       "output_sha256": "fb18d33ad4d61e6b355e3b74f57970fedda1a48b0463a561468ed2e6462fc90c"
@@ -538,7 +538,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_battle_hardened.jpg",
       "output_dims": "1248x832",
       "output_sha256": "00fe6629801acf953d39abd861ca202b2664ab6e34cebd0b332ae88cedb35818"
@@ -554,7 +554,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_curse.jpg",
       "output_dims": "1248x832",
       "output_sha256": "43fe71fd82c5aa901ddad5399fa6b30f50eb6c5d7d39bb99c68fc94d57e6e067"
@@ -570,7 +570,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_mana_enhancement_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "727fd12dda7a0281b4e7c3736fe415c75a16b3146e081b35b2e920e2efe8549c"
@@ -586,7 +586,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_master_of_chaos.jpg",
       "output_dims": "1248x832",
       "output_sha256": "b694d023d50d050e70021e20231cdac6652017ff585bf21e66781ac430b72bff"
@@ -602,7 +602,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_puppet_master.jpg",
       "output_dims": "1248x832",
       "output_sha256": "faaa7b589d85ea6029111d077adea4d0dffc7df64227f5c9be2a7a8a076ca317"
@@ -618,7 +618,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_regenerate.jpg",
       "output_dims": "1248x832",
       "output_sha256": "d423007a2a80e7b4c7cd86568789bfff6f2aeba61f451aa788eab9e9fa395b10",
@@ -635,7 +635,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_shamanic_ritual.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f84d3ce15ef1ab8e789de03c0d0a0ee4f0c0501d66da97aa49d420fc6a9de076"
@@ -651,7 +651,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/krang_spirit_guides.jpg",
       "output_dims": "1248x832",
       "output_sha256": "36409e15374da79db6dbef2efeaa8763cd4399f7dfd640195fedb393cb00e0aa"
@@ -667,7 +667,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_bonds_of_loyalty.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f6d9aae84279840df838824d00c11110cbe4d5d925b3dc2166c8708fe2108904"
@@ -683,7 +683,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_bright_negotiation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "3d292a7f35117790875058fcf15c077c359a9a91672b5e480f7fdebbe6e71f13"
@@ -699,7 +699,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_calming_the_weather_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "42ae4fd8f44ea11d330712759a1b4595bf3d73a17d921ace09bf6cb6710fd965"
@@ -715,7 +715,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_day_sharpshooting.jpg",
       "output_dims": "1248x832",
       "output_sha256": "0391ca41204769cdce942ea041aa115b43cab77d7d627c5a688d3f823dfbc42a"
@@ -731,7 +731,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_forward_march.jpg",
       "output_dims": "1248x832",
       "output_sha256": "471a00b55fd443f5b4c7243a90203f5dad40f5fede26396fe02f8064448fe0b3"
@@ -747,7 +747,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_inspiration.jpg",
       "output_dims": "1248x832",
       "output_sha256": "284b0a606aab71eab936a8c18c977e2fa491bdbc35a28248b8fcfb49c659f766"
@@ -763,7 +763,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_leadership.jpg",
       "output_dims": "1248x832",
       "output_sha256": "9c1b0d8548dd218a3f075c700508ce5541ec329de851023ddd7bee75a82ad40e"
@@ -779,7 +779,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_leaves_in_the_wind.jpg",
       "output_dims": "1248x832",
       "output_sha256": "e88197e993260c41fd0f8ac2c83e06b568ee1787f8445b1d335983d84f447162"
@@ -795,7 +795,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_motivation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "8c10afd6a2c567b08fcddfd65eb5f2f5da7bd41ecee75371775a3a3bcb9238f3"
@@ -811,7 +811,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/norowas_whispers_in_the_treetops.jpg",
       "output_dims": "1248x832",
       "output_sha256": "896531e21fd5018e4e78b51935a1acc45914f4f95fc066460004581107da5db9"
@@ -827,7 +827,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_cold_swordsmanship.jpg",
       "output_dims": "1248x832",
       "output_sha256": "02d96c91daa099f419fd05ce0ae6a7ff061dd6da13fb0e8b8041d36945c2d721"
@@ -843,7 +843,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_double_time.jpg",
       "output_dims": "1248x832",
       "output_sha256": "d3f0456347b360f117d771e50851316d0f1500382d4fb5c476431b4caf9ca82a"
@@ -859,7 +859,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_i_dont_give_a_damn.jpg",
       "output_dims": "1248x832",
       "output_sha256": "ea33f586f4aa6603b9d1a1333a1a3e25afe7346c2d42a87eac2f08727c1b4388"
@@ -875,7 +875,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_i_feel_no_pain.jpg",
       "output_dims": "1248x832",
       "output_sha256": "30f5b8e7757e650a79ad1c1ced3cf99d6dab6ed8d7b8a06ae06f46ec8c55fc3a"
@@ -891,7 +891,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_mana_overload_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "946aaefd79916c81982366c8c355fe3f43248344715476c1285dccdb13b09198"
@@ -907,7 +907,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_motivation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "543314435cb316863d9327f4683f7b10574e0c0122678a0d2d55c0c12735c558"
@@ -923,7 +923,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_night_sharpshooting.jpg",
       "output_dims": "1248x832",
       "output_sha256": "ed9a2093a262041bc772f69f4670d70f1fe43120d75043fab8809483d8f73059"
@@ -939,7 +939,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_resistance_break.jpg",
       "output_dims": "1248x832",
       "output_sha256": "5d9c4fe04c7d26b3339565a3924964a8f574d8d6b5993eb17282f1cb1b41ebd2"
@@ -955,7 +955,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_shield_mastery.jpg",
       "output_dims": "1248x832",
       "output_sha256": "2de49b2d241c76b6de13a7ae8b5614d0641477cbc6f4d8eb55a1793fe84dca7e"
@@ -971,7 +971,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/tovak_who_needs_magic.jpg",
       "output_dims": "1248x832",
       "output_sha256": "7871e410d9f2a137d14be638d7324d5c95170bfad3fd0913e563344aba8a0a53"
@@ -987,7 +987,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_deadly_aim.jpg",
       "output_dims": "1248x832",
       "output_sha256": "22ca1f84ff50542e247843940482800e2a299f5d4886fd2a54db60414705df91"
@@ -1003,7 +1003,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_dueling.jpg",
       "output_dims": "1248x832",
       "output_sha256": "7fd34b83b703f9f3d40813537d95461214567395fe102c1ea0feae840c18486f"
@@ -1019,7 +1019,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_hawk_eyes.jpg",
       "output_dims": "1248x832",
       "output_sha256": "90b5a3e2f5728edd78572e05033e44fd9107203b8965cc7077bae3e28b9bd0f6"
@@ -1035,7 +1035,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_howl_of_the_pack_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "1397e9f98ed2bec74fbb3386cf4daa0852fd3fd7746f7dbae7aba0531215d46a"
@@ -1051,7 +1051,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_know_your_prey.jpg",
       "output_dims": "1248x832",
       "output_sha256": "4fbb4c55db2713cb197573fa528390aa6f6b56cc463d9f586e2f93262ca5fc23"
@@ -1067,7 +1067,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_motivation.jpg",
       "output_dims": "1248x832",
       "output_sha256": "36b06959b7c6b73419eaaaa182d46579054c5f817ddae1b7dadf4adfeb612875"
@@ -1083,7 +1083,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_on_her_own.jpg",
       "output_dims": "1248x832",
       "output_sha256": "4df639a819e11b1f554490a7cea7810f3566b2c8a2c1b8662ffb2a29caba7b38"
@@ -1099,7 +1099,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_refreshing_bath.jpg",
       "output_dims": "1248x832",
       "output_sha256": "cf3c4544c2354738a7a606319811be3b659fa106cdaa7aaadd60d6eddcbd4330"
@@ -1115,7 +1115,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_refreshing_breeze.jpg",
       "output_dims": "1248x832",
       "output_sha256": "83739940eb183ef5ff920d8c321c3c9f6bb411055144de38c280f5c55a0bbab4"
@@ -1131,7 +1131,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/wolfhawk_taunt.jpg",
       "output_dims": "1248x832",
       "output_sha256": "e52784934f3cea9798be8f9409aaed4b0bd1144e95909e03aa2d392039e92828"
@@ -1147,7 +1147,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_blood_for_blood.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f3391a9bf2aedc1d1ddf8f9ab996d56cf8208cefed8921cd4ffaaf8d1bcd4afb"
@@ -1163,7 +1163,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_brawn.jpg",
       "output_dims": "1248x832",
       "output_sha256": "4fe9b5e7c3c3c75d7a81d49660a2a0ee1cd287cb46419bfb8416b783ce417c46"
@@ -1179,7 +1179,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_cheers_for_our_failures_co-op.jpg",
       "output_dims": "1248x832",
       "output_sha256": "9dd0b1c735947d27e90a11adc9c29226718027926779121b31145927f288e133"
@@ -1195,7 +1195,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_death_to_skyryrsrnnh.jpg",
       "output_dims": "1248x832",
       "output_sha256": "57ca39cae870440e522840831887868e943844ecc3c85552649fb6f9342576d6"
@@ -1211,7 +1211,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_dwarven_craft.jpg",
       "output_dims": "1248x832",
       "output_sha256": "a56a2673f318abebc6f24bb03ebf885e28917d5851c89946bef58fbd842ab7e7"
@@ -1227,7 +1227,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_dwarven_trails.jpg",
       "output_dims": "1248x832",
       "output_sha256": "79a3f9dbe9f6f29e31d25342ca66c0a5cc46ebc3b1417bae4e779f855f4a70aa"
@@ -1243,7 +1243,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_mithril_armour.jpg",
       "output_dims": "1248x832",
       "output_sha256": "9e51504b3e36ed90b89104027348f69be1760199eedb20e705dd1c7da62fa525"
@@ -1259,7 +1259,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_rune_of_fission.jpg",
       "output_dims": "1248x832",
       "output_sha256": "f1229ea2d427ce5754fff75904b66a4fb94008a257bce4c95f85b2022af7bdde"
@@ -1275,7 +1275,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_runic_force.jpg",
       "output_dims": "1248x832",
       "output_sha256": "11c402441349c47485fc2b4d9cc4717595ba8dfe2060e8a328af801beb571548"
@@ -1291,7 +1291,7 @@
       "target_dims": "1248x832",
       "aspect_ratio": "3:2",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/skills/ymirgh_unyielding_will.jpg",
       "output_dims": "1248x832",
       "output_sha256": "a39a380d378d1a0dc26146229ef836dc96e90b681bf0b99efda350d7bca9b784"
@@ -1307,7 +1307,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/air_elemental.jpg",
       "output_dims": "1024x1024",
@@ -1324,7 +1324,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/altem_guardsmen.jpg",
       "output_dims": "1024x1024",
@@ -1341,7 +1341,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/altem_mages.jpg",
       "output_dims": "1024x1024",
@@ -1358,7 +1358,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/blood_demon.jpg",
       "output_dims": "1024x1024",
@@ -1375,7 +1375,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/centaur_outriders.jpg",
       "output_dims": "1024x1024",
@@ -1392,7 +1392,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/cloud_griffons.jpg",
       "output_dims": "1024x1024",
@@ -1409,7 +1409,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/corrupted_priests.jpg",
       "output_dims": "1024x1024",
@@ -1426,7 +1426,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/crossbowmen.jpg",
       "output_dims": "1024x1024",
@@ -1443,7 +1443,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/crypt_worm.jpg",
       "output_dims": "1024x1024",
@@ -1460,7 +1460,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/crystal_sprites.jpg",
       "output_dims": "1024x1024",
@@ -1477,7 +1477,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/cursed_hags.jpg",
       "output_dims": "1024x1024",
@@ -1494,7 +1494,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/death_dragon.jpg",
       "output_dims": "1024x1024",
@@ -1511,7 +1511,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/delphana_masters.jpg",
       "output_dims": "1024x1024",
@@ -1528,7 +1528,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/diggers.jpg",
       "output_dims": "1024x1024",
@@ -1545,7 +1545,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/dragon_summoner.jpg",
       "output_dims": "1024x1024",
@@ -1562,7 +1562,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/earth_elemental.jpg",
       "output_dims": "1024x1024",
@@ -1579,7 +1579,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/elemental_priests.jpg",
       "output_dims": "1024x1024",
@@ -1596,7 +1596,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/elven_protectors.jpg",
       "output_dims": "1024x1024",
@@ -1613,7 +1613,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/fire_catapult.jpg",
       "output_dims": "1024x1024",
@@ -1630,7 +1630,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/fire_dragon.jpg",
       "output_dims": "1024x1024",
@@ -1647,7 +1647,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/fire_elemental.jpg",
       "output_dims": "1024x1024",
@@ -1664,7 +1664,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/fire_golems.jpg",
       "output_dims": "1024x1024",
@@ -1681,7 +1681,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/fire_mages.jpg",
       "output_dims": "1024x1024",
@@ -1698,7 +1698,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/freezers.jpg",
       "output_dims": "1024x1024",
@@ -1715,7 +1715,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/gargoyle.jpg",
       "output_dims": "1024x1024",
@@ -1732,7 +1732,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/gibbering_ghouls.jpg",
       "output_dims": "1024x1024",
@@ -1749,7 +1749,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/golems.jpg",
       "output_dims": "1024x1024",
@@ -1766,7 +1766,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/grim_legionnaries.jpg",
       "output_dims": "1024x1024",
@@ -1783,7 +1783,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/guardsmen.jpg",
       "output_dims": "1024x1024",
@@ -1800,7 +1800,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/gunners.jpg",
       "output_dims": "1024x1024",
@@ -1817,7 +1817,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/heroes.jpg",
       "output_dims": "1024x1024",
@@ -1834,7 +1834,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/high_dragon.jpg",
       "output_dims": "1024x1024",
@@ -1851,7 +1851,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/hydra.jpg",
       "output_dims": "1024x1024",
@@ -1868,7 +1868,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/ice_catapult.jpg",
       "output_dims": "1024x1024",
@@ -1885,7 +1885,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/ice_dragon.jpg",
       "output_dims": "1024x1024",
@@ -1902,7 +1902,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/ice_golems.jpg",
       "output_dims": "1024x1024",
@@ -1919,7 +1919,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/ice_mages.jpg",
       "output_dims": "1024x1024",
@@ -1936,7 +1936,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/illusionists.jpg",
       "output_dims": "1024x1024",
@@ -1953,7 +1953,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/ironclads.jpg",
       "output_dims": "1024x1024",
@@ -1970,7 +1970,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/lava_dragon.jpg",
       "output_dims": "1024x1024",
@@ -1987,7 +1987,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/lightning_dragon.jpg",
       "output_dims": "1024x1024",
@@ -2004,7 +2004,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/magic_familiars.jpg",
       "output_dims": "1024x1024",
@@ -2021,7 +2021,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/manticore.jpg",
       "output_dims": "1024x1024",
@@ -2038,7 +2038,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/medusa.jpg",
       "output_dims": "1024x1024",
@@ -2055,7 +2055,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/minotaur.jpg",
       "output_dims": "1024x1024",
@@ -2072,7 +2072,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/monks.jpg",
       "output_dims": "1024x1024",
@@ -2089,7 +2089,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/mummy.jpg",
       "output_dims": "1024x1024",
@@ -2106,7 +2106,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/orc_skirmishers.jpg",
       "output_dims": "1024x1024",
@@ -2123,7 +2123,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/orc_stonethrowers.jpg",
       "output_dims": "1024x1024",
@@ -2140,7 +2140,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/orc_summoners.jpg",
       "output_dims": "1024x1024",
@@ -2157,7 +2157,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/orc_tracker.jpg",
       "output_dims": "1024x1024",
@@ -2174,7 +2174,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/orc_war_beasts.jpg",
       "output_dims": "1024x1024",
@@ -2191,7 +2191,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/pain_wraith.jpg",
       "output_dims": "1024x1024",
@@ -2208,7 +2208,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/prowlers.jpg",
       "output_dims": "1024x1024",
@@ -2225,7 +2225,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/savage_dragon.jpg",
       "output_dims": "1024x1024",
@@ -2242,7 +2242,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/shadow.jpg",
       "output_dims": "1024x1024",
@@ -2259,7 +2259,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/shocktroops.jpg",
       "output_dims": "1024x1024",
@@ -2276,7 +2276,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "Gray variant of shocktroops.jpg; keep gray background",
       "staged_rel": "staged/enemies/shocktroops_gray.jpg",
       "output_dims": "1024x1024",
@@ -2293,7 +2293,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/shrouded_necromancers.jpg",
       "output_dims": "1024x1024",
@@ -2310,7 +2310,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/skeletal_warriors.jpg",
       "output_dims": "1024x1024",
@@ -2327,7 +2327,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/sorcerers.jpg",
       "output_dims": "1024x1024",
@@ -2344,7 +2344,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/storm_dragon.jpg",
       "output_dims": "1024x1024",
@@ -2361,7 +2361,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/swamp_dragon.jpg",
       "output_dims": "1024x1024",
@@ -2378,7 +2378,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/swordsmen.jpg",
       "output_dims": "1024x1024",
@@ -2395,7 +2395,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/thugs.jpg",
       "output_dims": "1024x1024",
@@ -2412,7 +2412,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "Gray variant of thugs.jpg; keep gray background",
       "staged_rel": "staged/enemies/thugs_gray.jpg",
       "output_dims": "1024x1024",
@@ -2429,7 +2429,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/vampire.jpg",
       "output_dims": "1024x1024",
@@ -2446,7 +2446,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/vampire_dragon.jpg",
       "output_dims": "1024x1024",
@@ -2463,7 +2463,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/water_elemental.jpg",
       "output_dims": "1024x1024",
@@ -2480,7 +2480,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/werewolf.jpg",
       "output_dims": "1024x1024",
@@ -2497,7 +2497,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/wolf_riders.jpg",
       "output_dims": "1024x1024",
@@ -2514,7 +2514,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "notes": "",
       "staged_rel": "staged/enemies/zombie_horde.jpg",
       "output_dims": "1024x1024",
@@ -2533,7 +2533,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/early_bird.png",
       "output_dims": "1000x1400",
       "output_sha256": "6933aede66a1e595241a0d33a9a3f36455222919dbef270bf0d6903b6c0e91ba"
@@ -2551,7 +2551,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/rethink.png",
       "output_dims": "1000x1400",
       "output_sha256": "29d928482d86d17ea83228003e6f8589b94a1a318cd8b25209661f60fe114c52"
@@ -2569,7 +2569,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/mana_steal.png",
       "output_dims": "1000x1400",
       "output_sha256": "020a41b929c2af22f68d493a9fb0fea2e38e0ea7dbd8d25f36d9dced144d0eef"
@@ -2587,7 +2587,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/planning.png",
       "output_dims": "1000x1400",
       "output_sha256": "c024cf0b055a67b5150c995b97be18fa93ef81f8ffeed6bacb9986c01465f79c"
@@ -2605,7 +2605,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/great_start.png",
       "output_dims": "1000x1400",
       "output_sha256": "e23cc746c337bd1e75dd9d3d6d8e8bffc4068bc3b0c7a5aa9671e475e65adaa9"
@@ -2623,7 +2623,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/the_right_moment.png",
       "output_dims": "1000x1400",
       "output_sha256": "0bbbced4af2fea978156361637aba3059034aebea6d890b7b311020608fa51c9"
@@ -2641,7 +2641,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/from_the_dusk.png",
       "output_dims": "1000x1400",
       "output_sha256": "b8148edfa03764304dc326b3423f92bc262cb3cdde2255592d2573c30501a94f"
@@ -2659,7 +2659,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/long_night.png",
       "output_dims": "1000x1400",
       "output_sha256": "9ece2edf6e42028845b77f87096d17ad1cd94c51de49ef29f929e7375b30f144"
@@ -2677,7 +2677,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/mana_search.png",
       "output_dims": "1000x1400",
       "output_sha256": "6ec285af35a83b603d27f256013b6ee5d6c46757c0e17d88360ba4ea4dab9a0f"
@@ -2695,7 +2695,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/midnight_meditation.png",
       "output_dims": "1000x1400",
       "output_sha256": "aec0a890f5daa558ac7f95c427973151f8e8f206fbe5bbdd509f2cd55c233d94"
@@ -2713,7 +2713,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/preparation.png",
       "output_dims": "1000x1400",
       "output_sha256": "3dc45efe1c7c3531790bd9bf8a2f1d460d90990b48b368d29e821122d96cd28d"
@@ -2731,7 +2731,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/tactics/sparing_power.png",
       "output_dims": "1000x1400",
       "output_sha256": "29ec7c00d9081bb6d8ed4c5244c7b500e99f90525f85bce72ec7a37c7bf0e068"
@@ -2747,7 +2747,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/cards/wound.jpg",
       "output_dims": "1000x1400",
       "output_sha256": "36da8053014208713731af28335e391e16ffcfcdb190e923a2449a1aba56ca27"
@@ -2763,7 +2763,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/cards/card_back.jpg",
       "output_dims": "1000x1400",
       "output_sha256": "98800758a70e0349afb4fe38a81d1b63391f66c54f14b2f75b0c5a918cf0f02d"
@@ -2781,7 +2781,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/march.png",
       "output_dims": "1000x1400",
       "output_sha256": "dc32eb2d37e5300018b03146ef10745085d9010c63ba94c1367dcfcd2f772a22"
@@ -2799,7 +2799,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/tranquility.png",
       "output_dims": "1000x1400",
       "output_sha256": "f74017fae7dcacb0563bfdeec45ac87f514969d9629e38114195ffa26c899327"
@@ -2817,7 +2817,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/concentration.png",
       "output_dims": "1000x1400",
       "output_sha256": "11f67c35f2e29117f4c9d7e414277c85ab0435ccf955e9ce1214d3b797ca586c"
@@ -2835,7 +2835,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/savage_harvesting.png",
       "output_dims": "1000x1400",
       "output_sha256": "47a5740109802bf774fdbc791beac4610bac6c0812f3d7c24fc81fc793a53bd8"
@@ -2853,7 +2853,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/one_with_the_land.png",
       "output_dims": "1000x1400",
       "output_sha256": "0a248661bc70ee9e081fcbc854a76b3e5e95038f90ac9ebbe188420e5796484c"
@@ -2871,7 +2871,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/rejuvenate.png",
       "output_dims": "1000x1400",
       "output_sha256": "fccd89a9007ac0ed0de336bac0f9d209439aece8412d892f3dafeed67c0acb15"
@@ -2889,7 +2889,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/will_focus.png",
       "output_dims": "1000x1400",
       "output_sha256": "7c02b127ebfac778bb7c015e63c9df27b56e42dcc6f36c188470ddf3b0e4491a"
@@ -2907,7 +2907,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/swiftness.png",
       "output_dims": "1000x1400",
       "output_sha256": "f9ceb04b97e71cdd696b1b80cd2d1509534e688df2b09ab6b9f63b5719c32d09"
@@ -2925,7 +2925,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/promise.png",
       "output_dims": "1000x1400",
       "output_sha256": "621db2377113b663ae9c4e80f9e42b1b75089f0d3ed760088516ae7315ea17e2"
@@ -2943,7 +2943,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/mana_draw.png",
       "output_dims": "1000x1400",
       "output_sha256": "a54a3f87a03f1b90317e9037d33cb7e7bc9dc88e31277abad6c223573f538f33"
@@ -2961,7 +2961,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/swift_reflexes.png",
       "output_dims": "1000x1400",
       "output_sha256": "2f0a5ee38ffae17db5a4f87a63f86b7c3a58ce356f1d61c50d3e34539a242902"
@@ -2979,7 +2979,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/axe_throw.png",
       "output_dims": "1000x1400",
       "output_sha256": "d315b29dc8beebf5d7239039173953d9eb4f1d3792bb4c4928bfa925cf619dd9"
@@ -2997,7 +2997,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/noble_manners.png",
       "output_dims": "1000x1400",
       "output_sha256": "9286e673637fc457f1816709a82cc7ab18c8a47544733444603e4055e9d0c11d"
@@ -3015,7 +3015,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/mana_pull.png",
       "output_dims": "1000x1400",
       "output_sha256": "77ab4f24fa46abefe1dd7d853e49910a36e6e0444f6fab7348c8a8ed5d1e5de5"
@@ -3033,7 +3033,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/stamina.png",
       "output_dims": "1000x1400",
       "output_sha256": "ca7766ab2964c37954b7d391368e445d5b1eea8358f002311f4f9bebd523e88c"
@@ -3051,7 +3051,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/crystallize.png",
       "output_dims": "1000x1400",
       "output_sha256": "b1f200d93382a1d0eb4a3399549cf31c13bb421d402130cd2c37bf486f3181bd"
@@ -3069,7 +3069,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/determination.png",
       "output_dims": "1000x1400",
       "output_sha256": "6d42dac61c3c1aa3ab9abd2d729c1a5695e925454198e8f1000698bbaa1797d7"
@@ -3087,7 +3087,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/tirelessness.png",
       "output_dims": "1000x1400",
       "output_sha256": "ba9a0759d71eecc9d478b8fec6ecb2d6e385ce530e984a911a00619e804e3339"
@@ -3105,7 +3105,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/druidic_paths.png",
       "output_dims": "1000x1400",
       "output_sha256": "d35d72cb3c9e25e628b49cd724172901014df94e5c7beddba7047b9178a500f1"
@@ -3123,7 +3123,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/crystal_joy.png",
       "output_dims": "1000x1400",
       "output_sha256": "ceb4b2b0f98c35a47b6431fcd7f8b416b56e8073f7bc0ee7c6633583dc0f3f03"
@@ -3141,7 +3141,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/cold_toughness.png",
       "output_dims": "1000x1400",
       "output_sha256": "a719d68f6b8df284525d0b6322461364b1827a8ef0aac72661ed95d4482e76ea"
@@ -3159,7 +3159,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/rage.png",
       "output_dims": "1000x1400",
       "output_sha256": "e8274664254450f7319fed09de686d2f7381bfc4a981bb48d55fb85e0166d08c"
@@ -3177,7 +3177,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/threaten.png",
       "output_dims": "1000x1400",
       "output_sha256": "0a86d61207519b5a15bd8da04bf2715ca56caf21eb6f37ab889b5c866f1780c7"
@@ -3195,7 +3195,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/improvisation.png",
       "output_dims": "1000x1400",
       "output_sha256": "fc21d27244d3f00e6d9cc050242fb80f212287eea8b4b514ee97879c889da428"
@@ -3213,7 +3213,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/battle_versatility.png",
       "output_dims": "1000x1400",
       "output_sha256": "43b7297a7af832237d9d38f975f000f09354c5dbd83bfa7f5652eff5b9e6e66c"
@@ -3231,7 +3231,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/battle_rage.png",
       "output_dims": "1000x1400",
       "output_sha256": "05652646dc90cb0a31cfb0e10db347411c97354b07fbbf582837190c6d6b57d9"
@@ -3249,7 +3249,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/ruthless_coercion.png",
       "output_dims": "1000x1400",
       "output_sha256": "a22f3a2372efd6a80e79e05cc45c324601e2b7beda1a879df9f2b3948f3ac90e"
@@ -3267,7 +3267,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/basic_actions/instinct.png",
       "output_dims": "1000x1400",
       "output_sha256": "6d1b1044ce377747a95186c6139c346eeba7ae4b838a65c01e137e125e996bbe"
@@ -3285,7 +3285,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/tremor.png",
       "output_dims": "1000x1400",
       "output_sha256": "5137afee51670f59606d41d7c62ad67688cac06c1395e92629ec886c94022f20"
@@ -3303,7 +3303,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/restoration.png",
       "output_dims": "1000x1400",
       "output_sha256": "9f5958339dc43c0886ec436c4de88662621afe535d78e4642bdc41e7e220e1cc"
@@ -3321,7 +3321,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/flame_wall.png",
       "output_dims": "1000x1400",
       "output_sha256": "05533c26a86cf6058dc2bd52cdc9e6ddd9f68f224791e6fdc7d47a075a43ce18"
@@ -3339,7 +3339,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/offering.png",
       "output_dims": "1000x1400",
       "output_sha256": "84244c755b8facedc02a489d51925d132f5171000ace9a28a3d20807216ed2fe"
@@ -3357,7 +3357,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/snowstorm.png",
       "output_dims": "1000x1400",
       "output_sha256": "86cf6097e1a480cb5ca678cc170c6267d8631d3fb6b22d8f8818f8fc4cb4a2bf"
@@ -3375,7 +3375,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/chill.png",
       "output_dims": "1000x1400",
       "output_sha256": "f26900587f737c071d9a74d00c14fdee3e55843897037eb034c3370ca1d34485"
@@ -3393,7 +3393,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/expose.png",
       "output_dims": "1000x1400",
       "output_sha256": "f3d77abf9e6afccca2049782d20942aa0ce04fe1ea7be949af1c5ae6e58e874c"
@@ -3411,7 +3411,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/whirlwind.png",
       "output_dims": "1000x1400",
       "output_sha256": "87d5aef90d605ba286e3c031dd016b392d96a8c23b6b4fba3452fe47680b3487"
@@ -3429,7 +3429,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/fireball.png",
       "output_dims": "1000x1400",
       "output_sha256": "c3077560c01481c87dfc48f5433b9e7da99a291cf04725dd9df4ea110a3d8def"
@@ -3447,7 +3447,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/energy_flow.png",
       "output_dims": "1000x1400",
       "output_sha256": "99f6a81963a3cca92561a6faf64bca693fe5b83d63f46c8a5ade87bcc813d7d1"
@@ -3465,7 +3465,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/cure.png",
       "output_dims": "1000x1400",
       "output_sha256": "41c510973f96397d972fef1f686846ba91f6564ad2580a933a2778d3639d6177"
@@ -3483,7 +3483,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/underground_travel.png",
       "output_dims": "1000x1400",
       "output_sha256": "ea7a7d6214e1b082a71de10fda18aa97c5e2bcd5a4f1b3bc540936ed85bfdb4c"
@@ -3501,7 +3501,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/mana_meltdown.png",
       "output_dims": "1000x1400",
       "output_sha256": "5e2aaa701d47aa5b410ffab9efe20eb8403a5dd53f84e2537154fe9e66e13b62"
@@ -3519,7 +3519,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/demolish.png",
       "output_dims": "1000x1400",
       "output_sha256": "3fdaccad23d0d90b3353ae45ebc3dd3f8a90663e72fb84a5bdcb4accb25f6759"
@@ -3537,7 +3537,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/burning_shield.png",
       "output_dims": "1000x1400",
       "output_sha256": "32b182d0aae5d8dbf0faaaa5ced54dccfed67c4bb48fb34846cff047ce396d88"
@@ -3555,7 +3555,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/mist_form.png",
       "output_dims": "1000x1400",
       "output_sha256": "460f642ba6c4187f351ffa05d39e41e44152051b8c7bfc782ace896ec472862c"
@@ -3573,7 +3573,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/meditation.png",
       "output_dims": "1000x1400",
       "output_sha256": "d11756c8368f25e02efced5cc29249abb202046c932d59c84ca4d7742ebb247a"
@@ -3591,7 +3591,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/mana_claim.png",
       "output_dims": "1000x1400",
       "output_sha256": "6ae6003e83fa83d1366c2ff37f6ec75c3fcd648db71f44246c2af8e92ccc6e35"
@@ -3609,7 +3609,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/space_bending.png",
       "output_dims": "1000x1400",
       "output_sha256": "d93c38f61be0acedd944b547d137dd621afd72d895feba1c791ee503b108efcf"
@@ -3627,7 +3627,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/mana_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "6b393aed09dd8fb523199d920660f7ba635136d0ef4b7e12c17ddfed9fb939cd"
@@ -3645,7 +3645,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/mind_read.png",
       "output_dims": "1000x1400",
       "output_sha256": "d2d49cd5349af9acd72f02051c6154918378e46a9be54f1fd3eab471815e2391"
@@ -3663,7 +3663,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/call_to_arms.png",
       "output_dims": "1000x1400",
       "output_sha256": "408e374734527c198ff76b5732ef321a3e1f321b323e34ff5ac69959d528642c"
@@ -3681,7 +3681,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/charm.png",
       "output_dims": "1000x1400",
       "output_sha256": "26d599176006382e7e35797e425d9db1e4310d4bbf499fd3036568dd90668951"
@@ -3699,7 +3699,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/spells/wings_of_wind.png",
       "output_dims": "1000x1400",
       "output_sha256": "6acfb389d0c1f9804d2a430cf6a502789d9dc68cffe711149951be118c228f14"
@@ -3718,7 +3718,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/foresters.png",
       "output_dims": "1000x1400",
       "output_sha256": "22a7354a6ac55c8eab7f4c9e2cd7743b9e8c1c46854a6be67badc1004d301890"
@@ -3737,7 +3737,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/guardian_golems.png",
       "output_dims": "1000x1400",
       "output_sha256": "21d0a15c6fcb7418f796e1fe42dbfe532cbe176fd1bd50b4138ba50957fea52e"
@@ -3756,7 +3756,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/herbalist.png",
       "output_dims": "1000x1400",
       "output_sha256": "0c3de19be1fd45773952936add3e3e43bf5e4f4316c2c49b1119e24983771463"
@@ -3775,7 +3775,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/illusionists.png",
       "output_dims": "1000x1400",
       "output_sha256": "9c3c32c811b844776bbc2ef2f6bb2f6d16b05c606f49a84268734f7691a32b83"
@@ -3794,7 +3794,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/magic_familiars.png",
       "output_dims": "1000x1400",
       "output_sha256": "a83fcc8287117dfa24ee1e9ce56582f37562118cab827c4b8f886dcf73a131c9"
@@ -3813,7 +3813,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/northern_monks.png",
       "output_dims": "1000x1400",
       "output_sha256": "64adf2626d56cb8cf5eb6468e684a1871069927649c16d0521445e7834af5081"
@@ -3832,7 +3832,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/peasants.png",
       "output_dims": "1000x1400",
       "output_sha256": "e7b1a6c5655d50996410011adf15d453c63e98bbfa3bc434d5e4f8410bf8e79f"
@@ -3851,7 +3851,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/red_cape_monks.png",
       "output_dims": "1000x1400",
       "output_sha256": "ae5631faa5a64de60f704195947ac7c5b4569a53e1c67ed4fed9149784d78f5d"
@@ -3870,7 +3870,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/savage_monks.png",
       "output_dims": "1000x1400",
       "output_sha256": "f50893808a0a072d54b15e7910e9b8cc804b8b2d5f6bef31ca834368a6fef956"
@@ -3889,7 +3889,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/scouts.png",
       "output_dims": "1000x1400",
       "output_sha256": "16af092e1ccdbf5fc7b992870ab2bc929926186e54e929b09993d905aa887eae"
@@ -3908,7 +3908,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/shocktroops.png",
       "output_dims": "1000x1400",
       "output_sha256": "7642537aa792a7f5cecc2cbc86710371f00d264a77047dae6772265e8e072313"
@@ -3927,7 +3927,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/thugs.png",
       "output_dims": "1000x1400",
       "output_sha256": "a2f8d554294e82c305a69559e63d772dba753e93c703311400549f90352e617a"
@@ -3946,7 +3946,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/utem_crossbowmen.png",
       "output_dims": "1000x1400",
       "output_sha256": "e9c7ea8c392c6a0caed14543e651876bcf97d5c4f343b218d11f9c167fe3c58e"
@@ -3965,7 +3965,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/utem_guardsmen.png",
       "output_dims": "1000x1400",
       "output_sha256": "02758c0377b11f2d0e7dd71d56c6595493e861727fc36108e86d6161cafc1440"
@@ -3984,7 +3984,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_regular/utem_swordsmen.png",
       "output_dims": "1000x1400",
       "output_sha256": "735c5abbe7c612db900a36bcf37dc4d3991d001d7de527486a2b5cb60c5e9740"
@@ -4003,7 +4003,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/altem_guardians.png",
       "output_dims": "1000x1400",
       "output_sha256": "e270346a4bba747531c9c582bd75e7e01983a30e597b5b5ca2dfe74d6e5c640d"
@@ -4022,7 +4022,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/altem_mages.png",
       "output_dims": "1000x1400",
       "output_sha256": "14094e61bf95ffc5e6be77daf02527a5ae34cefdda4c3a178e7feba1afcffd51"
@@ -4041,7 +4041,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/amotep_freezers.png",
       "output_dims": "1000x1400",
       "output_sha256": "98a833a742778e967e16a30ccedee3333fe65a96e09f6daad86847b3a44e03b9"
@@ -4060,7 +4060,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/amotep_gunners.png",
       "output_dims": "1000x1400",
       "output_sha256": "36e08ebcd899f4b0cc28519ee8b4c0638bd3395a38a5bc081de1521142cab0e3"
@@ -4079,7 +4079,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/catapults.png",
       "output_dims": "1000x1400",
       "output_sha256": "0d2c260c7bedd8474fcc154152d947d8a5ee1f472c69b7df63344be5e8d55f92"
@@ -4098,7 +4098,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/delphana_masters.png",
       "output_dims": "1000x1400",
       "output_sha256": "25de3d9a66e504ce04b4d5ee8a99915bb2d34204ed9449508137d6b894823936"
@@ -4117,7 +4117,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/fire_golems.png",
       "output_dims": "1000x1400",
       "output_sha256": "f0051712617011d5888540b3ab13eaa5a1108537fee892a0b78daa764706f030"
@@ -4136,7 +4136,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/fire_mages.png",
       "output_dims": "1000x1400",
       "output_sha256": "4c0841a74d54fdbb26fe0b6a10fe0698109f2a070099f9f175b74da0198fbf6c"
@@ -4155,7 +4155,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/heroes_1.png",
       "output_dims": "1000x1400",
       "output_sha256": "afa34bc71afe751767011d3cce2b02aba306292cb1c09736e733d30bcde49653"
@@ -4174,7 +4174,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/heroes_2.png",
       "output_dims": "1000x1400",
       "output_sha256": "1f971fb599739491b2d9cbea9712b919648873a602df95f7fe79f9efa0f3d30c"
@@ -4193,7 +4193,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/heroes_3.png",
       "output_dims": "1000x1400",
       "output_sha256": "c5eb8f38fafcceee35dee2222db811134df74990a3a9aa68142c05378c678b05"
@@ -4212,7 +4212,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/heroes_4.png",
       "output_dims": "1000x1400",
       "output_sha256": "ee9c463611397570027640db547331313661953890c6b8f163f3462651870a31"
@@ -4231,7 +4231,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/ice_golems.png",
       "output_dims": "1000x1400",
       "output_sha256": "205752badcdeacb308b7a1bf248848af3d6df805ca32e17b55e7d53389500788"
@@ -4250,7 +4250,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/ice_mages.png",
       "output_dims": "1000x1400",
       "output_sha256": "73202fab30094e4dbb85c2c7c539d9adb859ce58a0fa317bcf47c760ca34e2c5"
@@ -4269,7 +4269,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/units_elite/sorcerers.png",
       "output_dims": "1000x1400",
       "output_sha256": "4299a06ebf7ef7ec74215451a9507b872cd7699a042690d2e20c7295fd5c9442"
@@ -4288,7 +4288,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_glory.png",
       "output_dims": "1000x1400",
       "output_sha256": "64aaa6a66047de943f496b1bc57dbbd583e4e0d8954da68c3411f04f022f79d4"
@@ -4307,7 +4307,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_fear.png",
       "output_dims": "1000x1400",
       "output_sha256": "ecec0544fe1139acc0e29fd8a92d75012f9ea8a34c3b03e7d61c81a3ce3b7174"
@@ -4326,7 +4326,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_protection.png",
       "output_dims": "1000x1400",
       "output_sha256": "992e5f1aa2179b0eeb9f6e6c27a785186952b43f18d84717d224629a1ec1982a"
@@ -4345,7 +4345,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_courage.png",
       "output_dims": "1000x1400",
       "output_sha256": "e602a67ea62bd87353ab2daf9040585c627d0f1d43608029b40a1d4779afecd6"
@@ -4364,7 +4364,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/ruby_ring.png",
       "output_dims": "1000x1400",
       "output_sha256": "ced459ee300c5a2187cf6e6ae1245d772131f3b1a47751fbb418d7b13dfe4a58"
@@ -4383,7 +4383,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/sapphire_ring.png",
       "output_dims": "1000x1400",
       "output_sha256": "800454f28c0a70fd971724f3636be2c71e7d64a279a24b928b0b8ba628df4ec0"
@@ -4402,7 +4402,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/diamond_ring.png",
       "output_dims": "1000x1400",
       "output_sha256": "732510cf14da28aab0568d90c33fe6d0518c5ec304a93a61fa2fe9fec82f7b36"
@@ -4421,7 +4421,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/emerald_ring.png",
       "output_dims": "1000x1400",
       "output_sha256": "7f813b0cc690d4bbd63aca6fd35b25efc32d8807e4b3d877d20cfdb161262868"
@@ -4440,7 +4440,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/sword_of_justice.png",
       "output_dims": "1000x1400",
       "output_sha256": "9b5bfdc9e9fa910758638769d07c1a26a8343ec9c867dc5fb27392c4732e2946"
@@ -4459,7 +4459,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/endless_bag_of_gold.png",
       "output_dims": "1000x1400",
       "output_sha256": "b4b63e3de8f973fb4972b336be1ce8047251d8e406efd33aee15340161a0fea4"
@@ -4478,7 +4478,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/endless_gem_pouch.png",
       "output_dims": "1000x1400",
       "output_sha256": "4e007ffa9b5fc28fb7673ee2dad3da0c78094a8cfea1ba36f884f49134944f95"
@@ -4497,7 +4497,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/golden_grail.png",
       "output_dims": "1000x1400",
       "output_sha256": "c69724f1273e7fcab5bb60caa982a06149785e9d7ce2d7f192689ffe807e0f19"
@@ -4516,7 +4516,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/book_of_wisdom.png",
       "output_dims": "1000x1400",
       "output_sha256": "ceb439e64b8fce0b9dff99f4cb7d35af55c5b79042759c802585f58a0ded2835"
@@ -4535,7 +4535,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/amulet_of_the_sun.png",
       "output_dims": "1000x1400",
       "output_sha256": "ba42d4c6354a4db4f4f40ddd7c72b7dc2948462c5cab2748767b237893b0a590"
@@ -4554,7 +4554,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/amulet_of_darkness.png",
       "output_dims": "1000x1400",
       "output_sha256": "5f43bee8a620439da28b2b42a229e79793bf038e206ccb04a6207617b9b4901a"
@@ -4573,7 +4573,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_command.png",
       "output_dims": "1000x1400",
       "output_sha256": "789c58c01d4127511642e5b53d477aa9406c29af0afa54ad85f9b04f37b2cd64"
@@ -4592,7 +4592,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/banner_of_fortitude.png",
       "output_dims": "1000x1400",
       "output_sha256": "9709f37037fc56574fcfd6f1ca4e6e262cf1efe6dc09e7db14e9fe8db6c54418"
@@ -4611,7 +4611,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/horn_of_wrath.png",
       "output_dims": "1000x1400",
       "output_sha256": "13e817c76b0f6f3e723371db1b4a25b2b3e973aef74c62ac278e842d3c55f92f"
@@ -4630,7 +4630,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/druidic_staff.png",
       "output_dims": "1000x1400",
       "output_sha256": "4b0cf59f5542f4a6c517c01b180ab3fbbee95f64d7dada8f2b4e0584ecdfcb10"
@@ -4649,7 +4649,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/tome_of_all_spells.png",
       "output_dims": "1000x1400",
       "output_sha256": "eb5bcbfd3bb7fb9cfed057466523c38cfb41770bd06cc99ed318ff054d5ed502"
@@ -4668,7 +4668,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/mysterious_box.png",
       "output_dims": "1000x1400",
       "output_sha256": "ff496b9b21fd75ac484e5149e35b09daa9fb82505a0c7823c30b641e506a4979"
@@ -4687,7 +4687,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/shield_of_the_fallen_kings.png",
       "output_dims": "1000x1400",
       "output_sha256": "12ac64db72dbce576bab5430315712ecb78dd07250eb1e26aa38aecbcdcbcfd6"
@@ -4706,7 +4706,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/circlet_of_proficiency.png",
       "output_dims": "1000x1400",
       "output_sha256": "07abe550122081bf7c45b652a26b426d5bee6cad0973aad0409b129d1c154135"
@@ -4725,7 +4725,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/bow_of_starsdawn.png",
       "output_dims": "1000x1400",
       "output_sha256": "065066f534f833b822a16e068b9e1afabce468af75cd0437daed472a741e581e"
@@ -4744,7 +4744,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/artifacts/soul_harvester.png",
       "output_dims": "1000x1400",
       "output_sha256": "9718e8229c49481beaea3fb12ab4cb3f7243ba32376cbf1333afcdf70b284e04"
@@ -4763,7 +4763,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/fire_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "6a98e13a55970153910215cbd78f6060a69fa792a57e33c90202eaa9924e778a"
@@ -4782,7 +4782,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/ice_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "64c482135e94059adcb87481c9dc06d4c7dc774c9a6c2e446ac87cccace389bd"
@@ -4801,7 +4801,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/crushing_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "1e58a6212effe8e32402b69cf6f62662ec8819ea7070304e075d3d59c8bece31"
@@ -4820,7 +4820,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/blood_rage.png",
       "output_dims": "1000x1400",
       "output_sha256": "74e30d75854e9f673d8a8ad2a114d1ae130f77d19a0d332b4fa98f3be9db7faf"
@@ -4839,7 +4839,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/ice_shield.png",
       "output_dims": "1000x1400",
       "output_sha256": "212d37b1dff6f3c4b633ea0a7622d079d1afb8b0f65511b581613717d89bf86a"
@@ -4858,7 +4858,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/refreshing_walk.png",
       "output_dims": "1000x1400",
       "output_sha256": "02e65c8f1da4329abe808e20886217a953f6b3525cdbeadeae129262d9e825b5"
@@ -4877,7 +4877,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/agility.png",
       "output_dims": "1000x1400",
       "output_sha256": "55ef16be0040610874ece08117d73ea70bd4f05f4e42747495ca84a93c67b625"
@@ -4896,7 +4896,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/swift_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "fc3eb05b1ca882d0415fd27f399568b8065709793356e882c7f703d394f81fb8"
@@ -4915,7 +4915,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/intimidate.png",
       "output_dims": "1000x1400",
       "output_sha256": "56216bd9dc04c948294898a6df93f51d8fa75471da603d0a36c138836625df3c"
@@ -4934,7 +4934,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/frost_bridge.png",
       "output_dims": "1000x1400",
       "output_sha256": "18a20423ecd4b825999bfd62c96fc8099c2492d331e1926b2d2b036647bc8cda"
@@ -4953,7 +4953,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/path_finding.png",
       "output_dims": "1000x1400",
       "output_sha256": "e9ab1c8086a1074856f20a9d5db01b2c5fa9ba8d9cc2cfcba40860bc0d34740e"
@@ -4972,7 +4972,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/pure_magic.png",
       "output_dims": "1000x1400",
       "output_sha256": "1141cb88d918396e0a365f8f1816eaa753cad2416bea6850231c1ebcca47b6e7"
@@ -4991,7 +4991,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/in_need.png",
       "output_dims": "1000x1400",
       "output_sha256": "03ce0aa5d7cd6dbe2d18bb64fe21144e7a933b4f880840307eea38968479a934"
@@ -5010,7 +5010,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/song_of_wind.png",
       "output_dims": "1000x1400",
       "output_sha256": "f2713c2b1157fb2f41555d8d2dd84bc7be322a957a37828d5304e728bb060821"
@@ -5029,7 +5029,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/regeneration.png",
       "output_dims": "1000x1400",
       "output_sha256": "ce24a97e38e1b05d63807198b365916ed444ece89a1842529fbac3f7f7f86db6"
@@ -5048,7 +5048,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/blood_ritual.png",
       "output_dims": "1000x1400",
       "output_sha256": "4fb0e3d67e6f707ab626a9f4d509c45fa2eb7af279c8d1aee843c1a67ff1b108"
@@ -5067,7 +5067,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/steady_tempo.png",
       "output_dims": "1000x1400",
       "output_sha256": "fe1a679a2a8b6a0e2b519d009a195f9ca6339f1a4a691e0ae8817fa3f3efb2a9"
@@ -5086,7 +5086,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/diplomacy.png",
       "output_dims": "1000x1400",
       "output_sha256": "d3fa17a07f83d7a9b547041d4314e496245c54765f5025235ff14e9c14130a58"
@@ -5105,7 +5105,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/decompose.png",
       "output_dims": "1000x1400",
       "output_sha256": "039841e523de07e926db51464f5c8c3bcabba5567cd706b2f4cab4e10f6c7bbf"
@@ -5124,7 +5124,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/crystal_mastery.png",
       "output_dims": "1000x1400",
       "output_sha256": "a25eb76132d8908d4dec29664ac5fa40fc9cacf0afee9b94fa9cc71eade8e46d"
@@ -5143,7 +5143,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/mana_storm.png",
       "output_dims": "1000x1400",
       "output_sha256": "9bcd25b17a3f4bcbe3944b8473891a13fdfc1ee08f162cec7a3b6538afb6f706"
@@ -5162,7 +5162,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/ambush.png",
       "output_dims": "1000x1400",
       "output_sha256": "2daeb5a80129aa526220ec57fefc8d33d7e8ff9ef525add9ee4245e94c450573"
@@ -5181,7 +5181,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/maximal_effect.png",
       "output_dims": "1000x1400",
       "output_sha256": "fb02c85cf018d84d2a2b71acc4ea505514640a7b085dba526b4536d8598ba5cf"
@@ -5200,7 +5200,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/magic_talent.png",
       "output_dims": "1000x1400",
       "output_sha256": "bfee581ce498175e094ac0590486d60f58348057b14b7fcf167d7a0167482ce1"
@@ -5219,7 +5219,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/learning.png",
       "output_dims": "1000x1400",
       "output_sha256": "c625348f2e52044ef2c86abd6b8f90efaeb7db8dbedc56de6d3aa6497bfee8e0"
@@ -5238,7 +5238,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/training.png",
       "output_dims": "1000x1400",
       "output_sha256": "3a230295a9ad07757a212ab26255c25f5ba950daa42d0b98739a11eed6d9d39f"
@@ -5257,7 +5257,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/dodge_and_weave.png",
       "output_dims": "1000x1400",
       "output_sha256": "4c264a267e60f0afd34692742875551966164ec53c8596e796604bff005d752e"
@@ -5276,7 +5276,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/ritual_attack.png",
       "output_dims": "1000x1400",
       "output_sha256": "91608353410ffbd0832aa29b5f5c4456b1fef76e34eeb7e74ae131ac645cc660"
@@ -5295,7 +5295,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/blood_of_ancients.png",
       "output_dims": "1000x1400",
       "output_sha256": "f3be4a85c646c41afc6f139e984d802658ae602a5542a4c33a761115f07e0793"
@@ -5314,7 +5314,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/stout_resolve.png",
       "output_dims": "1000x1400",
       "output_sha256": "6b05a5945d5a3fd4bb7582b1426cb2acf5d5bfc401d108e81b51e20053665005"
@@ -5333,7 +5333,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/temporal_portal.png",
       "output_dims": "1000x1400",
       "output_sha256": "d664bcebf40061cb2cb835246d6535edc61e9104b99fe9b3c8862984ba9dc61a"
@@ -5352,7 +5352,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/spell_forge.png",
       "output_dims": "1000x1400",
       "output_sha256": "4ecdb7637aba1ac51059f7292b41699bc4cd5859fdcc161725bebb1989af2e98"
@@ -5371,7 +5371,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/chivalry.png",
       "output_dims": "1000x1400",
       "output_sha256": "c854221d3d325db59a93e7da81ea131cedace26caa8c9e83261af8ac66e32cc0"
@@ -5390,7 +5390,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/heroic_tale.png",
       "output_dims": "1000x1400",
       "output_sha256": "fa05e1bc814616f9679737baf9b0c866d1e9d14ecadb99c4264df71e2deddcf5"
@@ -5409,7 +5409,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/counterattack.png",
       "output_dims": "1000x1400",
       "output_sha256": "f9b35144a8d0a01ac9678762cdb6e0c4766ecd855b68159d0bc4e773b7ee7d49"
@@ -5428,7 +5428,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/explosive_bolt.png",
       "output_dims": "1000x1400",
       "output_sha256": "f5d87cf8d36f5aae79273ceabf266e7a7c0e6eb38a767cbb87aa78e22014cac1"
@@ -5447,7 +5447,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/chilling_stare.png",
       "output_dims": "1000x1400",
       "output_sha256": "710da140756bcfaf78df455acff0e43d95043d9573d35fbfb0a089144a90f6b0"
@@ -5466,7 +5466,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/rush_of_adrenaline.png",
       "output_dims": "1000x1400",
       "output_sha256": "aca51cf1ad225ce8ce65860cd5546396e6e5b68c162d18c82f4c7aeb9d53e93b"
@@ -5485,7 +5485,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/power_of_crystals.png",
       "output_dims": "1000x1400",
       "output_sha256": "299aad455c8cc2a05034eb2690b33df1fbf4d377b35e19a67c5ebd9f95da8370"
@@ -5504,7 +5504,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/shield_bash.png",
       "output_dims": "1000x1400",
       "output_sha256": "941dde56957f0cc19a00922316e6bc6a1c463b0dd1ca1078eced20a7125ad9f1"
@@ -5523,7 +5523,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/force_of_nature.png",
       "output_dims": "1000x1400",
       "output_sha256": "095103cf31a7012fcc4b81be16a07e9b0cc9c7a3998f2d97343d96ca4712e680"
@@ -5542,7 +5542,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/mountain_lore.png",
       "output_dims": "1000x1400",
       "output_sha256": "f074dd7558eb883db70dc999266a166e80b0fadda57400540a5a72a634a9a25a"
@@ -5561,7 +5561,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/into_the_heat.png",
       "output_dims": "1000x1400",
       "output_sha256": "61e35828db50c7b34ef366b5caf61a2455cb1f5ddbb3af8e30d5c11daff7f80d"
@@ -5580,7 +5580,7 @@
       "target_dims": "1000x1400",
       "aspect_ratio": "3:4",
       "pad_to_3x4": true,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/atlas/advanced_actions/peaceful_moment.png",
       "output_dims": "1000x1400",
       "output_sha256": "22ab67cdceb070f09adf764777eb1ec91a729dcd0517a9ac46a0bacf5a066c10"
@@ -5596,7 +5596,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_1.png",
       "output_dims": "1024x985",
       "output_sha256": "0b9fdbb7c8dd4a11511627f299aa829fb01cd2d5d578840375349602d28e3bcf"
@@ -5612,7 +5612,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_10.png",
       "output_dims": "1024x985",
       "output_sha256": "6f39f9a8e8174ea90c9dacbea547adcf761ec49bb747bd0df2035cc8746d1b3d"
@@ -5628,7 +5628,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_2.png",
       "output_dims": "1024x985",
       "output_sha256": "86f09d853fcc6abab1748d044efd35ba65c4d7641388865be4c0db61c8cc8589"
@@ -5644,7 +5644,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_3.png",
       "output_dims": "1024x985",
       "output_sha256": "a7c99c08254542094484c65478ecf837f03a3fefabd9edcc2ef41c3a7d965b1c"
@@ -5660,7 +5660,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_4.png",
       "output_dims": "1024x985",
       "output_sha256": "da95021f7dc4810b960d4062e0576d9326ecedba75235e6f9d746462bdc53c9b"
@@ -5676,7 +5676,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_5_green_city.png",
       "output_dims": "1024x985",
       "output_sha256": "4a5da04e4a13b917e3b661221f50775911b4af51e40f10d42002b94307419d94"
@@ -5692,7 +5692,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_6_blue_city.png",
       "output_dims": "1024x985",
       "output_sha256": "c3df1b76e97ffa33795ba6a5752af152d04f94fe142bd756cc5cbaf5a11d1d7d"
@@ -5708,7 +5708,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_7_white_city.png",
       "output_dims": "1024x985",
       "output_sha256": "0aefac6e4ea47cd498e4f9188c00b8a306c6fe13b4d54552c2b9bbc2d9438fa3"
@@ -5724,7 +5724,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_8_red_city.png",
       "output_dims": "1024x985",
       "output_sha256": "979593a9ecfda217c389a80b10d4663fc19179d963f730c1fe87e3987768e107"
@@ -5740,7 +5740,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_9.png",
       "output_dims": "1024x985",
       "output_sha256": "d159a96e77d245a83d9dcd880ba30b0d6eb9854161289bec8306d886b7fcda2c"
@@ -5756,7 +5756,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/core_volkare.png",
       "output_dims": "1024x985",
       "output_sha256": "9881603ae0d8cac0c473547197b8fddecf027d92b02990f8cd8f66d9e698b5c2"
@@ -5772,7 +5772,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_1.png",
       "output_dims": "1024x985",
       "output_sha256": "8a8acd3fdd9a666858675bc32ba0727f779f1b850a3c6af506745ad20925b425"
@@ -5788,7 +5788,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_10.png",
       "output_dims": "1024x985",
       "output_sha256": "faac07555b78af82bfb7ef6d8fbdc2907f5dbf909c117fe87e9ee9bd245e4cff"
@@ -5804,7 +5804,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_11.png",
       "output_dims": "1024x985",
       "output_sha256": "547e3da0f3f42aa861c9365f8d029ae2d408437b512398e969180ed431031414"
@@ -5820,7 +5820,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_12.png",
       "output_dims": "1024x985",
       "output_sha256": "34ad927a3e4bc2eb8b142f44d7707058ba08d7bc20465f2cfde2bc267b7c5669"
@@ -5836,7 +5836,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_13.png",
       "output_dims": "1024x985",
       "output_sha256": "9f3652576b7533ff898f83978c58f646e52c9475562d98aaed29e2e53a8d5e0b"
@@ -5852,7 +5852,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_14.png",
       "output_dims": "1024x985",
       "output_sha256": "30a72537be6539904144a4a2320f9fd82136ece069e6abf0ceac7b644408f6bf"
@@ -5868,7 +5868,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_2.png",
       "output_dims": "1024x985",
       "output_sha256": "5db0adee8122614f85b0190401ceeee7775e5b3e49dc6f0c7e56d6f8c8a34707"
@@ -5884,7 +5884,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_3.png",
       "output_dims": "1024x985",
       "output_sha256": "e30c22e359d00e5d9883bf5d9634b22caee0b55db5510389f1e8560484c17be2"
@@ -5900,7 +5900,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_4.png",
       "output_dims": "1024x985",
       "output_sha256": "9ef6c087f4584c04e3ebf2e64ccc7cc6ba4da1be9cdc364a52915d1843a70038"
@@ -5916,7 +5916,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_5.png",
       "output_dims": "1024x985",
       "output_sha256": "ac3a630e87f6aabe344ae86f3ddce2a11a18bd9c466aaa070f3896de899f51d6"
@@ -5932,7 +5932,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_6.png",
       "output_dims": "1024x985",
       "output_sha256": "9b4a20fbb01c25274261b8619140956a2ccb000eda02190a2cd332657c04de6d"
@@ -5948,7 +5948,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_7.png",
       "output_dims": "1024x985",
       "output_sha256": "c1cf2574b40bdf71f0feb3b56d8e6ee0bd62a4f01bbe2ea7532e5f0351e40e1e"
@@ -5964,7 +5964,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_8.png",
       "output_dims": "1024x985",
       "output_sha256": "d7785dcfb1a9a5b7d47800531f0a1f42aefb6e820d1f58a2d329bac36d238984"
@@ -5980,7 +5980,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/countryside_9.png",
       "output_dims": "1024x985",
       "output_sha256": "b26aa8627c30865b10b63649f538c2b8ca49d4fff0fc7daae98ab0ba75655004"
@@ -5996,7 +5996,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/starting_a.png",
       "output_dims": "1024x985",
       "output_sha256": "1ab563c6e6dd7f6ab0e7f0dead575a2890cf11c32c932ff3bd0281f64ae409ec"
@@ -6012,7 +6012,7 @@
       "target_dims": "1024x985",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/tiles/starting_b.png",
       "output_dims": "1024x985",
       "output_sha256": "5a4609538fb444dc9db12abbae8210f5246c92b153e9f5bb8d485c1e1be751c8"
@@ -6028,7 +6028,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/altar_all_colors.png",
       "output_dims": "891x1024",
       "output_sha256": "ab02e54d8289f4aeb8570b014f9eadda68a2213b06ec3b2fa518af00faaaf0dd"
@@ -6044,7 +6044,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/altar_blue.png",
       "output_dims": "891x1024",
       "output_sha256": "50a52fd2783d2f019cfe10d57d4784adfbf9e868f65f17c1bc965d11af1c1b28"
@@ -6060,7 +6060,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/altar_green.png",
       "output_dims": "891x1024",
       "output_sha256": "b624f792329d2a102c182d037b86555313f68485a5c94098f6254b887a4357cd"
@@ -6076,7 +6076,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/altar_red.png",
       "output_dims": "891x1024",
       "output_sha256": "5a647169cb0b64aed08b04ea8bec4095232e7fba06d2ace5a0892a7a47b89672"
@@ -6092,7 +6092,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/altar_white.png",
       "output_dims": "891x1024",
       "output_sha256": "4ae4f34c32631e8d0de6b66dcc94600848886e023c28c679e2088f3ba4d4d3d3"
@@ -6108,7 +6108,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_brown_red_artifact_artifact.png",
       "output_dims": "891x1024",
       "output_sha256": "449e3b0e3d74a0b0ab15739f67db66e6f4658918c898b54ce1240f258556288f"
@@ -6124,7 +6124,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_brown_violet_spell_crystals.png",
       "output_dims": "891x1024",
       "output_sha256": "bc3684fd2389ecb18961c17c970316161caaca400d99a52915af8dcca73a4831"
@@ -6140,7 +6140,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_brown_artifact.png",
       "output_dims": "891x1024",
       "output_sha256": "b4e3304822d2bee01618ef57112777efb46cee4aba1e36f343de6b898fc4790f"
@@ -6156,7 +6156,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_green_crystals.png",
       "output_dims": "891x1024",
       "output_sha256": "889c54b769de2863735f3f9d6602c9f2d5ada975c2aade40bfef98b1fd10799f"
@@ -6172,7 +6172,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_green_green_artifact.png",
       "output_dims": "891x1024",
       "output_sha256": "78ee415038e8c2da3cbdcf248f850c467db675cc75ba8c0fdbab067d17faa546"
@@ -6188,7 +6188,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_grey_artifact_spell.png",
       "output_dims": "891x1024",
       "output_sha256": "8dd1ea3a8d281c5cebccbdb499a0e11115990d61a3249bc26bb285b1868dc680"
@@ -6204,7 +6204,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_red_artifact_unit.png",
       "output_dims": "891x1024",
       "output_sha256": "e604bb799c1dfb29cf9ade5c355298431932644a6f5b2af0c3306550911c3138"
@@ -6220,7 +6220,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_green_violet_artifact.png",
       "output_dims": "891x1024",
       "output_sha256": "e3e6f290664b9ea5ee56e6d118d3de328cbd40aa788097e46cbdadad58994012"
@@ -6236,7 +6236,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_grey_brown_artifact.png",
       "output_dims": "891x1024",
       "output_sha256": "aeb68ee233c9625a3bffb5915e35d525e100c0487bc98f46e58317f391135e11"
@@ -6252,7 +6252,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/ruins/enemy_violet_violet_spell_unit.png",
       "output_dims": "891x1024",
       "output_sha256": "2c41a22e49084d36db9a26a85703a11a73cccafc02040af6276083f6dc119b46"
@@ -6268,7 +6268,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/enemies/backs/brown.png",
       "output_dims": "1024x1024",
       "output_sha256": "01a20d9adeda80579b1c7be4ee3e8f8011f0dd24e523a3637016d71d06057b00"
@@ -6284,7 +6284,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/enemies/backs/green.png",
       "output_dims": "1024x1024",
       "output_sha256": "5bcea2445dca55ed9f3599757fa22f0e219cb040821645f1cbef4d7f5eabf290"
@@ -6300,7 +6300,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/enemies/backs/red.png",
       "output_dims": "1024x1024",
       "output_sha256": "770a3bd6fe478975d4816e616e01da6afdfa466ade5e6ca37536dbc9affa076a"
@@ -6316,7 +6316,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/enemies/backs/white.png",
       "output_dims": "1024x1024",
       "output_sha256": "66d1c0b852aa406d61e2510c81d5bba75ed7f6567d2cbfd3b1c05d523903823d"
@@ -6332,7 +6332,7 @@
       "target_dims": "891x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/enemies/backs/yellow.png",
       "output_dims": "891x1024",
       "output_sha256": "d1bf9101e3334b7f81ff603cccbfc55de27ac6a706bc04f64a0e01fdfb21cc02"
@@ -6348,7 +6348,7 @@
       "target_dims": "2000x989",
       "aspect_ratio": "16:9",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/heroes/day_board.png",
       "output_dims": "2000x989",
       "output_sha256": "0553a67dbe8420ae44f63c6d5c195425e9a698d8a0412afe014d5a2abf535d4d"
@@ -6364,7 +6364,7 @@
       "target_dims": "2000x989",
       "aspect_ratio": "16:9",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/heroes/night_board.png",
       "output_dims": "2000x989",
       "output_sha256": "a13b1f99f36efa73fbbcb414923e1e5e4cc7706b86f7f70b2149d33b6661a845"
@@ -6380,7 +6380,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/necropolis.png",
       "output_dims": "1024x1024",
       "output_sha256": "f1b4c54096782ba6d1b1f2157811d7b8789cd8cf26e6d1d1d08cb8a054f5d5a4"
@@ -6396,7 +6396,7 @@
       "target_dims": "1024x1024",
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
-      "status": "installed",
+      "status": "published_r2",
       "staged_rel": "staged/sites/graveyard.png",
       "output_dims": "1024x1024",
       "output_sha256": "14d0a68d40651808ebbd25d2ffc9797f3619f0bade4ffac2f8b4a2febdd23f2b"

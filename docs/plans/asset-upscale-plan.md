@@ -41,15 +41,15 @@ python3 scripts/upscale/manifest_cli.py install --wave wave1_skills --batch aryt
 
 ## Final `v2` Cloudflare CDN Cutover
 
-Keep `mageknight/v1/assets/` untouched on R2 while working through Waves 1–7 so production players and `e2e/assets-manifest.json` CI checks stay unbroken. Once all desired waves are `installed` and smoke-tested locally (`bun run dev`):
+`mageknight/v1/assets/` remains untouched on R2 for zero-downtime transition and rollback while all 319 upgraded assets are published under `mageknight/v2/assets/`:
 
-1. Re-run `./scripts/split-advanced-actions-sheet.sh` if `advanced_actions.jpg` changed.
-2. Publish the upgraded asset tree to a fresh `v2` prefix on Cloudflare R2:
+1. Published the upgraded asset tree (`368 / 368` upscaled items across Waves 1–7, `atlas.json` uploaded last) to `mageknight/v2/assets` on Cloudflare R2:
    ```bash
-   R2_PREFIX=mageknight/v2/assets ./scripts/publish-assets-r2.sh
+   CONCURRENCY=6 R2_PREFIX=mageknight/v2/assets ./scripts/publish-assets-r2.sh
    ```
-3. Open a single cutover PR updating:
-   - `workers/assets-worker/src/index.ts` (and tests) to serve `mageknight/v2/assets/` (or both `v1/` and `v2/` during transition)
-   - Production `MK_ASSETS_BASE_URL` to `https://assets.mageknightdigital.app/mageknight/v2/assets`
-   - `e2e/assets-manifest.json` (`sourceBaseUrl` + refreshed SHA-256/byte hashes)
-4. Deploy `assets-worker` + client and verify `bun run test:e2e`.
+2. Updated the cutover PR across all active consumers:
+   - `workers/assets-worker/src/index.ts` (and tests/README): serves `/mageknight/v2/assets/` as primary prefix while keeping `/mageknight/v1/assets/` readable during transition
+   - `packages/client/Caddyfile`: rewrites `/assets/*` to `/mageknight/v2/assets/*`
+   - `scripts/publish-assets-r2.sh`: defaults `R2_PREFIX` to `mageknight/v2/assets` and adds optional `CONCURRENCY`
+   - `e2e/assets-manifest.json` & `e2e/src/assets.ts`: updated `sourceBaseUrl` to `https://assets.mageknightdigital.app/mageknight/v2/assets`, added `atlas/factions/faction_leaders.png` (12 warmed sheets), and refreshed all 53 SHA-256/byte hashes (verified via live `bun e2e/src/assets.ts fetch`)
+3. Deployed `workers/assets-worker` and verified live `/healthz`, `v2`, and legacy `v1` responses before opening the cutover PR.

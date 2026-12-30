@@ -2,7 +2,7 @@
     root * /srv
 
     handle_path /assets/* {
-        rewrite * /mageknight/v1/assets{path}
+        rewrite * /mageknight/v2/assets{path}
         reverse_proxy https://assets.mageknightdigital.app {
             header_up Host assets.mageknightdigital.app
 
@@ -11,9 +11,9 @@
                 copy_response_headers {
                     exclude Cache-Control
                 }
-                @atlas path /mageknight/v1/assets/atlas.json
+                @atlas path /mageknight/v2/assets/atlas.json
                 header @atlas Cache-Control "no-cache"
-                @static not path /mageknight/v1/assets/atlas.json
+                @static not path /mageknight/v2/assets/atlas.json
                 header @static Cache-Control "public, max-age=604800"
                 copy_response
             }

@@ -426,4 +426,4 @@ for batch, tile_w, tile_h, cols in (
 
 phase("Summary")
 log(json.dumps(summary, indent=2))
-summary
+print(json.dumps(summary))

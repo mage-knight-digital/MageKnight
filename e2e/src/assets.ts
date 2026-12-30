@@ -25,7 +25,7 @@ export interface VerifiedAssetSummary {
 
 const DEFAULT_MANIFEST_VERSION = 1;
 const ATLAS_FILE = "atlas.json";
-const EXPECTED_WARMED_SHEET_COUNT = 11;
+const EXPECTED_WARMED_SHEET_COUNT = 12;
 const DEFAULT_AUDIO_FILES = [
   "card_hover",
   "card_slide_2",

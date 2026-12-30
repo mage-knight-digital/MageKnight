@@ -3,9 +3,17 @@ set -euo pipefail
 
 ASSETS_DIR="${ASSETS_DIR:-packages/client/public/assets}"
 R2_BUCKET="${R2_BUCKET:-mageknight-assets-prod}"
-R2_PREFIX="${R2_PREFIX:-mageknight/v1/assets}"
+R2_PREFIX="${R2_PREFIX:-mageknight/v2/assets}"
 INCLUDE_MUSIC="${INCLUDE_MUSIC:-0}"
 SUBPATH="${SUBPATH:-}"
+CONCURRENCY="${CONCURRENCY:-1}"
+
+if ! [[ "$CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+  echo "CONCURRENCY must be a positive integer (got: $CONCURRENCY)" >&2
+  exit 1
+fi
+
+export WRANGLER_HIDE_BANNER="${WRANGLER_HIDE_BANNER:-true}"
 
 if [ ! -d "$ASSETS_DIR" ]; then
   echo "Assets directory not found: $ASSETS_DIR" >&2
@@ -72,17 +80,29 @@ fi
 
 count=0
 
-while IFS= read -r -d '' file; do
-  rel=${file#"$ASSETS_DIR"/}
-  key="$R2_PREFIX/$rel"
-  count=$((count + 1))
-  printf '[%s/%s] %s\n' "$count" "$total" "$key"
-  bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
-done < <(find_non_manifest_assets)
+if [ "$CONCURRENCY" -eq 1 ]; then
+  while IFS= read -r -d '' file; do
+    rel=${file#"$ASSETS_DIR"/}
+    key="$R2_PREFIX/$rel"
+    count=$((count + 1))
+    printf '[%s/%s] %s\n' "$count" "$total" "$key"
+    bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
+  done < <(find_non_manifest_assets)
+else
+  echo "Uploading $non_manifest_total non-manifest assets with CONCURRENCY=$CONCURRENCY..."
+  export ASSETS_DIR R2_BUCKET R2_PREFIX STATIC_CACHE_CONTROL
+  find_non_manifest_assets | xargs -0 -n 1 -P "$CONCURRENCY" bash -c '
+    set -euo pipefail
+    file="$1"
+    rel=${file#"$ASSETS_DIR"/}
+    key="$R2_PREFIX/$rel"
+    printf "  -> %s\n" "$key"
+    bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$file" --cache-control "$STATIC_CACHE_CONTROL" --remote >/dev/null
+  ' _
+fi
 
 if [ "$has_manifest" -eq 1 ]; then
   key="$R2_PREFIX/$ATLAS_MANIFEST_REL"
-  count=$((count + 1))
-  printf '[%s/%s] %s\n' "$count" "$total" "$key"
+  printf '[manifest] %s\n' "$key"
   bunx wrangler r2 object put "$R2_BUCKET/$key" --file "$ASSETS_DIR/$ATLAS_MANIFEST_REL" --cache-control "$MANIFEST_CACHE_CONTROL" --remote >/dev/null
 fi

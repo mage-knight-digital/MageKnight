@@ -246,4 +246,4 @@ except Exception as exc:
 
 phase("Summary")
 log(json.dumps(summary, indent=2))
-summary
+print(json.dumps(summary))
