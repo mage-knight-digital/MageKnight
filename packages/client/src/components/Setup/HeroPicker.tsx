@@ -247,7 +247,9 @@ export function HeroIntro({
   } | null>(null);
 
   useEffect(() => {
-    void loadAtlas();
+    void loadAtlas().catch(() => {
+      // Offline/headless fallback keeps the framed signature card placeholder visible.
+    });
   }, []);
 
   const zoomedCard =
