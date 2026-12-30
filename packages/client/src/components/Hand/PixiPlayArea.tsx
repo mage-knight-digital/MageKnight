@@ -272,6 +272,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
   const viewport = useViewport();
 
   const drawnCardsRef = useRef<Map<string, DrawnPlayedCard>>(new Map());
+  const arrivingKeysRef = useRef<Set<string>>(new Set());
   const trayRef = useRef<TrayVisuals | null>(null);
   const isFirstDrawRef = useRef(true);
   const [artVersion, setArtVersion] = useState(0);
@@ -291,6 +292,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
 
   const handleTeardown = useCallback(() => {
     drawnCardsRef.current.clear();
+    arrivingKeysRef.current.clear();
     isFirstDrawRef.current = true;
   }, []);
 
@@ -350,6 +352,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         entry.container.parent?.removeChild(entry.container);
         entry.container.destroy({ children: true });
         drawnCards.delete(key);
+        arrivingKeysRef.current.delete(key);
       }
 
       const height = getPlayedCardHeight(viewport);
@@ -508,7 +511,10 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         row.setChildIndex(container, index);
 
         const decorations = container.getChildByLabel("played-card-decorations");
-        const isNewArrival = !existing;
+        if (!existing && !skipsMotion) {
+          arrivingKeysRef.current.add(card.key);
+        }
+        const isNewArrival = arrivingKeysRef.current.has(card.key);
         // Skip scheduling no-op shift animations for settled played cards already at their slot.
         if (
           !isNewArrival &&
@@ -523,6 +529,7 @@ export const PixiPlayArea = memo(function PixiPlayArea({
         }
         animationManager.cancel(`played-${card.key}`);
         if (skipsMotion) {
+          arrivingKeysRef.current.delete(card.key);
           container.position.set(slot.x, slot.y);
           container.rotation = slot.rotation;
           container.scale.set(slot.scale);
@@ -543,21 +550,26 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           easing: Easing.easeOutCubic,
           onUpdate:
             isNewArrival && decorations
-              ? (progress) => {
+              ? (easedProgress) => {
                   if (decorations.destroyed) return;
-                  if (progress < DECORATION_REVEAL_START_PROGRESS) {
+                  // Recover linear elapsed progress from easeOutCubic (1 - (1 - t)^3) so
+                  // decorations stay strictly hidden for the first 70% of arrival flight.
+                  const elapsedProgress = 1 - Math.cbrt(Math.max(0, 1 - easedProgress));
+                  if (elapsedProgress < DECORATION_REVEAL_START_PROGRESS) {
                     decorations.alpha = 0;
                   } else {
                     const span = 1 - DECORATION_REVEAL_START_PROGRESS;
-                    decorations.alpha = Math.min(1, (progress - DECORATION_REVEAL_START_PROGRESS) / span);
+                    decorations.alpha = Math.min(
+                      1,
+                      (elapsedProgress - DECORATION_REVEAL_START_PROGRESS) / span,
+                    );
                   }
                 }
               : undefined,
-          onComplete: decorations
-            ? () => {
-                if (!decorations.destroyed) decorations.alpha = 1;
-              }
-            : undefined,
+          onComplete: () => {
+            arrivingKeysRef.current.delete(card.key);
+            if (decorations && !decorations.destroyed) decorations.alpha = 1;
+          },
         });
       });
     };

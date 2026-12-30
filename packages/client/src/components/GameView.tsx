@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { Assets } from "pixi.js";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import { UI_ART } from "../assets/ui";
