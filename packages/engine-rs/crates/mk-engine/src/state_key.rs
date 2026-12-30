@@ -12,17 +12,20 @@
 
 use std::collections::BTreeMap;
 
-use mk_data::cards::{CARD_CIRCLET_OF_PROFICIENCY, CARD_STOUT_RESOLVE};
+use mk_data::cards::{CARD_CIRCLET_OF_PROFICIENCY, CARD_SPACE_BENDING, CARD_STOUT_RESOLVE};
 use mk_data::skills::{
     SKILL_ARYTHEA_POLARIZATION, SKILL_BRAEVALAR_REGENERATE, SKILL_KRANG_REGENERATE,
 };
+use mk_data::tactics::TACTIC_LONG_NIGHT;
 use mk_types::enums::{
     BasicManaColor, CombatContext, CombatPhase, CombatType, Element, EnemyColor, Faction,
     GamePhase, Hero, ManaColor, MazePath, OverlayTileType, PredefinedTileTier, RampagingEnemyType,
     RoundPhase, SiteType, Team, Terrain, TileId, TimeOfDay, UnitState,
 };
 use mk_types::hex::{HexCoord, HexEdge};
-use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+use mk_types::modifier::{
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+};
 use mk_types::pending::{PendingQueue, SiteReward};
 use mk_types::rng::RngState;
 use mk_types::state::{
@@ -34,11 +37,11 @@ use mk_types::state::{
     InteractiveSkillPayload, InteractiveSkillPlacement, KeptEnemyToken, LiberationEnemySpawn,
     LiberationSite, MagicalSeal, ManaSource, ManaToken, ManaTokenSource, MapState,
     MasterOfChaosState, MazeEntryState, MysteriousBoxState, MysteriousBoxUsage, OverlayTile,
-    OwnedFactionToken, PendingGhostlyAttack, PendingVolkareTurn, PlayerState, PlayerUnit,
-    PrecomputedDummyTurn, PursuingEnemy, ReturnedSourceOpening, RuinsToken, RuinsTokenPiles, Site,
-    SkillCooldowns, SkillFlipState, SourceDie, StoredManaDie, TacticState, TileDeck, TilePlacement,
-    TileSlot, VolkareArmyState, VolkareCampState, VolkareCombatOutcome, VolkareMovementMode,
-    VolkareQuestState, VolkareState, VolkareTurnStepKind, WoundsReceived,
+    OwnedFactionToken, PendingGhostlyAttack, PendingVolkareTurn, PlayerFlags, PlayerState,
+    PlayerUnit, PrecomputedDummyTurn, PursuingEnemy, ReturnedSourceOpening, RuinsToken,
+    RuinsTokenPiles, Site, SkillCooldowns, SkillFlipState, SourceDie, StoredManaDie, TacticState,
+    TileDeck, TilePlacement, TileSlot, VolkareArmyState, VolkareCampState, VolkareCombatOutcome,
+    VolkareMovementMode, VolkareQuestState, VolkareState, VolkareTurnStepKind, WoundsReceived,
 };
 
 // =============================================================================
@@ -70,10 +73,12 @@ impl CombatTranspositionKey {
 ///
 /// Encodes full overworld, round, post-combat (`completed_combat`), and combat state
 /// while canonicalizing order-independent intra-turn collections (`play_area` when no
-/// active pending, unrestricted `pure_mana` when no active pending or mana-order-sensitive
-/// skill is usable, `active_modifiers` minus ephemeral `ModifierId` when order-independent,
-/// and cooldown/used sets) and omitting ephemeral counters (`action_epoch`,
-/// `next_instance_counter`, `event_buffer`).
+/// active pending, Time Bending, unflipped Long Night, or imminent round end makes
+/// `play_area` order observable; unrestricted `pure_mana` when no active pending or
+/// mana-order-sensitive skill is usable; `active_modifiers` minus ephemeral `ModifierId`
+/// when order-independent; and cooldown/used sets) and omitting ephemeral counters
+/// (`action_epoch`, `next_instance_counter`, `event_buffer`). Preserves `used_die_ids`
+/// order because `EndTurn` rerolls dice and settles Source Opening choices in spend order.
 ///
 /// **Exact `hand` order invariant:** `player.hand` is always encoded in exact
 /// index order (never sorted), so commutative card plays (`Play A -> Play B` vs
@@ -119,8 +124,9 @@ pub fn combat_transposition_key_with_root(
 
 /// Build a standalone sound transposition key for a full turn `GameState`.
 ///
-/// Encodes all overworld, round, map, and combat fields directly (without root
-/// elision) while preserving exact `player.hand` index order.
+/// Encodes all overworld, round, map, `scenario_config`, and combat fields directly
+/// (without root elision) while preserving exact `player.hand` index order, so keys
+/// produced from arbitrary games or scenario configurations can be compared safely.
 pub fn turn_transposition_key(state: &GameState) -> TurnTranspositionKey {
     TurnTranspositionKey(encode_game_state(state, None, KeyMode::Turn))
 }
@@ -128,12 +134,14 @@ pub fn turn_transposition_key(state: &GameState) -> TurnTranspositionKey {
 /// Build a compact sound intra-turn transposition key relative to a fixed search `root`.
 ///
 /// Unchanged map structures, shared piles, decks, offers, and rarely-mutated
-/// fields matching `root` are elided to 1-byte tags. Exact `player.hand` order
-/// is always preserved so merged MCTS DAG nodes keep identical `LegalActionSet`
+/// fields matching `root` are elided to 1-byte tags, and immutable `scenario_config`
+/// is omitted because `state` and `root` belong to the same game. Exact `player.hand`
+/// order is always preserved so merged MCTS DAG nodes keep identical `LegalActionSet`
 /// action indices.
 ///
 /// **Important:** Root-relative keys are comparable **only** when generated against
-/// the same `root`. Callers comparing states across different roots must use
+/// the same `root` (and same immutable `scenario_config`). Callers comparing states
+/// across different roots or scenario configurations must use
 /// [`turn_transposition_key`] instead.
 pub fn turn_transposition_key_with_root(
     state: &GameState,
@@ -1542,6 +1550,7 @@ fn encode_player_state(
     player: &PlayerState,
     root_player: Option<&PlayerState>,
     mode: KeyMode,
+    play_area_order_sensitive: bool,
 ) {
     let PlayerState {
         id,
@@ -1691,7 +1700,7 @@ fn encode_player_state(
         let sorted_hand = sorted_clone(hand);
         enc.write_slice(&sorted_hand, |e, c| e.write_str(c.as_str()));
     }
-    if has_active_pending {
+    if has_active_pending || play_area_order_sensitive {
         enc.write_slice(play_area, |e, c| e.write_str(c.as_str()));
     } else {
         let sorted_play = sorted_clone(play_area);
@@ -1859,8 +1868,15 @@ fn encode_player_state(
         },
     );
 
-    let sorted_used_dice = sorted_clone(used_die_ids);
-    enc.write_slice(&sorted_used_dice, |e, id| e.write_str(id.as_str()));
+    // `return_player_dice` consumes RNG rolls in `used_die_ids` order on `EndTurn`, and
+    // `eligible_source_opening_dice` builds Source Opening choice options in spend order.
+    // Preserve Vec order in Turn mode while keeping Combat mode unchanged.
+    if mode == KeyMode::Turn {
+        enc.write_slice(used_die_ids, |e, id| e.write_str(id.as_str()));
+    } else {
+        let sorted_used_dice = sorted_clone(used_die_ids);
+        enc.write_slice(&sorted_used_dice, |e, id| e.write_str(id.as_str()));
+    }
     let sorted_draw_dice = sorted_clone(mana_draw_die_ids);
     enc.write_slice(&sorted_draw_dice, |e, id| e.write_str(id.as_str()));
     let sorted_mana_used = sorted_unstable_copy(mana_used_this_turn);
@@ -2314,8 +2330,10 @@ fn encode_game_state(
         // Post-combat summary: omitted in Combat mode (always None while combat is active),
         // encoded in Turn mode because Vampiric Chalice reads `completed_combat.enemies_defeated`.
         completed_combat,
-        // Immutable setup configuration (constant for the lifetime of a game).
-        scenario_config: _,
+        // Immutable setup configuration: encoded in standalone Turn keys so states from
+        // different scenario configurations cannot alias; omitted in root-relative keys
+        // (constant for the lifetime of a game) and Combat keys.
+        scenario_config,
         // Overworld / round / scenario metadata (omitted in Combat mode, encoded in Turn mode).
         phase,
         darkness_fallen,
@@ -2444,13 +2462,46 @@ fn encode_game_state(
     match mode {
         KeyMode::Combat => {
             let root_player = root.map(|r| &r.players[0]);
-            encode_player_state(&mut enc, &players[0], root_player, KeyMode::Combat);
+            encode_player_state(&mut enc, &players[0], root_player, KeyMode::Combat, false);
         }
         KeyMode::Turn => {
+            // `play_area` order is observable on `EndTurn` when Time Bending returns
+            // played cards to hand in `play_area` order, Long Night shuffles `discard`
+            // (after appending `play_area`) with `state.rng`, or round reset shuffles
+            // `all_cards` with `state.rng`.
+            let global_play_area_order_sensitive = end_of_round_announced_by.is_some()
+                || active_modifiers.iter().any(|m| {
+                    matches!(
+                        m.effect,
+                        ModifierEffect::RuleOverride {
+                            rule: RuleOverride::TimeBendingActive
+                        }
+                    )
+                })
+                || offers
+                    .spells
+                    .iter()
+                    .any(|c| c.as_str() == CARD_SPACE_BENDING);
             enc.write_usize(players.len());
             for (idx, player) in players.iter().enumerate() {
                 let root_player = root.and_then(|r| r.players.get(idx));
-                encode_player_state(&mut enc, player, root_player, KeyMode::Turn);
+                let play_area_order_sensitive = global_play_area_order_sensitive
+                    || player.deck.is_empty()
+                    || (player.selected_tactic.as_ref().map(|t| t.as_str())
+                        == Some(TACTIC_LONG_NIGHT)
+                        && !player.flags.contains(PlayerFlags::TACTIC_FLIPPED))
+                    || player
+                        .hand
+                        .iter()
+                        .chain(player.play_area.iter())
+                        .any(|c| c.as_str() == CARD_SPACE_BENDING);
+                encode_player_state(
+                    &mut enc,
+                    player,
+                    root_player,
+                    KeyMode::Turn,
+                    play_area_order_sensitive,
+                );
             }
         }
     }
@@ -2679,6 +2730,15 @@ fn encode_game_state(
             enc.write_option_json(pending_action_upgrades, "ActionUpgradesState");
             enc.write_option_json(hero_auction, "HeroAuctionState");
             enc.write_option_json(initial_aa_draft, "InitialAaDraftState");
+
+            // Standalone Turn keys encode `scenario_config` so states from games with
+            // different rule configurations (e.g. `explore_cost_multiplier`) cannot alias.
+            // Root-relative keys omit it because `state` and `root` share one game config.
+            if root.is_none() {
+                let bytes = serde_json::to_vec(scenario_config)
+                    .expect("ScenarioConfig serialization must be infallible");
+                enc.write_bytes(&bytes);
+            }
         }
     }
 
@@ -2712,7 +2772,7 @@ mod tests {
         CardId, CombatInstanceId, EnemyId, EnemyTokenId, FactionTokenId, ModifierId, PlayerId,
         RuinsTokenId, SkillId, TacticId,
     };
-    use mk_types::legal_action::LegalAction;
+    use mk_types::legal_action::{LegalAction, TacticDecisionData};
     use mk_types::pending::{ActivePending, ChoiceResolution};
     use mk_types::state::{
         CompletedCombat, FactionLeaderState, ManaToken, ManaTokenSource, OwnedFactionToken,
@@ -2737,6 +2797,12 @@ mod tests {
             CardId::from(CARD_DETERMINATION),
             CardId::from(CARD_SWIFTNESS),
         ];
+        // Exclude Space Bending from the random spell offer so play_area canonicalization
+        // tests only trigger Time Bending guards when explicitly configured.
+        state
+            .offers
+            .spells
+            .retain(|c| c.as_str() != CARD_SPACE_BENDING);
         state
     }
 
@@ -2819,6 +2885,23 @@ mod tests {
         let actions_ba = enumerate_legal_actions(&state_ba, 0).actions;
         assert!(!actions_ab.is_empty());
         assert_eq!(actions_ab, actions_ba);
+
+        // Advancing through `EndTurn` on both paths must preserve next-turn hand, deck,
+        // source, RNG, and LegalActionSet order when no order-sensitive consumer applies.
+        let epoch_ab = state_ab.action_epoch;
+        apply_legal_action(&mut state_ab, &mut undo_ab, 0, &LegalAction::EndTurn, epoch_ab)
+            .unwrap();
+        let epoch_ba = state_ba.action_epoch;
+        apply_legal_action(&mut state_ba, &mut undo_ba, 0, &LegalAction::EndTurn, epoch_ba)
+            .unwrap();
+        assert_eq!(state_ab.players[0].hand, state_ba.players[0].hand);
+        assert_eq!(state_ab.players[0].deck, state_ba.players[0].deck);
+        assert_eq!(state_ab.source.dice, state_ba.source.dice);
+        assert_eq!(state_ab.rng, state_ba.rng);
+        assert_eq!(
+            enumerate_legal_actions(&state_ab, 0).actions,
+            enumerate_legal_actions(&state_ba, 0).actions,
+        );
     }
 
     #[test]
@@ -3536,45 +3619,392 @@ mod tests {
     #[test]
     fn combat_enemy_origin_distinguishes_faction_leader_and_incantation() {
         let base = setup_turn_state(61);
-        let make_combat = |origin| {
-            let mut s = base.clone();
-            s.combat = Some(Box::new(CombatState {
-                enemies: vec![CombatEnemy {
-                    instance_id: CombatInstanceId::from(TEST_ENEMY_INSTANCE),
-                    enemy_id: EnemyId::from(ENEMY_DIGGERS),
-                    is_blocked: false,
-                    is_defeated: false,
-                    damage_assigned: false,
-                    is_required_for_conquest: true,
-                    summoned_by_instance_id: None,
-                    is_summoner_hidden: false,
-                    attacks_blocked: vec![false],
-                    attacks_damage_assigned: vec![false],
-                    attacks_cancelled: vec![false],
-                    origin,
-                }],
-                ..CombatState::default()
-            }));
-            s
+        let make_combat =
+            |origin, paid_heroes_assault_influence, declared_attack_targets| {
+                let mut s = base.clone();
+                s.combat = Some(Box::new(CombatState {
+                    enemies: vec![CombatEnemy {
+                        instance_id: CombatInstanceId::from(TEST_ENEMY_INSTANCE),
+                        enemy_id: EnemyId::from(ENEMY_DIGGERS),
+                        is_blocked: false,
+                        is_defeated: false,
+                        damage_assigned: false,
+                        is_required_for_conquest: true,
+                        summoned_by_instance_id: None,
+                        is_summoner_hidden: false,
+                        attacks_blocked: vec![false],
+                        attacks_damage_assigned: vec![false],
+                        attacks_cancelled: vec![false],
+                        origin,
+                    }],
+                    units_allowed: false,
+                    fame_multiplier: 0,
+                    paid_heroes_assault_influence,
+                    declared_attack_targets,
+                    ..CombatState::default()
+                }));
+                s
+            };
+        // Payload-aligned pair: after the shared leader ID string, `FactionLeader` writes
+        // `[level=1, hex_coord=None(0)]` plus all-zero fields through `paid_heroes=true(1),
+        // declared_attack_targets=None(0)`; `Incantation` writes `[color=Red(1)]` plus the same
+        // all-zero run through `paid_heroes=false(0), declared_attack_targets=Some([])(1, 0)`.
+        // Every serialized byte matches EXCEPT the origin discriminant (`7` vs `8`), so reverting
+        // `Incantation`'s tag back to `7` causes an exact byte-for-byte key collision.
+        let leader = make_combat(
+            CombatEnemyOrigin::FactionLeader {
+                faction: Faction::Elementalist,
+                level: 1,
+                hex_coord: None,
+            },
+            true,
+            None,
+        );
+        let incantation = make_combat(
+            CombatEnemyOrigin::Incantation {
+                token_id: EnemyTokenId::from(mk_data::faction_leaders::leader_id_for_faction(
+                    Faction::Elementalist,
+                )),
+                color: EnemyColor::Red,
+            },
+            false,
+            Some(Vec::new()),
+        );
+        let combat_leader = combat_transposition_key(&leader);
+        let combat_incantation = combat_transposition_key(&incantation);
+        assert_eq!(
+            combat_leader.encoded_len(),
+            combat_incantation.encoded_len(),
+            "fixture must align byte lengths so only the origin discriminant distinguishes keys"
+        );
+        assert_ne!(combat_leader, combat_incantation);
+
+        let turn_leader = turn_transposition_key(&leader);
+        let turn_incantation = turn_transposition_key(&incantation);
+        assert_eq!(
+            turn_leader.encoded_len(),
+            turn_incantation.encoded_len(),
+            "fixture must align byte lengths in Turn mode too"
+        );
+        assert_ne!(turn_leader, turn_incantation);
+    }
+
+    #[test]
+    fn play_area_order_preserved_when_observable_at_end_turn() {
+        let play_two = |root: &GameState, first_idx: usize, first_card: &str, second_card: &str| {
+            let mut s = root.clone();
+            let mut undo = UndoStack::new_checkpoint_tracker();
+            let epoch = s.action_epoch;
+            apply_legal_action(
+                &mut s,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: first_idx,
+                    card_id: CardId::from(first_card),
+                },
+                epoch,
+            )
+            .unwrap();
+            let epoch = s.action_epoch;
+            apply_legal_action(
+                &mut s,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: CardId::from(second_card),
+                },
+                epoch,
+            )
+            .unwrap();
+            (s, undo)
         };
-        let leader = make_combat(CombatEnemyOrigin::FactionLeader {
-            faction: Faction::Elementalist,
-            level: 1,
-            hex_coord: None,
+
+        // 1. Time Bending active: EndTurn returns `play_area` to hand in play order, so
+        // `[March, Stamina]` and `[Stamina, March]` produce different next-turn hands and
+        // MUST NOT merge.
+        let mut tb_root = setup_turn_state(71);
+        tb_root.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(TEST_MOD_1),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SPACE_BENDING),
+                player_id: tb_root.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: 1,
+            created_by_player_id: tb_root.players[0].id.clone(),
         });
-        let incantation = make_combat(CombatEnemyOrigin::Incantation {
-            token_id: EnemyTokenId::from(mk_data::faction_leaders::leader_id_for_faction(
-                Faction::Elementalist,
-            )),
-            color: EnemyColor::Red,
-        });
+        let (mut tb_ab, mut undo_ab) = play_two(&tb_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (mut tb_ba, mut undo_ba) = play_two(&tb_root, 1, CARD_STAMINA, CARD_MARCH);
         assert_ne!(
-            combat_transposition_key(&leader),
-            combat_transposition_key(&incantation),
+            turn_transposition_key_with_root(&tb_ab, &tb_root),
+            turn_transposition_key_with_root(&tb_ba, &tb_root),
+            "Time Bending active must preserve play_area order"
         );
         assert_ne!(
-            turn_transposition_key(&leader),
-            turn_transposition_key(&incantation),
+            turn_transposition_key(&tb_ab),
+            turn_transposition_key(&tb_ba),
+        );
+        let epoch_ab = tb_ab.action_epoch;
+        apply_legal_action(&mut tb_ab, &mut undo_ab, 0, &LegalAction::EndTurn, epoch_ab).unwrap();
+        let epoch_ba = tb_ba.action_epoch;
+        apply_legal_action(&mut tb_ba, &mut undo_ba, 0, &LegalAction::EndTurn, epoch_ba).unwrap();
+        assert_ne!(
+            tb_ab.players[0].hand, tb_ba.players[0].hand,
+            "Time Bending EndTurn returns played cards in play_area order"
+        );
+        assert_ne!(
+            enumerate_legal_actions(&tb_ab, 0).actions,
+            enumerate_legal_actions(&tb_ba, 0).actions,
+        );
+
+        // 2. Space Bending still in hand (playable later this turn) also preserves play_area order.
+        let mut sb_root = setup_turn_state(72);
+        sb_root.players[0].hand.push(CardId::from(CARD_SPACE_BENDING));
+        let (sb_ab, _) = play_two(&sb_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (sb_ba, _) = play_two(&sb_root, 1, CARD_STAMINA, CARD_MARCH);
+        assert_ne!(
+            turn_transposition_key_with_root(&sb_ab, &sb_root),
+            turn_transposition_key_with_root(&sb_ba, &sb_root),
+            "Space Bending in hand must preserve play_area order"
+        );
+
+        // 2b. Space Bending in the spell offer (playable via Tome of All Spells / Magic Talent)
+        // also preserves play_area order.
+        let mut sbo_root = setup_turn_state(75);
+        sbo_root.offers.spells.push(CardId::from(CARD_SPACE_BENDING));
+        let (sbo_ab, _) = play_two(&sbo_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (sbo_ba, _) = play_two(&sbo_root, 1, CARD_STAMINA, CARD_MARCH);
+        assert_ne!(
+            turn_transposition_key_with_root(&sbo_ab, &sbo_root),
+            turn_transposition_key_with_root(&sbo_ba, &sbo_root),
+            "Space Bending in spell offer must preserve play_area order"
+        );
+
+        // 3. Long Night unflipped: keep 1 card in `deck` so `deck.is_empty()` is false before
+        // `EndTurn` (unmasking the `TACTIC_LONG_NIGHT` guard). Drawing that 1 card still leaves
+        // hand below limit (4 < 5), emptying the deck and triggering `LongNightActivate`, which
+        // shuffles `discard` (after appending `play_area`) with `state.rng`.
+        let mut ln_root = setup_turn_state(73);
+        ln_root.players[0].selected_tactic = Some(TacticId::from(TACTIC_LONG_NIGHT));
+        ln_root.players[0].deck = vec![CardId::from(CARD_DETERMINATION)];
+        ln_root.players[0].discard = vec![CardId::from(CARD_PROMISE), CardId::from(CARD_WOUND)];
+        let (mut ln_ab, mut ln_undo_ab) = play_two(&ln_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (mut ln_ba, mut ln_undo_ba) = play_two(&ln_root, 1, CARD_STAMINA, CARD_MARCH);
+        assert!(!ln_ab.players[0].deck.is_empty());
+        assert_ne!(
+            turn_transposition_key_with_root(&ln_ab, &ln_root),
+            turn_transposition_key_with_root(&ln_ba, &ln_root),
+            "unflipped Long Night must preserve play_area order even with non-empty deck"
+        );
+        let epoch_ab = ln_ab.action_epoch;
+        apply_legal_action(
+            &mut ln_ab,
+            &mut ln_undo_ab,
+            0,
+            &LegalAction::EndTurn,
+            epoch_ab,
+        )
+        .unwrap();
+        let epoch_ba = ln_ba.action_epoch;
+        apply_legal_action(
+            &mut ln_ba,
+            &mut ln_undo_ba,
+            0,
+            &LegalAction::EndTurn,
+            epoch_ba,
+        )
+        .unwrap();
+        let epoch_ab = ln_ab.action_epoch;
+        apply_legal_action(
+            &mut ln_ab,
+            &mut ln_undo_ab,
+            0,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightActivate,
+            },
+            epoch_ab,
+        )
+        .unwrap();
+        let epoch_ba = ln_ba.action_epoch;
+        apply_legal_action(
+            &mut ln_ba,
+            &mut ln_undo_ba,
+            0,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::LongNightActivate,
+            },
+            epoch_ba,
+        )
+        .unwrap();
+        assert!(
+            ln_ab.players[0].hand != ln_ba.players[0].hand
+                || ln_ab.players[0].deck != ln_ba.players[0].deck,
+            "Long Night shuffle must observe play_area order"
+        );
+
+        // 4. Announced end-of-round preserves play_area order for round-reset shuffle.
+        let mut eor_root = setup_turn_state(74);
+        eor_root.end_of_round_announced_by = Some(eor_root.players[0].id.clone());
+        let (eor_ab, _) = play_two(&eor_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (eor_ba, _) = play_two(&eor_root, 1, CARD_STAMINA, CARD_MARCH);
+        assert_ne!(
+            turn_transposition_key_with_root(&eor_ab, &eor_root),
+            turn_transposition_key_with_root(&eor_ba, &eor_root),
+            "announced end-of-round must preserve play_area order"
+        );
+
+        // 5. Empty deck (without Long Night or announced end-of-round) preserves play_area order
+        // because the player can announce end-of-round and trigger round-reset shuffle.
+        let mut empty_deck_root = setup_turn_state(76);
+        empty_deck_root.players[0].deck.clear();
+        let (ed_ab, _) = play_two(&empty_deck_root, 0, CARD_MARCH, CARD_STAMINA);
+        let (ed_ba, _) = play_two(&empty_deck_root, 1, CARD_STAMINA, CARD_MARCH);
+        assert_ne!(
+            turn_transposition_key_with_root(&ed_ab, &empty_deck_root),
+            turn_transposition_key_with_root(&ed_ba, &empty_deck_root),
+            "empty deck must preserve play_area order"
+        );
+    }
+
+    #[test]
+    fn used_die_ids_order_preserved_in_turn_mode_for_end_turn_and_source_opening() {
+        let mut root = setup_turn_state(83);
+        let player_id = root.players[0].id.clone();
+        // Configure two distinct basic Source dice held by player 0.
+        let die_a = root.source.dice[0].id.clone();
+        let die_b = root.source.dice[1].id.clone();
+        root.source.dice[0].color = ManaColor::Red;
+        root.source.dice[0].taken_by_player_id = Some(player_id.clone());
+        root.source.dice[1].color = ManaColor::Blue;
+        root.source.dice[1].taken_by_player_id = Some(player_id.clone());
+        root.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let mut state_ab = root.clone();
+        state_ab.players[0].used_die_ids = vec![die_a.clone(), die_b.clone()];
+        let mut state_ba = root.clone();
+        state_ba.players[0].used_die_ids = vec![die_b.clone(), die_a.clone()];
+
+        // Combat mode keeps existing sorted behavior unchanged.
+        assert_eq!(
+            combat_transposition_key_with_root(&state_ab, &root),
+            combat_transposition_key_with_root(&state_ba, &root),
+        );
+
+        // Turn mode MUST distinguish spend order in both root-relative and standalone keys.
+        assert_ne!(
+            turn_transposition_key_with_root(&state_ab, &root),
+            turn_transposition_key_with_root(&state_ba, &root),
+            "used_die_ids spend order must produce distinct root-relative Turn keys"
+        );
+        assert_ne!(
+            turn_transposition_key(&state_ab),
+            turn_transposition_key(&state_ba),
+            "used_die_ids spend order must produce distinct standalone Turn keys"
+        );
+
+        // Behavioral proof 1: `return_player_dice` consumes RNG rolls in `used_die_ids` order,
+        // producing distinct Source die colors after `EndTurn` on a seed where the two rolls differ.
+        let mut found_distinct_source = false;
+        for seed in 1..32u32 {
+            let mut s_ab = state_ab.clone();
+            let mut s_ba = state_ba.clone();
+            s_ab.rng = RngState::new(seed);
+            s_ba.rng = RngState::new(seed);
+            let mut u_ab = UndoStack::new_checkpoint_tracker();
+            let mut u_ba = UndoStack::new_checkpoint_tracker();
+            let e_ab = s_ab.action_epoch;
+            let e_ba = s_ba.action_epoch;
+            apply_legal_action(&mut s_ab, &mut u_ab, 0, &LegalAction::EndTurn, e_ab).unwrap();
+            apply_legal_action(&mut s_ba, &mut u_ba, 0, &LegalAction::EndTurn, e_ba).unwrap();
+            if s_ab.source.dice != s_ba.source.dice {
+                found_distinct_source = true;
+                break;
+            }
+        }
+        assert!(
+            found_distinct_source,
+            "EndTurn dice reroll must diverge when used_die_ids order differs"
+        );
+
+        // Behavioral proof 2: Source Opening builds choice options in `used_die_ids` spend order.
+        let mut so_ab = state_ab.clone();
+        let mut so_ba = state_ba.clone();
+        let return_entry = ReturnedSourceOpening {
+            owner_id: PlayerId::from(TEST_OTHER_PLAYER),
+            returning_player_id: player_id,
+            used_die_count_at_return: 0,
+        };
+        so_ab.pending_source_opening_returns.push(return_entry.clone());
+        so_ba.pending_source_opening_returns.push(return_entry);
+        let mut u_ab = UndoStack::new_checkpoint_tracker();
+        let mut u_ba = UndoStack::new_checkpoint_tracker();
+        let e_ab = so_ab.action_epoch;
+        let e_ba = so_ba.action_epoch;
+        apply_legal_action(&mut so_ab, &mut u_ab, 0, &LegalAction::EndTurn, e_ab).unwrap();
+        apply_legal_action(&mut so_ba, &mut u_ba, 0, &LegalAction::EndTurn, e_ba).unwrap();
+        let (
+            Some(ActivePending::SourceOpeningDieChoice { options: opts_ab, .. }),
+            Some(ActivePending::SourceOpeningDieChoice { options: opts_ba, .. }),
+        ) = (&so_ab.players[0].pending.active, &so_ba.players[0].pending.active)
+        else {
+            panic!("expected SourceOpeningDieChoice pending after EndTurn");
+        };
+        assert_ne!(
+            opts_ab, opts_ba,
+            "Source Opening choice options must follow used_die_ids spend order"
+        );
+    }
+
+    #[test]
+    fn standalone_turn_key_distinguishes_scenario_config() {
+        let mut default_cfg = setup_turn_state(97);
+        default_cfg.players[0].move_points = 2;
+
+        let has_explore = |s: &GameState| {
+            enumerate_legal_actions(s, 0)
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::Explore { .. }))
+        };
+
+        // Pick a revealed frontier hex where `Explore` is legal at 2 Move points
+        // (multiplier 1), then verify multiplier 3 makes `Explore` illegal.
+        let frontier_coord = default_cfg
+            .map
+            .hexes
+            .values()
+            .map(|h| h.coord)
+            .find(|&coord| {
+                let mut probe = default_cfg.clone();
+                probe.players[0].position = Some(coord);
+                has_explore(&probe)
+            })
+            .expect("initial map must have a frontier hex where Explore is legal with 2 Move");
+        default_cfg.players[0].position = Some(frontier_coord);
+
+        let mut triple_cfg = default_cfg.clone();
+        triple_cfg.scenario_config.explore_cost_multiplier = 3;
+
+        assert!(
+            has_explore(&default_cfg),
+            "expected Explore to be legal at move_points=2 with explore_cost_multiplier=1"
+        );
+        assert!(
+            !has_explore(&triple_cfg),
+            "expected Explore to be illegal at move_points=2 with explore_cost_multiplier=3"
+        );
+        assert_ne!(
+            turn_transposition_key(&default_cfg),
+            turn_transposition_key(&triple_cfg),
+            "standalone TurnTranspositionKey must distinguish different ScenarioConfig values"
         );
     }
 }
