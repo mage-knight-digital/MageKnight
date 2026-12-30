@@ -410,11 +410,19 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     return { height, width: Math.round(height * CARD_ASPECT) };
   }, [viewport.height]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     epochRef.current = epoch ?? null;
     viewModeRef.current = viewMode;
     isActiveRef.current = isActive;
-  }, [epoch, viewMode, isActive]);
+    if (
+      stagedIndexRef.current === null &&
+      !isReturningRef.current &&
+      drawnHandRef.current === effectiveHand &&
+      (effectiveHand.length === 0 || cardContainersRef.current.size === effectiveHand.length)
+    ) {
+      renderedEpochRef.current = epochRef.current;
+    }
+  }, [epoch, viewMode, isActive, effectiveHand]);
 
   const focusBottomClearance = useMemo(() => {
     if (viewMode !== "focus" || typeof document === "undefined") return undefined;

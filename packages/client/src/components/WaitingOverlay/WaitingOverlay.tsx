@@ -102,8 +102,13 @@ export const TurnSpectatorDock = memo(function TurnSpectatorDock({
     .join(" ");
 
   const isWatching = spectatorViewMode === SPECTATOR_VIEW_WATCHING;
-  const titleText = context.isWaitingForOverseer
-    ? "Overseer Die"
+  const showDetailedMessage =
+    context.isWaitingForOverseer ||
+    Boolean(state?.pvpCombat) ||
+    Boolean(state?.pendingCooperativeAssault) ||
+    Boolean(state?.pendingVolkareCoop);
+  const titleText = showDetailedMessage
+    ? context.waitingMessage
     : isNarrow
       ? context.heroDisplayName
       : `${context.heroDisplayName}'s Turn`;
@@ -118,7 +123,9 @@ export const TurnSpectatorDock = memo(function TurnSpectatorDock({
       aria-live="polite"
       aria-label={context.waitingMessage}
     >
-      <span className="visually-hidden">{context.waitingMessage}</span>
+      {!showDetailedMessage && (
+        <span className="visually-hidden">{context.waitingMessage}</span>
+      )}
 
       <div className="spectator-dock__identity">
         {context.activePlayer && (
@@ -130,7 +137,7 @@ export const TurnSpectatorDock = memo(function TurnSpectatorDock({
           </span>
         )}
         <span className="spectator-dock__live-dot" aria-hidden="true" />
-        <span className="spectator-dock__title">{titleText}</span>
+        <span className="spectator-dock__title waiting-overlay__message">{titleText}</span>
         {context.statusBadge && !context.isWaitingForOverseer && (
           <span className="spectator-dock__badge" data-testid="spectator-status-badge">
             {context.statusBadge}

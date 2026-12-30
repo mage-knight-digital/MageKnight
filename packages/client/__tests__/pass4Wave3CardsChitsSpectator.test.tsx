@@ -75,7 +75,12 @@ import {
   getRoundedCardTextureCacheSize,
 } from "../src/utils/roundedCardTexture";
 import { CARD_ARYTHEA_BATTLE_VERSATILITY } from "../src/components/Setup/heroMeta";
-import type { CardId, LegalAction } from "../src/rust/types";
+import {
+  PVP_PHASE_DEFENDER_ATTENDANCE,
+  PVP_SUB_PHASE_BLOCK,
+  type CardId,
+  type LegalAction,
+} from "../src/rust/types";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -740,12 +745,43 @@ describe("Pass 4 Wave 3: Card Framing, War-Chits, Zero-Gap Play Motion, Choice S
         </OverlayProvider>,
       );
 
-      // Dock shows Tovak's turn, legacy waiting narration, and Watching Tovak / My Hand toggle
+      // Dock shows Tovak's turn, visible .waiting-overlay__message contract, legacy waiting narration, and Watching Tovak / My Hand toggle
       expect(watchingHtml).toContain('data-testid="turn-spectator-dock"');
+      expect(watchingHtml).toContain('class="spectator-dock__title waiting-overlay__message"');
       expect(watchingHtml).toContain("Tovak&#x27;s Turn");
       expect(watchingHtml).toContain("Waiting for tovak&#x27;s turn...");
       expect(watchingHtml).toContain('data-testid="spectator-watch-btn"');
       expect(watchingHtml).toContain('data-testid="spectator-my-hand-btn"');
+
+      // PvP Defender Attendance surfaces the specific waiting prompt visibly inside .waiting-overlay__message
+      const pvpWaitingState = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        currentPlayerId: opponent.id,
+        players: [myPlayer, opponent],
+        pvpCombat: {
+          attackerId: myPlayer.id,
+          defenderId: opponent.id,
+          phase: PVP_PHASE_DEFENDER_ATTENDANCE,
+          subPhase: PVP_SUB_PHASE_BLOCK,
+          round: 1,
+        } as unknown as NonNullable<ReturnType<typeof createMinimalState>["pvpCombat"]>,
+      });
+      const pvpWaitingHtml = renderToStaticMarkup(
+        <OverlayProvider>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <GameContext.Provider
+                value={createMockGameContext(pvpWaitingState, [], () => {}, { myPlayerId: myPlayer.id })}
+              >
+                <TurnSpectatorDock spectatorViewMode={SPECTATOR_VIEW_WATCHING} />
+              </GameContext.Provider>
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </OverlayProvider>,
+      );
+      expect(pvpWaitingHtml).toContain(
+        '<span class="spectator-dock__title waiting-overlay__message">Waiting for tovak to choose Defender Attendance...</span>',
+      );
 
       // HeroMat renders Tovak read-only with clear Spectating ribbon and hand count 4 / 5
       expect(watchingHtml).toContain('data-spectating="true"');
