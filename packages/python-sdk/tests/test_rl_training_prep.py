@@ -20,7 +20,11 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from mage_knight_sdk.cli.train_rl import _train_curriculum, main as train_rl_main
+from mage_knight_sdk.cli.train_rl import (
+    _curriculum_effective_episodes,
+    _train_curriculum,
+    main as train_rl_main,
+)
 from mage_knight_sdk.sim.rl.curriculum import (
     CURRICULA,
     CurriculumPhase,
@@ -641,6 +645,191 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             self.assertEqual(rc_mismatch, 2)
             self.assertIn("--init-weights", mismatch_err.getvalue())
             self.assertFalse(mismatch_dir.exists())
+
+    def test_curriculum_effective_episodes_caps_phase_overshoot(self) -> None:
+        schedule = self._three_phase_schedule()  # budgets: [4, 8, 4] -> total 16
+        self.assertEqual(_curriculum_effective_episodes(schedule, 0, 0), 0)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 0, 2), 2)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 0, 50), 4)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 1, 0), 4)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 1, 5), 9)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 1, 99), 12)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 2, 0), 12)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 2, 10), 16)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 1, -3), 4)
+        self.assertEqual(_curriculum_effective_episodes(schedule, -1, 5), 0)
+        self.assertEqual(_curriculum_effective_episodes(schedule, 3, 0), 16)
+        empty = CurriculumSchedule(hero="arythea", phases=[])
+        self.assertEqual(_curriculum_effective_episodes(empty, 0, 5), 0)
+
+    def test_curriculum_lr_decay_survives_earlier_phase_overshoot_and_legacy_preemption(self) -> None:
+        """Fast Phase 0 rollout overshoot past the entire schedule episode budget must not
+        collapse Phase 1 LR to zero, including across a legacy-resume preemption boundary.
+        """
+        import argparse
+
+        reward = RewardConfig(fame_delta_scale=1.0)
+
+        def _overshoot_schedule() -> CurriculumSchedule:
+            return CurriculumSchedule(
+                hero="arythea",
+                phases=[
+                    # With num_envs=4, rollout_steps=6, max_steps=2 -> 12 eps in 1 rollout (> total 9)
+                    CurriculumPhase("p0_fast", TrainingScenario.full_game(), reward, episodes=1, max_steps=2, early_term_fame_step=0),
+                    # With num_envs=4, rollout_steps=6, max_steps=4 -> 4 eps in rollout 1, 8 eps in rollout 2
+                    CurriculumPhase("p1_main", TrainingScenario.full_game(), reward, episodes=8, max_steps=4, early_term_fame_step=0),
+                ],
+            )
+
+        schedule = _overshoot_schedule()
+        base_lr = 1e-3
+
+        def _make_args(checkpoint_every: int = 0) -> Any:
+            return argparse.Namespace(
+                curriculum="test_overshoot",
+                hero="arythea",
+                seed=7,
+                batch_episodes=4,
+                num_envs=4,
+                rollout_steps=6,
+                ppo_epochs=1,
+                clip_epsilon=0.2,
+                gae_lambda=0.95,
+                max_grad_norm=0.5,
+                mini_batch_size=8,
+                target_kl=None,
+                lr_decay=True,
+                entropy_floor=0.0,
+                combat_oracle=False,
+                commerce_oracle=False,
+                early_term_fame_step=0,
+                checkpoint_every=checkpoint_every,
+                no_final_checkpoint=False,
+                scenario_id="first_reconnaissance",
+                expansions=None,
+                reward_norm="none",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # Part 1: Fresh curriculum run where Phase 0 completes 12 eps (overshooting total budget 9).
+            fresh_ckpt_dir = root / "fresh_ckpts"
+            fresh_ckpt_dir.mkdir()
+            fresh_metrics = root / "fresh_metrics.ndjson"
+            policy_fresh = _small_policy(learning_rate=base_lr)
+            fresh_lrs: list[float] = []
+            orig_opt = policy_fresh.optimize_ppo_batch
+
+            def _record_fresh_lr(*args: Any, **kwargs: Any) -> Any:
+                fresh_lrs.append(float(policy_fresh._optimizer.param_groups[0]["lr"]))
+                return orig_opt(*args, **kwargs)
+
+            with patch.object(policy_fresh, "optimize_ppo_batch", side_effect=_record_fresh_lr):
+                rc = _train_curriculum(
+                    _make_args(checkpoint_every=0),
+                    policy_fresh,
+                    fresh_ckpt_dir,
+                    fresh_metrics,
+                    tb=None,
+                    resolved_schedule=schedule,
+                )
+            self.assertEqual(rc, 0)
+            fresh_records = [
+                json.loads(line)
+                for line in fresh_metrics.read_text(encoding="utf-8").splitlines()
+            ]
+            p0_count = sum(1 for r in fresh_records if r["phase"] == "p0_fast")
+            self.assertGreater(p0_count, 9, "Expected Phase 0 rollout to overshoot total schedule budget")
+            # 3 PPO updates: Phase 0 rollout 1 (eff=0/9), Phase 1 rollout 1 (eff=1/9), Phase 1 rollout 2 (eff=5/9).
+            self.assertEqual(len(fresh_lrs), 3)
+            self.assertAlmostEqual(fresh_lrs[0], base_lr * (1.0 - 0 / 9), places=9)
+            self.assertAlmostEqual(fresh_lrs[1], base_lr * (1.0 - 1 / 9), places=9)
+            self.assertAlmostEqual(fresh_lrs[2], base_lr * (1.0 - 5 / 9), places=9)
+
+            # Part 2: Legacy non-curriculum resume (offset=10 -> lr_total=19) with Phase 0 overshoot,
+            # preempted after Phase 1 rollout 1, then resumed via train_rl_main.
+            legacy_dir = root / "legacy_run"
+            legacy_ckpt_dir = legacy_dir / "checkpoints"
+            legacy_ckpt_dir.mkdir(parents=True)
+            legacy_metrics = legacy_dir / "training_log.ndjson"
+            policy_leg = _small_policy(learning_rate=base_lr)
+            leg_lrs_run1: list[float] = []
+            orig_leg_opt = policy_leg.optimize_ppo_batch
+            orig_leg_save = policy_leg.save_checkpoint
+
+            class _PreemptLegacy(Exception):
+                pass
+
+            def _record_leg_lr(*args: Any, **kwargs: Any) -> Any:
+                leg_lrs_run1.append(float(policy_leg._optimizer.param_groups[0]["lr"]))
+                return orig_leg_opt(*args, **kwargs)
+
+            def _save_and_preempt_p1(path: str | Path, *args: Any, **kwargs: Any) -> None:
+                orig_leg_save(path, *args, **kwargs)
+                meta = kwargs.get("metadata") or {}
+                if meta.get("phase_index") == 1 and meta.get("phase_episodes_done") == 4:
+                    raise _PreemptLegacy()
+
+            with (
+                patch.object(policy_leg, "optimize_ppo_batch", side_effect=_record_leg_lr),
+                patch.object(policy_leg, "save_checkpoint", side_effect=_save_and_preempt_p1),
+            ):
+                with self.assertRaises(_PreemptLegacy):
+                    _train_curriculum(
+                        _make_args(checkpoint_every=1),
+                        policy_leg,
+                        legacy_ckpt_dir,
+                        legacy_metrics,
+                        tb=None,
+                        resume_episode_offset=10,
+                        resume_curriculum_state=None,
+                        resolved_schedule=schedule,
+                    )
+
+            self.assertEqual(len(leg_lrs_run1), 2)
+            self.assertAlmostEqual(leg_lrs_run1[0], base_lr * (1.0 - 10 / 19), places=9)
+            self.assertAlmostEqual(leg_lrs_run1[1], base_lr * (1.0 - 11 / 19), places=9)
+
+            preempt_ckpts = sorted(legacy_ckpt_dir.glob("policy_ep_*.pt"))
+            self.assertTrue(preempt_ckpts)
+            preempt_ckpt = preempt_ckpts[-1]
+            _, preempt_meta = ReinforcePolicy.load_checkpoint(preempt_ckpt, device_override="cpu")
+            self.assertEqual(preempt_meta["phase_index"], 1)
+            self.assertEqual(preempt_meta["phase_episodes_done"], 4)
+            self.assertEqual(preempt_meta["lr_total_episodes"], 19)
+            self.assertGreater(preempt_meta["episode"], 19)
+
+            leg_lrs_run2: list[float] = []
+            orig_cls_opt = ReinforcePolicy.optimize_ppo_batch
+
+            def _record_leg_run2_lr(self_pol: ReinforcePolicy, *args: Any, **kwargs: Any) -> Any:
+                leg_lrs_run2.append(float(self_pol._optimizer.param_groups[0]["lr"]))
+                return orig_cls_opt(self_pol, *args, **kwargs)
+
+            with (
+                patch.dict(CURRICULA, {"test_overshoot": _overshoot_schedule}),
+                patch.object(ReinforcePolicy, "optimize_ppo_batch", autospec=True, side_effect=_record_leg_run2_lr),
+            ):
+                rc_resume = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_overshoot",
+                    "--hero", "arythea",
+                    "--seed", "7",
+                    "--num-envs", "4",
+                    "--rollout-steps", "6",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--lr-decay",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--resume", str(preempt_ckpt),
+                    "--checkpoint-dir", str(legacy_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_resume, 0)
+            self.assertEqual(len(leg_lrs_run2), 1)
+            self.assertAlmostEqual(leg_lrs_run2[0], base_lr * (1.0 - 15 / 19), places=9)
 
     def test_init_weights_from_zero_lr_checkpoint_produces_nonzero_step1_updates(self) -> None:
         """Stage 1 ending at lr==0.0 -> Stage 2 --init-weights into new dir starts fresh at
@@ -1525,6 +1714,103 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                 [s["chosen_idx"] for s in r1["steps"]],
                 [s["chosen_idx"] for s in r2["steps"]],
             )
+
+    def test_replay_policy_inherits_curriculum_max_steps_and_supports_override(self) -> None:
+        import importlib.util
+
+        scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
+        spec = importlib.util.spec_from_file_location("replay_policy", scripts_dir / "replay_policy.py")
+        assert spec is not None and spec.loader is not None
+        rep_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rep_mod)
+
+        scenario, phase_name, scenario_id, phase_max_steps = rep_mod._scenario_from_curriculum(
+            "solo_conquest_mixed", 2,
+        )
+        self.assertEqual(phase_name, "refresh_city_l5_white")
+        self.assertEqual(scenario_id, "solo_conquest")
+        self.assertEqual(phase_max_steps, 350)
+        self.assertEqual(scenario.get("city_color"), "white")
+
+        policy = _small_policy()
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "v2_policy.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1, "seed": 1})
+
+            # 1. Curriculum phase inherits phase.max_steps (350) into replay_seed and header.
+            seen_max_steps: list[int] = []
+            orig_replay_seed = rep_mod.replay_seed
+
+            def _spy_replay_seed(*args: Any, **kwargs: Any) -> Any:
+                seen_max_steps.append(int(kwargs["max_steps"]))
+                return orig_replay_seed(*args, **kwargs)
+
+            stdout_cur = io.StringIO()
+            with (
+                patch.object(rep_mod, "replay_seed", side_effect=_spy_replay_seed),
+                contextlib.redirect_stdout(stdout_cur),
+            ):
+                rc_cur = rep_mod.main([
+                    str(ckpt),
+                    "--curriculum", "solo_conquest_mixed",
+                    "--phase", "2",
+                    "--seeds", "1",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_cur, 0)
+            self.assertEqual(seen_max_steps, [350])
+            self.assertIn("Max steps: 350", stdout_cur.getvalue())
+
+            # 2. Explicit --max-steps overrides curriculum phase max_steps and caps episode steps.
+            seen_max_steps.clear()
+            stdout_ovr = io.StringIO()
+            with (
+                patch.object(rep_mod, "replay_seed", side_effect=_spy_replay_seed),
+                contextlib.redirect_stdout(stdout_ovr),
+            ):
+                rc_ovr = rep_mod.main([
+                    str(ckpt),
+                    "--curriculum", "solo_conquest_mixed",
+                    "--phase", "2",
+                    "--seeds", "1",
+                    "--max-steps", "12",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_ovr, 0)
+            self.assertEqual(seen_max_steps, [12])
+            self.assertIn("Max steps: 12", stdout_ovr.getvalue())
+
+            # 3. Custom drill defaults to DEFAULT_MAX_STEPS (200) when --max-steps is omitted.
+            seen_max_steps.clear()
+            stdout_def = io.StringIO()
+            with (
+                patch.object(rep_mod, "replay_seed", side_effect=_spy_replay_seed),
+                contextlib.redirect_stdout(stdout_def),
+            ):
+                rc_def = rep_mod.main([
+                    str(ckpt),
+                    "--enemy", "diggers_1",
+                    "--seeds", "1",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_def, 0)
+            self.assertEqual(seen_max_steps, [rep_mod.DEFAULT_MAX_STEPS])
+            self.assertIn(f"Max steps: {rep_mod.DEFAULT_MAX_STEPS}", stdout_def.getvalue())
+
+            # 4. Non-positive --max-steps fails fast with exit code 2 before loading checkpoint.
+            for bad_val in ("0", "-5"):
+                with self.subTest(max_steps=bad_val):
+                    stderr_bad = io.StringIO()
+                    with (
+                        patch.object(rep_mod, "load_policy", side_effect=AssertionError("should not load checkpoint")),
+                        contextlib.redirect_stderr(stderr_bad),
+                    ):
+                        rc_bad = rep_mod.main([
+                            str(ckpt),
+                            "--max-steps", bad_val,
+                        ])
+                    self.assertEqual(rc_bad, 2)
+                    self.assertIn("--max-steps must be >= 1", stderr_bad.getvalue())
 
 
 if __name__ == "__main__":

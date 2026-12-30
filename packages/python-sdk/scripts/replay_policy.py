@@ -20,6 +20,8 @@ from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
 from mage_knight_sdk.sim.rl.vocabularies import ACTION_TYPE_VOCAB, SOURCE_VOCAB, CARD_VOCAB
 
+DEFAULT_MAX_STEPS = 200
+
 # Reverse lookup tables
 _AT_REV = {v: k for k, v in ACTION_TYPE_VOCAB._str_to_idx.items()}
 _SRC_REV = {v: k for k, v in SOURCE_VOCAB._str_to_idx.items()}
@@ -165,7 +167,7 @@ def replay_seed(
     policy: ReinforcePolicy,
     seed: int,
     scenario_json: str,
-    max_steps: int = 200,
+    max_steps: int = DEFAULT_MAX_STEPS,
     *,
     hero: str = "arythea",
     scenario_id: str = DEFAULT_SCENARIO_ID,
@@ -452,8 +454,11 @@ def _build_scenario(args) -> dict:
     return scenario
 
 
-def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> tuple[dict, str, str | None]:
-    """Extract scenario dict, phase name, and optional scenario_id from a curriculum phase."""
+def _scenario_from_curriculum(
+    curriculum_name: str,
+    phase_idx: int,
+) -> tuple[dict, str, str | None, int]:
+    """Extract scenario dict, phase name, optional scenario_id, and max_steps from a curriculum phase."""
     from mage_knight_sdk.sim.rl.curriculum import CURRICULA
     if curriculum_name not in CURRICULA:
         print(f"Unknown curriculum: {curriculum_name}")
@@ -468,7 +473,7 @@ def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> tuple[dic
     if scenario_json is None:
         print(f"Phase '{phase.name}' is full_game — not a combat drill")
         sys.exit(1)
-    return json.loads(scenario_json), phase.name, phase.scenario_id
+    return json.loads(scenario_json), phase.name, phase.scenario_id, phase.max_steps
 
 
 def _print_scenario_header(scenario: dict):
@@ -536,22 +541,40 @@ Examples:
     parser.add_argument("--player-level", type=int, default=None, help="Optional player level (1..=10) for high-level city drills")
     parser.add_argument("--city-color", choices=("red", "blue", "green", "white"), default=None, help="Optional city aura color for city assault drills")
     parser.add_argument("--greedy", action="store_true", default=False, help="Use greedy (argmax) action selection instead of sampling")
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help=f"Max steps per episode (default: curriculum phase max_steps, or {DEFAULT_MAX_STEPS} for custom drills)",
+    )
     parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (e.g. pure_neural_skill, solo_conquest_mixed, progressive)")
     parser.add_argument("--phase", type=int, default=None, help="Curriculum phase number (1-indexed)")
     args = parser.parse_args(argv)
 
+    if args.max_steps is not None and args.max_steps < 1:
+        print("error: --max-steps must be >= 1", file=sys.stderr)
+        return 2
+
     # Build scenario
     phase_name = None
     phase_scenario_id = None
+    phase_max_steps = None
     if args.curriculum:
         if args.phase is None:
             print("--curriculum requires --phase")
             sys.exit(1)
-        scenario, phase_name, phase_scenario_id = _scenario_from_curriculum(args.curriculum, args.phase)
+        scenario, phase_name, phase_scenario_id, phase_max_steps = _scenario_from_curriculum(
+            args.curriculum, args.phase,
+        )
     else:
         scenario = _build_scenario(args)
 
     scenario_id = args.scenario_id or phase_scenario_id or DEFAULT_SCENARIO_ID
+    max_steps = (
+        args.max_steps
+        if args.max_steps is not None
+        else (phase_max_steps if phase_max_steps is not None else DEFAULT_MAX_STEPS)
+    )
     scenario_json = json.dumps(scenario)
 
     # Parse seeds
@@ -568,7 +591,7 @@ Examples:
         print(f"  Curriculum phase: {_BOLD}{phase_name}{_RESET}")
     _print_scenario_header(scenario)
     mode_label = "greedy" if args.greedy else "sampled"
-    print(f"  Hero: {args.hero} | Scenario ID: {scenario_id} | Mode: {mode_label}")
+    print(f"  Hero: {args.hero} | Scenario ID: {scenario_id} | Mode: {mode_label} | Max steps: {max_steps}")
     print(f"  Seeds: {len(seeds)} ({args.seeds})")
     print()
 
@@ -583,6 +606,7 @@ Examples:
             policy,
             seed,
             scenario_json,
+            max_steps=max_steps,
             hero=args.hero,
             scenario_id=scenario_id,
             greedy=args.greedy,

@@ -397,6 +397,22 @@ def _extract_resume_curriculum_state(resume_meta: dict[str, Any]) -> dict[str, i
     return state
 
 
+def _curriculum_effective_episodes(
+    schedule: Any,
+    phase_idx: int,
+    phase_episodes_done: int,
+) -> int:
+    """Count scheduled curriculum progress without letting earlier-phase rollout overshoot
+    exhaust the LR decay budget for later phases."""
+    if not schedule.phases or phase_idx < 0:
+        return 0
+    if phase_idx >= len(schedule.phases):
+        return sum(p.episodes for p in schedule.phases)
+    prior_budget = sum(p.episodes for p in schedule.phases[:phase_idx])
+    current_cap = min(max(0, phase_episodes_done), schedule.phases[phase_idx].episodes)
+    return prior_budget + current_cap
+
+
 def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
     """Resolve and validate the hero selection for vectorized curriculum training.
 
@@ -1273,6 +1289,9 @@ def _train_curriculum(
         resume_phase_index = 0
         resume_phase_episodes_done = 0
         lr_total_episodes = resume_episode_offset + schedule_total_episodes
+    # WHY: Preserve continuity when a curriculum run started from a legacy non-curriculum
+    # checkpoint (lr_total_episodes > schedule_total_episodes), even across later preemptions.
+    lr_episode_offset = max(0, lr_total_episodes - schedule_total_episodes)
 
     ran_any_phase = False
     last_phase_idx = 0
@@ -1394,9 +1413,13 @@ def _train_curriculum(
                     gamma_intra=policy.config.gamma_intra,
                 )
 
-                # Monotonic LR decay anchored to lr_total_episodes across preemptions
+                # Monotonic LR decay anchored to scheduled phase budgets so earlier-phase
+                # rollout overshoot cannot exhaust LR before later phases finish.
                 if getattr(args, "lr_decay", False):
-                    progress_remaining = 1.0 - global_ep / max(lr_total_episodes, 1)
+                    lr_completed_episodes = lr_episode_offset + _curriculum_effective_episodes(
+                        schedule, phase_idx, phase_episodes_done,
+                    )
+                    progress_remaining = 1.0 - lr_completed_episodes / max(lr_total_episodes, 1)
                     policy.update_learning_rate(
                         progress_remaining,
                         min_lr_ratio=float(getattr(args, "min_lr_ratio", 0.0)),
