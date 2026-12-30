@@ -191,9 +191,17 @@ pub(crate) fn encode_state_v2_from_view(
     pool_offsets[EntityType::HandCard.index()] = entities.len() as u32;
     emit_hand_entities(player, &mut entities, &mut index_map);
 
-    // 4. DeckCard
+    // 4. DeckCard (pool face-down Sparing Power stash with deck so stashed identities never leak)
     pool_offsets[EntityType::DeckCard.index()] = entities.len() as u32;
-    emit_pile_entities(&player.deck, EntityType::DeckCard, &mut entities, &mut index_map.deck_by_card_id);
+    emit_pile_entities(
+        player
+            .deck
+            .iter()
+            .chain(&player.tactic_state.sparing_power_stored),
+        EntityType::DeckCard,
+        &mut entities,
+        &mut index_map.deck_by_card_id,
+    );
 
     // 5. DiscardCard
     pool_offsets[EntityType::DiscardCard.index()] = entities.len() as u32;
@@ -512,10 +520,14 @@ fn append_player_economy_scalars(state: &GameState, player: &PlayerState, out: &
         + player
             .deck
             .iter()
+            .chain(player.tactic_state.sparing_power_stored.iter())
             .chain(player.discard.iter())
             .filter(|c| c.as_str() == CARD_WOUND)
             .count() as f32;
-    let total_cards = (player.hand.len() + player.deck.len() + player.discard.len()) as f32;
+    let total_cards = (player.hand.len()
+        + player.deck.len()
+        + player.tactic_state.sparing_power_stored.len()
+        + player.discard.len()) as f32;
     let wound_ratio = if total_cards > 0.0 {
         scale(total_wounds / total_cards, 1.0)
     } else {
@@ -1040,8 +1052,8 @@ fn emit_hand_entities(
 
 /// Emit deduplicated multiset tokens for deck/discard in canonical `card_id` order
 /// so pile ordering is never observable.
-fn emit_pile_entities(
-    pile: &[mk_types::ids::CardId],
+fn emit_pile_entities<'a>(
+    pile: impl IntoIterator<Item = &'a mk_types::ids::CardId>,
     entity_type: EntityType,
     entities: &mut Vec<EntityTokenV2>,
     by_card_id: &mut BTreeMap<String, usize>,

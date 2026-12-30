@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND};
 use mk_data::enemies::{
     ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_ELVEN_PROTECTORS, ENEMY_FIRE_MAGES,
     ENEMY_PROWLERS,
@@ -25,7 +26,7 @@ use mk_types::enums::{
     Terrain, TileId,
 };
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CombatInstanceId, EnemyId, EnemyTokenId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyId, EnemyTokenId};
 use mk_types::rng::RngState;
 use mk_types::state::{
     HexEnemy, HexState, InteractiveCombatRevealStatus, InteractiveCombatState, VolkareCampState,
@@ -429,4 +430,33 @@ fn determinize_state_preserves_bit_exact_v2_state_and_step_encodings_solo_and_mu
             assert_step_bit_exact_eq(&orig_step, &det_step, "interactive combat partial reveal");
         }
     }
+
+    // 4. Night-round Sparing Power stash: swapping cards (including Wounds) between
+    //    observer.deck and observer.tactic_state.sparing_power_stored must stay bit-exact.
+    let mut sp_state = create_solo_game(91, Hero::Arythea);
+    place_initial_tiles(&mut sp_state);
+    sp_state.round_phase = RoundPhase::PlayerTurns;
+    sp_state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_WOUND),
+    ];
+    sp_state.players[0].tactic_state.sparing_power_stored =
+        vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_WOUND)];
+    let sp_legal = enumerate_legal_actions(&sp_state, 0);
+    let orig_sp_step = encode_step_v2(&sp_state, 0, &sp_legal.actions);
+    let mut swapped_deck_seen = false;
+    for seed in 1..=25u32 {
+        let mut rng = RngState::new(seed * 547);
+        let det = determinize_state(&sp_state, 0, &mut rng);
+        if det.players[0].deck != sp_state.players[0].deck
+            && det.players[0].tactic_state.sparing_power_stored
+                != sp_state.players[0].tactic_state.sparing_power_stored
+        {
+            swapped_deck_seen = true;
+        }
+        let det_sp_step = encode_step_v2(&det, 0, &sp_legal.actions);
+        assert_step_bit_exact_eq(&orig_sp_step, &det_sp_step, "sparing power stash invariance");
+    }
+    assert!(swapped_deck_seen, "Sparing Power stash should swap cards with deck across seeds");
 }

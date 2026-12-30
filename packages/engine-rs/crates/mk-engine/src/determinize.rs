@@ -16,7 +16,7 @@ use mk_types::enums::{
 use mk_types::ids::{CardId, EnemyTokenId, PlayerId, RuinsTokenId};
 use mk_types::modifier::ModifierEffect;
 use mk_types::pending::{
-    ActivePending, BookOfWisdomPhase, ChoiceResolution, PeacefulMomentOption,
+    ActivePending, BookOfWisdomPhase, ChoiceResolution, DeferredPending, PeacefulMomentOption,
     PendingTacticDecision, SubsetSelectionKind, TomeOfAllSpellsPhase,
 };
 use mk_types::rng::RngState;
@@ -83,7 +83,72 @@ fn determinize_observer(det: &mut GameState, observer_idx: usize, rng: &mut RngS
         &mut observer.tactic_state.sparing_power_stored,
         rng,
     );
-    rng.shuffle(&mut observer.remaining_hero_skills);
+    // Active LevelUpReward drawn_skills are visible to the observer, while unpromoted
+    // deferred LevelUpRewards are unseen and pool back with remaining_hero_skills.
+    shuffle_player_hidden_skills(observer, false, rng);
+}
+
+fn shuffle_player_hidden_skills(
+    player: &mut PlayerState,
+    include_active_level_up: bool,
+    rng: &mut RngState,
+) {
+    let active_len = if include_active_level_up {
+        match &player.pending.active {
+            Some(ActivePending::LevelUpReward(r)) if !r.drawn_skills.is_empty() => {
+                Some(r.drawn_skills.len())
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let mut deferred_slots: Vec<(usize, usize, usize)> = Vec::new();
+    for (def_idx, deferred) in player.pending.deferred.iter().enumerate() {
+        if let DeferredPending::LevelUpRewards(rewards) = deferred {
+            for (rew_idx, reward) in rewards.iter().enumerate() {
+                if !reward.drawn_skills.is_empty() {
+                    deferred_slots.push((def_idx, rew_idx, reward.drawn_skills.len()));
+                }
+            }
+        }
+    }
+
+    if active_len.is_none() && deferred_slots.is_empty() {
+        rng.shuffle(&mut player.remaining_hero_skills);
+        return;
+    }
+
+    let extra: usize = active_len.unwrap_or(0)
+        + deferred_slots.iter().map(|&(_, _, len)| len).sum::<usize>();
+    let mut pool = Vec::with_capacity(player.remaining_hero_skills.len() + extra);
+    pool.append(&mut player.remaining_hero_skills);
+
+    if active_len.is_some() {
+        if let Some(ActivePending::LevelUpReward(ref mut r)) = player.pending.active {
+            pool.extend(r.drawn_skills.drain(..));
+        }
+    }
+    for &(def_idx, rew_idx, _) in &deferred_slots {
+        if let DeferredPending::LevelUpRewards(ref mut rewards) = player.pending.deferred[def_idx] {
+            pool.extend(rewards[rew_idx].drawn_skills.drain(..));
+        }
+    }
+
+    rng.shuffle(&mut pool);
+    let mut iter = pool.into_iter();
+    if let Some(len) = active_len {
+        if let Some(ActivePending::LevelUpReward(ref mut r)) = player.pending.active {
+            r.drawn_skills.extend(iter.by_ref().take(len));
+        }
+    }
+    for (def_idx, rew_idx, len) in deferred_slots {
+        if let DeferredPending::LevelUpRewards(ref mut rewards) = player.pending.deferred[def_idx] {
+            rewards[rew_idx].drawn_skills.extend(iter.by_ref().take(len));
+        }
+    }
+    player.remaining_hero_skills = iter.collect();
 }
 
 fn shuffle_deck_and_sparing_power(
@@ -119,8 +184,13 @@ fn determinize_opponents(det: &mut GameState, observer_idx: usize, rng: &mut Rng
             .is_some_and(is_hand_constrained_pending);
 
         let opponent = &mut det.players[j];
-        let keep_hand_fixed =
-            has_hand_constrained_pending(opponent) || ghostly_stashed_hand_constrained;
+        // WHY: Immediate-spend mana tokens (e.g., Arythea's Invocation, or Polarization
+        // targeting an Immediate token) were pre-validated against the opponent's exact hand;
+        // shuffling the consuming card(s) into deck leaves `retain_immediate_spend_actions`
+        // with zero legal actions on the next rollout step.
+        let keep_hand_fixed = has_hand_constrained_pending(opponent)
+            || ghostly_stashed_hand_constrained
+            || opponent.has_immediate_spend_mana();
 
         if keep_hand_fixed {
             shuffle_deck_and_sparing_power(
@@ -144,7 +214,7 @@ fn determinize_opponents(det: &mut GameState, observer_idx: usize, rng: &mut Rng
         if let Some(ref mut stashed) = opponent.pending.stashed_turn_start_pending {
             sync_preparation_snapshot(stashed, &opponent.deck);
         }
-        rng.shuffle(&mut opponent.remaining_hero_skills);
+        shuffle_player_hidden_skills(opponent, true, rng);
 
         let updated_deck = opponent.deck.clone();
         if let Some(ref mut pga) = det.pending_ghostly_attack {
@@ -341,15 +411,154 @@ fn shuffle_hand_deck_and_sparing_power(
 }
 
 fn determinize_shared_decks(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
-    rng.shuffle(&mut det.decks.spell_deck);
+    determinize_spell_pool(det, observer_idx, rng);
     determinize_advanced_action_pool(det, observer_idx, rng);
-    rng.shuffle(&mut det.decks.unit_deck);
+    determinize_unit_pool(det, observer_idx, rng);
     rng.shuffle(&mut det.decks.elite_unit_deck);
-    if det.decks.artifact_deck_initialized {
-        rng.shuffle(&mut det.decks.artifact_deck);
-    }
+    determinize_artifact_pool(det, observer_idx, rng);
     rng.shuffle(&mut det.faction_tokens.elementalist_draw);
     rng.shuffle(&mut det.faction_tokens.dark_crusaders_draw);
+}
+
+fn determinize_spell_pool(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
+    let opp_hld_lens: Vec<(usize, usize)> = det
+        .players
+        .iter()
+        .enumerate()
+        .filter_map(|(j, p)| {
+            if j == observer_idx {
+                return None;
+            }
+            match &p.pending.active {
+                Some(ActivePending::HigherLevelDraft(d)) if !d.drawn_spells.is_empty() => {
+                    Some((j, d.drawn_spells.len()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    if opp_hld_lens.is_empty() {
+        rng.shuffle(&mut det.decks.spell_deck);
+        return;
+    }
+
+    let deck_len = det.decks.spell_deck.len();
+    let extra: usize = opp_hld_lens.iter().map(|&(_, len)| len).sum();
+    let mut pool = Vec::with_capacity(deck_len + extra);
+    pool.append(&mut det.decks.spell_deck);
+    for &(j, _) in &opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            pool.append(&mut d.drawn_spells);
+        }
+    }
+    rng.shuffle(&mut pool);
+    let mut iter = pool.into_iter();
+    det.decks.spell_deck = iter.by_ref().take(deck_len).collect();
+    for (j, len) in opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            d.drawn_spells = iter.by_ref().take(len).collect();
+        }
+    }
+}
+
+fn determinize_unit_pool(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
+    let opp_hld_lens: Vec<(usize, usize)> = det
+        .players
+        .iter()
+        .enumerate()
+        .filter_map(|(j, p)| {
+            if j == observer_idx {
+                return None;
+            }
+            match &p.pending.active {
+                Some(ActivePending::HigherLevelDraft(d)) if !d.drawn_units.is_empty() => {
+                    Some((j, d.drawn_units.len()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    if opp_hld_lens.is_empty() {
+        rng.shuffle(&mut det.decks.unit_deck);
+        return;
+    }
+
+    let deck_len = det.decks.unit_deck.len();
+    let extra: usize = opp_hld_lens.iter().map(|&(_, len)| len).sum();
+    let mut pool = Vec::with_capacity(deck_len + extra);
+    pool.append(&mut det.decks.unit_deck);
+    for &(j, _) in &opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            pool.append(&mut d.drawn_units);
+        }
+    }
+    rng.shuffle(&mut pool);
+    let mut iter = pool.into_iter();
+    det.decks.unit_deck = iter.by_ref().take(deck_len).collect();
+    for (j, len) in opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            d.drawn_units = iter.by_ref().take(len).collect();
+        }
+    }
+}
+
+fn determinize_artifact_pool(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
+    let mut opp_sel_lens: Vec<(usize, usize)> = Vec::new();
+    let mut opp_hld_lens: Vec<(usize, usize)> = Vec::new();
+    for (j, p) in det.players.iter().enumerate() {
+        if j == observer_idx {
+            continue;
+        }
+        match &p.pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) if !sel.choices.is_empty() => {
+                opp_sel_lens.push((j, sel.choices.len()));
+            }
+            Some(ActivePending::HigherLevelDraft(d)) if !d.drawn_artifacts.is_empty() => {
+                opp_hld_lens.push((j, d.drawn_artifacts.len()));
+            }
+            _ => {}
+        }
+    }
+
+    // Unconditional shuffle is a 0-RNG no-op when `artifact_deck` is empty, while still
+    // shuffling non-empty decks on legacy saves or returned-artifact states.
+    if opp_sel_lens.is_empty() && opp_hld_lens.is_empty() {
+        rng.shuffle(&mut det.decks.artifact_deck);
+        return;
+    }
+
+    let deck_len = det.decks.artifact_deck.len();
+    let extra: usize = opp_sel_lens
+        .iter()
+        .chain(&opp_hld_lens)
+        .map(|&(_, len)| len)
+        .sum();
+    let mut pool = Vec::with_capacity(deck_len + extra);
+    pool.append(&mut det.decks.artifact_deck);
+    for &(j, _) in &opp_sel_lens {
+        if let Some(ActivePending::ArtifactSelection(ref mut sel)) = det.players[j].pending.active {
+            pool.extend(sel.choices.drain(..));
+        }
+    }
+    for &(j, _) in &opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            pool.append(&mut d.drawn_artifacts);
+        }
+    }
+
+    rng.shuffle(&mut pool);
+    let mut iter = pool.into_iter();
+    det.decks.artifact_deck = iter.by_ref().take(deck_len).collect();
+    for (j, len) in opp_sel_lens {
+        if let Some(ActivePending::ArtifactSelection(ref mut sel)) = det.players[j].pending.active {
+            sel.choices.extend(iter.by_ref().take(len));
+        }
+    }
+    for (j, len) in opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            d.drawn_artifacts = iter.by_ref().take(len).collect();
+        }
+    }
 }
 
 fn determinize_advanced_action_pool(
@@ -378,8 +587,24 @@ fn determinize_advanced_action_pool(
                 .collect()
         })
         .unwrap_or_default();
+    let opp_hld_lens: Vec<(usize, usize)> = det
+        .players
+        .iter()
+        .enumerate()
+        .filter_map(|(j, p)| {
+            if j == observer_idx {
+                return None;
+            }
+            match &p.pending.active {
+                Some(ActivePending::HigherLevelDraft(d)) if !d.drawn_aas.is_empty() => {
+                    Some((j, d.drawn_aas.len()))
+                }
+                _ => None,
+            }
+        })
+        .collect();
 
-    if opp_drafted_lens.is_empty() && opp_initial_hand_lens.is_empty() {
+    if opp_drafted_lens.is_empty() && opp_initial_hand_lens.is_empty() && opp_hld_lens.is_empty() {
         rng.shuffle(&mut det.decks.advanced_action_deck);
         return;
     }
@@ -387,6 +612,7 @@ fn determinize_advanced_action_pool(
     let extra: usize = opp_drafted_lens
         .iter()
         .chain(&opp_initial_hand_lens)
+        .chain(&opp_hld_lens)
         .map(|&(_, len)| len)
         .sum();
     let mut pool = Vec::with_capacity(aa_deck_len + extra);
@@ -399,6 +625,11 @@ fn determinize_advanced_action_pool(
             pool.append(&mut draft.hands[j]);
         }
     }
+    for &(j, _) in &opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            pool.append(&mut d.drawn_aas);
+        }
+    }
 
     rng.shuffle(&mut pool);
     let mut iter = pool.into_iter();
@@ -409,6 +640,11 @@ fn determinize_advanced_action_pool(
     if let Some(ref mut draft) = det.initial_aa_draft {
         for (j, len) in opp_initial_hand_lens {
             draft.hands[j] = iter.by_ref().take(len).collect();
+        }
+    }
+    for (j, len) in opp_hld_lens {
+        if let Some(ActivePending::HigherLevelDraft(ref mut d)) = det.players[j].pending.active {
+            d.drawn_aas = iter.by_ref().take(len).collect();
         }
     }
 }
@@ -690,38 +926,63 @@ fn determinize_enemy_tokens(det: &mut GameState, observer_id: &PlayerId, rng: &m
         }
     }
 
-    if old_to_new.is_empty() {
-        return;
-    }
-
-    // Remap opponent-owned ScoutFameBonus modifiers whose peeked hidden slot changed.
-    for modifier in &mut det.active_modifiers {
-        if modifier.created_by_player_id == *observer_id {
-            continue;
-        }
-        if let ModifierEffect::ScoutFameBonus { token_id, .. } = &mut modifier.effect {
-            if let Some(new_tid) = old_to_new.get(token_id) {
-                *token_id = new_tid.clone();
+    if !old_to_new.is_empty() {
+        // Remap opponent-owned ScoutFameBonus modifiers whose peeked hidden slot changed.
+        for modifier in &mut det.active_modifiers {
+            if modifier.created_by_player_id == *observer_id {
+                continue;
+            }
+            if let ModifierEffect::ScoutFameBonus { token_id, .. } = &mut modifier.effect {
+                if let Some(new_tid) = old_to_new.get(token_id) {
+                    *token_id = new_tid.clone();
+                }
             }
         }
-    }
 
-    // WHY: PendingVolkareAttack and CooperativeAssault snapshot unrevealed troop/garrison
-    // token IDs before combat begins; keep them synchronized with the resampled slots so
-    // forward rollouts never fail troop/garrison validation.
-    if let Some(ref mut pva) = det.pending_volkare_attack {
-        for tid in &mut pva.troop_token_ids {
-            if let Some(new_tid) = old_to_new.get(tid) {
-                *tid = new_tid.clone();
-            }
-        }
-    }
-    if let Some(ref mut coop) = det.cooperative_assault {
-        for participant in &mut coop.participants {
-            for tid in &mut participant.assigned_garrison_tokens {
+        // WHY: PendingVolkareAttack and CooperativeAssault snapshot unrevealed troop/garrison
+        // token IDs before combat begins; keep them synchronized with the resampled slots so
+        // forward rollouts never fail troop/garrison validation.
+        if let Some(ref mut pva) = det.pending_volkare_attack {
+            for tid in &mut pva.troop_token_ids {
                 if let Some(new_tid) = old_to_new.get(tid) {
                     *tid = new_tid.clone();
                 }
+            }
+        }
+        if let Some(ref mut coop) = det.cooperative_assault {
+            for participant in &mut coop.participants {
+                for tid in &mut participant.assigned_garrison_tokens {
+                    if let Some(new_tid) = old_to_new.get(tid) {
+                        *tid = new_tid.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    // WHY: Cooperative city assault deals garrison tokens secretly across participants until
+    // each participant enters the city (FAQ S14). Reshuffle unentered participants' assignments
+    // unconditionally so neither Daytime revealed garrisons nor Nighttime multi-color city
+    // mixes leak which participant received which tokens.
+    if let Some(ref mut coop) = det.cooperative_assault {
+        let unentered_lens: Vec<(usize, usize)> = coop
+            .participants
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.entered && !p.assigned_garrison_tokens.is_empty())
+            .map(|(idx, p)| (idx, p.assigned_garrison_tokens.len()))
+            .collect();
+        let total: usize = unentered_lens.iter().map(|&(_, len)| len).sum();
+        if total > 1 {
+            let mut pool = Vec::with_capacity(total);
+            for &(idx, _) in &unentered_lens {
+                pool.append(&mut coop.participants[idx].assigned_garrison_tokens);
+            }
+            rng.shuffle(&mut pool);
+            let mut iter = pool.into_iter();
+            for (idx, len) in unentered_lens {
+                coop.participants[idx].assigned_garrison_tokens =
+                    iter.by_ref().take(len).collect();
             }
         }
     }

@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mk_data::cards::{
-    CARD_CONCENTRATION, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS,
-    CARD_WOUND,
+    CARD_CONCENTRATION, CARD_FIREBALL, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::{
-    get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS,
+    get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_PROWLERS,
+    ENEMY_SKELETAL_WARRIORS,
 };
 use mk_data::enemy_piles::{
     enemy_id_from_token, format_enemy_token_id, get_draw_pile, SUBSTITUTE_BROWN_TOKEN_ID,
@@ -49,15 +50,16 @@ use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
 };
 use mk_types::pending::{
-    ActivePending, BookOfWisdomPhase, ChoiceResolution, EffectMode, PendingBookOfWisdom,
-    PendingChoice, PendingDecompose, PendingDiscardForBonus, PendingMaximalEffect,
-    PendingTacticDecision, SubsetSelectionKind, SubsetSelectionState,
+    ActivePending, BookOfWisdomPhase, ChoiceResolution, DeferredPending, EffectMode,
+    LevelUpRewardPhase, PendingArtifactSelection, PendingBookOfWisdom, PendingChoice,
+    PendingDecompose, PendingDiscardForBonus, PendingHigherLevelDraft, PendingLevelUpReward,
+    PendingMaximalEffect, PendingTacticDecision, SubsetSelectionKind, SubsetSelectionState,
 };
 use mk_types::rng::RngState;
 use mk_types::state::{
     FactionEnemyPiles, GameState, GhostlyAttackPhase, GhostlyAttacksState, HexEnemy, HexState,
-    InteractiveCombatRevealStatus, InteractiveCombatState, PendingGhostlyAttack, PlayerFlags,
-    PlayerUnit, RuinsToken, Site, VolkareFleeConsequence,
+    InteractiveCombatRevealStatus, InteractiveCombatState, ManaToken, ManaTokenSource,
+    PendingGhostlyAttack, PlayerFlags, PlayerUnit, RuinsToken, Site, VolkareFleeConsequence,
 };
 
 fn sorted_multiset<T: Ord + Clone>(items: impl IntoIterator<Item = T>) -> Vec<T> {
@@ -497,9 +499,10 @@ fn step_random_rollout(mut state: GameState, seed: u32, max_steps: usize, ctx: &
             break;
         };
         let legal = enumerate_legal_actions(&state, actor_idx);
-        if legal.actions.is_empty() {
-            break;
-        }
+        assert!(
+            !legal.actions.is_empty(),
+            "{ctx}: rollout deadlocked with 0 legal actions for active human player {actor_idx} at step {step}"
+        );
         let idx = rng.random_index(legal.actions.len()).unwrap();
         let action = legal.actions[idx].clone();
         apply_legal_action(&mut state, &mut undo, actor_idx, &action, legal.epoch)
@@ -1992,4 +1995,292 @@ fn cooperative_assault_remaps_unrevealed_assigned_garrison_tokens_for_city_entry
         );
     }
     assert!(remapped_seen, "unrevealed city garrison tokens should resample across seeds");
+}
+
+#[test]
+fn cooperative_assault_reshuffles_unentered_garrisons_in_daytime_and_multicolor_night() {
+    let mut state = create_multiplayer_game(
+        909,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    let city_coord = HexCoord::new(2, 0);
+    state.players[0].position = Some(HexCoord::new(1, 0));
+    state.players[1].position = Some(HexCoord::new(2, -1));
+
+    let g_white = state.enemy_tokens.white_draw.remove(0);
+    let g_violet = state.enemy_tokens.violet_draw.remove(0);
+    let mut city_hex = HexState {
+        coord: city_coord,
+        terrain: Terrain::Plains,
+        tile_id: TileId::Core7WhiteCity,
+        site: Some(Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: Some(BasicManaColor::White),
+            mine_color: None,
+            deep_mine_colors: None,
+        }),
+        rampaging_enemies: Default::default(),
+        enemies: Default::default(),
+        ruins_token: None,
+        shield_tokens: Vec::new(),
+    };
+    // 1. Daytime: city garrison tokens are revealed (is_revealed == true), yet which
+    //    participant faces which token is secret until entry.
+    city_hex.enemies.push(HexEnemy {
+        token_id: g_white.clone(),
+        color: EnemyColor::White,
+        is_revealed: true,
+    });
+    city_hex.enemies.push(HexEnemy {
+        token_id: g_violet.clone(),
+        color: EnemyColor::Violet,
+        is_revealed: true,
+    });
+    state.map.hexes.insert(city_coord.key(), city_hex);
+    state.cities.insert(
+        city_coord.key(),
+        mk_types::state::CityState {
+            color: BasicManaColor::White,
+            garrison: Vec::new(),
+            level: 5,
+            secondary_color: None,
+            partner_coord: None,
+        },
+    );
+
+    mk_engine::cooperative_assault::apply_propose(&mut state, 0, city_coord, &[1], &[(0, 1), (1, 1)])
+        .expect("propose daytime coop assault");
+    mk_engine::cooperative_assault::apply_respond(&mut state, 1, true).expect("accept");
+
+    let p0_id = state.players[0].id.clone();
+    let orig_client = to_client_state(&state, &p0_id);
+    let mut daytime_p0_tokens = BTreeSet::new();
+    for seed in 1..=30u32 {
+        let mut rng = RngState::new(seed * 617);
+        let det = determinize_state(&state, 0, &mut rng);
+        assert_eq!(to_client_state(&det, &p0_id), orig_client);
+        let p0_tok = det.cooperative_assault.as_ref().unwrap().participants[0]
+            .assigned_garrison_tokens[0]
+            .clone();
+        daytime_p0_tokens.insert(p0_tok);
+    }
+    assert_eq!(
+        daytime_p0_tokens.len(),
+        2,
+        "Daytime revealed garrison tokens must permute across unentered participants"
+    );
+
+    // 2. Nighttime multi-color city: unrevealed White + Violet garrison tokens must swap colors
+    //    between unentered participants across seeds (not stay locked to each participant's color).
+    for enemy in &mut state.map.hexes.get_mut(&city_coord.key()).unwrap().enemies {
+        enemy.is_revealed = false;
+    }
+    let mut night_p0_colors = BTreeSet::new();
+    for seed in 1..=30u32 {
+        let mut rng = RngState::new(seed * 641);
+        let det = determinize_state(&state, 0, &mut rng);
+        let p0_tok = &det.cooperative_assault.as_ref().unwrap().participants[0]
+            .assigned_garrison_tokens[0];
+        let color = get_enemy(&enemy_id_from_token(p0_tok)).unwrap().color;
+        night_p0_colors.insert(color_index(color));
+    }
+    assert_eq!(
+        night_p0_colors.len(),
+        2,
+        "Nighttime multi-color garrison assignments must permute colors across unentered participants"
+    );
+    assert_ne!(ENEMY_FIRE_MAGES, ENEMY_PROWLERS);
+}
+
+#[test]
+fn opponent_immediate_spend_mana_keeps_hand_fixed_and_prevents_rollout_deadlock() {
+    let mut state = create_multiplayer_game(
+        1010,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE_2P).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 1;
+
+    // Give opponent P1 an Immediate Red mana token (as produced by Arythea's Invocation)
+    // and only a single Red-consuming non-combat card (Improvisation) in hand alongside a
+    // discardable card; deck has only non-Red cards.
+    state.players[1].pure_mana = vec![ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Immediate,
+        cannot_power_spells: false,
+    }];
+    state.players[1].hand = vec![CardId::from(CARD_IMPROVISATION), CardId::from(CARD_WOUND)];
+    state.players[1].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_WOUND),
+    ];
+    let orig_legal_p1 = enumerate_legal_actions(&state, 1);
+    assert!(
+        !orig_legal_p1.actions.is_empty(),
+        "fixture must have at least one legal Red immediate-spend play before determinization"
+    );
+    let orig_hand = state.players[1].hand.clone();
+
+    let mut seen_decks = BTreeSet::new();
+    for seed in 1..=30u32 {
+        let mut rng = RngState::new(seed * 709);
+        let mut det = determinize_state(&state, 0, &mut rng);
+
+        assert_eq!(
+            det.players[1].hand, orig_hand,
+            "opponent hand must stay fixed while holding immediate-spend mana"
+        );
+        seen_decks.insert(det.players[1].deck.clone());
+
+        let legal_p1 = enumerate_legal_actions(&det, 1);
+        assert_eq!(
+            legal_p1.actions, orig_legal_p1.actions,
+            "opponent must retain exact legal immediate-spend actions with zero deadlock"
+        );
+        let mut undo = UndoStack::new();
+        apply_legal_action(&mut det, &mut undo, 1, &legal_p1.actions[0], legal_p1.epoch)
+            .expect("executing opponent immediate-spend action after determinization must succeed");
+    }
+    assert!(seen_decks.len() > 1, "opponent deck must still shuffle");
+}
+
+#[test]
+fn hidden_drawn_pending_pools_resample_with_source_decks_and_skills() {
+    let mut state = create_multiplayer_game(
+        1111,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+
+    // 1. Observer (P0) has an unpromoted DeferredPending::LevelUpRewards (hidden even from self).
+    let p0_s1 = state.players[0].remaining_hero_skills.remove(0);
+    let p0_s2 = state.players[0].remaining_hero_skills.remove(0);
+    let mut p0_drawn = arrayvec::ArrayVec::new();
+    p0_drawn.push(p0_s1);
+    p0_drawn.push(p0_s2);
+    state.players[0]
+        .pending
+        .deferred
+        .push(DeferredPending::LevelUpRewards(vec![PendingLevelUpReward {
+            level: 2,
+            drawn_skills: p0_drawn,
+            phase: LevelUpRewardPhase::SelectSkill,
+        }]));
+
+    // 2. Opponent P1 has active LevelUpReward (hidden from P0) and active ArtifactSelection.
+    let p1_s1 = state.players[1].remaining_hero_skills.remove(0);
+    let p1_s2 = state.players[1].remaining_hero_skills.remove(0);
+    let mut p1_drawn = arrayvec::ArrayVec::new();
+    p1_drawn.push(p1_s1);
+    p1_drawn.push(p1_s2);
+    state.players[1].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills: p1_drawn,
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+
+    // 3. Opponent P2 has active HigherLevelDraft with all 4 hidden drawn pools + legacy
+    //    non-empty artifact_deck with artifact_deck_initialized == false.
+    state.decks.artifact_deck_initialized = false;
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_STAMINA),
+    ];
+    let hld_aa = state.decks.advanced_action_deck.remove(0);
+    let hld_unit = state.decks.unit_deck.remove(0);
+    let hld_spell = state.decks.spell_deck.remove(0);
+    let hld_art = state.decks.artifact_deck.remove(0);
+    state.players[2].pending.active = Some(ActivePending::HigherLevelDraft(PendingHigherLevelDraft {
+        starting_level: 3,
+        influence_remaining: 18,
+        free_aas_remaining: 1,
+        drawn_aas: vec![hld_aa],
+        drawn_units: vec![hld_unit],
+        drawn_spells: vec![hld_spell],
+        drawn_artifacts: vec![hld_art],
+        purchased_cards: vec![CardId::from(CARD_FIREBALL)],
+    }));
+
+    let p0_id = state.players[0].id.clone();
+    let orig_client = to_client_state(&state, &p0_id);
+
+    let mut p0_deferred_skills = BTreeSet::new();
+    let mut p1_active_skills = BTreeSet::new();
+    let mut p2_hld_aas = BTreeSet::new();
+    let mut p2_hld_units = BTreeSet::new();
+    let mut p2_hld_spells = BTreeSet::new();
+    let mut p2_hld_artifacts = BTreeSet::new();
+
+    for seed in 1..=30u32 {
+        let mut rng = RngState::new(seed * 823);
+        let det = determinize_state(&state, 0, &mut rng);
+        assert_eq!(to_client_state(&det, &p0_id), orig_client);
+
+        if let DeferredPending::LevelUpRewards(rewards) = &det.players[0].pending.deferred[0] {
+            p0_deferred_skills.insert(rewards[0].drawn_skills.to_vec());
+        }
+        if let Some(ActivePending::LevelUpReward(r)) = &det.players[1].pending.active {
+            p1_active_skills.insert(r.drawn_skills.to_vec());
+        }
+        if let Some(ActivePending::HigherLevelDraft(d)) = &det.players[2].pending.active {
+            p2_hld_aas.insert(d.drawn_aas.clone());
+            p2_hld_units.insert(d.drawn_units.clone());
+            p2_hld_spells.insert(d.drawn_spells.clone());
+            p2_hld_artifacts.insert(d.drawn_artifacts.clone());
+            assert_eq!(
+                d.purchased_cards,
+                vec![CardId::from(CARD_FIREBALL)],
+                "HigherLevelDraft purchased_cards must stay untouched"
+            );
+        }
+    }
+
+    assert!(p0_deferred_skills.len() > 1, "observer deferred LevelUpRewards must resample");
+    assert!(p1_active_skills.len() > 1, "opponent active LevelUpReward must resample");
+    assert!(p2_hld_aas.len() > 1, "opponent HigherLevelDraft drawn_aas must resample");
+    assert!(p2_hld_units.len() > 1, "opponent HigherLevelDraft drawn_units must resample");
+    assert!(p2_hld_spells.len() > 1, "opponent HigherLevelDraft drawn_spells must resample");
+    assert!(p2_hld_artifacts.len() > 1, "opponent HigherLevelDraft drawn_artifacts must resample");
+
+    // Also test opponent ArtifactSelection.choices pooling with artifact_deck.
+    let mut art_choices = arrayvec::ArrayVec::new();
+    art_choices.push(state.decks.artifact_deck.remove(0));
+    art_choices.push(state.decks.artifact_deck.remove(0));
+    state.players[1].pending.active = Some(ActivePending::ArtifactSelection(
+        PendingArtifactSelection {
+            choices: art_choices,
+            keep_count: 1,
+        },
+    ));
+    let mut seen_art_choices = BTreeSet::new();
+    for seed in 1..=25u32 {
+        let mut rng = RngState::new(seed * 857);
+        let det = determinize_state(&state, 0, &mut rng);
+        if let Some(ActivePending::ArtifactSelection(sel)) = &det.players[1].pending.active {
+            seen_art_choices.insert(sel.choices.to_vec());
+        }
+    }
+    assert!(seen_art_choices.len() > 1, "opponent ArtifactSelection.choices must resample");
 }
