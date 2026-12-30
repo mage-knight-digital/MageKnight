@@ -26,6 +26,13 @@ impl RngState {
         mulberry32(self.seed.wrapping_add(self.counter))
     }
 
+    /// Get next random u32 across the full `[0, u32::MAX]` range. Advances counter by 1.
+    ///
+    /// Avoids `next_int(0, u32::MAX)` overflow when seeding derived `RngState` instances.
+    pub fn next_u32(&mut self) -> u32 {
+        (self.next_f64() * 4294967296.0) as u32
+    }
+
     /// Get random u32 in [min, max] inclusive.
     /// Matches TS `randomInt(rng, min, max)`.
     pub fn next_int(&mut self, min: u32, max: u32) -> u32 {
@@ -216,5 +223,26 @@ mod tests {
         assert_eq!(rng.counter, 2);
         rng.next_int(0, 10);
         assert_eq!(rng.counter, 3);
+        rng.next_u32();
+        assert_eq!(rng.counter, 4);
+    }
+
+    #[test]
+    fn next_u32_deterministic_and_recovers_full_32bit_output() {
+        let mut rng_u32 = RngState::new(42);
+        let mut rng_f64 = RngState::new(42);
+        let mut values = Vec::with_capacity(16);
+        for _ in 0..16 {
+            let v = rng_u32.next_u32();
+            let expected = (rng_f64.next_f64() * 4294967296.0) as u32;
+            assert_eq!(v, expected);
+            values.push(v);
+        }
+        assert_eq!(rng_u32.counter, 16);
+        // Seed 42's first sample is ~0.999811, verifying high-bit u32 values above i32::MAX.
+        assert!(values[0] > u32::MAX / 2);
+
+        let mut other = RngState::new(43);
+        assert_ne!(other.next_u32(), values[0]);
     }
 }

@@ -123,7 +123,7 @@ pub enum ExpansionId {
 // =============================================================================
 
 /// Override scoring parameters for a specific achievement category.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AchievementCategoryOverride {
@@ -145,7 +145,7 @@ pub struct AchievementCategoryOverride {
 }
 
 /// Configuration for the achievement system within a scenario.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AchievementsConfig {
@@ -160,7 +160,7 @@ pub struct AchievementsConfig {
 // =============================================================================
 
 /// City conquest scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CityConquestModuleConfig {
@@ -174,7 +174,7 @@ pub struct CityConquestModuleConfig {
 /// Time efficiency scoring module (solo / co-op time bonuses).
 ///
 /// Only awarded when the scenario objective was achieved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TimeEfficiencyModuleConfig {
@@ -205,7 +205,7 @@ pub const TITLE_ELEMENTALIST_GREATEST_ENEMY: &str = "Elementalist's Greatest Ene
 pub const TITLE_DARK_CRUSADERS_GREATEST_ENEMY: &str = "Dark Crusader's Greatest Enemy";
 
 /// Objective configuration within a scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectiveConfig {
@@ -224,7 +224,7 @@ pub struct ObjectiveConfig {
 }
 
 /// Objective completion scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectiveCompletionModuleConfig {
@@ -236,7 +236,7 @@ pub struct ObjectiveCompletionModuleConfig {
 }
 
 /// Mine scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MineModuleConfig {
@@ -248,7 +248,7 @@ pub struct MineModuleConfig {
 }
 
 /// Relic scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RelicModuleConfig {
@@ -271,7 +271,7 @@ pub struct RelicModuleConfig {
 }
 
 /// Faction scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FactionModuleConfig {
@@ -292,7 +292,7 @@ pub struct VolkareModuleConfig {
 }
 
 /// Victory Points scoring module (Conquer and Hold controlled Keeps/Mage Towers).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct VictoryPointsModuleConfig {
@@ -301,7 +301,7 @@ pub struct VictoryPointsModuleConfig {
 }
 
 /// Tagged union of all scoring module configurations.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScoringModuleConfig {
@@ -320,7 +320,7 @@ pub enum ScoringModuleConfig {
 // =============================================================================
 
 /// Full scoring configuration for a scenario.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioScoringConfig {
@@ -363,7 +363,7 @@ pub const POINTS_PER_WOUND: i32 = -2;
 // =============================================================================
 
 /// Score breakdown for a single achievement category.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AchievementCategoryScore {
@@ -382,7 +382,7 @@ pub struct AchievementCategoryScore {
 }
 
 /// Achievement scoring result for one player.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AchievementScoreResult {
@@ -391,7 +391,7 @@ pub struct AchievementScoreResult {
 }
 
 /// Breakdown line for a scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleScoreBreakdown {
@@ -403,7 +403,7 @@ pub struct ModuleScoreBreakdown {
 }
 
 /// Title info for a scoring module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleTitle {
@@ -413,7 +413,7 @@ pub struct ModuleTitle {
 }
 
 /// Module scoring result for one player.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleScoreResult {
@@ -426,7 +426,7 @@ pub struct ModuleScoreResult {
 }
 
 /// Full scoring result for one player.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerScoreResult {
@@ -440,7 +440,7 @@ pub struct PlayerScoreResult {
 }
 
 /// Full scoring result for one team in 2v2 Team Game mode (`#445`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TeamScoreResult {
@@ -455,7 +455,7 @@ pub struct TeamScoreResult {
 }
 
 /// Complete final scoring result for the game.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FinalScoreResult {
