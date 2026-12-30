@@ -2719,3 +2719,179 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             manifest = json.loads((new_dir / "run_config.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["resumed_from"], str(ckpt.resolve()))
             self.assertAlmostEqual(manifest["policy_config"]["learning_rate"], 2e-4)
+
+
+class DiagnosticsAndReplayScriptsTest(unittest.TestCase):
+    def test_tensorboard_logs_ppo_diagnostics_and_score_deltas(self) -> None:
+        class CaptureWriter:
+            def __init__(self) -> None:
+                self.scalars: dict[str, float] = {}
+
+            def add_scalar(self, tag: str, value: float, _step: int) -> None:
+                self.scalars[tag] = value
+
+        capture = CaptureWriter()
+        writer = _TBWriter.__new__(_TBWriter)
+        writer._writer = capture
+        writer._max_fame = 0.0
+        writer._wrote_guide = True
+        stats = EpisodeTrainingStats(
+            outcome="ended",
+            steps=12,
+            total_reward=25.0,
+            optimization=OptimizationStats(
+                loss=-0.1,
+                total_reward=25.0,
+                mean_reward=2.0,
+                entropy=0.8,
+                action_count=12,
+                critic_loss=0.4,
+                epochs_used=3,
+                approx_kl=0.015,
+                effective_entropy_coef=0.04,
+                clip_fraction=0.125,
+                learning_rate=1.5e-4,
+            ),
+        )
+        bd = RewardBreakdown(game_score_delta=20.0, objective_score_delta=10.0)
+        writer.log_episode(5, stats, fame=7, game_score=20, reward_breakdown=bd)
+
+        self.assertAlmostEqual(capture.scalars["optimization/approx_kl"], 0.015)
+        self.assertEqual(capture.scalars["optimization/epochs_used"], 3)
+        self.assertAlmostEqual(capture.scalars["optimization/clip_fraction"], 0.125)
+        self.assertAlmostEqual(capture.scalars["optimization/learning_rate"], 1.5e-4)
+        self.assertAlmostEqual(capture.scalars["reward_breakdown/game_score_delta"], 20.0)
+        self.assertAlmostEqual(capture.scalars["reward_breakdown/objective_score_delta"], 10.0)
+
+    def test_combat_fame_and_min_lr_ratio_validation(self) -> None:
+        import contextlib
+        import io
+        from mage_knight_sdk.cli.train_rl import _fame_per_tile_explored, main
+
+        self.assertEqual(_fame_per_tile_explored("first_reconnaissance"), 1)
+        self.assertEqual(_fame_per_tile_explored("solo_conquest"), 0)
+
+        stats = EpisodeTrainingStats(
+            outcome="ended",
+            steps=10,
+            total_reward=5.0,
+            optimization=OptimizationStats(
+                loss=0.0, total_reward=5.0, mean_reward=0.5, entropy=1.0,
+                action_count=10, clip_fraction=0.2, learning_rate=2e-4,
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "metrics.ndjson"
+            _append_metrics_log(
+                path=log_path, episode=0, seed=1, stats=stats,
+                fame=5, tiles_explored=4, fame_per_tile_explored=0,
+            )
+            _append_metrics_log(
+                path=log_path, episode=1, seed=2, stats=stats,
+                fame=5, tiles_explored=4, fame_per_tile_explored=1,
+            )
+            recs = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(recs[0]["combat_fame"], 5)
+            self.assertEqual(recs[1]["combat_fame"], 1)
+            self.assertAlmostEqual(recs[0]["optimization"]["clip_fraction"], 0.2)
+            self.assertAlmostEqual(recs[0]["optimization"]["learning_rate"], 2e-4)
+
+            bad_dir = Path(tmp) / "bad_min_lr"
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                rc = main([
+                    "--curriculum", "solo_conquest",
+                    "--min-lr-ratio", "1.5",
+                    "--checkpoint-dir", str(bad_dir),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("--min-lr-ratio", stderr.getvalue())
+            self.assertFalse(bad_dir.exists())
+
+    def test_generate_replays_and_replay_policy_support_solo_conquest_hero_level_city_and_greedy(self) -> None:
+        import contextlib
+        import importlib.util
+        import io
+        import sys
+
+        policy = ReinforcePolicy(PolicyGradientConfig(
+            embedding_dim=8, d_model=32, n_heads=2, n_layers=1, ffn_mult=2, device="cpu",
+        ))
+        scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
+
+        def _load_script(name: str):
+            spec = importlib.util.spec_from_file_location(f"test_{name}", scripts_dir / f"{name}.py")
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            saved = list(sys.path)
+            try:
+                spec.loader.exec_module(mod)
+            finally:
+                sys.path[:] = saved
+            return mod
+
+        gen_mod = _load_script("generate_replays")
+        replay_mod = _load_script("replay_policy")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "policy_v2.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1})
+
+            # 1. generate_replays.py with --scenario-id solo_conquest --expansions krang --greedy.
+            out_a = root / "replays_a"
+            out_b = root / "replays_b"
+            for out_dir in (out_a, out_b):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = gen_mod.main([
+                        str(ckpt),
+                        "--scenario-id", "solo_conquest",
+                        "--expansions", "krang",
+                        "--hero", "krang",
+                        "--seeds", "1",
+                        "--max-steps", "10",
+                        "--greedy",
+                        "--output-dir", str(out_dir),
+                    ])
+                self.assertEqual(rc, 0)
+            file_a = next(out_a.glob("seed_1_krang_*score.json"))
+            file_b = next(out_b.glob("seed_1_krang_*score.json"))
+            data_a = json.loads(file_a.read_text(encoding="utf-8"))
+            data_b = json.loads(file_b.read_text(encoding="utf-8"))
+            self.assertEqual(data_a["scenario_id"], "solo_conquest")
+            self.assertEqual(data_a["enabled_expansions"], ["krang"])
+            self.assertEqual(data_a["actions"], data_b["actions"])
+
+            # 2. replay_policy.py with --hero, --scenario-id, --player-level, --city-color, --greedy.
+            stdout_drill = io.StringIO()
+            with contextlib.redirect_stdout(stdout_drill):
+                rc_drill = replay_mod.main([
+                    str(ckpt),
+                    "--seeds", "1",
+                    "--hero", "tovak",
+                    "--scenario-id", "solo_conquest",
+                    "--enemy", "guardsmen_1",
+                    "--fortified",
+                    "--player-level", "5",
+                    "--city-color", "white",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_drill, 0)
+            self.assertIn("L5", stdout_drill.getvalue())
+            self.assertIn("white city", stdout_drill.getvalue())
+            self.assertIn("solo_conquest", stdout_drill.getvalue())
+
+            # 3. replay_policy.py with --curriculum solo_conquest_mixed --phase 2 --hero random --greedy.
+            stdout_cur = io.StringIO()
+            with contextlib.redirect_stdout(stdout_cur):
+                rc_cur = replay_mod.main([
+                    str(ckpt),
+                    "--seeds", "1",
+                    "--curriculum", "solo_conquest_mixed",
+                    "--phase", "2",
+                    "--hero", "random",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_cur, 0)
+            self.assertIn("refresher_city_l5_white", stdout_cur.getvalue())
+            self.assertIn("solo_conquest", stdout_cur.getvalue())

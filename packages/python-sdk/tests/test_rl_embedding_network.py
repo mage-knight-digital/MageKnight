@@ -1975,6 +1975,92 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         self.assertGreaterEqual(len(observed_critic_loss_dtypes), 1)
         self.assertTrue(all(a == torch.float32 and b == torch.float32 for a, b in observed_critic_loss_dtypes))
 
+    def test_ppo_stats_clip_fraction_learning_rate_and_capped_entropy_floor(self) -> None:
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            MAX_ENTROPY_FLOOR_BOOST,
+            _effective_entropy_coef,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+        policy = ReinforcePolicy(_small_config(learning_rate=2e-4, entropy_coefficient=0.03))
+        step = _make_step()
+
+        # 1. Exact clip_fraction == 1.0 when old_lp is far below current log_probs.
+        transitions_far = [
+            Transition(step, action_index=0, log_prob=-20.0, value=0.0, reward=1.0),
+            Transition(step, action_index=1, log_prob=-20.0, value=0.0, reward=-1.0),
+        ]
+        rollout_far = RolloutBatch.from_transitions(transitions_far, [1.0, -1.0], [1.0, -1.0])
+        stats_far = policy.optimize_ppo_batch(
+            rollout_far,
+            clip_epsilon=0.2,
+            ppo_epochs=1,
+            mini_batch_size=2,
+            entropy_floor=100.0,
+        )
+        self.assertAlmostEqual(stats_far.clip_fraction, 1.0)
+        self.assertAlmostEqual(stats_far.learning_rate, 2e-4)
+        self.assertAlmostEqual(
+            stats_far.effective_entropy_coef,
+            0.03 * MAX_ENTROPY_FLOOR_BOOST,
+            places=6,
+        )
+
+        # 2. Exact clip_fraction == 0.0 when old_lp matches current policy on a single full-batch epoch.
+        with torch.no_grad():
+            logits, _ = policy._network.forward_raw(step, torch.device("cpu"))
+            lps = torch.log_softmax(logits, dim=0)
+        transitions_match = [
+            Transition(step, action_index=0, log_prob=float(lps[0].item()), value=0.0, reward=1.0),
+            Transition(step, action_index=1, log_prob=float(lps[1].item()), value=0.0, reward=-1.0),
+        ]
+        rollout_match = RolloutBatch.from_transitions(transitions_match, [1.0, -1.0], [1.0, -1.0])
+        stats_match = policy.optimize_ppo_batch(
+            rollout_match,
+            clip_epsilon=0.2,
+            ppo_epochs=1,
+            mini_batch_size=2,
+        )
+        self.assertAlmostEqual(stats_match.clip_fraction, 0.0)
+        self.assertAlmostEqual(stats_match.learning_rate, 2e-4)
+
+        # 3. Direct helper check for near-zero entropy cap (prevents 1e6x blowup).
+        self.assertAlmostEqual(
+            _effective_entropy_coef(0.03, 1e-9, 0.6),
+            0.03 * MAX_ENTROPY_FLOOR_BOOST,
+        )
+        self.assertAlmostEqual(_effective_entropy_coef(0.03, 0.3, 0.6), 0.06)
+        self.assertAlmostEqual(_effective_entropy_coef(0.03, 0.9, 0.6), 0.03)
+
+    def test_update_learning_rate_min_lr_floor_and_cosine_schedule(self) -> None:
+        import math
+
+        policy = ReinforcePolicy(_small_config(learning_rate=1e-3))
+
+        # Linear with 10% floor.
+        self.assertAlmostEqual(policy.update_learning_rate(1.0, min_lr_ratio=0.1, schedule="linear"), 1e-3)
+        self.assertAlmostEqual(policy.update_learning_rate(0.5, min_lr_ratio=0.1, schedule="linear"), 5.5e-4)
+        self.assertAlmostEqual(policy.update_learning_rate(0.0, min_lr_ratio=0.1, schedule="linear"), 1e-4)
+        self.assertAlmostEqual(policy._optimizer.param_groups[0]["lr"], 1e-4)
+
+        # Cosine with 10% floor.
+        self.assertAlmostEqual(policy.update_learning_rate(1.0, min_lr_ratio=0.1, schedule="cosine"), 1e-3)
+        expected_q3 = 1e-3 * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * 0.25)))
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.75, min_lr_ratio=0.1, schedule="cosine"),
+            expected_q3,
+        )
+        self.assertAlmostEqual(policy.update_learning_rate(0.5, min_lr_ratio=0.1, schedule="cosine"), 5.5e-4)
+        self.assertAlmostEqual(policy.update_learning_rate(0.0, min_lr_ratio=0.1, schedule="cosine"), 1e-4)
+
+        # Invalid arguments fail fast.
+        with self.assertRaises(ValueError):
+            policy.update_learning_rate(0.5, min_lr_ratio=-0.01)
+        with self.assertRaises(ValueError):
+            policy.update_learning_rate(0.5, min_lr_ratio=1.1)
+        with self.assertRaises(ValueError):
+            policy.update_learning_rate(0.5, schedule="exponential")
+
 
 if __name__ == "__main__":
     unittest.main()

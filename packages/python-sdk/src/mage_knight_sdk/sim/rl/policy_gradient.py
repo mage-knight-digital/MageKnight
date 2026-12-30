@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 import contextlib
 from dataclasses import asdict, dataclass, is_dataclass
+import math
 import os
 from pathlib import Path
 import random
@@ -76,6 +77,19 @@ CHECKPOINT_VOCABULARY_VERSION = 30
 CHECKPOINT_ENCODING_VERSION = 6
 CHECKPOINT_ARCH_VERSION = 3
 _LOGIT_CLAMP = 50.0
+MAX_ENTROPY_FLOOR_BOOST = 5.0
+
+
+def _effective_entropy_coef(
+    base_coef: float,
+    entropy: float,
+    entropy_floor: float,
+) -> float:
+    """Boost entropy coefficient when entropy drops below floor, capped to prevent gradient spikes."""
+    if entropy_floor <= 0.0 or entropy >= entropy_floor:
+        return base_coef
+    boost = min(entropy_floor / max(entropy, 1e-6), MAX_ENTROPY_FLOOR_BOOST)
+    return base_coef * boost
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
     ("card_emb.weight", CARD_VOCAB),
@@ -248,6 +262,8 @@ class OptimizationStats:
     epochs_used: int = 0
     approx_kl: float = 0.0
     effective_entropy_coef: float = 0.0
+    clip_fraction: float = 0.0
+    learning_rate: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -564,6 +580,7 @@ class ReinforcePolicy:
         self._episode_rewards[-1] += reward
 
     def optimize_episode(self, compute_gradients_only: bool = False) -> OptimizationStats:
+        current_lr = float(self._optimizer.param_groups[0]["lr"])
         if not self._episode_log_probs:
             self._reset_episode_buffers()
             return OptimizationStats(
@@ -572,6 +589,7 @@ class ReinforcePolicy:
                 mean_reward=0.0,
                 entropy=0.0,
                 action_count=0,
+                learning_rate=current_lr,
             )
 
         returns = _discounted_returns(self._episode_rewards, gamma=self.config.gamma)
@@ -632,6 +650,7 @@ class ReinforcePolicy:
             entropy=float(entropies.detach().cpu().mean().item()),
             action_count=len(self._episode_rewards),
             critic_loss=critic_loss_val,
+            learning_rate=current_lr,
         )
         self._reset_episode_buffers()
         return stats
@@ -671,13 +690,14 @@ class ReinforcePolicy:
                 "or attached to rollout_batch"
             )
 
+        current_lr = float(self._optimizer.param_groups[0]["lr"])
         valid_flat = torch.as_tensor(rollout_batch.valid_mask.reshape(-1), dtype=torch.bool)
         valid_indices = torch.nonzero(valid_flat, as_tuple=False).squeeze(-1)
         n = int(valid_indices.numel())
         if n == 0:
             return OptimizationStats(
                 loss=0.0, total_reward=0.0, mean_reward=0.0,
-                entropy=0.0, action_count=0,
+                entropy=0.0, action_count=0, learning_rate=current_lr,
             )
 
         def _flat_cpu_f32(src: np.ndarray | torch.Tensor) -> torch.Tensor:
@@ -714,6 +734,8 @@ class ReinforcePolicy:
         total_loss = 0.0
         total_critic = 0.0
         total_entropy = 0.0
+        total_clipped = 0
+        total_clip_samples = 0
         num_batches = 0
 
         net = self._network
@@ -772,11 +794,11 @@ class ReinforcePolicy:
                     value_logits, ret_t[mb_pos_dev], reduction="sum",
                 )
 
-                ent_coef = self.config.entropy_coefficient
-                if entropy_floor > 0:
-                    avg_entropy = float(b_entropy.detach().item()) / bs
-                    if avg_entropy < entropy_floor:
-                        ent_coef = ent_coef * (entropy_floor / max(avg_entropy, 1e-6))
+                ent_coef = _effective_entropy_coef(
+                    self.config.entropy_coefficient,
+                    float(b_entropy.detach().item()) / bs,
+                    entropy_floor,
+                )
 
                 loss = (
                     b_policy / bs
@@ -793,6 +815,8 @@ class ReinforcePolicy:
                 num_batches += 1
 
                 with torch.no_grad():
+                    total_clipped += int(((ratios - 1.0).abs() > clip_epsilon).sum().item())
+                    total_clip_samples += bs
                     log_ratio = new_lps - old_lp[mb_pos_dev]
                     approx_kl_batch = float(((torch.exp(log_ratio) - 1) - log_ratio).mean().item())
                     epoch_kl_sum += approx_kl_batch * bs
@@ -807,11 +831,12 @@ class ReinforcePolicy:
         d = max(num_batches, 1)
         total_reward = float(rollout_batch.rewards.reshape(-1)[valid_flat.numpy()].sum())
         final_entropy = total_entropy / d if d > 0 else 0.0
-        effective_ent_coef = self.config.entropy_coefficient
-        if entropy_floor > 0 and final_entropy < entropy_floor:
-            effective_ent_coef = self.config.entropy_coefficient * (
-                entropy_floor / max(final_entropy, 1e-6)
-            )
+        effective_ent_coef = _effective_entropy_coef(
+            self.config.entropy_coefficient,
+            final_entropy,
+            entropy_floor,
+        )
+        clip_fraction = total_clipped / max(total_clip_samples, 1)
         return OptimizationStats(
             loss=total_loss / d,
             total_reward=total_reward,
@@ -822,6 +847,8 @@ class ReinforcePolicy:
             epochs_used=epochs_used,
             approx_kl=epoch_kl,
             effective_entropy_coef=effective_ent_coef,
+            clip_fraction=clip_fraction,
+            learning_rate=current_lr,
         )
 
     def optimize_ppo(
@@ -857,11 +884,29 @@ class ReinforcePolicy:
             max_critic_loss=max_critic_loss,
         )
 
-    def update_learning_rate(self, progress_remaining: float) -> None:
-        """Linearly decay learning rate. progress_remaining goes from 1.0 → 0.0."""
-        new_lr = self.config.learning_rate * max(progress_remaining, 0.0)
+    def update_learning_rate(
+        self,
+        progress_remaining: float,
+        *,
+        min_lr_ratio: float = 0.0,
+        schedule: str = "linear",
+    ) -> float:
+        """Decay learning rate as ``progress_remaining`` goes from 1.0 -> 0.0.
+
+        Supports ``"linear"`` and ``"cosine"`` schedules with an optional floor
+        ``min_lr_ratio`` in ``[0.0, 1.0]`` (fraction of ``config.learning_rate``).
+        """
+        if not math.isfinite(min_lr_ratio) or not (0.0 <= min_lr_ratio <= 1.0):
+            raise ValueError(f"min_lr_ratio must be in [0.0, 1.0], got {min_lr_ratio!r}")
+        if schedule not in ("linear", "cosine"):
+            raise ValueError(f"schedule must be 'linear' or 'cosine', got {schedule!r}")
+        p = min(1.0, max(0.0, float(progress_remaining)))
+        decay = p if schedule == "linear" else 0.5 * (1.0 + math.cos(math.pi * (1.0 - p)))
+        factor = min_lr_ratio + (1.0 - min_lr_ratio) * decay
+        new_lr = self.config.learning_rate * factor
         for pg in self._optimizer.param_groups:
             pg["lr"] = new_lr
+        return new_lr
 
     def save_checkpoint(
         self,

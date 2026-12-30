@@ -41,8 +41,10 @@ DEFAULT_HERO = "random"
 DEFAULT_NUM_ENVS = 64
 DEFAULT_ROLLOUT_STEPS = 128
 DEFAULT_CHECKPOINT_EVERY = 250
+DEFAULT_TARGET_KL = 0.02
 
 _CHECKPOINT_EPISODE_RE = re.compile(r"^policy_ep_(\d+)\.pt$")
+_CHECKPOINT_PHASE_RE = re.compile(r"^policy_phase_(\d+)_.*\.pt$")
 _GCS_TMP_EXCLUDE_REGEX = r".*\.tmp$"
 
 
@@ -277,28 +279,45 @@ def detect_bf16_setting(
 
 
 def find_latest_checkpoint(run_dir: Path) -> Path | None:
-    """Return the latest valid `policy_ep_*.pt` under `run_dir/checkpoints` (or `run_dir`).
+    """Return the latest valid checkpoint under `run_dir/checkpoints` (or `run_dir`).
 
-    Sorts numerically by episode number and strictly ignores orphan `.tmp` /
-    `.pt.tmp` temp files left behind by interrupted atomic saves.
+    Prefers the highest numeric `policy_ep_*.pt`, falling back to the newest
+    `policy_phase_*.pt` when no `policy_ep_*.pt` exists or when a phase-boundary
+    checkpoint is strictly newer (by mtime_ns) than the latest episode checkpoint.
+    Strictly ignores orphan `.tmp` / `.pt.tmp` temp files left by interrupted saves.
     """
     candidates_dirs = [run_dir / "checkpoints", run_dir]
     for search_dir in candidates_dirs:
         if not search_dir.is_dir():
             continue
-        best: tuple[int, str, Path] | None = None
+        best_ep: tuple[int, str, Path] | None = None
+        best_phase: tuple[int, int, str, Path] | None = None
         for entry in search_dir.iterdir():
             if not entry.is_file():
                 continue
-            match = _CHECKPOINT_EPISODE_RE.fullmatch(entry.name)
-            if match is None:
+            ep_match = _CHECKPOINT_EPISODE_RE.fullmatch(entry.name)
+            if ep_match is not None:
+                episode = int(ep_match.group(1))
+                if best_ep is None or (episode, entry.name) > (best_ep[0], best_ep[1]):
+                    best_ep = (episode, entry.name, entry)
                 continue
-            episode = int(match.group(1))
-            key = (episode, entry.name, entry)
-            if best is None or (episode, entry.name) > (best[0], best[1]):
-                best = key
-        if best is not None:
-            return best[2]
+            phase_match = _CHECKPOINT_PHASE_RE.fullmatch(entry.name)
+            if phase_match is not None:
+                phase_idx = int(phase_match.group(1))
+                mtime_ns = entry.stat().st_mtime_ns
+                key = (mtime_ns, phase_idx, entry.name, entry)
+                if best_phase is None or (mtime_ns, phase_idx, entry.name) > (
+                    best_phase[0], best_phase[1], best_phase[2],
+                ):
+                    best_phase = key
+        if best_ep is not None and best_phase is not None:
+            if best_phase[0] > best_ep[2].stat().st_mtime_ns:
+                return best_phase[3]
+            return best_ep[2]
+        if best_ep is not None:
+            return best_ep[2]
+        if best_phase is not None:
+            return best_phase[3]
     return None
 
 
@@ -523,6 +542,23 @@ def resolve_train_rl_command(
     return [python_executable, "-m", "mage_knight_sdk.cli.train_rl"]
 
 
+def _strip_init_weights_args(forwarded: Sequence[str]) -> list[str]:
+    """Remove `--init-weights` (or its unambiguous prefix) from forwarded args on auto-resume."""
+    cleaned: list[str] = []
+    skip_next = False
+    for token in forwarded:
+        if skip_next:
+            skip_next = False
+            continue
+        opt_name, has_eq, _ = token.partition("=")
+        if opt_name.startswith("--init-") and "--init-weights".startswith(opt_name):
+            if not has_eq:
+                skip_next = True
+            continue
+        cleaned.append(token)
+    return cleaned
+
+
 def build_train_rl_args(
     *,
     checkpoint_dir: Path,
@@ -543,6 +579,8 @@ def build_train_rl_args(
 ) -> list[str]:
     """Build the CLI argument list forwarded directly to `mage-knight-train-rl`.
 
+    Defaults to pure-neural PPO (`--no-combat-oracle --no-commerce-oracle
+    --target-kl 0.02`) unless explicitly overridden in `extra_args`.
     Launcher-resolved `--checkpoint-dir`, `--resume`, and `--bf16`/`--no-bf16`
     are appended last so normalized paths (with `~` expanded) and effective GPU
     gating always match what `colab_train.py` used for Drive checks, checkpoint
@@ -558,6 +596,9 @@ def build_train_rl_args(
         if extra_overrides is not None
         else parse_forwarded_train_rl_overrides(forwarded_extra, sdk_dir=sdk_dir)
     )
+
+    if resume_path is not None and "init_weights" in overrides:
+        forwarded_extra = _strip_init_weights_args(forwarded_extra)
 
     args: list[str] = []
     if use_ppo and "ppo" not in overrides:
@@ -593,6 +634,14 @@ def build_train_rl_args(
         args.extend(["--checkpoint-every", str(checkpoint_every)])
     if "device" not in overrides:
         args.extend(["--device", device])
+
+    # Pure-neural defaults unless explicitly overridden in forwarded extra_args.
+    if "combat_oracle" not in overrides:
+        args.append("--no-combat-oracle")
+    if "commerce_oracle" not in overrides:
+        args.append("--no-commerce-oracle")
+    if "target_kl" not in overrides:
+        args.extend(["--target-kl", str(DEFAULT_TARGET_KL)])
 
     args.extend(forwarded_extra)
 
@@ -788,6 +837,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     effective_checkpoint_dir_arg = extra_overrides.get("checkpoint_dir", args.checkpoint_dir)
     effective_explicit_resume = extra_overrides.get("resume", args.resume)
+    if effective_explicit_resume is not None and "init_weights" in extra_overrides:
+        print("error: --resume cannot be combined with --init-weights", file=sys.stderr)
+        return 2
     effective_device = str(extra_overrides.get("device", args.device))
     effective_bf16_request = extra_overrides.get("bf16", args.bf16)
 
@@ -842,10 +894,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif not args.no_auto_resume:
         resume_path = find_latest_checkpoint(checkpoint_dir)
         if resume_path is not None:
-            print(f"Auto-resuming from latest checkpoint: {resume_path}", flush=True)
+            if "init_weights" in extra_overrides:
+                print(
+                    f"Auto-resuming from latest checkpoint: {resume_path} "
+                    "(ignoring --init-weights for resumed run)",
+                    flush=True,
+                )
+            else:
+                print(f"Auto-resuming from latest checkpoint: {resume_path}", flush=True)
         else:
             print(
-                f"No existing policy_ep_*.pt checkpoints found in {checkpoint_dir}; starting fresh.",
+                f"No existing policy_ep_*.pt or policy_phase_*.pt checkpoints found in "
+                f"{checkpoint_dir}; starting fresh.",
                 flush=True,
             )
 

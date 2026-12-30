@@ -127,6 +127,31 @@ class TestCheckpointDiscovery(unittest.TestCase):
                 flat_dir / "policy_ep_000010.pt",
             )
 
+    def test_falls_back_to_policy_phase_when_absent_or_newer_than_policy_ep(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "phase_fallback"
+            ckpt_dir = run_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+
+            # 1. Phase checkpoint only (no policy_ep_*.pt yet) -> returns phase checkpoint.
+            phase0 = ckpt_dir / "policy_phase_0_warmup.pt"
+            phase0.write_bytes(b"phase0")
+            (ckpt_dir / "policy_phase_9_corrupt.pt.tmp").write_bytes(b"orphan")
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), phase0)
+
+            # 2. policy_ep_*.pt newer than phase0 -> prefers policy_ep_*.pt.
+            ep10 = ckpt_dir / "policy_ep_000010.pt"
+            ep10.write_bytes(b"ep10")
+            os.utime(phase0, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(ep10, ns=(2_000_000_000, 2_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), ep10)
+
+            # 3. Newer phase1 checkpoint saved after ep10 -> prefers phase1 checkpoint.
+            phase1 = ckpt_dir / "policy_phase_1_city.pt"
+            phase1.write_bytes(b"phase1")
+            os.utime(phase1, ns=(3_000_000_000, 3_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), phase1)
+
 
 class TestBf16GpuGating(unittest.TestCase):
     """GPU capability gating must enable native bf16 on L4/A100/H100 and protect T4/CPU."""
@@ -253,6 +278,49 @@ class TestCliArgForwardingAndMain(unittest.TestCase):
             self.assertEqual(parsed.resume, str(ckpt))
             self.assertEqual(parsed.episodes, 500)
             self.assertFalse(parsed.combat_oracle)
+            self.assertFalse(parsed.commerce_oracle)
+            self.assertAlmostEqual(parsed.target_kl, 0.02)
+
+    def test_pure_neural_defaults_applied_and_overridable_in_extra_args(self) -> None:
+        # Defaults disable both oracles and enable target_kl=0.02.
+        default_forwarded = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-pure"),
+            use_bf16=True,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+        )
+        self.assertIn("--no-combat-oracle", default_forwarded)
+        self.assertIn("--no-commerce-oracle", default_forwarded)
+        self.assertIn("--target-kl", default_forwarded)
+        parsed_default = build_train_rl_parser().parse_args(default_forwarded)
+        self.assertFalse(parsed_default.combat_oracle)
+        self.assertFalse(parsed_default.commerce_oracle)
+        self.assertAlmostEqual(parsed_default.target_kl, 0.02)
+
+        # Explicit overrides in extra_args take precedence.
+        override_forwarded = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-override"),
+            use_bf16=False,
+            extra_args=["--combat-oracle", "--commerce-oracle", "--target-kl", "0.05"],
+        )
+        self.assertNotIn("--no-combat-oracle", override_forwarded)
+        self.assertNotIn("--no-commerce-oracle", override_forwarded)
+        parsed_override = build_train_rl_parser().parse_args(override_forwarded)
+        self.assertTrue(parsed_override.combat_oracle)
+        self.assertTrue(parsed_override.commerce_oracle)
+        self.assertAlmostEqual(parsed_override.target_kl, 0.05)
+
+        # Auto-resume strips --init-weights from extra_args so Stage 2 reconnects cleanly.
+        resumed_stage2 = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-stage2"),
+            use_bf16=True,
+            resume_path=Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt"),
+            extra_args=["--init-weights", "/tmp/mk-stage1/checkpoints/policy_final.pt", "--learning-rate", "1e-4"],
+        )
+        parsed_stage2 = build_train_rl_parser().parse_args(resumed_stage2)
+        self.assertIsNone(parsed_stage2.init_weights)
+        self.assertEqual(parsed_stage2.resume, str(Path("/tmp/mk-stage2/checkpoints/policy_ep_000100.pt").resolve()))
+        self.assertAlmostEqual(parsed_stage2.learning_rate, 1e-4)
 
     def test_curriculum_none_omits_vectorized_only_flags(self) -> None:
         forwarded = colab_train.build_train_rl_args(
@@ -514,7 +582,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             (run_dir / "checkpoints" / ".policy_ep_000099.pt.interrupted.tmp").write_bytes(b"corrupt")
             (run_dir / "checkpoints" / "policy_ep_000150.pt.tmp").write_bytes(b"corrupt")
 
-            # Run 2: auto-resumes from episode 4 with target 8 episodes and advances to episode 8.
+            # Run 2: auto-resumes from episode 4 (phase checkpoint newer than ep 4) with target 8 episodes.
             run2_args = [
                 "8" if idx > 0 and common_args[idx - 1] == "--episodes" else arg
                 for idx, arg in enumerate(common_args)
@@ -524,8 +592,143 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
                 rc2 = colab_train.main(run2_args)
             self.assertEqual(rc2, 0)
             self.assertIn("Auto-resuming from latest checkpoint:", stdout.getvalue())
-            self.assertIn("policy_ep_000004.pt", stdout.getvalue())
+            self.assertIn("policy_phase_0_full_game.pt", stdout.getvalue())
             self.assertTrue((run_dir / "checkpoints" / "policy_ep_000008.pt").is_file())
+
+    def test_colab_auto_resume_mid_phase_1_three_phase_curriculum_monotonic_lr(self) -> None:
+        """Edge Case 1 end-to-end: colab_train.py auto-resume skips Phase 0 and decays LR monotonically."""
+        from mage_knight_sdk.cli import train_rl
+        from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir).resolve()
+            run_dir = root / "three_phase_colab"
+            plan_path = root / "three_phase_plan.json"
+            rcfg = {"fame_delta_scale": 0.0, "game_score_delta_scale": 1.0}
+            plan_path.write_text(
+                json.dumps({
+                    "schema_version": 1,
+                    "plan_type": "adaptive_curriculum",
+                    "source_suite_id": "test-3phase",
+                    "source_suite_hash": "hash",
+                    "target_success_band": [0.4, 0.7],
+                    "requirements": {"combat_oracle": False, "commerce_oracle": False},
+                    "phases": [
+                        {
+                            "name": "phase_zero",
+                            "hero": "random",
+                            "scenario_id": "solo_conquest",
+                            "episodes": 4,
+                            "max_steps": 2,
+                            "early_term_fame_step": 0,
+                            "scenario": {"type": "CombatDrill", "enemy_tokens": ["diggers_1"], "is_fortified": False},
+                            "reward_config": rcfg,
+                        },
+                        {
+                            "name": "phase_one",
+                            "hero": "random",
+                            "scenario_id": "solo_conquest",
+                            "episodes": 8,
+                            "max_steps": 2,
+                            "early_term_fame_step": 0,
+                            "scenario": {"type": "CombatDrill", "enemy_tokens": ["prowlers_1"], "is_fortified": False},
+                            "reward_config": rcfg,
+                        },
+                        {
+                            "name": "phase_two",
+                            "hero": "random",
+                            "scenario_id": "solo_conquest",
+                            "episodes": 4,
+                            "max_steps": 2,
+                            "early_term_fame_step": 0,
+                            "scenario": {"type": "CombatDrill", "enemy_tokens": ["diggers_1"], "is_fortified": False},
+                            "reward_config": rcfg,
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+
+            # Simulate Run 1 getting preempted mid-Phase 1 right after saving policy_ep_000008.pt.
+            orig_save = ReinforcePolicy.save_checkpoint
+
+            class _Preempt(Exception):
+                pass
+
+            def stop_at_ep8(self: ReinforcePolicy, path: str | Path, *a: Any, **kw: Any) -> None:
+                orig_save(self, path, *a, **kw)
+                if Path(path).name == "policy_ep_000008.pt":
+                    raise _Preempt()
+
+            with patch.object(ReinforcePolicy, "save_checkpoint", stop_at_ep8):
+                with self.assertRaises(_Preempt):
+                    train_rl.main([
+                        "--ppo",
+                        "--curriculum-plan", str(plan_path),
+                        "--hero", "random",
+                        "--num-envs", "2",
+                        "--rollout-steps", "4",
+                        "--checkpoint-every", "4",
+                        "--ppo-epochs", "1",
+                        "--mini-batch-size", "8",
+                        "--learning-rate", "1e-3",
+                        "--lr-decay",
+                        "--device", "cpu",
+                        "--embedding-dim", "8",
+                        "--d-model", "32",
+                        "--n-heads", "2",
+                        "--n-layers", "1",
+                        "--ffn-mult", "2",
+                        "--checkpoint-dir", str(run_dir),
+                    ])
+
+            # Ensure Phase 1 periodic ep 8 checkpoint is strictly newer than Phase 0 boundary checkpoint.
+            ep8_ckpt = run_dir / "checkpoints" / "policy_ep_000008.pt"
+            self.assertTrue(ep8_ckpt.is_file())
+            lines_before = len((run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines())
+
+            # Run 2 via colab_train.py auto-resume (spawns real mage-knight-train-rl subprocess).
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc = colab_train.main([
+                    "--skip-install",
+                    "--checkpoint-dir", str(run_dir),
+                    "--curriculum-plan", str(plan_path),
+                    "--hero", "random",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--checkpoint-every", "4",
+                    "--device", "cpu",
+                    "--",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--learning-rate", "1e-3",
+                    "--lr-decay",
+                    "--embedding-dim", "8",
+                    "--d-model", "32",
+                    "--n-heads", "2",
+                    "--n-layers", "1",
+                    "--ffn-mult", "2",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn("Auto-resuming from latest checkpoint:", stdout.getvalue())
+            self.assertIn("policy_ep_000008.pt", stdout.getvalue())
+
+            records = [
+                json.loads(line)
+                for line in (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            resumed = records[lines_before:]
+            self.assertNotIn("phase_zero", [r["phase"] for r in resumed])
+            self.assertEqual([r["phase"] for r in resumed].count("phase_one"), 4)
+            self.assertEqual([r["phase"] for r in resumed].count("phase_two"), 4)
+            self.assertEqual(len(records), 16)
+
+            lrs = [float(r["optimization"]["learning_rate"]) for r in records]
+            self.assertGreater(lrs[0], 0.0)
+            for earlier, later in zip(lrs, lrs[1:]):
+                self.assertLessEqual(later, earlier + 1e-12, msg=f"LR jumped upward: {lrs}")
+            self.assertLess(lrs[lines_before], lrs[lines_before - 1])
 
     def test_curriculum_plan_does_not_conflict_with_default_curriculum(self) -> None:
         forwarded = colab_train.build_train_rl_args(
@@ -844,6 +1047,9 @@ class TestColabNotebookStructure(unittest.TestCase):
         combined = "\n".join(all_sources)
         self.assertIn("drive.mount", combined)
         self.assertIn("colab_train.py", combined)
+        self.assertIn("solo_conquest_mixed", combined)
+        self.assertIn("mage-knight-evaluate", combined)
+        self.assertIn('EVAL_DEVICE = "cuda"', combined)
         self.assertIn("tensorboard", combined)
         self.assertIn("PYTHONUNBUFFERED", combined)
         # Thin launcher invariant: notebook must not duplicate PPO training loops.
