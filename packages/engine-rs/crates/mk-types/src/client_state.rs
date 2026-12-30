@@ -37,7 +37,7 @@ pub struct ClientVolkareCampState {
 }
 
 /// Top-level filtered game state sent to a specific player.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientGameState {
@@ -285,7 +285,7 @@ pub struct ClientCooperativeDistributionEntry {
 // =============================================================================
 
 /// Filtered player state. Other players' hands show count only.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPlayer {
@@ -382,7 +382,7 @@ pub struct ClientPlayer {
 }
 
 /// Minimal mana token info for client display.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientManaToken {
     pub color: ManaColor,
@@ -398,7 +398,7 @@ pub struct ClientFactionToken {
 }
 
 /// Filtered combat accumulator — only surface-level totals.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatAccumulator {
@@ -408,7 +408,7 @@ pub struct ClientCombatAccumulator {
 }
 
 /// Stolen mana die info.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientStolenDie {
@@ -421,7 +421,7 @@ pub struct ClientStolenDie {
 }
 
 /// Client-visible unit info.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPlayerUnit {
@@ -436,7 +436,7 @@ pub struct ClientPlayerUnit {
 }
 
 /// Description of pending state for UI display.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPendingInfo {
@@ -480,7 +480,7 @@ pub struct ClientPendingInfo {
 }
 
 /// Level-up reward data sent to the client for the selection UI.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientLevelUpData {
@@ -490,7 +490,7 @@ pub struct ClientLevelUpData {
 }
 
 /// Owner-only drafting pool and budget for the Higher-Level Start variant.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHigherLevelDraftData {
@@ -523,7 +523,7 @@ pub struct ClientActionUpgradesData {
 // =============================================================================
 
 /// Filtered map state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientMapState {
@@ -537,7 +537,7 @@ pub struct ClientMapState {
 }
 
 /// A tile slot position for rendering ghost outlines on the map.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTileSlot {
@@ -547,7 +547,7 @@ pub struct ClientTileSlot {
 }
 
 /// Filtered hex state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientHexState {
@@ -569,7 +569,7 @@ pub struct ClientHexState {
 }
 
 /// Filtered ruins token — token_id hidden when unrevealed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientRuinsToken {
@@ -590,7 +590,7 @@ pub struct ClientHexEnemy {
 }
 
 /// Filtered site — no deep mine colors (communicated via pending).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientSite {
@@ -631,7 +631,7 @@ pub struct ClientSite {
 }
 
 /// Filtered tile placement — tile_id hidden when unrevealed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientTilePlacement {
@@ -649,14 +649,14 @@ pub struct ClientTilePlacement {
 // =============================================================================
 
 /// Filtered mana source.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientManaSource {
     pub dice: Vec<ClientSourceDie>,
 }
 
 /// Filtered source die with computed stolen flag.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientSourceDie {
@@ -673,7 +673,7 @@ pub struct ClientSourceDie {
 // =============================================================================
 
 /// Filtered combat state — enemy definitions hydrated, internals stripped.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatState {
@@ -729,7 +729,7 @@ pub struct ClientCombatState {
 }
 
 /// Client-visible state for the Interactive Combat variant (`#488`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientInteractiveCombatState {
@@ -743,7 +743,7 @@ pub struct ClientInteractiveCombatState {
 }
 
 /// Scenario marker and printed profile at its current level.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientFactionLeaderState {
@@ -766,7 +766,7 @@ pub struct ClientFactionLeaderState {
 }
 
 /// Combat enemy with hydrated definition fields.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCombatEnemy {
@@ -835,7 +835,7 @@ pub struct ClientEnemyAttackDamage {
 }
 
 /// Individual attack entry for multi-attack enemies.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct ClientEnemyAttack {
     pub damage: u32,
@@ -848,7 +848,7 @@ pub struct ClientEnemyAttack {
 // =============================================================================
 
 /// Offers visible to all players, including Advanced Actions placed in the Units offer by monasteries.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientOffers {
@@ -859,7 +859,7 @@ pub struct ClientOffers {
 }
 
 /// Deck counts (contents never revealed).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientDeckCounts {
@@ -874,7 +874,7 @@ pub struct ClientDeckCounts {
 // =============================================================================
 
 /// Minimal dummy player info for solo mode display.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientDummyPlayer {
@@ -1042,7 +1042,7 @@ pub struct ClientPvpTargetPickerData {
 }
 
 /// Filtered Player vs. Player combat state sent to clients.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ClientPvpCombatState {
