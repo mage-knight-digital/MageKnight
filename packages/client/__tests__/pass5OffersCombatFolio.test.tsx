@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, type ReactNode } from "react";
 import { getYoga, LayoutSystem } from "@pixi/layout";
-import { Container, Graphics, Rectangle } from "pixi.js";
+import { Assets, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
 import {
   ABILITY_AMBUSH,
   ABILITY_ARCANE_IMMUNITY,
@@ -77,6 +77,7 @@ import {
 } from "../src/components/Combat/combatMathPreview";
 import {
   estimateEnemyPlateHeight,
+  FORTIFIED_ICON_ASSET_URL,
   getEnemyTraitTags,
   PixiEnemyCard,
   splitEnemyCardMoves,
@@ -764,6 +765,76 @@ describe("Pass 5 Wave 1: OfferView Sockets, 3-Band Combat Stage (Decision A1) & 
       } finally {
         await harness.cleanup();
         overlayLayer.destroy({ children: true });
+      }
+    });
+
+    it("renders the canonical icons/fortified.png sprite inside Band 2 Fortified and Unfortified chits", async () => {
+      expect(FORTIFIED_ICON_ASSET_URL).toContain("icons/fortified.png");
+      const fortTexture = new Texture({
+        source: Texture.WHITE.source,
+        frame: new Rectangle(0, 0, 256, 256),
+      });
+      Assets.cache.set(FORTIFIED_ICON_ASSET_URL, fortTexture);
+
+      const cards: EnemyCardData[] = [
+        {
+          enemy: createCombatEnemy({
+            instanceId: "enemy_site_fort",
+            enemyId: ENEMY_PROWLERS,
+            abilities: [],
+          }),
+          position: { x: 200, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isAtFortifiedSite: true,
+          moves: [],
+        },
+        {
+          enemy: createCombatEnemy({
+            instanceId: "enemy_unfort",
+            enemyId: ENEMY_DIGGERS,
+            abilities: [],
+          }),
+          position: { x: 440, y: 180 },
+          tokenRadius: 44,
+          width: 204,
+          isTargeted: false,
+          phase: COMBAT_PHASE_RANGED_SIEGE,
+          isAtFortifiedSite: false,
+          moves: [],
+        },
+      ];
+
+      const harness = createPixiDomHarness();
+      const { app, overlayLayer } = createMockPixiApp();
+      try {
+        await act(async () => {
+          harness.root.render(
+            <PixiAppProvider>
+              <PixiTestBinder app={app} overlayLayer={overlayLayer}>
+                <PixiEnemyCard enemies={cards} isNight={false} />
+              </PixiTestBinder>
+            </PixiAppProvider>,
+          );
+        });
+        const root = overlayLayer.children[0] as Container;
+        const fortCard = root.children.find((c) => c.label === "enemy-card-enemy_site_fort") as Container;
+        const fortBand2 = fortCard.children[1] as Container;
+        const fortSprite = fortBand2.children.find((c) => c.label === "trait-icon-fortified");
+        expect(fortSprite).toBeInstanceOf(Sprite);
+
+        const unfortCard = root.children.find((c) => c.label === "enemy-card-enemy_unfort") as Container;
+        const unfortBand2 = unfortCard.children[1] as Container;
+        const unfortSprite = unfortBand2.children.find((c) => c.label === "trait-icon-unfortified");
+        expect(unfortSprite).toBeInstanceOf(Sprite);
+        expect(unfortBand2.children.find((c) => c.label === "trait-icon-unfortified-slash")).toBeDefined();
+      } finally {
+        Assets.cache.remove(FORTIFIED_ICON_ASSET_URL);
+        await harness.cleanup();
+        overlayLayer.destroy({ children: true });
+        fortTexture.destroy(false);
       }
     });
 

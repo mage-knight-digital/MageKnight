@@ -40,6 +40,7 @@ import {
 } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust/types";
 import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
+import { assetUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { createCachedPixiLabelSprite } from "../../utils/cachedPixiTextTexture";
@@ -141,6 +142,49 @@ function getCachedChitPlateTexture(): Texture | null {
   if (!Assets.cache.has(UI_ART.combatTraitChitPlate)) return null;
   const cached = Assets.get(UI_ART.combatTraitChitPlate);
   return isValidChitPlateTexture(cached) ? cached : null;
+}
+
+/** Canonical board-game stone battlement tower icon matching enemy tokens, Folio, and CombatPhaseTrack. */
+export const FORTIFIED_ICON_ASSET_URL = assetUrl("icons/fortified.png");
+
+/** Alpha bounding box of the stone tower inside `icons/fortified.png` (256x256, centered off-axis at x=152.5). */
+const FORTIFIED_ICON_TRIM_FRAME = { x: 84, y: 24, width: 138, height: 206 } as const;
+const trimmedFortifiedTextureCache = new WeakMap<Texture, Texture>();
+
+function isValidIconTexture(texture: unknown): texture is Texture {
+  return (
+    texture instanceof Texture &&
+    !texture.destroyed &&
+    Boolean(texture.source) &&
+    !texture.source.destroyed &&
+    texture.width > 0 &&
+    texture.height > 0
+  );
+}
+
+function getCachedFortifiedIconTexture(): Texture | null {
+  if (!Assets.cache.has(FORTIFIED_ICON_ASSET_URL)) return null;
+  const cached = Assets.get(FORTIFIED_ICON_ASSET_URL);
+  return isValidIconTexture(cached) ? cached : null;
+}
+
+function getTrimmedFortifiedTexture(baseTexture: Texture): Texture {
+  const existing = trimmedFortifiedTextureCache.get(baseTexture);
+  if (existing && !existing.destroyed && !baseTexture.source.destroyed) {
+    return existing;
+  }
+  const { x, y, width, height } = FORTIFIED_ICON_TRIM_FRAME;
+  const canTrim =
+    baseTexture.source.width >= x + width &&
+    baseTexture.source.height >= y + height;
+  const result = canTrim
+    ? new Texture({
+        source: baseTexture.source,
+        frame: new Rectangle(x, y, width, height),
+      })
+    : baseTexture;
+  trimmedFortifiedTextureCache.set(baseTexture, result);
+  return result;
 }
 
 /** Synchronize Pixi combat enemy plate and trim colors with Day (antique brass) vs Night (tarnished silver). */
@@ -1016,6 +1060,7 @@ function createDynamicStatusBand(
   height: number,
   isCompact: boolean,
   theme: EnemyCardTheme,
+  fortifiedIconTexture: Texture | null = null,
 ): Container {
   const container = new Container();
   container.label = "trait-badges";
@@ -1213,10 +1258,36 @@ function createDynamicStatusBand(
     traceChamferedRect(batchGraphics, x, 0, pillWidth, height, c);
     batchGraphics.stroke({ color: tag.stroke, width: 1.25 });
 
-    // 6. Sculpted emblem inside the left iron well
-    const glyphX = x + Math.round((activeWellWidth - activeIconSize) / 2);
-    const glyphY = Math.round((height - activeIconSize) / 2);
-    drawTraitGlyphAt(batchGraphics, tag.icon, tag.stroke, glyphX, glyphY, activeIconSize);
+    // 6. Sculpted emblem inside the left iron well — prefer canonical board-game PNG for fortified/unfortified
+    if ((tag.icon === "fortified" || tag.icon === "unfortified") && fortifiedIconTexture) {
+      const trimmed = getTrimmedFortifiedTexture(fortifiedIconTexture);
+      const iconSprite = new Sprite(trimmed);
+      iconSprite.label = `trait-icon-${tag.icon}`;
+      iconSprite.anchor.set(0.5);
+      const maxW = Math.max(8, activeWellWidth - 4);
+      const maxH = Math.max(10, height - 5);
+      const scale = Math.min(maxW / Math.max(trimmed.width, 1), maxH / Math.max(trimmed.height, 1));
+      iconSprite.scale.set(scale);
+      iconSprite.position.set(x + activeWellWidth / 2, height / 2);
+      if (tag.icon === "unfortified") {
+        iconSprite.alpha = 0.72;
+      }
+      container.addChild(iconSprite);
+      if (tag.icon === "unfortified") {
+        const slash = new Graphics();
+        slash.label = "trait-icon-unfortified-slash";
+        const pad = 3.5;
+        slash
+          .moveTo(x + pad, height - pad)
+          .lineTo(wellRight - pad, pad)
+          .stroke({ color: 0xe6645a, width: 1.8 });
+        container.addChild(slash);
+      }
+    } else {
+      const glyphX = x + Math.round((activeWellWidth - activeIconSize) / 2);
+      const glyphY = Math.round((height - activeIconSize) / 2);
+      drawTraitGlyphAt(batchGraphics, tag.icon, tag.stroke, glyphX, glyphY, activeIconSize);
+    }
 
     const textX = wellRight + activePadLeft;
     const textBudget = Math.max(24, pillWidth - activeWellWidth - activePadLeft - activePadRight);
@@ -1717,6 +1788,7 @@ function computeEnemyCardSignature(
   data: EnemyCardData,
   isNight: boolean,
   hasChitPlateTexture: boolean,
+  hasFortifiedIconTexture: boolean,
 ): string {
   const {
     enemy,
@@ -1751,6 +1823,7 @@ function computeEnemyCardSignature(
   return [
     isNight ? 1 : 0,
     hasChitPlateTexture ? 1 : 0,
+    hasFortifiedIconTexture ? 1 : 0,
     enemy.instanceId,
     enemy.name,
     enemy.attack,
@@ -1830,6 +1903,14 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
   );
+  const [fortifiedIconTexture, setFortifiedIconTexture] = useState<Texture | null>(
+    getCachedFortifiedIconTexture,
+  );
+  const needsFortifiedIcon = enemies.some((data) =>
+    getEnemyTraitTags(data, isNight).some(
+      (tag) => tag.icon === "fortified" || tag.icon === "unfortified",
+    ),
+  );
 
   useEffect(() => {
     if (chitPlateTexture) return;
@@ -1847,6 +1928,23 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
       isActive = false;
     };
   }, [chitPlateTexture]);
+
+  useEffect(() => {
+    if (fortifiedIconTexture || !needsFortifiedIcon) return;
+    let isActive = true;
+    Assets.load(FORTIFIED_ICON_ASSET_URL)
+      .then((loaded) => {
+        if (isActive && isValidIconTexture(loaded)) {
+          setFortifiedIconTexture(loaded);
+        }
+      })
+      .catch(() => {
+        // Headless/offline fallback stays on procedural battlements glyph.
+      });
+    return () => {
+      isActive = false;
+    };
+  }, [fortifiedIconTexture, needsFortifiedIcon]);
 
   const applyNameplateHoverHighlight = useCallback((targetEnemyId: string | null, force = false) => {
     if (!force && activeHoveredEnemyIdRef.current === targetEnemyId) return;
@@ -1879,7 +1977,12 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   }, [hoveredEnemyId, applyNameplateHoverHighlight]);
 
   const buildEnemyCard = useCallback(
-    (data: EnemyCardData, nightMode: boolean, chitTexture: Texture | null): Container => {
+    (
+      data: EnemyCardData,
+      nightMode: boolean,
+      chitTexture: Texture | null,
+      fortifiedTexture: Texture | null,
+    ): Container => {
       const {
         enemy,
         position,
@@ -1928,7 +2031,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
 
       // Band 2: Dynamic Battlefield Status Rail (ALWAYS RESERVED, FIXED HEIGHT, STRICTLY 1 ROW)
       const dynamicTags = getEnemyTraitTags(data, nightMode);
-      card.addChild(createDynamicStatusBand(dynamicTags, width, band2H, isCompact, theme));
+      card.addChild(
+        createDynamicStatusBand(dynamicTags, width, band2H, isCompact, theme, fortifiedTexture),
+      );
 
       // Band 3: Primary CTA / Phase Status Bar (EXACT IDENTICAL Y ACROSS EVERY ENEMY)
       const { primaryMove, secondaryMoves } = splitEnemyCardMoves(data);
@@ -2058,9 +2163,17 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
 
     let rebuiltAny = false;
     const activeChitTexture = isValidChitPlateTexture(chitPlateTexture) ? chitPlateTexture : null;
+    const activeFortifiedTexture = isValidIconTexture(fortifiedIconTexture)
+      ? fortifiedIconTexture
+      : null;
     for (const data of enemies) {
       const id = data.enemy.instanceId;
-      const signature = computeEnemyCardSignature(data, isNight, activeChitTexture !== null);
+      const signature = computeEnemyCardSignature(
+        data,
+        isNight,
+        activeChitTexture !== null,
+        activeFortifiedTexture !== null,
+      );
       const existing = renderedCards.get(id);
       if (
         existing &&
@@ -2082,7 +2195,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
         nameplateHoverRecordsRef.current.delete(id);
       }
 
-      const card = buildEnemyCard(data, isNight, activeChitTexture);
+      const card = buildEnemyCard(data, isNight, activeChitTexture, activeFortifiedTexture);
       root.addChild(card);
       renderedCards.set(id, { signature, container: card });
       if (arrived.has(id) || prefersReducedMotion()) continue;
@@ -2116,6 +2229,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     enemies,
     isNight,
     chitPlateTexture,
+    fortifiedIconTexture,
     buildEnemyCard,
     applyNameplateHoverHighlight,
   ]);
