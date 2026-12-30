@@ -7,7 +7,10 @@ import {
   ALL_HEROES,
   BASE_HEROES,
   HERO_ARYTHEA,
+  HERO_BRAEVALAR,
+  HERO_GOLDYX,
   HERO_KRANG,
+  HERO_NOROWAS,
   HERO_TOVAK,
   HERO_WOLFHAWK,
   MANA_BLACK,
@@ -36,7 +39,28 @@ import { HeroIntro } from "../src/components/Setup/HeroPicker";
 import { MusterStep } from "../src/components/Setup/MusterStep";
 import { MarchReview } from "../src/components/Setup/MarchReview";
 import { SETUP_SCENARIOS, getSetupScenarioMap } from "../src/components/Setup/SetupScreen";
-import { HERO_BASE_ARMOR, HERO_BASE_HAND_LIMIT, HERO_STARTING_DECK_SIZE, metaFor } from "../src/components/Setup/heroMeta";
+import {
+  CARD_ARYTHEA_BATTLE_VERSATILITY,
+  CARD_ARYTHEA_MANA_PULL,
+  CARD_AXE_THROW,
+  CARD_BRAEVALAR_DRUIDIC_PATHS,
+  CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+  CARD_GOLDYX_CRYSTAL_JOY,
+  CARD_GOLDYX_WILL_FOCUS,
+  CARD_KRANG_BATTLE_RAGE,
+  CARD_KRANG_RUTHLESS_COERCION,
+  CARD_KRANG_SAVAGE_HARVESTING,
+  CARD_NOROWAS_NOBLE_MANNERS,
+  CARD_NOROWAS_REJUVENATE,
+  CARD_TOVAK_COLD_TOUGHNESS,
+  CARD_TOVAK_INSTINCT,
+  CARD_WOLFHAWK_SWIFT_REFLEXES,
+  CARD_WOLFHAWK_TIRELESSNESS,
+  HERO_BASE_ARMOR,
+  HERO_BASE_HAND_LIMIT,
+  HERO_STARTING_DECK_SIZE,
+  metaFor,
+} from "../src/components/Setup/heroMeta";
 import {
   buildOfferPaneCards,
   computeEffectiveUnitRecruitCost,
@@ -78,13 +102,30 @@ describe("Wave 1: Game Identity, Atmosphere, Setup & HUD Craft", () => {
     });
 
     it("provides canonical mechanical profiles and complete signature cards for every hero", () => {
+      const expectedSignatureCards = {
+        [HERO_ARYTHEA]: [CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL],
+        [HERO_TOVAK]: [CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT],
+        [HERO_GOLDYX]: [CARD_GOLDYX_WILL_FOCUS, CARD_GOLDYX_CRYSTAL_JOY],
+        [HERO_NOROWAS]: [CARD_NOROWAS_NOBLE_MANNERS, CARD_NOROWAS_REJUVENATE],
+        [HERO_WOLFHAWK]: [
+          CARD_WOLFHAWK_SWIFT_REFLEXES,
+          CARD_WOLFHAWK_TIRELESSNESS,
+          CARD_AXE_THROW,
+        ],
+        [HERO_KRANG]: [
+          CARD_KRANG_SAVAGE_HARVESTING,
+          CARD_KRANG_RUTHLESS_COERCION,
+          CARD_KRANG_BATTLE_RAGE,
+        ],
+        [HERO_BRAEVALAR]: [CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_BRAEVALAR_DRUIDIC_PATHS],
+      } as const;
+
       for (const heroId of ALL_HEROES) {
         const meta = metaFor(heroId);
         expect(meta.baseArmor).toBe(HERO_BASE_ARMOR);
         expect(meta.handLimit).toBe(HERO_BASE_HAND_LIMIT);
         expect(meta.startingDeckSize).toBe(HERO_STARTING_DECK_SIZE);
-        const expectedCount = heroId === HERO_WOLFHAWK || heroId === HERO_KRANG ? 3 : 2;
-        expect(meta.signatureCards).toHaveLength(expectedCount);
+        expect(meta.signatureCards.map((c) => c.cardId)).toEqual([...expectedSignatureCards[heroId]]);
         expect(meta.playstyle.length).toBeGreaterThan(20);
       }
     });

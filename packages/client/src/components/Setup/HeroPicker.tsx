@@ -11,6 +11,7 @@ import {
   type FocusEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import { TEAM_A, TEAM_B, TEAM_LABELS } from "@mage-knight/shared";
 import { getManaIconUrl } from "../../assets/assetPaths";
@@ -111,6 +112,8 @@ function SignatureCardZoomModal({
   atlasReady,
   onClose,
 }: SignatureCardZoomModalProps) {
+  const held = useHeldKeyboard('[data-testid="signature-card-zoom-close"]');
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -124,6 +127,7 @@ function SignatureCardZoomModal({
 
   const modal = (
     <div
+      {...held}
       className="setup-sig-zoom-backdrop"
       data-testid="signature-card-zoom"
       role="dialog"

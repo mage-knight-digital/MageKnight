@@ -462,6 +462,7 @@ export function AdventureStep({
   const [focusedVariantKey, setFocusedVariantKey] = useState<VariantCatalogKey | null>(null);
   const [pinnedVariantKey, setPinnedVariantKey] = useState<VariantCatalogKey | null>(null);
   const isScrollingRef = useRef(false);
+  const lastEnteredKeyRef = useRef<VariantCatalogKey | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -498,6 +499,7 @@ export function AdventureStep({
   const handleRowMouseEnter = useCallback(
     (key: VariantCatalogKey) => {
       clearLeaveTimer();
+      lastEnteredKeyRef.current = key;
       if (isScrollingRef.current) return;
       clearHoverEnterTimer();
       hoverEnterTimerRef.current = setTimeout(() => {
@@ -513,6 +515,7 @@ export function AdventureStep({
   const handleRowMouseLeave = useCallback(() => {
     clearHoverEnterTimer();
     clearLeaveTimer();
+    lastEnteredKeyRef.current = null;
     leaveTimerRef.current = setTimeout(() => {
       setHoveredVariantKey(null);
       leaveTimerRef.current = null;
@@ -1048,6 +1051,16 @@ export function AdventureStep({
       scrollTimerRef.current = setTimeout(() => {
         isScrollingRef.current = false;
         scrollTimerRef.current = null;
+        const key = lastEnteredKeyRef.current;
+        if (key !== null) {
+          clearHoverEnterTimer();
+          hoverEnterTimerRef.current = setTimeout(() => {
+            hoverEnterTimerRef.current = null;
+            if (!isScrollingRef.current) {
+              setHoveredVariantKey(key);
+            }
+          }, HOVER_ENTER_DELAY_MS);
+        }
       }, SCROLL_SUPPRESS_MS);
       update();
     };
@@ -1653,20 +1666,20 @@ export function AdventureStep({
                     aria-label="Active variants"
                   >
                     {activeVariantChips.map((chip) => (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        role="listitem"
-                        className="setup-variants-ribbon__chip"
-                        data-testid={`active-variant-chip-${chip.id}`}
-                        aria-label={`Remove ${chip.label}`}
-                        onClick={chip.onRemove}
-                      >
-                        <span>{chip.label}</span>
-                        <span className="setup-variants-ribbon__remove" aria-hidden="true">
-                          ×
-                        </span>
-                      </button>
+                      <span key={chip.id} role="listitem">
+                        <button
+                          type="button"
+                          className="setup-variants-ribbon__chip"
+                          data-testid={`active-variant-chip-${chip.id}`}
+                          aria-label={`Remove ${chip.label}`}
+                          onClick={chip.onRemove}
+                        >
+                          <span>{chip.label}</span>
+                          <span className="setup-variants-ribbon__remove" aria-hidden="true">
+                            ×
+                          </span>
+                        </button>
+                      </span>
                     ))}
                   </div>
                 )}

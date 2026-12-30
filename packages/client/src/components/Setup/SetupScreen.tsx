@@ -42,6 +42,7 @@ import {
   GAME_LAUNCH_MODE_HOTSEAT,
   GAME_LAUNCH_MODE_SOLO,
   GAME_SEAT_CONTROLLER_LOCAL,
+  MAP_SHAPE_OPEN4,
   MAP_SHAPE_WEDGE,
   RAMPAGE_VARIANT_NONE,
   SCENARIO_BLITZ_CONQUEST_2P,
@@ -182,6 +183,7 @@ import { MusterStep } from "./MusterStep";
 import { MarchReview } from "./MarchReview";
 import { MEGAPOLIS_BLOCKED_BY_VOLKARE_CAMP_REASON } from "./variantCatalog";
 import {
+  OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS,
   TILE_STARTING_A,
   buildCanonicalScenarioPreview,
   buildCustomMapPreview,
@@ -189,6 +191,7 @@ import {
   diffCustomMapConfig,
   normalizeMapShapeId,
   validateCustomMapConfig,
+  type MapPreviewConstraints,
   type ResolvedMapSettings,
 } from "./customMapPreview";
 import type { MapShape } from "../../rust/generated/MapShape";
@@ -1521,12 +1524,19 @@ export function SetupScreen({
           ? MAP_SHAPE_WEDGE
           : undefined;
   const mapTiles = useMemo(() => {
+    const isLifeAndDeath = isLifeAndDeathScenario(selectedScenarioKey);
+    const constraintsForShape = (shapeId: MapShape): MapPreviewConstraints | undefined =>
+      isLifeAndDeath && shapeId === MAP_SHAPE_OPEN4
+        ? { forbiddenCityColumns: OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS }
+        : undefined;
+
     if (effectiveCustomMapOverride && effectiveCustomMapSettings && customMapError === null) {
       return buildCustomMapPreview(
         effectiveCustomMapSettings.mapShape,
         effectiveCustomMapSettings.countrysideTileCount,
         effectiveCustomMapSettings.coreTileCount,
-        effectiveCustomMapSettings.cityTileCount
+        effectiveCustomMapSettings.cityTileCount,
+        constraintsForShape(effectiveCustomMapSettings.mapShape)
       );
     }
     if (!defaultMapTiles) return undefined;
@@ -1535,7 +1545,9 @@ export function SetupScreen({
         return defaultMapTiles;
       }
       const shapeId = normalizeMapShapeId(scenarioMapDefaults.mapShape);
-      return shapeId ? buildCanonicalScenarioPreview(shapeId, defaultMapTiles) : defaultMapTiles;
+      return shapeId
+        ? buildCanonicalScenarioPreview(shapeId, defaultMapTiles, constraintsForShape(shapeId))
+        : defaultMapTiles;
     }
     // Training drills (Wedge): apply canonical balanced Wedge ordering too.
     if (defaultMapTiles[0]?.tileId === TILE_STARTING_A) {
@@ -1547,6 +1559,7 @@ export function SetupScreen({
     effectiveCustomMapSettings,
     customMapError,
     defaultMapTiles,
+    selectedScenarioKey,
     scenarioMapDefaults,
   ]);
 

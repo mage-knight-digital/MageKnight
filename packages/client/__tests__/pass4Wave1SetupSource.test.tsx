@@ -62,8 +62,22 @@ import {
   buildCustomMapPreview,
 } from "../src/components/Setup/customMapPreview";
 import {
+  CARD_ARYTHEA_BATTLE_VERSATILITY,
+  CARD_ARYTHEA_MANA_PULL,
   CARD_AXE_THROW,
+  CARD_BRAEVALAR_DRUIDIC_PATHS,
+  CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+  CARD_GOLDYX_CRYSTAL_JOY,
+  CARD_GOLDYX_WILL_FOCUS,
   CARD_KRANG_BATTLE_RAGE,
+  CARD_KRANG_RUTHLESS_COERCION,
+  CARD_KRANG_SAVAGE_HARVESTING,
+  CARD_NOROWAS_NOBLE_MANNERS,
+  CARD_NOROWAS_REJUVENATE,
+  CARD_TOVAK_COLD_TOUGHNESS,
+  CARD_TOVAK_INSTINCT,
+  CARD_WOLFHAWK_SWIFT_REFLEXES,
+  CARD_WOLFHAWK_TIRELESSNESS,
   HERO_PROFILE,
   metaFor,
 } from "../src/components/Setup/heroMeta";
@@ -101,19 +115,27 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
   describe("1. Hero signature card metadata, visual preview & 340px zoom lightbox", () => {
     it("documents all 16 canonical signature cards across all 7 heroes (including Wolfhawk Axe Throw and Krang Battle Rage) and fixes Krang variant copy", () => {
       let totalCards = 0;
-      const expectedCounts = {
-        [HERO_ARYTHEA]: 2,
-        [HERO_TOVAK]: 2,
-        [HERO_GOLDYX]: 2,
-        [HERO_NOROWAS]: 2,
-        [HERO_WOLFHAWK]: 3,
-        [HERO_KRANG]: 3,
-        [HERO_BRAEVALAR]: 2,
+      const expectedCardIds = {
+        [HERO_ARYTHEA]: [CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL],
+        [HERO_TOVAK]: [CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT],
+        [HERO_GOLDYX]: [CARD_GOLDYX_WILL_FOCUS, CARD_GOLDYX_CRYSTAL_JOY],
+        [HERO_NOROWAS]: [CARD_NOROWAS_NOBLE_MANNERS, CARD_NOROWAS_REJUVENATE],
+        [HERO_WOLFHAWK]: [
+          CARD_WOLFHAWK_SWIFT_REFLEXES,
+          CARD_WOLFHAWK_TIRELESSNESS,
+          CARD_AXE_THROW,
+        ],
+        [HERO_KRANG]: [
+          CARD_KRANG_SAVAGE_HARVESTING,
+          CARD_KRANG_RUTHLESS_COERCION,
+          CARD_KRANG_BATTLE_RAGE,
+        ],
+        [HERO_BRAEVALAR]: [CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_BRAEVALAR_DRUIDIC_PATHS],
       } as const;
 
       for (const heroId of ALL_HEROES) {
         const profile = HERO_PROFILE[heroId];
-        expect(profile.signatureCards).toHaveLength(expectedCounts[heroId]);
+        expect(profile.signatureCards.map((c) => c.cardId)).toEqual([...expectedCardIds[heroId]]);
         totalCards += profile.signatureCards.length;
         for (const card of profile.signatureCards) {
           expect(card.cardId.length).toBeGreaterThan(0);
@@ -150,19 +172,32 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         expect(axeBtn?.textContent).toContain("Move 2 or Ranged Attack 1");
         expect(axeBtn?.textContent).toContain("Ranged Attack 3 (+1 Fame per enemy defeated)");
 
-        // Click card -> opens zoom lightbox portal
-        act(() => axeBtn?.click());
+        // Focus card button, click -> opens zoom lightbox portal and moves focus into dialog
+        act(() => {
+          axeBtn?.focus();
+          axeBtn?.click();
+        });
         const zoom = dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]');
         expect(zoom).not.toBeNull();
         expect(zoom?.textContent).toContain("Axe Throw");
         expect(zoom?.textContent).toContain("Ranged Attack 3 (+1 Fame per enemy defeated)");
 
-        // Close button dismisses lightbox
+        // Close button receives initial focus and Tab stays contained inside dialog
         const closeBtn = dom.happyWindow.document.body.querySelector(
           '[data-testid="signature-card-zoom-close"]',
         ) as HTMLButtonElement | null;
         expect(closeBtn).not.toBeNull();
+        expect(dom.happyWindow.document.activeElement as unknown).toBe(closeBtn);
+        act(() => {
+          zoom?.dispatchEvent(
+            new dom.happyWindow.KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+          );
+        });
+        expect(dom.happyWindow.document.activeElement as unknown).toBe(closeBtn);
+
+        // Close button dismisses lightbox and restores focus to triggering card button
         act(() => closeBtn?.click());
+        expect(dom.happyWindow.document.activeElement as unknown).toBe(axeBtn);
         expect(dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]')).toBeNull();
 
         // Re-open and dismiss with Escape key
@@ -383,17 +418,11 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         });
         expect(dom.query('[data-testid="variant-detail-card"]')).toBeNull();
 
-        // Once scroll suppression expires, hovering for HOVER_ENTER_DELAY_MS opens the ledger cleanly
+        // Once scroll suppression expires, the row entered during suppression recovers cleanly without re-entering
         await act(async () => {
-          await new Promise((resolveTimer) => setTimeout(resolveTimer, SCROLL_SUPPRESS_MS + 25));
-        });
-        act(() => {
-          ambushRow.dispatchEvent(
-            new dom.happyWindow.MouseEvent("mouseover", { bubbles: true }) as unknown as Event,
+          await new Promise((resolveTimer) =>
+            setTimeout(resolveTimer, SCROLL_SUPPRESS_MS + HOVER_ENTER_DELAY_MS + 35),
           );
-        });
-        await act(async () => {
-          await new Promise((resolveTimer) => setTimeout(resolveTimer, HOVER_ENTER_DELAY_MS + 25));
         });
         expect(dom.query('[data-testid="variant-detail-card"]')?.getAttribute("data-variant-id")).toBe(
           VARIANT_KEY_AMBUSH,
@@ -420,6 +449,8 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
           `[data-testid="active-variant-chip-${VARIANT_KEY_AMBUSH}"]`,
         ) as HTMLButtonElement | null;
         expect(ambushChip).not.toBeNull();
+        expect(ambushChip?.getAttribute("role")).toBeNull();
+        expect(ambushChip?.parentElement?.getAttribute("role")).toBe("listitem");
         expect(ambushChip?.textContent).toContain(VARIANT_LABEL_AMBUSH);
 
         // 1-click remove chip disables Ambush immediately while keeping Rampage!

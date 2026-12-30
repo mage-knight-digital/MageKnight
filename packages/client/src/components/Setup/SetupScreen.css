@@ -9,7 +9,8 @@
 /* Buttons carry the palette too: the in-game connection notices use them
    outside .setup-screen. */
 .setup-screen,
-.setup-button {
+.setup-button,
+.setup-sig-zoom-backdrop {
   --day-ground: var(--table-ground, #263042);
   --day-deep: var(--table-deep, #1b212e);
   --day-ground-lit: var(--table-lit, #323c4e);

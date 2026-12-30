@@ -33,6 +33,14 @@ const E_OFFSET: HexCoord = { q: 3, r: -2 };
 const SE_OFFSET: HexCoord = { q: 2, r: 1 };
 const TOUCHING_TILE_DISTANCE = 3;
 
+export interface MapPreviewConstraints {
+  /** Columns where City tiles cannot be placed (e.g. Open 4 South col 2 in Life and Death). */
+  readonly forbiddenCityColumns?: readonly number[];
+}
+
+/** Open 4 southern flank column where Life and Death forbids placing City tiles. */
+export const OPEN4_LIFE_AND_DEATH_FORBIDDEN_CITY_COLUMNS: readonly number[] = [2];
+
 export const TILE_STARTING_A: TileId = "starting_a";
 const TILE_STARTING_B: TileId = "starting_b";
 const TILE_CORE_VOLKARE: TileId = "core_volkare";
@@ -355,12 +363,17 @@ function isCoastlineSlot(
 function isLegalExploreSlot(
   coord: HexCoord,
   isCore: boolean,
+  isCity: boolean,
   slot: TileSlot,
   shape: MapShapeId,
   rowBounds: Map<number, readonly [number, number]>,
-  placed: readonly ScenarioMapTile[]
+  placed: readonly ScenarioMapTile[],
+  constraints?: MapPreviewConstraints
 ): boolean {
   if (isCore && isCoastlineSlot(slot, shape, rowBounds)) {
+    return false;
+  }
+  if (isCity && constraints?.forbiddenCityColumns?.includes(slot.column)) {
     return false;
   }
   let adjCount = 0;
@@ -459,18 +472,28 @@ function sortSlotsForCore(
 
 function pickNextSlotIndex(
   remaining: readonly TileSlot[],
-  entry: { readonly tileId: TileId; readonly isCore: boolean },
+  entry: { readonly tileId: TileId; readonly isCore: boolean; readonly isCity: boolean },
   remainingCoreCount: number,
   shape: MapShapeId,
   rowBounds: Map<number, readonly [number, number]>,
-  placed: readonly ScenarioMapTile[]
+  placed: readonly ScenarioMapTile[],
+  constraints?: MapPreviewConstraints
 ): number {
   const ordered = entry.isCore
     ? sortSlotsForCore(remaining, shape, rowBounds)
     : sortSlotsForCountryside(remaining, shape, rowBounds);
 
   const legalSlots = ordered.filter((slot) =>
-    isLegalExploreSlot(slot.coord, entry.isCore, slot, shape, rowBounds, placed)
+    isLegalExploreSlot(
+      slot.coord,
+      entry.isCore,
+      entry.isCity,
+      slot,
+      shape,
+      rowBounds,
+      placed,
+      constraints
+    )
   );
   if (legalSlots.length === 0) return -1;
 
@@ -512,10 +535,11 @@ function pickNextSlotIndex(
 
 function tryGreedy(
   freeSlots: readonly TileSlot[],
-  deck: readonly { readonly tileId: TileId; readonly isCore: boolean }[],
+  deck: readonly { readonly tileId: TileId; readonly isCore: boolean; readonly isCity: boolean }[],
   initial: readonly ScenarioMapTile[],
   shape: MapShapeId,
-  rowBounds: Map<number, readonly [number, number]>
+  rowBounds: Map<number, readonly [number, number]>,
+  constraints?: MapPreviewConstraints
 ): ScenarioMapTile[] | null {
   const remaining = [...freeSlots];
   const placed = [...initial];
@@ -528,7 +552,8 @@ function tryGreedy(
       remainingCoreCount,
       shape,
       rowBounds,
-      placed
+      placed,
+      constraints
     );
     if (index === -1) return null;
     const [slot] = remaining.splice(index, 1);
@@ -544,13 +569,14 @@ function backtrack(
   countrysideSlots: readonly TileSlot[],
   coreSlots: readonly TileSlot[],
   slotIndexByKey: ReadonlyMap<string, number>,
-  deck: readonly { readonly tileId: TileId; readonly isCore: boolean }[],
+  deck: readonly { readonly tileId: TileId; readonly isCore: boolean; readonly isCity: boolean }[],
   deckIdx: number,
   shape: MapShapeId,
   rowBounds: Map<number, readonly [number, number]>,
   used: boolean[],
   placed: ScenarioMapTile[],
-  failed: Set<string>
+  failed: Set<string>,
+  constraints?: MapPreviewConstraints
 ): boolean {
   const entry = deck[deckIdx];
   if (!entry) return true;
@@ -562,7 +588,16 @@ function backtrack(
     const idx = slotIndexByKey.get(slot.key)!;
     if (
       used[idx] ||
-      !isLegalExploreSlot(slot.coord, entry.isCore, slot, shape, rowBounds, placed)
+      !isLegalExploreSlot(
+        slot.coord,
+        entry.isCore,
+        entry.isCity,
+        slot,
+        shape,
+        rowBounds,
+        placed,
+        constraints
+      )
     ) {
       continue;
     }
@@ -579,7 +614,8 @@ function backtrack(
         rowBounds,
         used,
         placed,
-        failed
+        failed,
+        constraints
       )
     ) {
       return true;
@@ -610,7 +646,8 @@ export function buildCanonicalMapPreview(
   shape: MapShapeId,
   countrysideTiles: readonly TileId[],
   coreTiles: readonly TileId[],
-  startingTileOverride?: TileId
+  startingTileOverride?: TileId,
+  constraints?: MapPreviewConstraints
 ): ScenarioMapTile[] {
   const totalTiles = 1 + countrysideTiles.length + coreTiles.length;
   const allSlots = generateSlots(shape, totalTiles);
@@ -633,12 +670,20 @@ export function buildCanonicalMapPreview(
   }
 
   const remainingDeck = [
-    ...countrysideTiles.slice(csIndex).map((tileId) => ({ tileId, isCore: false })),
-    ...coreTiles.map((tileId) => ({ tileId, isCore: true })),
+    ...countrysideTiles.slice(csIndex).map((tileId) => ({
+      tileId,
+      isCore: false,
+      isCity: false,
+    })),
+    ...coreTiles.map((tileId) => ({
+      tileId,
+      isCore: true,
+      isCity: isCityTileId(tileId),
+    })),
   ];
 
   const freeSlots = allSlots.filter((slot) => !slot.filled);
-  const greedy = tryGreedy(freeSlots, remainingDeck, placed, shape, rowBounds);
+  const greedy = tryGreedy(freeSlots, remainingDeck, placed, shape, rowBounds, constraints);
   if (greedy) return greedy;
 
   const countrysideSlots = sortSlotsForCountryside(freeSlots, shape, rowBounds);
@@ -658,7 +703,8 @@ export function buildCanonicalMapPreview(
     rowBounds,
     used,
     btPlaced,
-    failed
+    failed,
+    constraints
   );
   if (!solved) {
     throw new Error(
@@ -674,7 +720,8 @@ export function buildCanonicalMapPreview(
  */
 export function buildCanonicalScenarioPreview(
   shape: MapShapeId,
-  scenarioTiles: readonly ScenarioMapTile[]
+  scenarioTiles: readonly ScenarioMapTile[],
+  constraints?: MapPreviewConstraints
 ): ScenarioMapTile[] {
   const starting = scenarioTiles.find((t) => isStartingTileId(t.tileId))?.tileId;
   const countryside = scenarioTiles
@@ -683,7 +730,7 @@ export function buildCanonicalScenarioPreview(
   const coreAndCities = scenarioTiles
     .filter((t) => !isStartingTileId(t.tileId) && !isCountrysideTileId(t.tileId))
     .map((t) => t.tileId);
-  return buildCanonicalMapPreview(shape, countryside, coreAndCities, starting);
+  return buildCanonicalMapPreview(shape, countryside, coreAndCities, starting, constraints);
 }
 
 /**
@@ -693,14 +740,15 @@ export function buildCustomMapPreview(
   shape: MapShapeId,
   countrysideCount: number,
   coreCount: number,
-  cityCount: number
+  cityCount: number,
+  constraints?: MapPreviewConstraints
 ): ScenarioMapTile[] {
   const countryside = PREVIEW_COUNTRYSIDE_TILES.slice(0, countrysideCount);
   const core = [
     ...PREVIEW_CORE_TILES.slice(0, coreCount),
     ...PREVIEW_CITY_TILES.slice(0, cityCount),
   ];
-  return buildCanonicalMapPreview(shape, countryside, core);
+  return buildCanonicalMapPreview(shape, countryside, core, undefined, constraints);
 }
 
 /**
