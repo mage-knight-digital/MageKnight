@@ -9,10 +9,15 @@ Usage:
 """
 
 import json
+from pathlib import Path
 import sys
-sys.path.insert(0, "src")
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+import numpy as np
 from mk_python import PyVecEnv
+from mage_knight_sdk.sim.hero_selection import resolve_hero
+from mage_knight_sdk.sim.native_runner import DEFAULT_SCENARIO_ID
 from mage_knight_sdk.sim.rl.policy_gradient import ReinforcePolicy
 from mage_knight_sdk.sim.rl.vocabularies import ACTION_TYPE_VOCAB, SOURCE_VOCAB, CARD_VOCAB
 
@@ -151,15 +156,32 @@ def _extract_hand_from_step(ids, n):
 
 def load_policy(checkpoint_path: str) -> ReinforcePolicy:
     """Load a trained policy from checkpoint."""
-    policy, _meta = ReinforcePolicy.load_checkpoint(checkpoint_path)
+    policy, _meta = ReinforcePolicy.load_checkpoint(checkpoint_path, device_override="cpu")
     return policy
 
 
 # ── Episode replay ──────────────────────────────────────────────────────────
 
-def replay_seed(policy: ReinforcePolicy, seed: int, scenario_json: str, max_steps: int = 200):
+def replay_seed(
+    policy: ReinforcePolicy,
+    seed: int,
+    scenario_json: str,
+    max_steps: int = 200,
+    *,
+    hero: str = "arythea",
+    scenario_id: str = DEFAULT_SCENARIO_ID,
+    greedy: bool = False,
+):
     """Replay one episode with the trained policy. Returns dict with results."""
-    env = PyVecEnv(1, seed, "arythea", max_steps, scenario_json, encoder_version=2)
+    env = PyVecEnv(
+        1,
+        seed,
+        hero,
+        max_steps,
+        scenario_json,
+        scenario_id=scenario_id,
+        encoder_version=2,
+    )
 
     steps = []
     total_fame = 0
@@ -200,8 +222,13 @@ def replay_seed(policy: ReinforcePolicy, seed: int, scenario_json: str, max_step
             hand_counts[card] = max(hand_counts.get(card, 0), copies)
 
         # Use policy to choose action
-        actions, log_probs, values = policy.choose_actions_batch(batch)
-        action_idx = int(actions[0])
+        if greedy:
+            priors, _ = policy.evaluate_search_batch(batch)
+            action_idx = int(np.argmax(priors[0, :n]))
+            actions = np.array([action_idx], dtype=np.int32)
+        else:
+            actions, _log_probs, _values = policy.choose_actions_batch(batch)
+            action_idx = int(actions[0])
 
         chosen_ids = ids[action_idx] if action_idx < n else None
         chosen_scalars = scalars[action_idx] if action_idx < n else None
@@ -260,6 +287,9 @@ def replay_seed(policy: ReinforcePolicy, seed: int, scenario_json: str, max_step
 
     return {
         "seed": seed,
+        "hero": hero,
+        "scenario_id": scenario_id,
+        "greedy": greedy,
         "total_steps": len(steps),
         "total_fame": total_fame,
         "total_wounds": total_wounds,
@@ -415,11 +445,15 @@ def _build_scenario(args) -> dict:
         scenario["crystals"] = crystal_map
     if args.hand:
         scenario["hand_override"] = [c.strip() for c in args.hand.split(",")]
+    if args.player_level is not None:
+        scenario["player_level"] = args.player_level
+    if args.city_color is not None:
+        scenario["city_color"] = args.city_color
     return scenario
 
 
-def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> dict:
-    """Extract scenario dict from a curriculum phase."""
+def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> tuple[dict, str, str | None]:
+    """Extract scenario dict, phase name, and optional scenario_id from a curriculum phase."""
     from mage_knight_sdk.sim.rl.curriculum import CURRICULA
     if curriculum_name not in CURRICULA:
         print(f"Unknown curriculum: {curriculum_name}")
@@ -434,7 +468,7 @@ def _scenario_from_curriculum(curriculum_name: str, phase_idx: int) -> dict:
     if scenario_json is None:
         print(f"Phase '{phase.name}' is full_game — not a combat drill")
         sys.exit(1)
-    return json.loads(scenario_json), phase.name
+    return json.loads(scenario_json), phase.name, phase.scenario_id
 
 
 def _print_scenario_header(scenario: dict):
@@ -445,6 +479,10 @@ def _print_scenario_header(scenario: dict):
 
     if scenario.get("is_fortified"):
         parts.append(f"{_YELLOW}fortified{_RESET}")
+    if scenario.get("player_level") is not None:
+        parts.append(f"L{scenario['player_level']}")
+    if scenario.get("city_color") is not None:
+        parts.append(f"city: {_CYAN}{scenario['city_color']}{_RESET}")
 
     units = scenario.get("units", [])
     if units:
@@ -470,7 +508,7 @@ def _print_scenario_header(scenario: dict):
 
 # ── Main ────────────────────────────────────────────────────────────────────
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(
         description="Replay trained policy against combat drills",
@@ -488,29 +526,36 @@ Examples:
     parser.add_argument("checkpoint", help="Path to policy checkpoint (.pt)")
     parser.add_argument("--seeds", default="1-20", help="Seed range (e.g. '1-20' or '42')")
     parser.add_argument("--verbose", "-v", action="store_true", help="Show every action")
+    parser.add_argument("--hero", default="arythea", help="Hero name or 'random' for seeded rotation (default: arythea)")
+    parser.add_argument("--scenario-id", default=None, help=f"Solo scenario ID for Rust engine (default: phase scenario or {DEFAULT_SCENARIO_ID})")
     parser.add_argument("--enemy", default="diggers_1", help="Enemy token(s), comma-separated")
     parser.add_argument("--fortified", action="store_true", help="Fortified site")
     parser.add_argument("--units", default=None, help="Unit(s), comma-separated (e.g. peasants)")
     parser.add_argument("--crystals", default=None, help="Crystals (e.g. red=3 or red=3,blue=1)")
     parser.add_argument("--hand", default=None, help="Fixed hand override, comma-separated card IDs")
-    parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (default, guardsmen, progressive)")
+    parser.add_argument("--player-level", type=int, default=None, help="Optional player level (1..=10) for high-level city drills")
+    parser.add_argument("--city-color", choices=("red", "blue", "green", "white"), default=None, help="Optional city aura color for city assault drills")
+    parser.add_argument("--greedy", action="store_true", default=False, help="Use greedy (argmax) action selection instead of sampling")
+    parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (e.g. pure_neural_skill, solo_conquest_mixed, progressive)")
     parser.add_argument("--phase", type=int, default=None, help="Curriculum phase number (1-indexed)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # Build scenario
     phase_name = None
+    phase_scenario_id = None
     if args.curriculum:
         if args.phase is None:
             print("--curriculum requires --phase")
             sys.exit(1)
-        scenario, phase_name = _scenario_from_curriculum(args.curriculum, args.phase)
+        scenario, phase_name, phase_scenario_id = _scenario_from_curriculum(args.curriculum, args.phase)
     else:
         scenario = _build_scenario(args)
 
+    scenario_id = args.scenario_id or phase_scenario_id or DEFAULT_SCENARIO_ID
     scenario_json = json.dumps(scenario)
 
     # Parse seeds
-    if "-" in args.seeds:
+    if "-" in args.seeds and "," not in args.seeds:
         start, end = args.seeds.split("-")
         seeds = list(range(int(start), int(end) + 1))
     else:
@@ -522,6 +567,8 @@ Examples:
     if phase_name:
         print(f"  Curriculum phase: {_BOLD}{phase_name}{_RESET}")
     _print_scenario_header(scenario)
+    mode_label = "greedy" if args.greedy else "sampled"
+    print(f"  Hero: {args.hero} | Scenario ID: {scenario_id} | Mode: {mode_label}")
     print(f"  Seeds: {len(seeds)} ({args.seeds})")
     print()
 
@@ -532,7 +579,15 @@ Examples:
     total_cards_available = 0
 
     for seed in seeds:
-        result = replay_seed(policy, seed, scenario_json)
+        hero = resolve_hero(args.hero, seed)
+        result = replay_seed(
+            policy,
+            seed,
+            scenario_json,
+            hero=hero,
+            scenario_id=scenario_id,
+            greedy=args.greedy,
+        )
         kills += 1 if result["killed"] else 0
         total_steps_sum += result["total_steps"]
         total_wounds_sum += result["total_wounds"]
@@ -544,7 +599,7 @@ Examples:
             wound_str = f"  {_RED}{result['total_wounds']}W{_RESET}" if result["total_wounds"] else ""
             used = len(result["cards_played"])
             total = len(result["hand"])
-            print(f"  {_BOLD}Seed {seed}{_RESET}  {tag}  {result['total_steps']} steps  fame={result['total_fame']}{wound_str}  cards={used}/{total}")
+            print(f"  {_BOLD}Seed {seed} ({hero}){_RESET}  {tag}  {result['total_steps']} steps  fame={result['total_fame']}{wound_str}  cards={used}/{total}")
             _print_episode_verbose(result)
         else:
             _print_episode_summary(result)
@@ -558,7 +613,8 @@ Examples:
     print(f"  Avg wounds: {total_wounds_sum/n:.1f}")
     if total_cards_available > 0:
         print(f"  Avg cards used: {total_cards_used/n:.1f}/{total_cards_available/n:.1f}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

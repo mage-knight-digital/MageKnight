@@ -1188,5 +1188,297 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
             self.assertAlmostEqual(resumed_policy.config.entropy_coefficient, 0.01)
 
 
+class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
+    def test_clip_fraction_learning_rate_and_capped_entropy_floor(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            MAX_ENTROPY_FLOOR_BOOST_RATIO,
+            _compute_effective_entropy_coef,
+        )
+        from mage_knight_sdk.sim.rl.vec_env_runner import compute_gae_matrix
+
+        # Capped entropy_floor boost must never blow up when entropy collapses toward 0.
+        base_ent = 0.03
+        self.assertAlmostEqual(
+            _compute_effective_entropy_coef(base_ent, 0.8, entropy_floor=0.6), base_ent,
+        )
+        self.assertAlmostEqual(
+            _compute_effective_entropy_coef(base_ent, 0.3, entropy_floor=0.6), base_ent * 2.0,
+        )
+        self.assertAlmostEqual(
+            _compute_effective_entropy_coef(base_ent, 0.0, entropy_floor=0.6),
+            base_ent * MAX_ENTROPY_FLOOR_BOOST_RATIO,
+        )
+
+        # Real PPO batch tracks clip_fraction in [0, 1], learning_rate, and capped effective_entropy_coef.
+        policy = _small_policy(learning_rate=1e-2, entropy_coefficient=0.02)
+        env = PyVecEnv(
+            num_envs=2,
+            base_seed=21,
+            hero="arythea",
+            max_steps=8,
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=0,
+            encoder_version=2,
+        )
+        collection = collect_fixed_horizon_rollout(
+            env, policy, RewardConfig(), rollout_steps=8,
+        )
+        advantages, returns = compute_gae_matrix(collection.batch, 0.99, 0.95)
+        # Shift old log_probs to force ratio divergence and verify clip_fraction > 0.
+        collection.batch.log_probs[:] -= 1.0
+        stats = policy.optimize_ppo_batch(
+            collection.batch,
+            advantages=advantages,
+            returns=returns,
+            clip_epsilon=0.2,
+            ppo_epochs=2,
+            mini_batch_size=8,
+            entropy_floor=100.0,
+        )
+        self.assertGreater(stats.clip_fraction, 0.0)
+        self.assertLessEqual(stats.clip_fraction, 1.0)
+        self.assertAlmostEqual(stats.learning_rate, 1e-2, places=9)
+        self.assertAlmostEqual(
+            stats.effective_entropy_coef,
+            0.02 * MAX_ENTROPY_FLOOR_BOOST_RATIO,
+            places=9,
+        )
+
+    def test_lr_min_floor_and_cosine_schedule_plus_tb_and_ndjson_diagnostics(self) -> None:
+        import math
+        from mage_knight_sdk.cli.train_rl import _TBWriter, _append_metrics_log
+        from mage_knight_sdk.sim.rl.native_rl_runner import EpisodeTrainingStats
+        from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats
+
+        # 1. Linear & cosine schedule math + validation.
+        policy = _small_policy(learning_rate=1e-3)
+        self.assertAlmostEqual(
+            policy.update_learning_rate(1.0, min_lr_ratio=0.1, schedule="linear"), 1e-3,
+        )
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.5, min_lr_ratio=0.1, schedule="linear"), 5.5e-4,
+        )
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.0, min_lr_ratio=0.1, schedule="linear"), 1e-4,
+        )
+        self.assertAlmostEqual(
+            policy.update_learning_rate(1.0, min_lr_ratio=0.1, schedule="cosine"), 1e-3,
+        )
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.5, min_lr_ratio=0.1, schedule="cosine"), 5.5e-4,
+        )
+        expected_q = 1e-3 * (0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * 0.75)))
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.25, min_lr_ratio=0.1, schedule="cosine"), expected_q,
+        )
+        self.assertAlmostEqual(
+            policy.update_learning_rate(0.0, min_lr_ratio=0.1, schedule="cosine"), 1e-4,
+        )
+        with self.assertRaises(ValueError):
+            policy.update_learning_rate(0.5, min_lr_ratio=1.5)
+        with self.assertRaises(ValueError):
+            policy.update_learning_rate(0.5, schedule="exponential")
+
+        # 2. Invalid --min-lr-ratio fails fast in CLI before mkdir.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bad_ratio in ("-0.1", "1.1"):
+                bad_dir = root / f"bad_ratio_{bad_ratio}"
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = train_rl_main([
+                        "--ppo",
+                        "--episodes", "1",
+                        "--min-lr-ratio", bad_ratio,
+                        "--checkpoint-dir", str(bad_dir),
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("--min-lr-ratio", err.getvalue())
+                self.assertFalse(bad_dir.exists())
+
+            # 3. End-to-end cosine LR decay + min_lr_ratio + NDJSON/TB diagnostic fields.
+            run_dir = root / "cosine_run"
+            rc_ok = train_rl_main([
+                "--ppo",
+                "--curriculum", "solo_conquest",
+                "--hero", "arythea",
+                "--num-envs", "2",
+                "--rollout-steps", "4",
+                "--episodes", "4",
+                "--max-steps", "2",
+                "--ppo-epochs", "2",
+                "--mini-batch-size", "4",
+                "--learning-rate", "1e-3",
+                "--lr-decay",
+                "--lr-schedule", "cosine",
+                "--min-lr-ratio", "0.2",
+                "--no-combat-oracle",
+                "--no-commerce-oracle",
+                "--checkpoint-dir", str(run_dir),
+                "--no-final-checkpoint",
+                *_small_policy_args(),
+            ])
+            self.assertEqual(rc_ok, 0)
+            records = [
+                json.loads(line)
+                for line in (run_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertGreaterEqual(len(records), 4)
+            opt0 = records[0]["optimization"]
+            self.assertIn("clip_fraction", opt0)
+            self.assertIn("learning_rate", opt0)
+            self.assertAlmostEqual(opt0["learning_rate"], 1e-3, places=9)
+            self.assertGreaterEqual(opt0["epochs_used"], 1)
+
+        # 4. TensorBoard logs approx_kl, epochs_used, clip_fraction, learning_rate.
+        scalars: dict[str, float] = {}
+
+        class _CaptureWriter:
+            def add_scalar(self, tag: str, value: float, _step: int) -> None:
+                scalars[tag] = float(value)
+
+            def add_text(self, _tag: str, _text: str, _step: int) -> None:
+                pass
+
+        tb = _TBWriter.__new__(_TBWriter)
+        tb._writer = _CaptureWriter()
+        tb._max_fame = 0.0
+        tb._wrote_guide = True
+        stats = EpisodeTrainingStats(
+            outcome="ended",
+            steps=10,
+            total_reward=12.0,
+            optimization=OptimizationStats(
+                loss=-0.1,
+                total_reward=12.0,
+                mean_reward=1.2,
+                entropy=0.7,
+                action_count=10,
+                critic_loss=0.3,
+                epochs_used=3,
+                approx_kl=0.014,
+                effective_entropy_coef=0.03,
+                clip_fraction=0.125,
+                learning_rate=2.5e-4,
+            ),
+        )
+        tb.log_episode(1, stats, fame=6)
+        self.assertAlmostEqual(scalars["optimization/approx_kl"], 0.014)
+        self.assertAlmostEqual(scalars["optimization/epochs_used"], 3.0)
+        self.assertAlmostEqual(scalars["optimization/clip_fraction"], 0.125)
+        self.assertAlmostEqual(scalars["optimization/learning_rate"], 2.5e-4)
+
+        # 5. combat_fame does NOT subtract tiles_explored on zero-tile-fame solo_conquest.
+        with tempfile.TemporaryDirectory() as tmp:
+            sc_log = Path(tmp) / "sc.ndjson"
+            fr_log = Path(tmp) / "fr.ndjson"
+            _append_metrics_log(
+                path=sc_log, episode=0, seed=1, stats=stats,
+                fame=6, tiles_explored=4, scenario_id="solo_conquest",
+            )
+            _append_metrics_log(
+                path=fr_log, episode=0, seed=1, stats=stats,
+                fame=6, tiles_explored=4, scenario_id="first_reconnaissance",
+            )
+            sc_rec = json.loads(sc_log.read_text(encoding="utf-8"))
+            fr_rec = json.loads(fr_log.read_text(encoding="utf-8"))
+            self.assertEqual(sc_rec["combat_fame"], 6)
+            self.assertEqual(fr_rec["combat_fame"], 2)
+
+    def test_generate_replays_and_replay_policy_solo_conquest_flags(self) -> None:
+        import importlib.util
+
+        scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
+
+        def _load_script(name: str) -> Any:
+            spec = importlib.util.spec_from_file_location(name, scripts_dir / f"{name}.py")
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        gen_mod = _load_script("generate_replays")
+        rep_mod = _load_script("replay_policy")
+
+        policy = _small_policy()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "v2_policy.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1, "seed": 1})
+
+            # 1. generate_replays.py supports --scenario-id solo_conquest, --expansions, --greedy.
+            out1 = root / "replays_1"
+            out2 = root / "replays_2"
+            for out_dir in (out1, out2):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    rc = gen_mod.main([
+                        str(ckpt),
+                        "--scenario-id", "solo_conquest",
+                        "--expansions", "krang",
+                        "--hero", "krang",
+                        "--seeds", "1",
+                        "--max-steps", "50",
+                        "--greedy",
+                        "--output-dir", str(out_dir),
+                    ])
+                self.assertEqual(rc, 0)
+            file1 = next(out1.glob("seed_1_krang_*score.json"))
+            file2 = next(out2.glob("seed_1_krang_*score.json"))
+            data1 = json.loads(file1.read_text(encoding="utf-8"))
+            data2 = json.loads(file2.read_text(encoding="utf-8"))
+            self.assertEqual(data1["scenario_id"], "solo_conquest")
+            self.assertEqual(data1["enabled_expansions"], ["krang"])
+            self.assertEqual(data1["hero"], "krang")
+            self.assertEqual(data1["actions"], data2["actions"])
+            self.assertGreater(len(data1["actions"]), 0)
+
+            # 2. replay_policy.py supports --hero, --scenario-id, --player-level, --city-color, --greedy.
+            rep_stdout = io.StringIO()
+            with contextlib.redirect_stdout(rep_stdout):
+                rc_rep = rep_mod.main([
+                    str(ckpt),
+                    "--seeds", "1-2",
+                    "--hero", "random",
+                    "--scenario-id", "solo_conquest",
+                    "--enemy", "guardsmen_1",
+                    "--fortified",
+                    "--player-level", "5",
+                    "--city-color", "white",
+                    "--greedy",
+                ])
+            self.assertEqual(rc_rep, 0)
+            rep_out = rep_stdout.getvalue()
+            self.assertIn("L5", rep_out)
+            self.assertIn("white", rep_out)
+            self.assertIn("Scenario ID: solo_conquest", rep_out)
+            self.assertIn("Mode: greedy", rep_out)
+
+            # Deterministic greedy replay_seed produces identical actions across calls.
+            drill_json = json.dumps({
+                "type": "CombatDrill",
+                "enemy_tokens": ["prowlers_1"],
+                "is_fortified": False,
+                "player_level": 5,
+                "city_color": "blue",
+            })
+            r1 = rep_mod.replay_seed(
+                policy, 3, drill_json, max_steps=15,
+                hero="tovak", scenario_id="solo_conquest", greedy=True,
+            )
+            r2 = rep_mod.replay_seed(
+                policy, 3, drill_json, max_steps=15,
+                hero="tovak", scenario_id="solo_conquest", greedy=True,
+            )
+            self.assertEqual(r1["hero"], "tovak")
+            self.assertEqual(r1["scenario_id"], "solo_conquest")
+            self.assertEqual(
+                [s["chosen_idx"] for s in r1["steps"]],
+                [s["chosen_idx"] for s in r2["steps"]],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -522,9 +522,71 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 rc2 = colab_train.main(resume_args)
             self.assertEqual(rc2, 0)
-            self.assertIn("Auto-resuming from latest checkpoint:", stdout.getvalue())
-            self.assertIn("policy_ep_000004.pt", stdout.getvalue())
+            out = stdout.getvalue()
+            self.assertIn("Auto-resuming from latest checkpoint:", out)
+            self.assertTrue(
+                "policy_phase_0_full_game.pt" in out or "policy_ep_000004.pt" in out,
+                msg=out,
+            )
+            self.assertIn("--no-combat-oracle --no-commerce-oracle --target-kl 0.02", out)
             self.assertTrue((run_dir / "checkpoints" / "policy_ep_000008.pt").is_file())
+
+    def test_pure_neural_defaults_and_phase_checkpoint_fallback(self) -> None:
+        # 1. Default forwarding enables pure-neural mode + target-kl 0.02.
+        default_args = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-pure"),
+            use_bf16=False,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+        )
+        parsed_default = build_train_rl_parser().parse_args(default_args)
+        self.assertFalse(parsed_default.combat_oracle)
+        self.assertFalse(parsed_default.commerce_oracle)
+        self.assertAlmostEqual(parsed_default.target_kl, 0.02)
+
+        # 2. Explicit extra_args overrides are honored without being clobbered.
+        override_args = colab_train.build_train_rl_args(
+            checkpoint_dir=Path("/tmp/mk-override"),
+            use_bf16=False,
+            scenario_id="solo_conquest",
+            curriculum="solo_conquest_mixed",
+            extra_args=["--combat-oracle", "--commerce-oracle", "--target-kl", "0.05"],
+        )
+        parsed_override = build_train_rl_parser().parse_args(override_args)
+        self.assertTrue(parsed_override.combat_oracle)
+        self.assertTrue(parsed_override.commerce_oracle)
+        self.assertAlmostEqual(parsed_override.target_kl, 0.05)
+
+        # 3. find_latest_checkpoint falls back to policy_phase_*.pt when absent or strictly newer.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "phase_fallback"
+            ckpt_dir = run_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+
+            # Orphan phase temp files are ignored.
+            (ckpt_dir / ".policy_phase_9_corrupt.pt.tmp").write_bytes(b"bad")
+            (ckpt_dir / "policy_phase_8_corrupt.pt.tmp").write_bytes(b"bad")
+            self.assertIsNone(colab_train.find_latest_checkpoint(run_dir))
+
+            p0 = ckpt_dir / "policy_phase_0_warmup.pt"
+            p1 = ckpt_dir / "policy_phase_1_city.pt"
+            p0.write_bytes(b"p0")
+            p1.write_bytes(b"p1")
+            os.utime(p0, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(p1, ns=(2_000_000_000, 2_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), p1)
+
+            # Older policy_ep_*.pt loses to strictly newer policy_phase_*.pt.
+            ep10 = ckpt_dir / "policy_ep_000010.pt"
+            ep10.write_bytes(b"ep10")
+            os.utime(ep10, ns=(1_500_000_000, 1_500_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), p1)
+
+            # Newer policy_ep_*.pt wins over older policy_phase_*.pt.
+            ep20 = ckpt_dir / "policy_ep_000020.pt"
+            ep20.write_bytes(b"ep20")
+            os.utime(ep20, ns=(3_000_000_000, 3_000_000_000))
+            self.assertEqual(colab_train.find_latest_checkpoint(run_dir), ep20)
 
     def test_init_weights_stripped_on_auto_resume_and_rejected_with_explicit_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -892,9 +954,16 @@ class TestColabNotebookStructure(unittest.TestCase):
         self.assertIn("colab_train.py", combined)
         self.assertIn("tensorboard", combined)
         self.assertIn("PYTHONUNBUFFERED", combined)
+        self.assertIn("mage-knight-evaluate", combined)
+        self.assertIn("--device", combined)
+        self.assertIn("cuda", combined)
         # Thin launcher invariant: notebook must not duplicate PPO training loops.
         self.assertNotIn("optimize_ppo", combined)
         self.assertNotIn("ReinforcePolicy", combined)
+
+        eval_cells = [cell for cell in cells if cell.get("id") == "evaluate"]
+        self.assertEqual(len(eval_cells), 1)
+        compile("".join(eval_cells[0]["source"]), str(nb_path), "exec")
 
     def test_notebook_shutdown_drains_large_child_output_without_deadlock(self) -> None:
         """Execute the real notebook run-training cell and prove SIGTERM drains >1 MiB without deadlock."""
