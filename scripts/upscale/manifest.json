@@ -6029,9 +6029,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/altar_all_colors.png",
       "output_dims": "891x1024",
-      "output_sha256": "ab02e54d8289f4aeb8570b014f9eadda68a2213b06ec3b2fa518af00faaaf0dd",
-      "staged_rel": "staged/sites/ruins/altar_all_colors.png"
+      "output_sha256": "ab02e54d8289f4aeb8570b014f9eadda68a2213b06ec3b2fa518af00faaaf0dd"
     },
     {
       "id": "ruins/altar_blue",
@@ -6045,9 +6045,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/altar_blue.png",
       "output_dims": "891x1024",
-      "output_sha256": "50a52fd2783d2f019cfe10d57d4784adfbf9e868f65f17c1bc965d11af1c1b28",
-      "staged_rel": "staged/sites/ruins/altar_blue.png"
+      "output_sha256": "50a52fd2783d2f019cfe10d57d4784adfbf9e868f65f17c1bc965d11af1c1b28"
     },
     {
       "id": "ruins/altar_green",
@@ -6061,9 +6061,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/altar_green.png",
       "output_dims": "891x1024",
-      "output_sha256": "b624f792329d2a102c182d037b86555313f68485a5c94098f6254b887a4357cd",
-      "staged_rel": "staged/sites/ruins/altar_green.png"
+      "output_sha256": "b624f792329d2a102c182d037b86555313f68485a5c94098f6254b887a4357cd"
     },
     {
       "id": "ruins/altar_red",
@@ -6077,9 +6077,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/altar_red.png",
       "output_dims": "891x1024",
-      "output_sha256": "5a647169cb0b64aed08b04ea8bec4095232e7fba06d2ace5a0892a7a47b89672",
-      "staged_rel": "staged/sites/ruins/altar_red.png"
+      "output_sha256": "5a647169cb0b64aed08b04ea8bec4095232e7fba06d2ace5a0892a7a47b89672"
     },
     {
       "id": "ruins/altar_white",
@@ -6093,9 +6093,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/altar_white.png",
       "output_dims": "891x1024",
-      "output_sha256": "4ae4f34c32631e8d0de6b66dcc94600848886e023c28c679e2088f3ba4d4d3d3",
-      "staged_rel": "staged/sites/ruins/altar_white.png"
+      "output_sha256": "4ae4f34c32631e8d0de6b66dcc94600848886e023c28c679e2088f3ba4d4d3d3"
     },
     {
       "id": "ruins/enemy_brown_red_artifact_artifact",
@@ -6109,9 +6109,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_brown_red_artifact_artifact.png",
       "output_dims": "891x1024",
-      "output_sha256": "449e3b0e3d74a0b0ab15739f67db66e6f4658918c898b54ce1240f258556288f",
-      "staged_rel": "staged/sites/ruins/enemy_brown_red_artifact_artifact.png"
+      "output_sha256": "449e3b0e3d74a0b0ab15739f67db66e6f4658918c898b54ce1240f258556288f"
     },
     {
       "id": "ruins/enemy_brown_violet_spell_crystals",
@@ -6125,9 +6125,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_brown_violet_spell_crystals.png",
       "output_dims": "891x1024",
-      "output_sha256": "bc3684fd2389ecb18961c17c970316161caaca400d99a52915af8dcca73a4831",
-      "staged_rel": "staged/sites/ruins/enemy_brown_violet_spell_crystals.png"
+      "output_sha256": "bc3684fd2389ecb18961c17c970316161caaca400d99a52915af8dcca73a4831"
     },
     {
       "id": "ruins/enemy_green_brown_artifact",
@@ -6141,9 +6141,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_brown_artifact.png",
       "output_dims": "891x1024",
-      "output_sha256": "b4e3304822d2bee01618ef57112777efb46cee4aba1e36f343de6b898fc4790f",
-      "staged_rel": "staged/sites/ruins/enemy_green_brown_artifact.png"
+      "output_sha256": "b4e3304822d2bee01618ef57112777efb46cee4aba1e36f343de6b898fc4790f"
     },
     {
       "id": "ruins/enemy_green_green_crystals",
@@ -6157,9 +6157,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_green_crystals.png",
       "output_dims": "891x1024",
-      "output_sha256": "889c54b769de2863735f3f9d6602c9f2d5ada975c2aade40bfef98b1fd10799f",
-      "staged_rel": "staged/sites/ruins/enemy_green_green_crystals.png"
+      "output_sha256": "889c54b769de2863735f3f9d6602c9f2d5ada975c2aade40bfef98b1fd10799f"
     },
     {
       "id": "ruins/enemy_green_green_green_artifact",
@@ -6173,9 +6173,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_green_green_artifact.png",
       "output_dims": "891x1024",
-      "output_sha256": "78ee415038e8c2da3cbdcf248f850c467db675cc75ba8c0fdbab067d17faa546",
-      "staged_rel": "staged/sites/ruins/enemy_green_green_green_artifact.png"
+      "output_sha256": "78ee415038e8c2da3cbdcf248f850c467db675cc75ba8c0fdbab067d17faa546"
     },
     {
       "id": "ruins/enemy_green_grey_artifact_spell",
@@ -6189,9 +6189,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_grey_artifact_spell.png",
       "output_dims": "891x1024",
-      "output_sha256": "8dd1ea3a8d281c5cebccbdb499a0e11115990d61a3249bc26bb285b1868dc680",
-      "staged_rel": "staged/sites/ruins/enemy_green_grey_artifact_spell.png"
+      "output_sha256": "8dd1ea3a8d281c5cebccbdb499a0e11115990d61a3249bc26bb285b1868dc680"
     },
     {
       "id": "ruins/enemy_green_red_artifact_unit",
@@ -6205,9 +6205,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_red_artifact_unit.png",
       "output_dims": "891x1024",
-      "output_sha256": "e604bb799c1dfb29cf9ade5c355298431932644a6f5b2af0c3306550911c3138",
-      "staged_rel": "staged/sites/ruins/enemy_green_red_artifact_unit.png"
+      "output_sha256": "e604bb799c1dfb29cf9ade5c355298431932644a6f5b2af0c3306550911c3138"
     },
     {
       "id": "ruins/enemy_green_violet_artifact",
@@ -6221,9 +6221,9 @@
       "aspect_ratio": "1:1",
       "pad_to_3x4": false,
       "status": "installed",
+      "staged_rel": "staged/sites/ruins/enemy_green_violet_artifact.png",
       "output_dims": "891x1024",
-      "output_sha256": "e3e6f290664b9ea5ee56e6d118d3de328cbd40aa788097e46cbdadad58994012",
-      "staged_rel": "staged/sites/ruins/enemy_green_violet_artifact.png"
+      "output_sha256": "e3e6f290664b9ea5ee56e6d118d3de328cbd40aa788097e46cbdadad58994012"
     },
     {
       "id": "ruins/enemy_grey_brown_artifact",
@@ -6256,6 +6256,150 @@
       "staged_rel": "staged/sites/ruins/enemy_violet_violet_spell_unit.png",
       "output_dims": "891x1024",
       "output_sha256": "2c41a22e49084d36db9a26a85703a11a73cccafc02040af6276083f6dc119b46"
+    },
+    {
+      "id": "token_backs/brown",
+      "wave": "wave7_polish",
+      "batch": "token_backs",
+      "kind": "file",
+      "target_rel": "enemies/backs/brown.png",
+      "source_rel": "packages/client/public/assets/enemies/backs/brown.png",
+      "source_dims": "512x512",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/enemies/backs/brown.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "01a20d9adeda80579b1c7be4ee3e8f8011f0dd24e523a3637016d71d06057b00"
+    },
+    {
+      "id": "token_backs/green",
+      "wave": "wave7_polish",
+      "batch": "token_backs",
+      "kind": "file",
+      "target_rel": "enemies/backs/green.png",
+      "source_rel": "packages/client/public/assets/enemies/backs/green.png",
+      "source_dims": "512x512",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/enemies/backs/green.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "5bcea2445dca55ed9f3599757fa22f0e219cb040821645f1cbef4d7f5eabf290"
+    },
+    {
+      "id": "token_backs/red",
+      "wave": "wave7_polish",
+      "batch": "token_backs",
+      "kind": "file",
+      "target_rel": "enemies/backs/red.png",
+      "source_rel": "packages/client/public/assets/enemies/backs/red.png",
+      "source_dims": "512x512",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/enemies/backs/red.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "770a3bd6fe478975d4816e616e01da6afdfa466ade5e6ca37536dbc9affa076a"
+    },
+    {
+      "id": "token_backs/white",
+      "wave": "wave7_polish",
+      "batch": "token_backs",
+      "kind": "file",
+      "target_rel": "enemies/backs/white.png",
+      "source_rel": "packages/client/public/assets/enemies/backs/white.png",
+      "source_dims": "512x512",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/enemies/backs/white.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "66d1c0b852aa406d61e2510c81d5bba75ed7f6567d2cbfd3b1c05d523903823d"
+    },
+    {
+      "id": "token_backs/yellow",
+      "wave": "wave7_polish",
+      "batch": "token_backs",
+      "kind": "file",
+      "target_rel": "enemies/backs/yellow.png",
+      "source_rel": "packages/client/public/assets/enemies/backs/yellow.png",
+      "source_dims": "435x500",
+      "target_dims": "891x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/enemies/backs/yellow.png",
+      "output_dims": "891x1024",
+      "output_sha256": "d1bf9101e3334b7f81ff603cccbfc55de27ac6a706bc04f64a0e01fdfb21cc02"
+    },
+    {
+      "id": "round_boards/day_board",
+      "wave": "wave7_polish",
+      "batch": "round_boards",
+      "kind": "file",
+      "target_rel": "heroes/day_board.png",
+      "source_rel": "packages/client/public/assets/heroes/day_board.png",
+      "source_dims": "2000x989",
+      "target_dims": "2000x989",
+      "aspect_ratio": "16:9",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/heroes/day_board.png",
+      "output_dims": "2000x989",
+      "output_sha256": "0553a67dbe8420ae44f63c6d5c195425e9a698d8a0412afe014d5a2abf535d4d"
+    },
+    {
+      "id": "round_boards/night_board",
+      "wave": "wave7_polish",
+      "batch": "round_boards",
+      "kind": "file",
+      "target_rel": "heroes/night_board.png",
+      "source_rel": "packages/client/public/assets/heroes/night_board.png",
+      "source_dims": "2000x989",
+      "target_dims": "2000x989",
+      "aspect_ratio": "16:9",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/heroes/night_board.png",
+      "output_dims": "2000x989",
+      "output_sha256": "a13b1f99f36efa73fbbcb414923e1e5e4cc7706b86f7f70b2149d33b6661a845"
+    },
+    {
+      "id": "site_overlays/necropolis",
+      "wave": "wave7_polish",
+      "batch": "site_overlays",
+      "kind": "file",
+      "target_rel": "sites/necropolis.png",
+      "source_rel": "packages/client/public/assets/sites/necropolis.png",
+      "source_dims": "256x256",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/sites/necropolis.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "f1b4c54096782ba6d1b1f2157811d7b8789cd8cf26e6d1d1d08cb8a054f5d5a4"
+    },
+    {
+      "id": "site_overlays/graveyard",
+      "wave": "wave7_polish",
+      "batch": "site_overlays",
+      "kind": "file",
+      "target_rel": "sites/graveyard.png",
+      "source_rel": "packages/client/public/assets/sites/graveyard.png",
+      "source_dims": "256x256",
+      "target_dims": "1024x1024",
+      "aspect_ratio": "1:1",
+      "pad_to_3x4": false,
+      "status": "installed",
+      "staged_rel": "staged/sites/graveyard.png",
+      "output_dims": "1024x1024",
+      "output_sha256": "14d0a68d40651808ebbd25d2ffc9797f3619f0bade4ffac2f8b4a2febdd23f2b"
     }
   ]
 }

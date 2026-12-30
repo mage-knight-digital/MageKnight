@@ -308,6 +308,70 @@ def discover_items(main_repo: Path) -> list[dict[str, Any]]:
             }
         )
 
+    # Wave 7: Final polish — 5 token backs, 2 day/night round boards, 2 Shades of Tezla hex overlays
+    for color, src_dims, tgt_dims in (
+        ("brown", "512x512", "1024x1024"),
+        ("green", "512x512", "1024x1024"),
+        ("red", "512x512", "1024x1024"),
+        ("white", "512x512", "1024x1024"),
+        ("yellow", "435x500", "891x1024"),
+    ):
+        p = assets_dir / "enemies" / "backs" / f"{color}.png"
+        if p.exists():
+            items.append(
+                {
+                    "id": f"token_backs/{color}",
+                    "wave": "wave7_polish",
+                    "batch": "token_backs",
+                    "kind": "file",
+                    "target_rel": f"enemies/backs/{color}.png",
+                    "source_rel": str(p.relative_to(main_repo)),
+                    "source_dims": src_dims,
+                    "target_dims": tgt_dims,
+                    "aspect_ratio": "1:1",
+                    "pad_to_3x4": False,
+                    "status": "pending",
+                }
+            )
+
+    for board in ("day_board", "night_board"):
+        p = assets_dir / "heroes" / f"{board}.png"
+        if p.exists():
+            items.append(
+                {
+                    "id": f"round_boards/{board}",
+                    "wave": "wave7_polish",
+                    "batch": "round_boards",
+                    "kind": "file",
+                    "target_rel": f"heroes/{board}.png",
+                    "source_rel": str(p.relative_to(main_repo)),
+                    "source_dims": "2000x989",
+                    "target_dims": "2000x989",
+                    "aspect_ratio": "16:9",
+                    "pad_to_3x4": False,
+                    "status": "pending",
+                }
+            )
+
+    for overlay in ("necropolis", "graveyard"):
+        p = assets_dir / "sites" / f"{overlay}.png"
+        if p.exists():
+            items.append(
+                {
+                    "id": f"site_overlays/{overlay}",
+                    "wave": "wave7_polish",
+                    "batch": "site_overlays",
+                    "kind": "file",
+                    "target_rel": f"sites/{overlay}.png",
+                    "source_rel": str(p.relative_to(main_repo)),
+                    "source_dims": "256x256",
+                    "target_dims": "1024x1024",
+                    "aspect_ratio": "1:1",
+                    "pad_to_3x4": False,
+                    "status": "pending",
+                }
+            )
+
     return items
 
 
