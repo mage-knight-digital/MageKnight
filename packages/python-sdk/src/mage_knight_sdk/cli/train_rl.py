@@ -8,6 +8,7 @@ import json
 import subprocess
 
 import numpy as np
+from collections.abc import Sequence
 from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -202,11 +203,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scenario-id", default=DEFAULT_SCENARIO_ID, help=f"Solo scenario ID for Rust engine (default: {DEFAULT_SCENARIO_ID})")
     parser.add_argument("--expansions", nargs="*", default=None, help="Optional expansion names to enable on top of scenario defaults (e.g. lost_legion krang)")
 
-    parser.add_argument("--learning-rate", type=float, default=3e-4, help="Adam learning rate")
+    parser.add_argument("--learning-rate", type=float, default=None, help="Adam learning rate (default: 3e-4; preserved on --resume unless explicitly overridden)")
     parser.add_argument("--gamma", type=float, default=None, help="Discount factor: applied at turn boundaries in vectorized --curriculum training and per-action in native PPO / sequential REINFORCE (default: 0.99)")
     parser.add_argument("--gamma-intra", type=float, default=None, help="Intra-turn discount factor for vectorized --curriculum training (default: 1.0)")
-    parser.add_argument("--entropy-coef", type=float, default=0.03, help="Entropy regularization coefficient")
-    parser.add_argument("--critic-coef", type=float, default=0.5, help="Critic (value) loss coefficient")
+    parser.add_argument("--entropy-coef", type=float, default=None, help="Entropy regularization coefficient (default: 0.03; preserved on --resume unless explicitly overridden)")
+    parser.add_argument("--critic-coef", type=float, default=None, help="Critic (value) loss coefficient (default: 0.5; preserved on --resume unless explicitly overridden)")
     parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
     parser.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported; --no-bf16 disables on --resume)")
     parser.add_argument("--embedding-dim", type=int, default=32, help="Embedding dimension for entity IDs (default: 32)")
@@ -233,11 +234,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--wound-shaping-k", type=float, default=None, help="Potential-based wound shaping coefficient (default: 0.0)")
     parser.add_argument("--achievement-reward-scale", type=float, default=None, help="Reward scale for achievement deltas (default: 0.0; vectorized only)")
     parser.add_argument("--tile-explore-bonus", type=float, default=None, help="Progressive tile exploration bonus: Nth tile gives N * this value (default: 0.0)")
+    parser.add_argument("--game-score-delta-scale", type=float, default=None, help="Reward scale for official SoloLiveScore game_score_deltas (default: 0.0; vectorized only)")
+    parser.add_argument("--objective-score-delta-scale", type=float, default=None, help="Reward scale for SoloLiveScore objective_score_deltas (default: 0.0; vectorized only)")
 
     parser.add_argument("--checkpoint-dir", default=None, help="Run directory for checkpoints + logs (default: auto-generated under training/runs/)")
     parser.add_argument("--checkpoint-every", type=int, default=25, help="Save checkpoint every N episodes")
     parser.add_argument("--no-final-checkpoint", action="store_true", help="Do not save a final checkpoint at the end")
-    parser.add_argument("--resume", metavar="PATH", help="Resume from checkpoint (load policy + optimizer); run --episodes more from here")
+    checkpoint_source = parser.add_mutually_exclusive_group()
+    checkpoint_source.add_argument("--resume", metavar="PATH", help="Resume from checkpoint (load policy + optimizer + curriculum progress)")
+    checkpoint_source.add_argument("--init-weights", metavar="PATH", help="Initialize model weights only from checkpoint for cross-stage transfer (fresh optimizer, LR, Phase 0)")
 
     # PPO flags
     parser.add_argument("--ppo", action="store_true", help="Use PPO instead of REINFORCE")
@@ -326,24 +331,60 @@ def _apply_curriculum_reward_overrides(
     return replace(schedule, phases=updated_phases)
 
 
+def _merge_expansions(
+    phase_expansions: Sequence[str] | None,
+    cli_expansions: Sequence[str] | None,
+) -> list[str] | None:
+    """Merge phase-required and CLI expansions in order without duplicates."""
+    merged: list[str] = []
+    for group in (phase_expansions, cli_expansions):
+        if not group:
+            continue
+        for item in group:
+            if item not in merged:
+                merged.append(item)
+    return merged or None
+
+
+def _extract_resume_curriculum_state(resume_meta: dict[str, Any]) -> dict[str, int] | None:
+    """Validate and extract preemption-resume curriculum progress from checkpoint metadata."""
+    if "phase_index" not in resume_meta or "phase_episodes_done" not in resume_meta:
+        return None
+    phase_index = resume_meta["phase_index"]
+    phase_episodes_done = resume_meta["phase_episodes_done"]
+    if isinstance(phase_index, bool) or not isinstance(phase_index, int) or phase_index < 0:
+        raise ValueError(f"Invalid checkpoint metadata phase_index: {phase_index!r}")
+    if (
+        isinstance(phase_episodes_done, bool)
+        or not isinstance(phase_episodes_done, int)
+        or phase_episodes_done < 0
+    ):
+        raise ValueError(
+            f"Invalid checkpoint metadata phase_episodes_done: {phase_episodes_done!r}"
+        )
+    state: dict[str, int] = {
+        "phase_index": phase_index,
+        "phase_episodes_done": phase_episodes_done,
+    }
+    lr_total = resume_meta.get("lr_total_episodes")
+    if lr_total is not None:
+        if isinstance(lr_total, bool) or not isinstance(lr_total, int) or lr_total < 1:
+            raise ValueError(f"Invalid checkpoint metadata lr_total_episodes: {lr_total!r}")
+        state["lr_total_episodes"] = lr_total
+    return state
+
+
 def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
     """Resolve and validate the hero selection for vectorized curriculum training.
 
-    Adaptive curriculum plans pin a concrete hero; built-in curricula accept
-    either a concrete hero in ``ALL_HEROES`` or ``"random"`` (handled natively
-    by Rust ``PyVecEnv`` deterministic hero rotation).
+    Both built-in curricula and adaptive plans accept either a concrete hero in
+    ``ALL_HEROES`` or ``"random"`` (handled natively by Rust ``PyVecEnv``
+    deterministic 7-hero rotation).
     """
     normalized_arg = hero_arg.strip().lower()
     if schedule.hero is not None:
         schedule_hero = str(schedule.hero).strip().lower()
-        is_adaptive = bool(getattr(schedule, "source", None))
-        if is_adaptive:
-            if not schedule_hero or schedule_hero == "random" or schedule_hero not in ALL_HEROES:
-                raise ValueError(
-                    f"Invalid adaptive plan hero {schedule.hero!r}. "
-                    f"Expected one of: {', '.join(ALL_HEROES)}"
-                )
-        elif schedule_hero == "random":
+        if schedule_hero == "random":
             if normalized_arg == "random":
                 return "random"
             if not normalized_arg or normalized_arg not in ALL_HEROES:
@@ -351,10 +392,10 @@ def _resolve_curriculum_hero(schedule: Any, hero_arg: str) -> str:
                     f"Unknown --hero {hero_arg!r}. Expected 'random' or one of: {', '.join(ALL_HEROES)}"
                 )
             return normalized_arg
-        elif not schedule_hero or schedule_hero not in ALL_HEROES:
+        if not schedule_hero or schedule_hero not in ALL_HEROES:
             raise ValueError(
                 f"Invalid adaptive plan hero {schedule.hero!r}. "
-                f"Expected one of: {', '.join(ALL_HEROES)}"
+                f"Expected 'random' or one of: {', '.join(ALL_HEROES)}"
             )
         if normalized_arg != "random" and normalized_arg != schedule_hero:
             raise ValueError(
@@ -405,13 +446,26 @@ def main(argv: list[str] | None = None) -> int:
     explicit_rollout_steps = args.rollout_steps
     explicit_gamma = args.gamma
     explicit_gamma_intra = args.gamma_intra
+    explicit_learning_rate = args.learning_rate
+    explicit_entropy_coef = args.entropy_coef
+    explicit_critic_coef = args.critic_coef
     explicit_reward_norm = args.reward_norm
     args.episodes = explicit_episodes if explicit_episodes is not None else 100
     args.max_steps = explicit_max_steps if explicit_max_steps is not None else 10000
     args.rollout_steps = explicit_rollout_steps if explicit_rollout_steps is not None else DEFAULT_ROLLOUT_STEPS
     args.gamma = explicit_gamma if explicit_gamma is not None else 0.99
     args.gamma_intra = explicit_gamma_intra if explicit_gamma_intra is not None else 1.0
+    args.learning_rate = explicit_learning_rate if explicit_learning_rate is not None else 3e-4
+    args.entropy_coef = explicit_entropy_coef if explicit_entropy_coef is not None else 0.03
+    args.critic_coef = explicit_critic_coef if explicit_critic_coef is not None else 0.5
 
+    if not (0 <= args.seed < 2**31):
+        print(
+            f"--seed must be in [0, {2**31 - 1}] "
+            f"(seeds >= 2**31 are reserved for held-out evaluation suites), got {args.seed}",
+            file=sys.stderr,
+        )
+        return 2
     if args.episodes < 1:
         print("--episodes must be >= 1", file=sys.stderr)
         return 2
@@ -426,6 +480,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.num_envs is not None and args.num_envs < 1:
         print("--num-envs must be >= 1", file=sys.stderr)
+        return 2
+    if args.learning_rate < 0.0:
+        print("--learning-rate must be >= 0", file=sys.stderr)
+        return 2
+    if args.entropy_coef < 0.0:
+        print("--entropy-coef must be >= 0", file=sys.stderr)
+        return 2
+    if args.critic_coef < 0.0:
+        print("--critic-coef must be >= 0", file=sys.stderr)
         return 2
 
     if args.max_critic_loss > 0:
@@ -496,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
 
     resume_episode_offset = 0
     resume_reward_normalizer_state: dict[str, Any] | None = None
+    resume_curriculum_state: dict[str, int] | None = None
+    init_weights_meta: dict[str, Any] | None = None
     if args.resume:
         try:
             policy, resume_meta = ReinforcePolicy.load_checkpoint(
@@ -503,10 +568,20 @@ def main(argv: list[str] | None = None) -> int:
                 device_override=args.device,
                 use_bf16_override=args.bf16,
             )
+            resume_curriculum_state = _extract_resume_curriculum_state(resume_meta)
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-        if explicit_gamma is not None or explicit_gamma_intra is not None:
+        if any(
+            v is not None
+            for v in (
+                explicit_gamma,
+                explicit_gamma_intra,
+                explicit_learning_rate,
+                explicit_entropy_coef,
+                explicit_critic_coef,
+            )
+        ):
             try:
                 policy.config = replace(
                     policy.config,
@@ -516,12 +591,33 @@ def main(argv: list[str] | None = None) -> int:
                         if explicit_gamma_intra is not None
                         else policy.config.gamma_intra
                     ),
+                    learning_rate=(
+                        explicit_learning_rate
+                        if explicit_learning_rate is not None
+                        else policy.config.learning_rate
+                    ),
+                    entropy_coefficient=(
+                        explicit_entropy_coef
+                        if explicit_entropy_coef is not None
+                        else policy.config.entropy_coefficient
+                    ),
+                    critic_coefficient=(
+                        explicit_critic_coef
+                        if explicit_critic_coef is not None
+                        else policy.config.critic_coefficient
+                    ),
                 )
             except ValueError as error:
                 print(f"error: {error}", file=sys.stderr)
                 return 2
+            if explicit_learning_rate is not None:
+                for pg in policy._optimizer.param_groups:
+                    pg["lr"] = explicit_learning_rate
         args.gamma = policy.config.gamma
         args.gamma_intra = policy.config.gamma_intra
+        args.learning_rate = policy.config.learning_rate
+        args.entropy_coef = policy.config.entropy_coefficient
+        args.critic_coef = policy.config.critic_coefficient
         resume_episode_offset = resume_meta.get("episode", 0)
         saved_reward_normalizer = resume_meta.get("reward_normalizer")
         if isinstance(saved_reward_normalizer, dict):
@@ -532,7 +628,42 @@ def main(argv: list[str] | None = None) -> int:
             args.reward_norm = "rms"
         else:
             args.reward_norm = "none"
-        print(f"Resumed from {args.resume} (episode {resume_episode_offset})")
+        if resume_curriculum_state is not None:
+            print(
+                f"Resumed from {args.resume} "
+                f"(episode {resume_episode_offset}, "
+                f"phase_index={resume_curriculum_state['phase_index']}, "
+                f"phase_episodes_done={resume_curriculum_state['phase_episodes_done']})"
+            )
+        else:
+            print(f"Resumed from {args.resume} (episode {resume_episode_offset})")
+    elif args.init_weights:
+        args.reward_norm = explicit_reward_norm if explicit_reward_norm is not None else "none"
+        try:
+            policy, init_source_meta = ReinforcePolicy.load_weights(
+                args.init_weights,
+                gamma=args.gamma,
+                gamma_intra=args.gamma_intra,
+                learning_rate=args.learning_rate,
+                entropy_coefficient=args.entropy_coef,
+                critic_coefficient=args.critic_coef,
+                device_override=args.device,
+                use_bf16_override=bool(args.bf16),
+            )
+        except (FileNotFoundError, ValueError, RuntimeError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        init_weights_meta = {
+            "path": str(Path(args.init_weights).resolve()),
+            "source_episode": init_source_meta.get("episode"),
+            "source_phase": init_source_meta.get("phase"),
+            "source_phase_index": init_source_meta.get("phase_index"),
+            "source_reward_config": init_source_meta.get("reward_config"),
+        }
+        print(
+            f"Initialized weights from {args.init_weights} "
+            f"(fresh optimizer, lr={policy.config.learning_rate}, episode 0, Phase 0)"
+        )
     else:
         args.reward_norm = explicit_reward_norm if explicit_reward_norm is not None else "none"
         from mage_knight_sdk.sim.rl.policy_gradient import verify_mk_python_versions
@@ -579,6 +710,12 @@ def main(argv: list[str] | None = None) -> int:
         hero_display = "random (seeded rotation)"
     seed_display = f"{args.seed} (FIXED)" if args.fixed_seed else str(args.seed)
     print(f"Training episodes={args.episodes} seed={seed_display} max_steps={args.max_steps} algorithm={algo} hero={hero_display}")
+    effective_combat_oracle = bool(args.combat_oracle) if resolved_schedule is not None else False
+    effective_commerce_oracle = bool(args.commerce_oracle) if resolved_schedule is not None else False
+    print(
+        f"Oracles: combat_oracle={effective_combat_oracle} "
+        f"commerce_oracle={effective_commerce_oracle}"
+    )
 
     if resolved_schedule is not None:
         if args.curriculum_plan:
@@ -625,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"bf16={bf16_active}"
             )
 
-    if not args.resume:
+    if not args.resume or not (run_dir / "run_config.json").exists():
         _write_run_manifest(
             run_dir,
             args,
@@ -634,6 +771,7 @@ def main(argv: list[str] | None = None) -> int:
             curriculum_name=curriculum_label,
             curriculum_schedule=resolved_schedule,
             reward_overrides=explicit_reward_overrides,
+            init_weights=init_weights_meta,
         )
 
     # Recover running max fame from existing NDJSON so fame_max doesn't reset on resume.
@@ -659,6 +797,7 @@ def main(argv: list[str] | None = None) -> int:
                 args, policy, checkpoint_dir, metrics_path, tb,
                 resume_episode_offset, resume_reward_normalizer_state,
                 resolved_schedule,
+                resume_curriculum_state=resume_curriculum_state,
             )
         if args.ppo:
             return _train_ppo_native(
@@ -742,6 +881,7 @@ def _train_native_sequential(
                     "seed": seed,
                     "timestamp": datetime.now(UTC).isoformat(),
                 },
+                reward_config=reward_config,
             )
 
     if not args.no_final_checkpoint:
@@ -754,6 +894,7 @@ def _train_native_sequential(
                 "seed": _episode_seed(args, final_ep - 1),
                 "timestamp": datetime.now(UTC).isoformat(),
             },
+            reward_config=reward_config,
         )
         print(f"Final checkpoint: {final_path}")
 
@@ -965,6 +1106,7 @@ def _train_ppo_native(
                 reward_normalizer_state=(
                     reward_normalizer.state_dict() if reward_normalizer is not None else None
                 ),
+                reward_config=reward_config,
             )
 
     if not args.no_final_checkpoint:
@@ -980,6 +1122,7 @@ def _train_ppo_native(
             reward_normalizer_state=(
                 reward_normalizer.state_dict() if reward_normalizer is not None else None
             ),
+            reward_config=reward_config,
         )
         print(f"Final checkpoint: {final_path}")
 
@@ -1001,6 +1144,7 @@ def _train_curriculum(
     resume_episode_offset: int = 0,
     resume_reward_normalizer_state: dict[str, Any] | None = None,
     resolved_schedule: Any | None = None,
+    resume_curriculum_state: dict[str, int] | None = None,
 ) -> int:
     """Train with curriculum learning: iterate phases using fixed-horizon CSR PPO."""
     from mk_python import PyVecEnv
@@ -1032,17 +1176,50 @@ def _train_curriculum(
     scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
 
+    schedule_total_episodes = sum(p.episodes for p in schedule.phases)
+    if resume_curriculum_state is not None:
+        resume_phase_index = resume_curriculum_state["phase_index"]
+        resume_phase_episodes_done = resume_curriculum_state["phase_episodes_done"]
+        lr_total_episodes = max(
+            resume_curriculum_state.get("lr_total_episodes", schedule_total_episodes),
+            schedule_total_episodes,
+        )
+    else:
+        resume_phase_index = 0
+        resume_phase_episodes_done = 0
+        lr_total_episodes = resume_episode_offset + schedule_total_episodes
+
+    ran_any_phase = False
+    last_phase_idx = 0
+    last_phase_name = ""
+    last_phase_episodes_done = 0
+    last_reward_config = schedule.phases[-1].reward_config if schedule.phases else None
+
     for phase_idx, phase in enumerate(schedule.phases):
+        if phase_idx < resume_phase_index:
+            continue
+        phase_episodes_done = (
+            resume_phase_episodes_done if phase_idx == resume_phase_index else 0
+        )
+        if phase_episodes_done >= phase.episodes:
+            continue
+
+        ran_any_phase = True
+        phase_scenario_id = phase.scenario_id if phase.scenario_id is not None else scenario_id
+        phase_expansions = _merge_expansions(phase.enabled_expansions, enabled_expansions)
+
         print(f"\n{'=' * 88}")
         print(f"Phase {phase_idx + 1}/{len(schedule.phases)}: {phase.name}")
         print(
-            f"  Scenario: {phase.scenario.kind} ({scenario_id}) | "
+            f"  Scenario: {phase.scenario.kind} ({phase_scenario_id}) | "
             f"Envs: {num_envs} × T={rollout_steps} | "
-            f"Episodes: {phase.episodes} | Max steps: {phase.max_steps}"
+            f"Episodes: {phase_episodes_done}/{phase.episodes} | Max steps: {phase.max_steps}"
         )
         print(
             "  Rewards: "
             f"fame_scale={phase.reward_config.fame_delta_scale} "
+            f"game_score_scale={phase.reward_config.game_score_delta_scale} "
+            f"objective_scale={phase.reward_config.objective_score_delta_scale} "
             f"step_penalty={phase.reward_config.step_penalty} "
             f"end_bonus={phase.reward_config.terminal_end_bonus} "
             f"terminal_fame_scale={phase.reward_config.terminal_fame_scale}"
@@ -1065,13 +1242,12 @@ def _train_curriculum(
             early_term_fame_step=phase.resolve_early_term_fame_step(
                 args.early_term_fame_step,
             ),
-            scenario_id=scenario_id,
-            enabled_expansions=enabled_expansions,
+            scenario_id=phase_scenario_id,
+            enabled_expansions=phase_expansions,
             encoder_version=2,
         )
 
         tracker = EpisodeTracker()
-        phase_episodes_done = 0
 
         while phase_episodes_done < phase.episodes:
             prev_global_ep = global_ep
@@ -1133,12 +1309,9 @@ def _train_curriculum(
                     gamma_intra=policy.config.gamma_intra,
                 )
 
-                # Linear LR decay (based on total progress across all phases)
+                # Monotonic LR decay anchored to lr_total_episodes across preemptions
                 if getattr(args, "lr_decay", False):
-                    total_episodes = sum(p.episodes for p in schedule.phases)
-                    progress_remaining = 1.0 - global_ep / max(
-                        resume_episode_offset + total_episodes, 1,
-                    )
+                    progress_remaining = 1.0 - global_ep / max(lr_total_episodes, 1)
                     policy.update_learning_rate(progress_remaining)
 
                 opt_stats = policy.optimize_ppo_batch(
@@ -1249,11 +1422,14 @@ def _train_curriculum(
                         "episode": global_ep,
                         "phase": phase.name,
                         "phase_index": phase_idx,
+                        "phase_episodes_done": phase_episodes_done,
+                        "lr_total_episodes": lr_total_episodes,
                         "timestamp": datetime.now(UTC).isoformat(),
                     },
                     reward_normalizer_state=(
                         reward_normalizer.state_dict() if reward_normalizer is not None else None
                     ),
+                    reward_config=phase.reward_config,
                 )
 
         # Phase boundary checkpoint
@@ -1264,25 +1440,44 @@ def _train_curriculum(
                 "episode": global_ep,
                 "phase": phase.name,
                 "phase_index": phase_idx,
+                "phase_episodes_done": phase_episodes_done,
+                "lr_total_episodes": lr_total_episodes,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
             reward_normalizer_state=(
                 reward_normalizer.state_dict() if reward_normalizer is not None else None
             ),
+            reward_config=phase.reward_config,
         )
         print(f"Phase checkpoint: {cp_path}")
+        last_phase_idx = phase_idx
+        last_phase_name = phase.name
+        last_phase_episodes_done = phase_episodes_done
+        last_reward_config = phase.reward_config
 
-    if not args.no_final_checkpoint:
+    if not ran_any_phase:
+        print(
+            "All curriculum phases already completed at checkpoint "
+            f"(episode={global_ep}, phase_index={resume_phase_index}, "
+            f"phase_episodes_done={resume_phase_episodes_done}); "
+            "pass --init-weights to start a new stage from Phase 0."
+        )
+    elif not args.no_final_checkpoint:
         final_path = checkpoint_dir / "policy_final.pt"
         policy.save_checkpoint(
             final_path,
             metadata={
                 "episode": global_ep,
+                "phase": last_phase_name,
+                "phase_index": last_phase_idx,
+                "phase_episodes_done": last_phase_episodes_done,
+                "lr_total_episodes": lr_total_episodes,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
             reward_normalizer_state=(
                 reward_normalizer.state_dict() if reward_normalizer is not None else None
             ),
+            reward_config=last_reward_config,
         )
         print(f"Final checkpoint: {final_path}")
 
@@ -1365,6 +1560,7 @@ def _write_run_manifest(
     curriculum_name: str | None = None,
     curriculum_schedule: Any | None = None,
     reward_overrides: dict[str, float] | None = None,
+    init_weights: dict[str, Any] | None = None,
 ) -> None:
     """Write run_config.json with policy/reward config and CLI args for reproducibility."""
     manifest: dict[str, Any] = {
@@ -1374,6 +1570,8 @@ def _write_run_manifest(
         "reward": None if curriculum_name else asdict(reward_config),
         "cli": vars(args),
     }
+    if init_weights is not None:
+        manifest["init_weights"] = init_weights
     if curriculum_name:
         from mage_knight_sdk.sim.rl.curriculum import CURRICULA
         schedule = curriculum_schedule
@@ -1381,6 +1579,8 @@ def _write_run_manifest(
             schedule_fn = CURRICULA.get(curriculum_name)
             schedule = schedule_fn() if schedule_fn is not None else None
         if schedule is not None:
+            cli_scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
+            cli_expansions = _resolve_expansions(getattr(args, "expansions", None))
             manifest["curriculum"] = {
                 "name": curriculum_name,
                 "hero": schedule.hero,
@@ -1390,6 +1590,8 @@ def _write_run_manifest(
                     {
                         "name": p.name,
                         "scenario": {"kind": p.scenario.kind, **p.scenario.params},
+                        "scenario_id": p.scenario_id if p.scenario_id is not None else cli_scenario_id,
+                        "enabled_expansions": _merge_expansions(p.enabled_expansions, cli_expansions),
                         "episodes": p.episodes,
                         "max_steps": p.max_steps,
                         "early_term_fame_step": p.resolve_early_term_fame_step(
@@ -1508,6 +1710,8 @@ def _append_metrics_log(
             "wound_shaping": reward_breakdown.wound_shaping,
             "achievement": reward_breakdown.achievement,
             "tile_explore": reward_breakdown.tile_explore,
+            "game_score_delta": reward_breakdown.game_score_delta,
+            "objective_score_delta": reward_breakdown.objective_score_delta,
         }
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(record, sort_keys=True) + "\n")

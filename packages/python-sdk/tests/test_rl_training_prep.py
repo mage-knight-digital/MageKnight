@@ -1,0 +1,894 @@
+"""Behavioral tests for #1723 Slice 1: official-score rewards, 7-hero curricula,
+preemption-safe --resume, cross-stage --init-weights, reward_config checkpoint metadata,
+seed namespace safety, and startup oracle banner.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import numpy as np
+import torch
+
+from mage_knight_sdk.cli.train_rl import _train_curriculum, main as train_rl_main
+from mage_knight_sdk.sim.rl.curriculum import (
+    CURRICULA,
+    CurriculumPhase,
+    CurriculumSchedule,
+    TrainingScenario,
+    load_adaptive_curriculum_plan,
+)
+from mage_knight_sdk.sim.rl.policy_gradient import (
+    PolicyGradientConfig,
+    ReinforcePolicy,
+)
+from mage_knight_sdk.sim.rl.rewards import (
+    UNSUPPORTED_NATIVE_REWARD_FIELDS,
+    EpisodeRewardAccumulator,
+    RewardBreakdown,
+    RewardConfig,
+    StepRewardSignals,
+    validate_reward_config_for_native,
+)
+from mage_knight_sdk.sim.rl.vec_env_runner import (
+    EpisodeTracker,
+    collect_fixed_horizon_rollout,
+)
+
+
+def _small_policy_args() -> list[str]:
+    return [
+        "--device", "cpu",
+        "--embedding-dim", "8",
+        "--d-model", "32",
+        "--n-heads", "2",
+        "--n-layers", "1",
+        "--ffn-mult", "2",
+    ]
+
+
+def _small_policy(**overrides: Any) -> ReinforcePolicy:
+    kwargs: dict[str, Any] = {
+        "embedding_dim": 8,
+        "d_model": 32,
+        "n_heads": 2,
+        "n_layers": 1,
+        "ffn_mult": 2,
+        "device": "cpu",
+    }
+    kwargs.update(overrides)
+    return ReinforcePolicy(PolicyGradientConfig(**kwargs))
+
+
+class OfficialScoreRewardsTest(unittest.TestCase):
+    def test_accumulator_and_native_validation_for_score_and_objective_deltas(self) -> None:
+        self.assertIn("game_score_delta_scale", UNSUPPORTED_NATIVE_REWARD_FIELDS)
+        self.assertIn("objective_score_delta_scale", UNSUPPORTED_NATIVE_REWARD_FIELDS)
+
+        for field_name in ("game_score_delta_scale", "objective_score_delta_scale"):
+            with self.subTest(field_name=field_name):
+                with self.assertRaises(ValueError):
+                    validate_reward_config_for_native(RewardConfig(**{field_name: 1.0}))
+                with tempfile.TemporaryDirectory() as tmp:
+                    run_dir = Path(tmp) / "should_not_exist"
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        rc = train_rl_main([
+                            "--ppo",
+                            "--episodes", "1",
+                            "--checkpoint-dir", str(run_dir),
+                            f"--{field_name.replace('_', '-')}", "1.0",
+                        ])
+                    self.assertEqual(rc, 2)
+                    self.assertFalse(run_dir.exists())
+
+        cfg = RewardConfig(
+            fame_delta_scale=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=0.5,
+        )
+        acc = EpisodeRewardAccumulator()
+        r1 = acc.record_step(
+            cfg,
+            0.99,
+            StepRewardSignals(fame_delta=4, game_score_delta=14, objective_score_delta=10),
+        )
+        r2 = acc.record_step(
+            cfg,
+            0.99,
+            StepRewardSignals(fame_delta=6, game_score_delta=31, objective_score_delta=25),
+        )
+        self.assertAlmostEqual(r1, 14.0 + 5.0)
+        self.assertAlmostEqual(r2, 31.0 + 12.5)
+        bd = acc.breakdown()
+        self.assertAlmostEqual(bd.fame, 0.0)
+        self.assertAlmostEqual(bd.game_score_delta, 45.0)
+        self.assertAlmostEqual(bd.objective_score_delta, 17.5)
+
+        acc.reset()
+        self.assertEqual(acc.breakdown(), RewardBreakdown())
+
+    def test_vectorized_solo_conquest_game_score_telescoping_parity(self) -> None:
+        """Real Rust PyVecEnv Solo Conquest rollout confirms sum(game_score_deltas) == game_score."""
+        from mk_python import PyVecEnv
+
+        vec_env = PyVecEnv(
+            num_envs=4,
+            base_seed=101,
+            hero="random",
+            max_steps=4000,
+            combat_oracle=True,
+            commerce_oracle=True,
+            early_term_fame_step=0,
+            scenario_id="solo_conquest",
+            encoder_version=2,
+        )
+        policy = _small_policy()
+        reward_cfg = RewardConfig(
+            fame_delta_scale=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=0.0,
+            achievement_reward_scale=0.0,
+            wound_penalty=0.0,
+        )
+        tracker = EpisodeTracker()
+        natural_metas = []
+        for _ in range(40):
+            res = collect_fixed_horizon_rollout(
+                vec_env,
+                policy,
+                reward_cfg,
+                rollout_steps=64,
+                tracker=tracker,
+            )
+            natural_metas.extend(m for m in res.episode_metas if not m.truncated)
+            if natural_metas:
+                break
+
+        self.assertTrue(natural_metas, "Expected at least one natural-end solo_conquest episode")
+        for meta in natural_metas:
+            self.assertAlmostEqual(meta.reward_breakdown.game_score_delta, float(meta.game_score), places=5)
+            self.assertAlmostEqual(meta.total_reward, float(meta.game_score), places=5)
+            self.assertAlmostEqual(meta.reward_breakdown.fame, 0.0)
+            self.assertAlmostEqual(meta.reward_breakdown.achievement, 0.0)
+            self.assertAlmostEqual(meta.reward_breakdown.wound_penalty, 0.0)
+            self.assertAlmostEqual(meta.reward_breakdown.objective_score_delta, 0.0)
+
+    def test_vec_env_runner_wires_game_and_objective_score_deltas(self) -> None:
+        """City 1 (+10) and City 2 (+25) objective deltas propagate with zero double-counting."""
+        from mk_python import PyVecEnv
+
+        real_env = PyVecEnv(
+            num_envs=1,
+            base_seed=7,
+            hero="arythea",
+            max_steps=3,
+            scenario_id="solo_conquest",
+            encoder_version=2,
+        )
+
+        class _InjectedCityDeltaEnv:
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+                self._step = 0
+
+            def num_envs(self) -> int:
+                return self._inner.num_envs()
+
+            def seeds(self) -> list[int]:
+                return self._inner.seeds()
+
+            def heroes(self) -> list[str]:
+                return self._inner.heroes()
+
+            def encode_batch(self) -> dict[str, Any]:
+                return self._inner.encode_batch()
+
+            def step_batch(self, actions: Any) -> dict[str, Any]:
+                res = self._inner.step_batch(actions)
+                self._step += 1
+                if self._step == 1:
+                    res["objective_score_deltas"] = np.array([10], dtype=np.int32)
+                    res["game_score_deltas"] = np.array([14], dtype=np.int32)
+                elif self._step == 2:
+                    res["objective_score_deltas"] = np.array([25], dtype=np.int32)
+                    res["game_score_deltas"] = np.array([31], dtype=np.int32)
+                else:
+                    res["objective_score_deltas"] = np.array([0], dtype=np.int32)
+                    res["game_score_deltas"] = np.array([0], dtype=np.int32)
+                return res
+
+        policy = _small_policy()
+        reward_cfg = RewardConfig(
+            fame_delta_scale=0.0,
+            game_score_delta_scale=1.0,
+            objective_score_delta_scale=1.0,
+            achievement_reward_scale=0.0,
+            wound_penalty=0.0,
+            terminal_max_steps_penalty=0.0,
+        )
+        collection = collect_fixed_horizon_rollout(
+            _InjectedCityDeltaEnv(real_env),
+            policy,
+            reward_cfg,
+            rollout_steps=3,
+        )
+        self.assertEqual(collection.total_episodes, 1)
+        meta = collection.episode_metas[0]
+        self.assertAlmostEqual(meta.reward_breakdown.objective_score_delta, 35.0)
+        self.assertAlmostEqual(meta.reward_breakdown.game_score_delta, 45.0)
+        self.assertAlmostEqual(meta.total_reward, 80.0)
+
+
+class PureNeuralCurriculaAndAdaptivePlanTest(unittest.TestCase):
+    def test_combat_drill_serializes_player_level_and_city_color(self) -> None:
+        scenario = TrainingScenario.combat_drill(
+            enemy_tokens=["guardsmen_1", "thugs_1"],
+            is_fortified=True,
+            player_level=5,
+            city_color="white",
+        )
+        payload = json.loads(scenario.to_rust_json() or "{}")
+        self.assertEqual(payload["type"], "CombatDrill")
+        self.assertEqual(payload["player_level"], 5)
+        self.assertEqual(payload["city_color"], "white")
+        self.assertTrue(payload["is_fortified"])
+
+    def test_adaptive_plan_preserves_scenario_id_expansions_and_random_hero(self) -> None:
+        plan = {
+            "schema_version": 1,
+            "plan_type": "adaptive_curriculum",
+            "source_suite_id": "mk-solo-conquest-v1",
+            "source_suite_hash": "deadbeef",
+            "target_success_band": [0.4, 0.7],
+            "requirements": {"combat_oracle": False, "commerce_oracle": False},
+            "phases": [
+                {
+                    "name": "p1_city",
+                    "hero": "RANDOM",
+                    "episodes": 2,
+                    "max_steps": 4,
+                    "early_term_fame_step": 0,
+                    "scenario_id": "solo_conquest",
+                    "enabled_expansions": ["krang"],
+                    "scenario": {
+                        "type": "CombatDrill",
+                        "enemy_tokens": ["guardsmen_1"],
+                        "is_fortified": True,
+                        "player_level": 5,
+                        "city_color": "white",
+                    },
+                    "reward_config": {"game_score_delta_scale": 1.0, "fame_delta_scale": 0.0},
+                },
+            ],
+        }
+        import mk_python
+
+        real_vec_env = mk_python.PyVecEnv
+        recorded_kwargs: list[dict[str, Any]] = []
+
+        def recording_vec_env(*args: Any, **kwargs: Any) -> Any:
+            recorded_kwargs.append(dict(kwargs))
+            return real_vec_env(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan_path = root / "plan.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            schedule = load_adaptive_curriculum_plan(plan_path)
+            self.assertEqual(schedule.hero, "random")
+            self.assertEqual(schedule.phases[0].scenario_id, "solo_conquest")
+            self.assertEqual(schedule.phases[0].enabled_expansions, ("krang",))
+
+            run_dir = root / "adaptive_run"
+            with patch.object(mk_python, "PyVecEnv", side_effect=recording_vec_env):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--curriculum-plan", str(plan_path),
+                    "--expansions", "lost_legion",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--checkpoint-dir", str(run_dir),
+                    "--no-final-checkpoint",
+                    *_small_policy_args(),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(recorded_kwargs), 1)
+            self.assertEqual(recorded_kwargs[0]["hero"], "random")
+            self.assertEqual(recorded_kwargs[0]["scenario_id"], "solo_conquest")
+            self.assertEqual(recorded_kwargs[0]["enabled_expansions"], ["krang", "lost_legion"])
+            manifest = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["curriculum"]["phases"][0]["scenario_id"], "solo_conquest")
+            self.assertEqual(
+                manifest["curriculum"]["phases"][0]["enabled_expansions"],
+                ["krang", "lost_legion"],
+            )
+
+    def test_new_curricula_contracts_and_zero_warnings_across_all_seven_heroes(self) -> None:
+        """All 7 heroes step cleanly through every phase of pure_neural_skill, solo_conquest,
+        and solo_conquest_mixed with zero hand_override warnings and zero early_zero_fame cutoffs.
+        """
+        for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
+            self.assertIn(name, CURRICULA)
+            schedule = CURRICULA[name]()
+            self.assertEqual(schedule.hero, "random")
+            self.assertGreaterEqual(len(schedule.phases), 1)
+            for phase in schedule.phases:
+                self.assertEqual(phase.early_term_fame_step, 0, msg=f"{name}/{phase.name}")
+                if name in ("solo_conquest", "solo_conquest_mixed"):
+                    rc = phase.reward_config
+                    self.assertEqual(rc.game_score_delta_scale, 1.0, msg=f"{name}/{phase.name}")
+                    self.assertEqual(rc.fame_delta_scale, 0.0, msg=f"{name}/{phase.name}")
+                    self.assertEqual(rc.achievement_reward_scale, 0.0, msg=f"{name}/{phase.name}")
+                    self.assertEqual(rc.wound_penalty, 0.0, msg=f"{name}/{phase.name}")
+                    self.assertEqual(rc.objective_score_delta_scale, 0.0, msg=f"{name}/{phase.name}")
+
+        mixed_kinds = [p.scenario.kind for p in CURRICULA["solo_conquest_mixed"]().phases]
+        self.assertIn("full_game", mixed_kinds)
+        self.assertIn("combat_drill", mixed_kinds)
+        mixed_levels = {
+            p.scenario.params.get("player_level")
+            for p in CURRICULA["solo_conquest_mixed"]().phases
+            if p.scenario.kind == "combat_drill"
+        }
+        self.assertIn(5, mixed_levels)
+        self.assertIn(8, mixed_levels)
+
+        # Subprocess captures real OS-level fd 2 stderr from Rust eprintln! calls.
+        probe_code = """
+import json
+import numpy as np
+from mk_python import PyVecEnv, TERMINATION_CAUSE_EARLY_ZERO_FAME
+from mage_knight_sdk.sim.hero_selection import ALL_HEROES
+from mage_knight_sdk.sim.rl.curriculum import CURRICULA
+
+checked = 0
+for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
+    schedule = CURRICULA[name]()
+    for phase in schedule.phases:
+        env = PyVecEnv(
+            num_envs=len(ALL_HEROES),
+            base_seed=1,
+            hero="random",
+            max_steps=8,
+            scenario=phase.scenario.to_rust_json(),
+            combat_oracle=False,
+            commerce_oracle=False,
+            early_term_fame_step=phase.resolve_early_term_fame_step(60),
+            scenario_id=phase.scenario_id or "first_reconnaissance",
+            enabled_expansions=list(phase.enabled_expansions) if phase.enabled_expansions else None,
+            encoder_version=2,
+        )
+        heroes = set(env.heroes())
+        assert heroes == set(ALL_HEROES), f"{name}/{phase.name}: {heroes}"
+        for _ in range(4):
+            batch = env.encode_batch()
+            assert np.all(batch["action_counts"] > 0), f"{name}/{phase.name}: 0 legal actions"
+            res = env.step_batch([0] * len(ALL_HEROES))
+            assert not np.any(res["panicked"]), f"{name}/{phase.name}: panicked"
+            assert not np.any(res["termination_causes"] == TERMINATION_CAUSE_EARLY_ZERO_FAME), (
+                f"{name}/{phase.name}: unexpected early_zero_fame truncation"
+            )
+        checked += 1
+print(json.dumps({"checked_phases": checked}))
+"""
+        proc = subprocess.run(
+            [sys.executable, "-c", probe_code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+        self.assertNotIn("hand_override", proc.stderr)
+        self.assertNotIn("not found in deck", proc.stderr)
+        summary = json.loads(proc.stdout.strip().splitlines()[-1])
+        expected_total = sum(
+            len(CURRICULA[name]().phases)
+            for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed")
+        )
+        self.assertEqual(summary["checked_phases"], expected_total)
+
+
+class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
+    def _three_phase_schedule(self) -> CurriculumSchedule:
+        reward = RewardConfig(fame_delta_scale=1.0)
+        return CurriculumSchedule(
+            hero="arythea",
+            phases=[
+                CurriculumPhase("p0_warmup", TrainingScenario.full_game(), reward, episodes=4, max_steps=2, early_term_fame_step=0),
+                CurriculumPhase("p1_mid", TrainingScenario.full_game(), reward, episodes=8, max_steps=2, early_term_fame_step=0),
+                CurriculumPhase("p2_final", TrainingScenario.full_game(), reward, episodes=4, max_steps=2, early_term_fame_step=0),
+            ],
+        )
+
+    def test_preemption_mid_phase_1_resumes_without_phase0_restart_or_lr_jump(self) -> None:
+        """Preempting mid-Phase 1 skips Phase 0, runs only remaining Phase 1 eps, enters Phase 2,
+        and maintains strictly monotonic LR decay identical to an uninterrupted run.
+        """
+        schedule = self._three_phase_schedule()
+        base_lr = 1e-3
+
+        def _make_args(checkpoint_every: int = 4) -> Any:
+            import argparse
+
+            return argparse.Namespace(
+                curriculum="test_3phase",
+                hero="arythea",
+                seed=10,
+                batch_episodes=2,
+                num_envs=2,
+                rollout_steps=4,
+                ppo_epochs=1,
+                clip_epsilon=0.2,
+                gae_lambda=0.95,
+                max_grad_norm=0.5,
+                mini_batch_size=8,
+                target_kl=None,
+                lr_decay=True,
+                entropy_floor=0.0,
+                combat_oracle=False,
+                commerce_oracle=False,
+                early_term_fame_step=0,
+                checkpoint_every=checkpoint_every,
+                no_final_checkpoint=False,
+                scenario_id="first_reconnaissance",
+                expansions=None,
+                reward_norm="none",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt_dir = root / "checkpoints"
+            ckpt_dir.mkdir()
+            metrics_path = root / "training_log.ndjson"
+
+            # Phase 1a: Simulate run 1 preempted mid-Phase 1 (right after episode 8 checkpoint).
+            policy1 = _small_policy(learning_rate=base_lr)
+            lrs_run1: list[float] = []
+            orig_opt = policy1.optimize_ppo_batch
+
+            def _preempt_after_ep8(*args: Any, **kwargs: Any) -> Any:
+                lrs_run1.append(float(policy1._optimizer.param_groups[0]["lr"]))
+                return orig_opt(*args, **kwargs)
+
+            orig_save = policy1.save_checkpoint
+
+            class _SimulatedPreemption(Exception):
+                pass
+
+            def _save_and_preempt(path: str | Path, *args: Any, **kwargs: Any) -> None:
+                orig_save(path, *args, **kwargs)
+                if Path(path).name == "policy_ep_000008.pt":
+                    raise _SimulatedPreemption()
+
+            with (
+                patch.object(policy1, "optimize_ppo_batch", side_effect=_preempt_after_ep8),
+                patch.object(policy1, "save_checkpoint", side_effect=_save_and_preempt),
+            ):
+                with self.assertRaises(_SimulatedPreemption):
+                    _train_curriculum(
+                        _make_args(),
+                        policy1,
+                        ckpt_dir,
+                        metrics_path,
+                        tb=None,
+                        resolved_schedule=schedule,
+                    )
+
+            preempt_ckpt = ckpt_dir / "policy_ep_000008.pt"
+            self.assertTrue(preempt_ckpt.is_file())
+            _, saved_meta = ReinforcePolicy.load_checkpoint(preempt_ckpt, device_override="cpu")
+            self.assertEqual(saved_meta["episode"], 8)
+            self.assertEqual(saved_meta["phase_index"], 1)
+            self.assertEqual(saved_meta["phase_episodes_done"], 4)
+            self.assertEqual(saved_meta["lr_total_episodes"], 16)
+            self.assertEqual(saved_meta["reward_config"], asdict(schedule.phases[1].reward_config))
+
+            # Phase 1b: Resume from the preemption checkpoint via train_rl_main.
+            lrs_run2: list[float] = []
+            orig_cls_opt = ReinforcePolicy.optimize_ppo_batch
+
+            def _record_resumed_lr(self_pol: ReinforcePolicy, *args: Any, **kwargs: Any) -> Any:
+                lrs_run2.append(float(self_pol._optimizer.param_groups[0]["lr"]))
+                return orig_cls_opt(self_pol, *args, **kwargs)
+
+            with (
+                patch.dict(CURRICULA, {"test_3phase": self._three_phase_schedule}),
+                patch.object(ReinforcePolicy, "optimize_ppo_batch", autospec=True, side_effect=_record_resumed_lr),
+            ):
+                rc = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_3phase",
+                    "--hero", "arythea",
+                    "--seed", "10",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--lr-decay",
+                    "--checkpoint-every", "4",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--resume", str(preempt_ckpt),
+                    "--checkpoint-dir", str(root),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc, 0)
+
+            records = [
+                json.loads(line)
+                for line in metrics_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([r["episode"] for r in records], list(range(1, 17)))
+            phases_logged = [r["phase"] for r in records]
+            self.assertEqual(
+                phases_logged,
+                ["p0_warmup"] * 4 + ["p1_mid"] * 8 + ["p2_final"] * 4,
+            )
+
+            all_lrs = lrs_run1 + lrs_run2
+            self.assertEqual(len(all_lrs), 4)
+            self.assertAlmostEqual(all_lrs[0], base_lr * 1.00, places=9)
+            self.assertAlmostEqual(all_lrs[1], base_lr * 0.75, places=9)
+            self.assertAlmostEqual(all_lrs[2], base_lr * 0.50, places=9)
+            self.assertAlmostEqual(all_lrs[3], base_lr * 0.25, places=9)
+
+            # Resuming from completed final checkpoint must not restart Phase 0.
+            final_ckpt = ckpt_dir / "policy_final.pt"
+            self.assertTrue(final_ckpt.is_file())
+            stdout_done = io.StringIO()
+            with (
+                patch.dict(CURRICULA, {"test_3phase": self._three_phase_schedule}),
+                contextlib.redirect_stdout(stdout_done),
+            ):
+                rc_done = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_3phase",
+                    "--hero", "arythea",
+                    "--seed", "10",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--resume", str(final_ckpt),
+                    "--checkpoint-dir", str(root),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_done, 0)
+            self.assertIn("All curriculum phases already completed", stdout_done.getvalue())
+            records_after = metrics_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(records_after), 16)
+
+            # Resuming from a Phase 0 boundary checkpoint skips Phase 0 cleanly and starts Phase 1.
+            phase0_ckpt = ckpt_dir / "policy_phase_0_p0_warmup.pt"
+            self.assertTrue(phase0_ckpt.is_file())
+            from_p0_dir = root / "from_p0_boundary"
+            with patch.dict(CURRICULA, {"test_3phase": self._three_phase_schedule}):
+                rc_p0 = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_3phase",
+                    "--hero", "arythea",
+                    "--seed", "10",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--lr-decay",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--resume", str(phase0_ckpt),
+                    "--checkpoint-dir", str(from_p0_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_p0, 0)
+            p0_resumed_records = [
+                json.loads(line)
+                for line in (from_p0_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(
+                [r["phase"] for r in p0_resumed_records],
+                ["p1_mid"] * 8 + ["p2_final"] * 4,
+            )
+            # Resuming into a new checkpoint-dir without run_config.json writes one.
+            self.assertTrue((from_p0_dir / "run_config.json").is_file())
+
+            # Resuming into a dir with an existing run_config.json preserves it.
+            sentinel_manifest = {"preserved": True}
+            (from_p0_dir / "run_config.json").write_text(
+                json.dumps(sentinel_manifest), encoding="utf-8",
+            )
+            with patch.dict(CURRICULA, {"test_3phase": self._three_phase_schedule}):
+                rc_preserve = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_3phase",
+                    "--hero", "arythea",
+                    "--seed", "10",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--resume", str(final_ckpt),
+                    "--checkpoint-dir", str(from_p0_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_preserve, 0)
+            self.assertEqual(
+                json.loads((from_p0_dir / "run_config.json").read_text(encoding="utf-8")),
+                sentinel_manifest,
+            )
+
+    def test_init_weights_from_zero_lr_checkpoint_produces_nonzero_step1_updates(self) -> None:
+        """Stage 1 ending at lr==0.0 -> Stage 2 --init-weights into new dir starts fresh at
+        lr=1e-4, writes run_config.json with init_weights metadata, and updates weights on step 1.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage1_dir = root / "stage1"
+            rc1 = train_rl_main([
+                "--ppo",
+                "--curriculum", "default",
+                "--hero", "arythea",
+                "--num-envs", "2",
+                "--rollout-steps", "4",
+                "--episodes", "2",
+                "--max-steps", "2",
+                "--ppo-epochs", "1",
+                "--mini-batch-size", "8",
+                "--lr-decay",
+                "--learning-rate", "3e-4",
+                "--no-combat-oracle",
+                "--no-commerce-oracle",
+                "--checkpoint-dir", str(stage1_dir),
+                *_small_policy_args(),
+            ])
+            self.assertEqual(rc1, 0)
+            stage1_ckpt = stage1_dir / "checkpoints" / "policy_final.pt"
+            stage1_policy, stage1_meta = ReinforcePolicy.load_checkpoint(
+                stage1_ckpt, device_override="cpu",
+            )
+            # Explicitly freeze Stage 1 optimizer at lr == 0.0 as happens at end of --lr-decay.
+            stage1_policy.update_learning_rate(0.0)
+            self.assertEqual(stage1_policy._optimizer.param_groups[0]["lr"], 0.0)
+            stage1_policy.save_checkpoint(
+                stage1_ckpt,
+                metadata={**stage1_meta, "episode": 50000, "phase_index": 7, "phase_episodes_done": 5000},
+                reward_config=RewardConfig(fame_delta_scale=5.0),
+            )
+            initial_weights = {
+                name: tensor.detach().clone()
+                for name, tensor in stage1_policy._network.state_dict().items()
+            }
+
+            stage2_dir = root / "stage2"
+            observed_step1_lr: list[float] = []
+            observed_step1_delta: list[float] = []
+            orig_opt = ReinforcePolicy.optimize_ppo_batch
+
+            def _spy_step1_update(self_pol: ReinforcePolicy, *args: Any, **kwargs: Any) -> Any:
+                before = {k: v.detach().clone() for k, v in self_pol._network.state_dict().items()}
+                observed_step1_lr.append(float(self_pol._optimizer.param_groups[0]["lr"]))
+                stats = orig_opt(self_pol, *args, **kwargs)
+                delta = sum(
+                    float((self_pol._network.state_dict()[k] - before[k]).abs().sum().item())
+                    for k in before
+                )
+                observed_step1_delta.append(delta)
+                return stats
+
+            with patch.object(
+                ReinforcePolicy, "optimize_ppo_batch", autospec=True, side_effect=_spy_step1_update,
+            ):
+                rc2 = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "solo_conquest",
+                    "--hero", "random",
+                    "--num-envs", "2",
+                    "--rollout-steps", "4",
+                    "--episodes", "2",
+                    "--max-steps", "2",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "8",
+                    "--learning-rate", "1e-4",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--init-weights", str(stage1_ckpt),
+                    "--checkpoint-dir", str(stage2_dir),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc2, 0)
+            self.assertGreaterEqual(len(observed_step1_lr), 1)
+            self.assertAlmostEqual(observed_step1_lr[0], 1e-4, places=9)
+            self.assertGreater(observed_step1_delta[0], 0.0)
+
+            manifest_path = stage2_dir / "run_config.json"
+            self.assertTrue(manifest_path.is_file())
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["init_weights"]["path"], str(stage1_ckpt.resolve()))
+            self.assertEqual(manifest["init_weights"]["source_episode"], 50000)
+            self.assertEqual(manifest["init_weights"]["source_phase_index"], 7)
+            self.assertEqual(
+                manifest["init_weights"]["source_reward_config"]["fame_delta_scale"],
+                5.0,
+            )
+            self.assertAlmostEqual(manifest["policy_config"]["learning_rate"], 1e-4)
+
+            # Stage 2 started at episode 1 / phase 0, not episode 50001.
+            stage2_records = [
+                json.loads(line)
+                for line in (stage2_dir / "training_log.ndjson").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(stage2_records[0]["episode"], 1)
+            self.assertEqual(stage2_records[0]["phase_index"], 0)
+
+            # Stage 2 checkpoint weights diverged from Stage 1 and persisted official reward_config.
+            stage2_policy, stage2_meta = ReinforcePolicy.load_checkpoint(
+                stage2_dir / "checkpoints" / "policy_final.pt",
+                device_override="cpu",
+            )
+            total_change = sum(
+                float((stage2_policy._network.state_dict()[k] - initial_weights[k]).abs().sum().item())
+                for k in initial_weights
+            )
+            self.assertGreater(total_change, 0.0)
+            self.assertEqual(stage2_meta["reward_config"]["game_score_delta_scale"], 1.0)
+            self.assertEqual(stage2_meta["reward_config"]["fame_delta_scale"], 0.0)
+
+    def test_init_weights_mutual_exclusion_and_version_validation(self) -> None:
+        policy = _small_policy()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "valid.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 1})
+
+            # --resume and --init-weights are mutually exclusive (argparse exits 2).
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as ctx:
+                    train_rl_main(["--resume", str(ckpt), "--init-weights", str(ckpt)])
+            self.assertEqual(ctx.exception.code, 2)
+
+            # Incompatible arch_version / encoding_version / vocabulary_version fails fast before mkdir.
+            for key, bad_val in (
+                ("arch_version", 999),
+                ("encoding_version", 999),
+                ("vocabulary_version", 999),
+            ):
+                with self.subTest(key=key):
+                    bad_ckpt = root / f"bad_{key}.pt"
+                    payload = torch.load(ckpt, map_location="cpu", weights_only=True)
+                    payload[key] = bad_val
+                    torch.save(payload, bad_ckpt)
+                    bad_dir = root / f"dir_{key}"
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        rc = train_rl_main([
+                            "--ppo",
+                            "--episodes", "1",
+                            "--init-weights", str(bad_ckpt),
+                            "--checkpoint-dir", str(bad_dir),
+                            "--device", "cpu",
+                        ])
+                    self.assertEqual(rc, 2)
+                    self.assertIn(key, err.getvalue())
+                    self.assertFalse(bad_dir.exists())
+
+    def test_resume_explicit_hyperparameter_overrides_and_preservation(self) -> None:
+        policy = _small_policy(
+            learning_rate=5e-4,
+            entropy_coefficient=0.07,
+            critic_coefficient=0.8,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "hp.pt"
+            policy.save_checkpoint(ckpt, metadata={"episode": 3})
+
+            # Omitting flags preserves checkpoint values.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_keep = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "keep"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_keep, 0)
+            kept_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(kept_policy.config.learning_rate, 5e-4)
+            self.assertAlmostEqual(kept_policy._optimizer.param_groups[0]["lr"], 5e-4)
+            self.assertAlmostEqual(kept_policy.config.entropy_coefficient, 0.07)
+            self.assertAlmostEqual(kept_policy.config.critic_coefficient, 0.8)
+
+            # Explicit CLI overrides update both policy.config and active optimizer LR.
+            with patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0) as mock_cur:
+                rc_ov = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "exploration",
+                    "--hero", "arythea",
+                    "--episodes", "1",
+                    "--learning-rate", "1e-4",
+                    "--entropy-coef", "0.02",
+                    "--critic-coef", "0.25",
+                    "--resume", str(ckpt),
+                    "--checkpoint-dir", str(root / "override"),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc_ov, 0)
+            ov_policy = mock_cur.call_args.args[1]
+            self.assertAlmostEqual(ov_policy.config.learning_rate, 1e-4)
+            self.assertAlmostEqual(ov_policy._optimizer.param_groups[0]["lr"], 1e-4)
+            self.assertAlmostEqual(ov_policy.config.entropy_coefficient, 0.02)
+            self.assertAlmostEqual(ov_policy.config.critic_coefficient, 0.25)
+
+    def test_seed_namespace_guard_and_oracle_startup_banner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bad_seed in (-1, 2**31, 2**31 + 42):
+                with self.subTest(bad_seed=bad_seed):
+                    bad_dir = root / f"bad_seed_{bad_seed}"
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        rc = train_rl_main([
+                            "--ppo",
+                            "--seed", str(bad_seed),
+                            "--episodes", "1",
+                            "--checkpoint-dir", str(bad_dir),
+                        ])
+                    self.assertEqual(rc, 2)
+                    self.assertIn("--seed must be in", stderr.getvalue())
+                    self.assertFalse(bad_dir.exists())
+
+            for good_seed, oracle_flags, expected_banner in (
+                (0, [], "Oracles: combat_oracle=True commerce_oracle=True"),
+                (
+                    2**31 - 1,
+                    ["--no-combat-oracle", "--no-commerce-oracle"],
+                    "Oracles: combat_oracle=False commerce_oracle=False",
+                ),
+            ):
+                with self.subTest(good_seed=good_seed):
+                    ok_dir = root / f"good_seed_{good_seed}"
+                    stdout = io.StringIO()
+                    with (
+                        patch("mage_knight_sdk.cli.train_rl._train_curriculum", return_value=0),
+                        contextlib.redirect_stdout(stdout),
+                    ):
+                        rc = train_rl_main([
+                            "--ppo",
+                            "--curriculum", "solo_conquest",
+                            "--seed", str(good_seed),
+                            "--checkpoint-dir", str(ok_dir),
+                            *oracle_flags,
+                            *_small_policy_args(),
+                        ])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(expected_banner, stdout.getvalue())
+
+    def test_checkpoint_reward_config_persistence_and_legacy_backwards_compat(self) -> None:
+        policy = _small_policy()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            new_ckpt = root / "with_reward.pt"
+            rcfg = RewardConfig(game_score_delta_scale=1.0, fame_delta_scale=0.0)
+            policy.save_checkpoint(new_ckpt, metadata={"episode": 5}, reward_config=rcfg)
+            _, loaded_meta = ReinforcePolicy.load_checkpoint(new_ckpt, device_override="cpu")
+            self.assertEqual(RewardConfig(**loaded_meta["reward_config"]), rcfg)
+
+            legacy_ckpt = root / "legacy.pt"
+            policy.save_checkpoint(legacy_ckpt, metadata={"episode": 5})
+            _, legacy_meta = ReinforcePolicy.load_checkpoint(legacy_ckpt, device_override="cpu")
+            self.assertNotIn("reward_config", legacy_meta)
+
+
+if __name__ == "__main__":
+    unittest.main()

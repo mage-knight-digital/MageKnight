@@ -20,6 +20,8 @@ UNSUPPORTED_NATIVE_REWARD_FIELDS: tuple[str, ...] = (
     "wasted_move_penalty",
     "backtrack_penalty",
     "achievement_reward_scale",
+    "game_score_delta_scale",
+    "objective_score_delta_scale",
 )
 
 
@@ -40,6 +42,8 @@ class RewardConfig:
     wound_shaping_k: float = 0.0
     achievement_reward_scale: float = 0.0
     tile_explore_bonus: float = 0.0  # Progressive tile bonus: Nth tile = N * this value (0 = disabled)
+    game_score_delta_scale: float = 0.0
+    objective_score_delta_scale: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,8 @@ class RewardBreakdown:
     wound_shaping: float = 0.0
     achievement: float = 0.0
     tile_explore: float = 0.0
+    game_score_delta: float = 0.0
+    objective_score_delta: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -75,6 +81,8 @@ class StepRewardSignals:
     achievement_delta: int = 0
     new_tiles: int = 0
     scenario_end_triggered: bool = False
+    game_score_delta: int = 0
+    objective_score_delta: int = 0
 
 
 def validate_reward_config_for_native(reward_config: RewardConfig) -> None:
@@ -112,6 +120,8 @@ class EpisodeRewardAccumulator:
     wound_shaping: float = 0.0
     achievement: float = 0.0
     tile_explore: float = 0.0
+    game_score_delta: float = 0.0
+    objective_score_delta: float = 0.0
     prev_wound_potential: float = 0.0
     scenario_end_triggered: bool = False
     tiles_explored: int = 0
@@ -192,6 +202,18 @@ class EpisodeRewardAccumulator:
             self.scenario_trigger_bonus += scenario_reward
             self.scenario_end_triggered = True
 
+        gs_delta = int(signals.game_score_delta)
+        if gs_delta != 0 and reward_config.game_score_delta_scale != 0.0:
+            gs_reward = reward_config.game_score_delta_scale * float(gs_delta)
+            reward += gs_reward
+            self.game_score_delta += gs_reward
+
+        obj_delta = int(signals.objective_score_delta)
+        if obj_delta != 0 and reward_config.objective_score_delta_scale != 0.0:
+            obj_reward = reward_config.objective_score_delta_scale * float(obj_delta)
+            reward += obj_reward
+            self.objective_score_delta += obj_reward
+
         return reward
 
     def record_terminal(
@@ -254,6 +276,8 @@ class EpisodeRewardAccumulator:
             wound_shaping=self.wound_shaping,
             achievement=self.achievement,
             tile_explore=self.tile_explore,
+            game_score_delta=self.game_score_delta,
+            objective_score_delta=self.objective_score_delta,
         )
 
     def reset(self) -> None:
@@ -271,6 +295,8 @@ class EpisodeRewardAccumulator:
         self.wound_shaping = 0.0
         self.achievement = 0.0
         self.tile_explore = 0.0
+        self.game_score_delta = 0.0
+        self.objective_score_delta = 0.0
         self.prev_wound_potential = 0.0
         self.scenario_end_triggered = False
         self.tiles_explored = 0

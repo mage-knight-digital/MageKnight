@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 import os
 from pathlib import Path
 import random
@@ -868,6 +868,7 @@ class ReinforcePolicy:
         path: str | Path,
         metadata: dict[str, Any] | None = None,
         reward_normalizer_state: dict[str, float | int] | None = None,
+        reward_config: Any | None = None,
     ) -> None:
         verify_mk_python_versions()
         target = Path(path)
@@ -880,8 +881,18 @@ class ReinforcePolicy:
             "model_state_dict": self._network.state_dict(),
             "optimizer_state_dict": self._optimizer.state_dict(),
         }
-        if metadata is not None:
-            payload["metadata"] = metadata
+        meta_out: dict[str, Any] | None = dict(metadata) if metadata is not None else None
+        if reward_config is not None:
+            serialized_reward = (
+                asdict(reward_config)
+                if is_dataclass(reward_config) and not isinstance(reward_config, type)
+                else dict(reward_config)
+            )
+            if meta_out is None:
+                meta_out = {}
+            meta_out["reward_config"] = serialized_reward
+        if meta_out is not None:
+            payload["metadata"] = meta_out
         if reward_normalizer_state is not None:
             payload["reward_normalizer"] = reward_normalizer_state
         fd, tmp_name = tempfile.mkstemp(
@@ -904,6 +915,43 @@ class ReinforcePolicy:
         _load_and_validate_checkpoint_payload(path)
 
     @classmethod
+    def load_weights(
+        cls,
+        path: str | Path,
+        *,
+        gamma: float | None = None,
+        gamma_intra: float | None = None,
+        learning_rate: float | None = None,
+        entropy_coefficient: float | None = None,
+        critic_coefficient: float | None = None,
+        device_override: str | None = None,
+        use_bf16_override: bool | None = None,
+    ) -> tuple[ReinforcePolicy, dict[str, Any]]:
+        """Load model weights only with a fresh optimizer for cross-stage transfer.
+
+        WHY: Cross-stage transfer reuses learned network weights while resetting
+        Adam moments, decayed learning rates (e.g. lr == 0.0), and curriculum counters.
+        """
+        payload, config = _load_and_validate_checkpoint_payload(path)
+        merged = asdict(config)
+        for key, value in (
+            ("gamma", gamma),
+            ("gamma_intra", gamma_intra),
+            ("learning_rate", learning_rate),
+            ("entropy_coefficient", entropy_coefficient),
+            ("critic_coefficient", critic_coefficient),
+            ("device", device_override),
+            ("use_bf16", use_bf16_override),
+        ):
+            if value is not None:
+                merged[key] = value
+        policy = cls(config=PolicyGradientConfig(**merged))
+        policy._network.load_state_dict(payload["model_state_dict"])
+        raw_meta = payload.get("metadata")
+        metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+        return policy, metadata
+
+    @classmethod
     def load_checkpoint(
         cls,
         path: str | Path,
@@ -922,9 +970,8 @@ class ReinforcePolicy:
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
-        metadata = payload.get("metadata")
-        if not isinstance(metadata, dict):
-            metadata = {}
+        raw_meta = payload.get("metadata")
+        metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
         reward_normalizer = payload.get("reward_normalizer")
         if isinstance(reward_normalizer, dict):
             metadata["reward_normalizer"] = reward_normalizer

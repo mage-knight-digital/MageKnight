@@ -514,10 +514,13 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             (run_dir / "checkpoints" / ".policy_ep_000099.pt.interrupted.tmp").write_bytes(b"corrupt")
             (run_dir / "checkpoints" / "policy_ep_000150.pt.tmp").write_bytes(b"corrupt")
 
-            # Run 2: auto-resumes from episode 4 and advances to episode 8.
+            # Run 2: auto-resumes from episode 4 with expanded budget (--episodes 6) and advances to episode 8.
+            resume_args = list(common_args)
+            ep_idx = resume_args.index("--episodes")
+            resume_args[ep_idx + 1] = "6"
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                rc2 = colab_train.main(common_args)
+                rc2 = colab_train.main(resume_args)
             self.assertEqual(rc2, 0)
             self.assertIn("Auto-resuming from latest checkpoint:", stdout.getvalue())
             self.assertIn("policy_ep_000004.pt", stdout.getvalue())
