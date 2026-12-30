@@ -2320,6 +2320,183 @@ fn enter_site_not_enumerated_without_enemy_tokens() {
 }
 
 #[test]
+fn enter_site_not_enumerated_or_mutated_for_insufficient_duplicate_ruins_colors() {
+    const RUINS_TOKEN_ENEMY_VIOLET_VIOLET: &str = "enemy_violet_violet_spell_unit";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_VIOLET_VIOLET, true);
+    let violet_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1));
+    state.enemy_tokens.violet_draw = vec![violet_token.clone()];
+    state.enemy_tokens.violet_discard.clear();
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let enters: Vec<_> = actions
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::EnterSite))
+        .collect();
+    assert_eq!(
+        enters.len(),
+        0,
+        "EnterSite must NOT be enumerated when only 1 Violet token remains for a 2-Violet ruins token"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Direct EnterSite with insufficient Violet tokens must return Err");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        state.enemy_tokens.violet_draw,
+        vec![violet_token],
+        "Failed EnterSite must not mutate violet_draw"
+    );
+    assert!(state.enemy_tokens.violet_discard.is_empty());
+    assert_eq!(state.rng, rng_before, "Failed EnterSite must not consume RNG");
+    assert!(state.combat.is_none());
+    assert!(state.map.hexes[&coord.key()].enemies.is_empty());
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
+        "Failed EnterSite must not mark turn action taken"
+    );
+}
+
+#[test]
+fn enter_site_not_enumerated_or_mutated_for_triple_green_ruins_across_draw_and_discard() {
+    const RUINS_TOKEN_ENEMY_GREEN_GREEN_GREEN: &str = "enemy_green_green_green_artifact";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_GREEN_GREEN_GREEN, true);
+    let draw_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1));
+    let discard_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+    state.enemy_tokens.green_draw = vec![draw_token.clone()];
+    state.enemy_tokens.green_discard = vec![discard_token.clone()];
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "EnterSite must NOT be enumerated when only 2 total Green tokens (1 draw + 1 discard) remain for a 3-Green ruins token"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Direct EnterSite with only 2 total Green tokens must fail");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        state.enemy_tokens.green_draw,
+        vec![draw_token],
+        "Failed EnterSite must not mutate green_draw"
+    );
+    assert_eq!(
+        state.enemy_tokens.green_discard,
+        vec![discard_token],
+        "Failed EnterSite must not reshuffle or mutate green_discard"
+    );
+    assert_eq!(state.rng, rng_before, "Failed EnterSite must not consume RNG");
+    assert!(state.combat.is_none());
+    assert!(state.map.hexes[&coord.key()].enemies.is_empty());
+}
+
+#[test]
+fn enter_site_not_enumerated_for_double_green_ruins_with_single_token() {
+    const RUINS_TOKEN_ENEMY_GREEN_GREEN: &str = "enemy_green_green_crystals";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_GREEN_GREEN, true);
+    let draw_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_ORC_SUMMONERS, 1));
+    state.enemy_tokens.green_draw = vec![draw_token.clone()];
+    state.enemy_tokens.green_discard.clear();
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "EnterSite must NOT be enumerated when only 1 Green token remains for a 2-Green ruins token"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Direct EnterSite with only 1 Green token must fail");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.enemy_tokens.green_draw, vec![draw_token]);
+    assert_eq!(state.rng, rng_before);
+}
+
+#[test]
+fn enter_site_enumerated_and_succeeds_for_duplicate_ruins_colors_across_draw_and_discard() {
+    const RUINS_TOKEN_ENEMY_GREEN_GREEN_GREEN: &str = "enemy_green_green_green_artifact";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_GREEN_GREEN_GREEN, true);
+    state.enemy_tokens.green_draw = vec![EnemyTokenId::from(format_enemy_token_id(
+        ENEMY_ORC_SUMMONERS,
+        1,
+    ))];
+    state.enemy_tokens.green_discard = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+    ];
+
+    let mut undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "EnterSite must be enumerated when draw + discard satisfies aggregate count (1 + 2 = 3 Green)"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect("EnterSite should succeed when draw + discard has 3 Green tokens");
+
+    let combat = state.combat.as_ref().expect("Should enter combat");
+    assert_eq!(combat.combat_context, CombatContext::AncientRuins);
+    assert_eq!(combat.enemies.len(), 3, "Should draw all 3 Green enemies");
+    assert_eq!(state.map.hexes[&coord.key()].enemies.len(), 3);
+    assert!(state.enemy_tokens.green_draw.is_empty());
+    assert!(state.enemy_tokens.green_discard.is_empty());
+}
+
+#[test]
+fn enter_site_still_enumerated_on_ruins_reentry_when_piles_empty() {
+    const RUINS_TOKEN_ENEMY_VIOLET_VIOLET: &str = "enemy_violet_violet_spell_unit";
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_VIOLET_VIOLET, true);
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.violet_discard.clear();
+    let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1)),
+        color: EnemyColor::Violet,
+        is_revealed: true,
+    });
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 2)),
+        color: EnemyColor::Violet,
+        is_revealed: true,
+    });
+
+    let mut undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        actions.actions.iter().any(|a| matches!(a, LegalAction::EnterSite)),
+        "Re-entering Ancient Ruins with existing enemies on hex must remain legal even when piles are empty"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect("Re-entry should fight existing hex enemies without drawing");
+    let combat = state.combat.as_ref().expect("Should enter combat");
+    assert_eq!(combat.enemies.len(), 2);
+}
+
+#[test]
 fn no_actions_for_face_down_token() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     place_player_on_ruins(&mut state, "altar_blue", false);
