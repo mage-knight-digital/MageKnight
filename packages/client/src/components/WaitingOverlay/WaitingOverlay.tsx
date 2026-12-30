@@ -46,10 +46,13 @@ export const TurnSpectatorDock = memo(function TurnSpectatorDock({
   const [combatTrackBottom, setCombatTrackBottom] = useState(0);
 
   // Drop cleanly below CombatPhaseTrack whenever a spectated combat occupies the top gap.
+  // LazyCombatStage may mount `.phase-track` asynchronously, so observe DOM insertion until found.
   useEffect(() => {
     if (!context.isWaiting || !inCombat || typeof document === "undefined") {
       return;
     }
+    let stopResize: () => void = () => {};
+    let observedTrack: Element | null = null;
     const measureTrack = () => {
       const track = document.querySelector(".phase-track");
       if (!track) {
@@ -59,12 +62,33 @@ export const TurnSpectatorDock = memo(function TurnSpectatorDock({
       const rect = track.getBoundingClientRect();
       setCombatTrackBottom(rect.height > 0 ? Math.ceil(rect.bottom) : 0);
     };
-    measureTrack();
-    const trackEl = document.querySelector(".phase-track");
-    const stop = trackEl ? observeElementsResize([trackEl], measureTrack) : () => {};
+    const attachResizeIfNeeded = () => {
+      const track = document.querySelector(".phase-track");
+      if (track && track !== observedTrack) {
+        stopResize();
+        observedTrack = track;
+        stopResize = observeElementsResize([track], measureTrack);
+      }
+      measureTrack();
+    };
+    attachResizeIfNeeded();
+
+    let domObserver: MutationObserver | null = null;
+    if (!observedTrack && typeof MutationObserver === "function" && document.body) {
+      domObserver = new MutationObserver(() => {
+        attachResizeIfNeeded();
+        if (observedTrack) {
+          domObserver?.disconnect();
+          domObserver = null;
+        }
+      });
+      domObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
     window.addEventListener("resize", measureTrack, { passive: true });
     return () => {
-      stop();
+      domObserver?.disconnect();
+      stopResize();
       window.removeEventListener("resize", measureTrack);
     };
   }, [context.isWaiting, inCombat]);
