@@ -187,6 +187,33 @@
   pointer-events: none;
 }
 
+.phase-track--won {
+  overflow: hidden;
+  border-color: var(--accent);
+  box-shadow: 0 0 18px rgb(239 195 55 / 0.28), var(--elev-plate);
+}
+
+.phase-track--won::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    108deg,
+    transparent 24%,
+    rgb(255 236 168 / 0.28) 48%,
+    rgb(239 195 55 / 0.34) 52%,
+    transparent 76%
+  );
+  pointer-events: none;
+  transform: translateX(-120%);
+  animation: phase-track-victory-shimmer 480ms var(--ease-out-expo) forwards;
+}
+
+@keyframes phase-track-victory-shimmer {
+  from { transform: translateX(-120%); opacity: 0.95; }
+  to { transform: translateX(120%); opacity: 0; }
+}
+
 .phase-track--compact {
   padding: 0.34em 0.65em 0.42em;
 }
@@ -211,5 +238,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .phase-track,
-  .phase-track__hex--pulse { animation: none; }
+  .phase-track__hex--pulse,
+  .phase-track--won::after { animation: none; }
+  .phase-track--won::after { display: none; }
 }

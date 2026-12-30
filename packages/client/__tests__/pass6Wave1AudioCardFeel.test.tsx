@@ -413,9 +413,11 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
         expect(debugState.masterGainValue).toBe(1.0);
 
         // Mana color pitch offsets: Gold (+18%) is audibly higher than Black (-22%)
+        audioManager.resetManaInfuseDedupForTests();
         const oscBeforeMana = statsAfterAll.oscillators.length;
         audioManager.playSound("manaInfuse", { manaColor: MANA_GOLD });
         const goldFreq = statsAfterAll.oscillators[oscBeforeMana]!.startFreq!;
+        audioManager.resetManaInfuseDedupForTests();
         const oscBeforeBlack = statsAfterAll.oscillators.length;
         audioManager.playSound("manaInfuse", { manaColor: MANA_BLACK });
         const blackFreq = statsAfterAll.oscillators[oscBeforeBlack]!.startFreq!;

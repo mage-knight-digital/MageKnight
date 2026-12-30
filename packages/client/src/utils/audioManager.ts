@@ -129,6 +129,15 @@ let masterVolume = 1.0;
 // Mute state
 let isMuted = false;
 
+// Deduplicate simultaneous manaInfuse triggers (e.g., Source die/crystal spend + powered card play on same frame)
+const MANA_INFUSE_DEDUP_MS = 80;
+let lastManaInfuseAt = -Infinity;
+
+/** Reset manaInfuse dedup clock (for deterministic unit tests). */
+export function resetManaInfuseDedupForTests(): void {
+  lastManaInfuseAt = -Infinity;
+}
+
 function getSoundSrc(soundId: SoundId): string | undefined {
   return AVAILABLE_SOUNDS.find((s) => s.id === soundId)?.src;
 }
@@ -177,6 +186,12 @@ function playWavSource(src: string, eventVolume: number): void {
  */
 export function playSound(event: SoundEvent, options?: PlaySoundOptions): void {
   if (isMuted || masterVolume <= 0) return;
+
+  if (event === "manaInfuse") {
+    const now = performance.now();
+    if (now - lastManaInfuseAt < MANA_INFUSE_DEDUP_MS) return;
+    lastManaInfuseAt = now;
+  }
 
   const assignment = currentAssignments[event];
   if (!assignment || assignment.volume <= 0) return;

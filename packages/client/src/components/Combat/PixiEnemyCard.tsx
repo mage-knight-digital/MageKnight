@@ -43,6 +43,7 @@ import type { ResistanceElement } from "../../rust/generated/ResistanceElement";
 import { assetUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
+import { playSound } from "../../utils/audioManager";
 import { createCachedPixiLabelSprite } from "../../utils/cachedPixiTextTexture";
 import { getEnemyAttacks } from "../../utils/enemyAttacks";
 import { PIXI_FONT_UI } from "../../utils/pixiFonts";
@@ -1401,6 +1402,24 @@ function addCenteredBandLabel(
   container.addChild(label);
 }
 
+/**
+ * Tactile `pointerdown` / `pointerup` press detent via `pivot.y = -1` (shifts visual
+ * content +1px downward without altering the Yoga layout box, `button.y`, or child hierarchy).
+ */
+function attachButtonPressDetent(button: Container): void {
+  const release = () => {
+    if (!button.destroyed) button.pivot.y = 0;
+  };
+  button.on("pointerdown", () => {
+    if (!prefersReducedMotion() && !button.destroyed) {
+      button.pivot.y = -1;
+    }
+  });
+  button.on("pointerup", release);
+  button.on("pointerupoutside", release);
+  button.on("pointerleave", release);
+}
+
 /** Band 3: Recessed Defeated or Steel-Enamel Blocked seal. */
 function createPhaseSeal(
   label: string,
@@ -1469,6 +1488,7 @@ function createTargetedGroupPlate(
     plate.eventMode = "static";
     plate.cursor = "pointer";
     plate.hitArea = new Rectangle(0, 0, width, height);
+    attachButtonPressDetent(plate);
     plate.on("pointertap", (event) => {
       event.stopPropagation();
       onClick();
@@ -1616,6 +1636,7 @@ function createMoveButton(
 
     button.eventMode = "static";
     button.cursor = "pointer";
+    attachButtonPressDetent(button);
     button.on("pointertap", (event) => {
       event.stopPropagation();
       onClick();
@@ -1660,6 +1681,7 @@ function createMoveButton(
 
     button.eventMode = "static";
     button.cursor = "pointer";
+    attachButtonPressDetent(button);
     button.on("pointertap", (event) => {
       event.stopPropagation();
       onClick();
@@ -1760,6 +1782,7 @@ function createMoveButton(
 
   button.eventMode = "static";
   button.cursor = "pointer";
+  attachButtonPressDetent(button);
   button.on("pointertap", (event) => {
     event.stopPropagation();
     onClick();
@@ -1866,6 +1889,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
   const latestCardDataRef = useRef<Map<string, EnemyCardData>>(new Map());
   const nameplateHoverRecordsRef = useRef<Map<string, NamePlateHoverRecord>>(new Map());
+  const prevBand3StateRef = useRef<
+    Map<string, { readonly tone: EnemyMovePreviewTone | null; readonly isBlockedSeal: boolean }>
+  >(new Map());
   const activeHoveredEnemyIdRef = useRef<string | null>(hoveredEnemyId);
   const onEnemyClickRef = useRef(onEnemyClick);
   const onMoveRef = useRef(onMove);
@@ -1882,6 +1908,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     renderedCardsRef.current.clear();
     latestCardDataRef.current.clear();
     nameplateHoverRecordsRef.current.clear();
+    prevBand3StateRef.current.clear();
     onMoveHoverRef.current?.(null);
   }, []);
 
@@ -2153,12 +2180,15 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     for (const [id, entry] of renderedCards.entries()) {
       if (activeIds.has(id)) continue;
       animationManager.cancel(`card-entry-${id}`);
+      animationManager.cancel(`band3-snap-${id}`);
+      animationManager.cancel(`band3-sheen-${id}`);
       if (!entry.container.destroyed) {
         entry.container.parent?.removeChild(entry.container);
         entry.container.destroy({ children: true });
       }
       renderedCards.delete(id);
       nameplateHoverRecordsRef.current.delete(id);
+      prevBand3StateRef.current.delete(id);
     }
 
     let rebuiltAny = false;
@@ -2168,6 +2198,24 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
       : null;
     for (const data of enemies) {
       const id = data.enemy.instanceId;
+      const { primaryMove } = splitEnemyCardMoves(data);
+      const isBlockedPhaseSeal =
+        !data.enemy.isDefeated &&
+        data.enemy.isBlocked &&
+        (data.phase === COMBAT_PHASE_BLOCK ||
+          data.phase === COMBAT_PHASE_ASSIGN_DAMAGE ||
+          data.phase === undefined);
+      const currentTone: EnemyMovePreviewTone | null =
+        data.targetedGroupReadout?.tone ?? primaryMove?.preview?.tone ?? null;
+      const prevBand3 = prevBand3StateRef.current.get(id);
+      const crossedToPass =
+        prevBand3 !== undefined &&
+        (prevBand3.tone === "muted" || prevBand3.tone === "warn") &&
+        currentTone === "pass";
+      const enteredBlockedSeal =
+        prevBand3 !== undefined && !prevBand3.isBlockedSeal && isBlockedPhaseSeal;
+      prevBand3StateRef.current.set(id, { tone: currentTone, isBlockedSeal: isBlockedPhaseSeal });
+
       const signature = computeEnemyCardSignature(
         data,
         isNight,
@@ -2187,6 +2235,8 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
       rebuiltAny = true;
       if (existing) {
         animationManager.cancel(`card-entry-${id}`);
+        animationManager.cancel(`band3-snap-${id}`);
+        animationManager.cancel(`band3-sheen-${id}`);
         if (!existing.container.destroyed) {
           existing.container.parent?.removeChild(existing.container);
           existing.container.destroy({ children: true });
@@ -2198,6 +2248,63 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
       const card = buildEnemyCard(data, isNight, activeChitTexture, activeFortifiedTexture);
       root.addChild(card);
       renderedCards.set(id, { signature, container: card });
+
+      // Centered Band 3 threshold snap (`✓ Defeats` / `✓ Blocks` / `✓ Blocked`) via pivot compensation (0px Yoga shift)
+      if (crossedToPass || enteredBlockedSeal) {
+        if (crossedToPass) playSound("tallyTick");
+        const band3Node = card.children[2] as Container | undefined;
+        if (band3Node && !band3Node.destroyed && !prefersReducedMotion()) {
+          const band3H = data.isCompact
+            ? ENEMY_PLATE_BAND3_HEIGHT_COMPACT
+            : ENEMY_PLATE_BAND3_HEIGHT;
+          const snapScale = enteredBlockedSeal ? 1.05 : 1.045;
+          const syncCenterPivot = () => {
+            if (band3Node.destroyed) return;
+            const s = band3Node.scale.x || 1;
+            const k = 1 - 1 / s;
+            band3Node.pivot.set(data.width * 0.5 * k, band3H * 0.5 * k);
+          };
+          const restoreBand3 = () => {
+            if (!band3Node.destroyed) {
+              band3Node.scale.set(1);
+              band3Node.pivot.set(0, 0);
+            }
+          };
+          band3Node.scale.set(snapScale);
+          syncCenterPivot();
+          animationManager.animate(`band3-snap-${id}`, band3Node, {
+            endScale: 1,
+            duration: 180,
+            easing: Easing.easeOutBack,
+            onUpdate: syncCenterPivot,
+            onComplete: restoreBand3,
+            onCancel: restoreBand3,
+          });
+
+          if (crossedToPass) {
+            const sheen = new Graphics();
+            sheen.label = "band3-threshold-sheen";
+            traceChamferedRect(sheen, 1, 1, data.width - 2, band3H - 2, PLATE_CHAMFER);
+            sheen.stroke({ color: COLORS.PREVIEW_PASS_EDGE, width: 2.5, alpha: 0.95 });
+            sheen.alpha = 0.85;
+            band3Node.addChild(sheen);
+            const cleanupSheen = () => {
+              if (!sheen.destroyed) {
+                sheen.parent?.removeChild(sheen);
+                sheen.destroy();
+              }
+            };
+            animationManager.animate(`band3-sheen-${id}`, sheen, {
+              endAlpha: 0,
+              duration: 180,
+              easing: Easing.easeOutQuad,
+              onComplete: cleanupSheen,
+              onCancel: cleanupSheen,
+            });
+          }
+        }
+      }
+
       if (arrived.has(id) || prefersReducedMotion()) continue;
 
       card.alpha = 0;

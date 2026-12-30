@@ -6,6 +6,7 @@
 
 import { memo, useCallback, useEffect, useRef, useId, useState, type MutableRefObject } from "react";
 import { Container, Graphics, Sprite, Texture, Assets, Text } from "pixi.js";
+import { ELEMENT_PHYSICAL } from "@mage-knight/shared";
 import type { ClientCombatEnemy } from "../../rust";
 import { usePixiOverlay } from "../../hooks/usePixiOverlay";
 import { Easing } from "../GameBoard/pixi/animations";
@@ -17,6 +18,7 @@ import { getCircularTokenTexture } from "../../utils/circularTokenTexture";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import { getEnemyRow, type EnemyRow } from "./combatLayout";
+import { CombatVfxPool, type CombatImpactElement } from "./combatVfx";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 
@@ -109,6 +111,10 @@ interface PixiEnemyTokensProps {
   onEnemyHover?: (instanceId: string | null) => void;
   justDefeatedIds?: readonly string[];
   justBlockedIds?: readonly string[];
+  justDamagedByIds?: readonly string[];
+  defeatedFameById?: Readonly<Record<string, number>>;
+  impactElement?: CombatImpactElement;
+  justWonCombat?: boolean;
   fameDelta?: number;
   effectKey?: number;
   hoveredTarget?: HoveredTokenPreview | null;
@@ -119,6 +125,8 @@ interface PixiEnemyTokensProps {
 interface RenderedTokenEntry {
   readonly signature: string;
   readonly container: Container;
+  readonly restX: number;
+  readonly restY: number;
 }
 
 function drawRim(border: Graphics, outerRadius: number, color: number, width: number, showHalo: boolean): void {
@@ -139,6 +147,10 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   onEnemyHover,
   justDefeatedIds = [],
   justBlockedIds = [],
+  justDamagedByIds = [],
+  defeatedFameById = {},
+  impactElement = ELEMENT_PHYSICAL,
+  justWonCombat = false,
   fameDelta = 0,
   effectKey = 0,
   hoveredTarget = null,
@@ -178,18 +190,38 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   // Track which enemies have already played their entry animation
   const animatedEnemiesRef = useRef<Set<string>>(new Set());
   const fxLayerRef = useRef<Container | null>(null);
+  const vfxPoolRef = useRef<CombatVfxPool | null>(null);
   const lastPlayedEffectKeyRef = useRef<number>(0);
+  const lastLungeVictoryKeyRef = useRef<number>(0);
 
   // Refs for one-shot impact pulses so hovering/resizing doesn't replay bursts.
-  const impactRef = useRef({ justDefeatedIds, justBlockedIds, fameDelta, effectKey });
+  const impactRef = useRef({
+    justDefeatedIds,
+    justBlockedIds,
+    justDamagedByIds,
+    defeatedFameById,
+    impactElement,
+    justWonCombat,
+    fameDelta,
+    effectKey,
+  });
   useEffect(() => {
-    impactRef.current = { justDefeatedIds, justBlockedIds, fameDelta, effectKey };
+    impactRef.current = {
+      justDefeatedIds,
+      justBlockedIds,
+      justDamagedByIds,
+      defeatedFameById,
+      impactElement,
+      justWonCombat,
+      fameDelta,
+      effectKey,
+    };
   });
 
-  // Persistent sibling layer for one-shot bursts/+Fame pops so token rebuilds never clip them.
+  // Persistent sibling layer for pooled VFX bursts & +N Fame pops so token rebuilds never clip them.
   useEffect(() => {
     const animManager = animManagerRef.current;
-    if (!isReady || !overlayLayer || overlayLayer.destroyed) return;
+    if (!isReady || !app || !overlayLayer || overlayLayer.destroyed) return;
     const fxLayer = new Container();
     fxLayer.label = `enemy-fx-${uniqueId}`;
     fxLayer.zIndex = PIXI_Z_INDEX.ENEMY_TOKENS + 1;
@@ -197,7 +229,14 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     fxLayer.interactiveChildren = false;
     overlayLayer.addChild(fxLayer);
     fxLayerRef.current = fxLayer;
+
+    const vfxPool = new CombatVfxPool(fxLayer);
+    vfxPool.attach(app.ticker);
+    vfxPoolRef.current = vfxPool;
+
     return () => {
+      vfxPool.destroy();
+      vfxPoolRef.current = null;
       animManager?.cancelAll();
       if (!fxLayer.destroyed) {
         fxLayer.parent?.removeChild(fxLayer);
@@ -205,7 +244,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       }
       fxLayerRef.current = null;
     };
-  }, [isReady, overlayLayer, animManagerRef, uniqueId]);
+  }, [isReady, app, overlayLayer, animManagerRef, uniqueId]);
 
   // Stable callback refs
   const onEnemyClickRef = useRef(onEnemyClick);
@@ -369,8 +408,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
 
     const { centers, tokenRadius: radius } = row ?? getEnemyRow(viewport, enemies.length);
     const impact = impactRef.current;
+    const reduced = prefersReducedMotion();
     const shouldPlayBurst =
-      !prefersReducedMotion() &&
       impact.effectKey > 0 &&
       impact.effectKey !== lastPlayedEffectKeyRef.current &&
       (impact.justDefeatedIds.length > 0 || impact.justBlockedIds.length > 0);
@@ -380,6 +419,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     const defeatedBurstSet = new Set(shouldPlayBurst ? impact.justDefeatedIds : []);
     const blockedBurstSet = new Set(shouldPlayBurst ? impact.justBlockedIds : []);
     const fxLayer = fxLayerRef.current;
+    const vfxPool = vfxPoolRef.current;
 
     const activeIds = new Set(enemies.map((e) => e.enemy.instanceId));
     for (const [id, entry] of renderedTokens.entries()) {
@@ -388,7 +428,9 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       animManager.cancel(`entry-${id}`);
       animManager.cancel(`defeat-shade-${id}`);
       animManager.cancel(`defeat-seal-${id}`);
-      animManager.cancel(`defeat-punch-${id}`);
+      animManager.cancel(`recoil-${id}`);
+      animManager.cancel(`block-shudder-${id}`);
+      animManager.cancel(`lunge-${id}`);
       animManager.cancel(`block-shade-${id}`);
       if (!entry.container.destroyed) {
         entry.container.parent?.removeChild(entry.container);
@@ -438,7 +480,9 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         animManager.cancel(`entry-${enemy.instanceId}`);
         animManager.cancel(`defeat-shade-${enemy.instanceId}`);
         animManager.cancel(`defeat-seal-${enemy.instanceId}`);
-        animManager.cancel(`defeat-punch-${enemy.instanceId}`);
+        animManager.cancel(`recoil-${enemy.instanceId}`);
+        animManager.cancel(`block-shudder-${enemy.instanceId}`);
+        animManager.cancel(`lunge-${enemy.instanceId}`);
         animManager.cancel(`block-shade-${enemy.instanceId}`);
         if (!existing.container.destroyed) {
           existing.container.parent?.removeChild(existing.container);
@@ -643,125 +687,174 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         animatedEnemiesRef.current.add(enemy.instanceId);
       }
 
-      // Tactile defeat burst + canonical +Fame pop (hosted on persistent fxLayer)
+      // Tactile defeat recoil, pooled elemental VFX + shatter, and multi-kill +N Fame popup
       if (defeatedBurstSet.has(enemy.instanceId)) {
-        if (shadeNode) {
-          shadeNode.alpha = 0;
-          animManager.animate(trackTokenAnim(`defeat-shade-${enemy.instanceId}`), shadeNode, {
-            endAlpha: 1,
-            duration: 280,
-            easing: Easing.easeOutQuad,
-          });
-        }
-        if (defeatedSealSprite) {
-          const targetScaleX = defeatedSealSprite.scale.x;
-          defeatedSealSprite.alpha = 0;
-          defeatedSealSprite.scale.set(targetScaleX * 1.45);
-          animManager.animate(trackTokenAnim(`defeat-seal-${enemy.instanceId}`), defeatedSealSprite, {
-            endScale: targetScaleX,
-            endAlpha: 1,
-            duration: 280,
-            easing: Easing.easeOutBack,
-          });
-        }
-        tokenContainer.scale.set(1.1);
-        animManager.animate(trackTokenAnim(`defeat-punch-${enemy.instanceId}`), tokenContainer, {
-          endScale: 1,
-          duration: 260,
-          easing: Easing.easeOutQuad,
-        });
+        vfxPool?.spawnElementalBurst(impact.impactElement, pos.x, pos.y, radius);
+        vfxPool?.spawnDefeatShatter(pos.x, pos.y, radius);
 
-        if (fxLayer && !fxLayer.destroyed) {
-          const burstKey = `${impact.effectKey}-${enemy.instanceId}`;
-          const flash = new Graphics();
-          flash.circle(0, 0, radius);
-          flash.fill({ color: COLORS.FLASH_DEFEAT, alpha: 0.9 });
-          flash.position.set(pos.x, pos.y);
-          fxLayer.addChild(flash);
-          animManager.animate(`fx-defeat-flash-${burstKey}`, flash, {
-            endAlpha: 0,
-            duration: 260,
-            easing: Easing.easeOutQuad,
-            onComplete: () => {
-              if (!flash.destroyed) flash.destroy();
-            },
-          });
-
-          const ring = new Graphics();
-          ring.circle(0, 0, radius);
-          ring.stroke({ color: COLORS.RING_DEFEAT, width: 5, alpha: 0.95 });
-          ring.position.set(pos.x, pos.y);
-          fxLayer.addChild(ring);
-          animManager.animate(`fx-defeat-ring-${burstKey}`, ring, {
-            endScale: 1.38,
-            endAlpha: 0,
-            duration: 460,
-            easing: Easing.easeOutQuad,
-            onComplete: () => {
-              if (!ring.destroyed) ring.destroy();
-            },
-          });
-
-          if (impact.fameDelta > 0 && impact.justDefeatedIds.length === 1) {
-            const famePop = new Text({
-              text: `+${impact.fameDelta} Fame`,
-              style: {
-                fontFamily: PIXI_FONT_TITLE,
-                fontSize: Math.max(22, Math.round(radius * 0.36)),
-                fontWeight: "600",
-                fill: COLORS.FAME_TEXT,
-                stroke: { color: COLORS.FAME_STROKE, width: 5 },
-              },
-              resolution: Math.max(window.devicePixelRatio ?? 1, 2),
-            });
-            famePop.anchor.set(0.5);
-            famePop.position.set(pos.x, pos.y - radius * 0.08);
-            fxLayer.addChild(famePop);
-            animManager.animate(`fx-fame-pop-${burstKey}`, famePop, {
-              endY: pos.y - radius * 0.85,
-              endAlpha: 0,
-              duration: 1400,
+        if (!reduced) {
+          if (shadeNode) {
+            shadeNode.alpha = 0;
+            animManager.animate(trackTokenAnim(`defeat-shade-${enemy.instanceId}`), shadeNode, {
+              endAlpha: 1,
+              duration: 240,
               easing: Easing.easeOutQuad,
-              onUpdate: (progress) => {
-                // Keep +Fame crisp and readable during the first half of its rise.
-                famePop.alpha = progress < 0.55 ? 1 : Math.max(0, 1 - (progress - 0.55) / 0.45);
-              },
-              onComplete: () => {
-                if (!famePop.destroyed) famePop.destroy();
-              },
             });
           }
-        }
-      } else if (blockedBurstSet.has(enemy.instanceId)) {
-        if (shadeNode) {
-          shadeNode.alpha = 0;
-          animManager.animate(trackTokenAnim(`block-shade-${enemy.instanceId}`), shadeNode, {
-            endAlpha: 1,
-            duration: 260,
+
+          // Defeated wax seal drop-stamp (1.48 -> 1.0 over 240ms after 40ms delay)
+          if (defeatedSealSprite) {
+            const sealRef = defeatedSealSprite;
+            const targetScaleX = sealRef.scale.x;
+            sealRef.alpha = 0;
+            sealRef.scale.set(targetScaleX * 1.48);
+            scheduleTimeout(() => {
+              if (isDestroyedRef.current || sealRef.destroyed || !sealRef.parent) return;
+              animManager.animate(trackTokenAnim(`defeat-seal-${enemy.instanceId}`), sealRef, {
+                endScale: targetScaleX,
+                endAlpha: 1,
+                duration: 240,
+                easing: Easing.easeOutBack,
+                onComplete: () => {
+                  if (!sealRef.destroyed) {
+                    sealRef.scale.set(targetScaleX);
+                    sealRef.alpha = 1;
+                  }
+                },
+                onCancel: () => {
+                  if (!sealRef.destroyed) {
+                    sealRef.scale.set(targetScaleX);
+                    sealRef.alpha = 1;
+                  }
+                },
+              });
+            }, 40);
+          }
+
+          // Two-phase knockback recoil (55ms easeOutQuad knockback -> 165ms easeOutBack spring return)
+          const recoilX = index % 2 === 0 ? -4 : 4;
+          const restorePose = () => {
+            if (!tokenContainer.destroyed) {
+              tokenContainer.position.set(pos.x, pos.y);
+              tokenContainer.scale.set(1);
+            }
+          };
+          animManager.animate(trackTokenAnim(`recoil-${enemy.instanceId}`), tokenContainer, {
+            endX: pos.x + recoilX,
+            endY: pos.y - 11,
+            endScale: 1.09,
+            duration: 55,
             easing: Easing.easeOutQuad,
+            onCancel: restorePose,
+            onComplete: () => {
+              if (isDestroyedRef.current || tokenContainer.destroyed) return;
+              animManager.animate(trackTokenAnim(`recoil-${enemy.instanceId}`), tokenContainer, {
+                endX: pos.x,
+                endY: pos.y,
+                endScale: 1,
+                duration: 165,
+                easing: Easing.easeOutBack,
+                onComplete: restorePose,
+                onCancel: restorePose,
+              });
+            },
           });
         }
-        if (fxLayer && !fxLayer.destroyed) {
+
+        // Multi-kill safe +N Fame popup above EVERY defeated enemy in justDefeatedIds
+        const fameForEnemy =
+          impact.justDefeatedIds.length === 1 && impact.fameDelta > 0
+            ? impact.fameDelta
+            : (impact.defeatedFameById[enemy.instanceId] ?? enemy.fame);
+        if (fxLayer && !fxLayer.destroyed && impact.fameDelta > 0 && fameForEnemy > 0) {
           const burstKey = `${impact.effectKey}-${enemy.instanceId}`;
-          const shieldRing = new Graphics();
-          shieldRing.circle(0, 0, radius);
-          shieldRing.stroke({ color: COLORS.RING_BLOCK, width: 5, alpha: 0.95 });
-          shieldRing.position.set(pos.x, pos.y);
-          fxLayer.addChild(shieldRing);
-          animManager.animate(`fx-block-ring-${burstKey}`, shieldRing, {
-            endScale: 1.26,
-            endAlpha: 0,
-            duration: 380,
-            easing: Easing.easeOutQuad,
-            onComplete: () => {
-              if (!shieldRing.destroyed) shieldRing.destroy();
+          const famePop = new Text({
+            text: `+${fameForEnemy} Fame`,
+            style: {
+              fontFamily: PIXI_FONT_TITLE,
+              fontSize: Math.max(22, Math.round(radius * 0.36)),
+              fontWeight: "600",
+              fill: COLORS.FAME_TEXT,
+              stroke: { color: COLORS.FAME_STROKE, width: 5 },
             },
+            resolution: Math.max(window.devicePixelRatio ?? 1, 2),
+          });
+          famePop.label = `fx-fame-pop-${enemy.instanceId}`;
+          famePop.anchor.set(0.5);
+          famePop.position.set(pos.x, pos.y - radius * 0.08);
+          famePop.scale.set(reduced ? 1 : 0.78);
+          fxLayer.addChild(famePop);
+
+          const cleanupFame = () => {
+            if (!famePop.destroyed) {
+              famePop.parent?.removeChild(famePop);
+              famePop.destroy();
+            }
+          };
+
+          animManager.animate(`fx-fame-pop-${burstKey}`, famePop, {
+            endY: reduced ? pos.y - radius * 0.25 : pos.y - radius * 0.85,
+            endAlpha: 0,
+            duration: reduced ? 600 : 1100,
+            easing: Easing.easeOutCubic,
+            onUpdate: (eased) => {
+              if (famePop.destroyed) return;
+              // Crisp hold 0-55%, then fade 55-100%
+              famePop.alpha = eased < 0.55 ? 1 : Math.max(0, 1 - (eased - 0.55) / 0.45);
+              if (!reduced) {
+                // 140ms pop-in scale (0.78 -> 1.08 -> 1.0) over first ~13% of flight
+                if (eased < 0.08) {
+                  famePop.scale.set(0.78 + (eased / 0.08) * 0.3);
+                } else if (eased < 0.16) {
+                  famePop.scale.set(1.08 - ((eased - 0.08) / 0.08) * 0.08);
+                } else {
+                  famePop.scale.set(1);
+                }
+              }
+            },
+            onComplete: cleanupFame,
+            onCancel: cleanupFame,
+          });
+        }
+      } else if (blockedBurstSet.has(enemy.instanceId)) {
+        vfxPool?.spawnShieldClang(pos.x, pos.y, radius);
+
+        if (!reduced) {
+          if (shadeNode) {
+            shadeNode.alpha = 0;
+            animManager.animate(trackTokenAnim(`block-shade-${enemy.instanceId}`), shadeNode, {
+              endAlpha: 1,
+              duration: 240,
+              easing: Easing.easeOutQuad,
+            });
+          }
+          // Horizontal deflect shudder (160ms) restoring exact resting X
+          const restoreBlockX = () => {
+            if (!tokenContainer.destroyed) {
+              tokenContainer.position.set(pos.x, pos.y);
+            }
+          };
+          animManager.animate(trackTokenAnim(`block-shudder-${enemy.instanceId}`), tokenContainer, {
+            duration: 160,
+            easing: Easing.linear,
+            onUpdate: (t) => {
+              if (!tokenContainer.destroyed) {
+                tokenContainer.x = pos.x + Math.sin(t * Math.PI * 3) * 5 * (1 - t);
+              }
+            },
+            onComplete: restoreBlockX,
+            onCancel: restoreBlockX,
           });
         }
       }
 
       rootContainer.addChild(tokenContainer);
-      renderedTokens.set(enemy.instanceId, { signature, container: tokenContainer });
+      renderedTokens.set(enemy.instanceId, {
+        signature,
+        container: tokenContainer,
+        restX: pos.x,
+        restY: pos.y,
+      });
     });
 
     if (rebuiltAny && activeHoveredTargetRef.current) {
@@ -781,6 +874,64 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     texturesLoaded,
     viewport,
     applyHoveredRimHighlight,
+  ]);
+
+  // Trigger non-rebuilding impact animations keyed on effectKey: striking enemy lunge & victory golden embers
+  useEffect(() => {
+    const animManager = animManagerRef.current;
+    if (!isReady || !animManager || effectKey <= 0 || effectKey === lastLungeVictoryKeyRef.current) {
+      return;
+    }
+    if (justDamagedByIds.length === 0 && !justWonCombat) return;
+    lastLungeVictoryKeyRef.current = effectKey;
+
+    const reduced = prefersReducedMotion();
+    if (!reduced && justDamagedByIds.length > 0) {
+      for (const attackerId of justDamagedByIds) {
+        const entry = renderedTokensRef.current.get(attackerId);
+        if (!entry || entry.container.destroyed) continue;
+        const { container, restX, restY } = entry;
+        const restorePose = () => {
+          if (!container.destroyed) {
+            container.position.set(restX, restY);
+            container.scale.set(1);
+          }
+        };
+        animManager.animate(`lunge-${attackerId}`, container, {
+          endX: restX,
+          endY: restY + 12,
+          endScale: 1.06,
+          duration: 80,
+          easing: Easing.easeOutQuad,
+          onCancel: restorePose,
+          onComplete: () => {
+            if (isDestroyedRef.current || container.destroyed) return;
+            animManager.animate(`lunge-${attackerId}`, container, {
+              endX: restX,
+              endY: restY,
+              endScale: 1,
+              duration: 160,
+              easing: Easing.easeOutCubic,
+              onComplete: restorePose,
+              onCancel: restorePose,
+            });
+          },
+        });
+      }
+    }
+
+    if (justWonCombat) {
+      vfxPoolRef.current?.spawnVictoryEmbers(viewport.width, viewport.height);
+    }
+  }, [
+    isReady,
+    effectKey,
+    justDamagedByIds,
+    justWonCombat,
+    viewport.width,
+    viewport.height,
+    animManagerRef,
+    isDestroyedRef,
   ]);
 
   // Update hovered token rim color in place (zero texture or sprite rebuilds).

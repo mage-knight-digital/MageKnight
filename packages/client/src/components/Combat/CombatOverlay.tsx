@@ -133,7 +133,17 @@ export const CombatOverlay = memo(function CombatOverlay({
   );
   const interactiveCombat = combat.interactiveCombat;
   const viewport = useViewport();
-  const { effect, count, justDefeatedIds, justBlockedIds, fameDelta } = useCombatEffects(combat);
+  const {
+    effect,
+    count,
+    justDefeatedIds,
+    justBlockedIds,
+    justDamagedByIds,
+    fameDelta,
+    justWonCombat,
+    impactElement,
+    defeatedFameById,
+  } = useCombatEffects(combat, player?.combatAccumulator);
 
   const [detailEnemyId, setDetailEnemyId] = useState<string | null>(null);
   const [focusedDetailEnemyId, setFocusedDetailEnemyId] = useState<string | null>(null);
@@ -553,7 +563,13 @@ export const CombatOverlay = memo(function CombatOverlay({
 
   return (
     <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
-      <PixiScreenEffects activeEffect={effect} effectKey={count} />
+      <PixiScreenEffects
+        activeEffect={effect}
+        effectKey={count}
+        impactElement={impactElement}
+        defeatedCount={justDefeatedIds.length}
+        justWonCombat={justWonCombat}
+      />
       <CombatPhaseTrack
         phase={phase}
         isWon={combat.isCombatWon}
@@ -630,6 +646,10 @@ export const CombatOverlay = memo(function CombatOverlay({
         onEnemyHover={handleEnemyInspectHover}
         justDefeatedIds={justDefeatedIds}
         justBlockedIds={justBlockedIds}
+        justDamagedByIds={justDamagedByIds}
+        defeatedFameById={defeatedFameById}
+        impactElement={impactElement}
+        justWonCombat={justWonCombat}
         fameDelta={fameDelta}
         effectKey={count}
         hoveredTarget={focusedTokenPreview}
