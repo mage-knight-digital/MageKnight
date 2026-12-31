@@ -439,6 +439,7 @@ pub(super) fn apply_druidic_staff_basic(
         options,
         ChoiceResolution::DiscardThenContinue {
             eligible_indices,
+            destination: HandCardDestination::Discard,
         },
     )
 }

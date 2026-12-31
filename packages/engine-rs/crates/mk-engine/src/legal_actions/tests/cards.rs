@@ -2420,6 +2420,7 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
                 element: Element::Fire,
             },
         )],
+        destination: HandCardDestination::Removed,
     };
     assert!(!is_move_only(&discard_for_melee_attack));
     assert!(!is_influence_only(&discard_for_melee_attack));
@@ -4287,5 +4288,108 @@ fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
                 box_legal.actions
             );
         }
+    }
+}
+
+#[test]
+fn ritual_attack_requires_another_matching_action_card() {
+    use mk_data::cards::{CARD_FIREBALL, CARD_RITUAL_ATTACK, CARD_RUBY_RING};
+
+    for (label, extra_cards, expected_playable) in [
+        ("solo", vec![], false),
+        ("with wound", vec![CARD_WOUND], false),
+        ("with spell", vec![CARD_FIREBALL], false),
+        ("with artifact", vec![CARD_RUBY_RING], false),
+        ("with second ritual attack", vec![CARD_RITUAL_ATTACK], true),
+        ("with action card", vec![CARD_RAGE], true),
+    ] {
+        let (mut state, _undo) = setup_card_combat(CARD_RITUAL_ATTACK, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        for card_id in extra_cards {
+            state.players[0].hand.push(CardId::from(card_id));
+        }
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let has_basic = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        let has_powered = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        assert_eq!(
+            has_basic, expected_playable,
+            "basic playability mismatch for case '{label}'"
+        );
+        assert_eq!(
+            has_powered, expected_playable,
+            "powered playability mismatch for case '{label}'"
+        );
+    }
+
+    // Concentration + Ritual Attack must reject when no third matching Action card remains.
+    let (mut state, mut undo) = setup_card_combat(CARD_CONCENTRATION, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand.push(CardId::from(CARD_RITUAL_ATTACK));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        }),
+        "Concentration powered must not offer Ritual Attack when no other Action card remains"
+    );
+
+    // Adding a matching Action card enables Concentration + Ritual Attack specifically.
+    let ritual_powered = mk_data::cards::get_card(CARD_RITUAL_ATTACK)
+        .unwrap()
+        .powered_effect;
+    assert!(!crate::legal_actions::cards::discard_costs_payable_with_hand(
+        &ritual_powered,
+        &[]
+    ));
+    assert!(crate::legal_actions::cards::discard_costs_payable_with_hand(
+        &ritual_powered,
+        &[CardId::from(CARD_RAGE)]
+    ));
+    state.players[0].hand.push(CardId::from(CARD_RAGE));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::BoostTarget {
+                eligible_hand_indices,
+            } => {
+                let target_ids: Vec<&str> = eligible_hand_indices
+                    .iter()
+                    .map(|&idx| state.players[0].hand[idx].as_str())
+                    .collect();
+                assert!(
+                    target_ids.contains(&CARD_RITUAL_ATTACK),
+                    "expected Ritual Attack among BoostTarget choices, got {target_ids:?}"
+                );
+            }
+            other => panic!("Expected BoostTarget, got {other:?}"),
+        },
+        other => panic!("Expected pending Choice, got {other:?}"),
     }
 }

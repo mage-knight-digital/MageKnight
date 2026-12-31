@@ -453,6 +453,7 @@ fn discard_choice_uses_card_display_name() {
         movement_bonus_applied: false,
         resolution: ChoiceResolution::DiscardThenContinue {
             eligible_indices: vec![0],
+            destination: mk_types::enums::HandCardDestination::Discard,
         },
     }));
     let name = mk_data::cards::get_card(CARD_WINGS_OF_WIND).unwrap().name;

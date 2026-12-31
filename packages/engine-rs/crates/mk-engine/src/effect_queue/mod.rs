@@ -103,8 +103,8 @@ pub(crate) use self::peaceful_moment::enter_peaceful_moment_conversion_with_undo
 pub(crate) use self::utils::{
     eligible_action_hand_indices,
     eligible_colored_hand_cards, eligible_crystal_gain_colors, eligible_hand_card_indices,
-    free_recruit_unit_indices, hand_card_effect_choices, select_colored_hand_card,
-    ColoredHandCardScope, CrystalGainEligibility, HandCardDestination,
+    free_recruit_unit_indices, hand_card_effect_choices, has_eligible_discard_for_attack_card,
+    select_colored_hand_card, ColoredHandCardScope, CrystalGainEligibility, HandCardDestination,
 };
 pub(crate) use self::utils::{
     can_pay_blue_lake_mana, gain_crystal_color, replenish_aa_offer, replenish_spell_offer,

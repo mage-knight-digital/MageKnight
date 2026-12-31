@@ -1159,7 +1159,9 @@ fn resolve_choice_resolution_pointers(
 
     match resolution {
         // === Hand card targets ===
-        ChoiceResolution::DiscardThenContinue { eligible_indices }
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices, ..
+        }
         | ChoiceResolution::BoostTarget {
             eligible_hand_indices: eligible_indices,
         }

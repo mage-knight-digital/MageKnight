@@ -1078,6 +1078,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
         (
             ChoiceResolution::DiscardThenContinue {
                 eligible_indices: vec![1],
+                destination: mk_types::enums::HandCardDestination::Discard,
             },
             1,
         ),

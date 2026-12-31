@@ -8,7 +8,7 @@ use mk_types::effect::{
 };
 use mk_types::enums::{
     BasicManaColor, CardColor, CombatType, DeedCardType, DiscardForBonusFilter, Element,
-    EnemyAbilityType, ManaColor, ResistanceElement, Terrain,
+    EnemyAbilityType, HandCardDestination, ManaColor, ResistanceElement, Terrain,
 };
 
 use mk_types::pending::{EffectMode, SelectEnemyTemplate};
@@ -2584,7 +2584,7 @@ fn decompose() -> CardDefinition {
     }
 }
 
-/// Ritual Attack: discard action card → color-based attack.
+/// Ritual Attack: throw away another action card → color-based attack.
 /// Basic: Red→Attack 5, Blue→Ice 3, White→Ranged 3, Green→Siege 2.
 /// Powered: Red→Fire 6, Blue→ColdFire 4, White→Ranged Fire 4, Green→Siege Fire 3.
 fn ritual_attack() -> CardDefinition {
@@ -2629,6 +2629,7 @@ fn ritual_attack() -> CardDefinition {
                     },
                 ),
             ],
+            destination: HandCardDestination::Removed,
         },
         powered_effect: CardEffect::DiscardForAttack {
             attacks_by_color: vec![
@@ -2665,6 +2666,7 @@ fn ritual_attack() -> CardDefinition {
                     },
                 ),
             ],
+            destination: HandCardDestination::Removed,
         },
         sideways_value: 1,
         destroy_on_powered: false,
@@ -6017,7 +6019,11 @@ mod tests {
         let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         assert_eq!(card.color, CardColor::Red);
         match &card.basic_effect {
-            CardEffect::DiscardForAttack { attacks_by_color } => {
+            CardEffect::DiscardForAttack {
+                attacks_by_color,
+                destination,
+            } => {
+                assert_eq!(*destination, HandCardDestination::Removed);
                 assert_eq!(attacks_by_color.len(), 4);
                 // Red → Attack 5 Melee Physical
                 let (c, eff) = &attacks_by_color[0];
@@ -6036,7 +6042,11 @@ mod tests {
     fn ritual_attack_powered_has_fire_attacks() {
         let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         match &card.powered_effect {
-            CardEffect::DiscardForAttack { attacks_by_color } => {
+            CardEffect::DiscardForAttack {
+                attacks_by_color,
+                destination,
+            } => {
+                assert_eq!(*destination, HandCardDestination::Removed);
                 assert_eq!(attacks_by_color.len(), 4);
                 // Red → Fire Attack 6
                 let (_, eff) = &attacks_by_color[0];

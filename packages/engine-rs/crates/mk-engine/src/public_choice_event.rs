@@ -4,7 +4,7 @@
 //! choice resolution must be explicitly classified before it can compile.
 
 use mk_types::effect::{CardEffect, EffectType};
-use mk_types::enums::ManaColor;
+use mk_types::enums::{HandCardDestination, ManaColor};
 use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{ActivePending, ChoiceResolution, UnitAbilityChoiceOption};
@@ -205,8 +205,12 @@ pub(crate) fn public_choice_description(
                     }
                     _ => "Skip revealed artifact".to_string(),
                 }),
-                ChoiceResolution::DiscardThenContinue { .. } => {
-                    Some(safe_effect().unwrap_or_else(|| "Discard a card".to_string()))
+                ChoiceResolution::DiscardThenContinue { destination, .. } => {
+                    let fallback = match destination {
+                        HandCardDestination::Discard => "Discard a card",
+                        HandCardDestination::Removed => "Throw away a card",
+                    };
+                    Some(safe_effect().unwrap_or_else(|| fallback.to_string()))
                 }
                 ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                     Some("Discard a card".to_string())

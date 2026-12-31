@@ -758,6 +758,13 @@ pub(super) fn discard_costs_payable_with_hand(
         | CardEffect::CardBoost { .. } => {
             !crate::effect_queue::eligible_action_hand_indices(remaining_hand).is_empty()
         }
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => crate::effect_queue::has_eligible_discard_for_attack_card(
+            remaining_hand,
+            None,
+            attacks_by_color,
+        ),
         CardEffect::Choice { options } => options
             .iter()
             .any(|option| discard_costs_payable_with_hand(option, remaining_hand)),
@@ -997,9 +1004,9 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::DiscardForBonus { choice_options, .. } => {
             ClassifiedEffect::DiscardForBonus(choice_options)
         }
-        CardEffect::DiscardForAttack { attacks_by_color } => {
-            ClassifiedEffect::DiscardForAttack(attacks_by_color)
-        }
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => ClassifiedEffect::DiscardForAttack(attacks_by_color),
 
         // === Influence leaves ===
         CardEffect::GainInfluence { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),

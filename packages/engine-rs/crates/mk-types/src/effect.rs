@@ -439,10 +439,12 @@ pub enum CardEffect {
     MaximalEffect {
         mode: crate::pending::EffectMode,
     },
-    /// Discard an action card for a color-based attack.
+    /// Discard or throw away an action card for a color-based attack.
     /// `attacks_by_color` maps each card color to the attack effect.
     DiscardForAttack {
         attacks_by_color: Vec<(BasicManaColor, CardEffect)>,
+        #[serde(default)]
+        destination: HandCardDestination,
     },
     /// Discard any number (0..N) of non-Wound cards for a single combined attack.
     DiscardCardsForAttack {
@@ -790,7 +792,13 @@ impl CardEffect {
             }
             CardEffect::DiscardForBonus { .. } => Some("Discard cards for bonus".to_string()),
             CardEffect::MaximalEffect { .. } => Some("Maximal Effect".to_string()),
-            CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
+            CardEffect::DiscardForAttack { destination, .. } => Some(
+                match destination {
+                    HandCardDestination::Discard => "Discard card for attack",
+                    HandCardDestination::Removed => "Throw away card for attack",
+                }
+                .to_string(),
+            ),
             CardEffect::DiscardCardsForAttack { .. } => Some("Discard cards for attack".to_string()),
             CardEffect::SelectCombatEnemy { template } => {
                 let mut parts = Vec::new();

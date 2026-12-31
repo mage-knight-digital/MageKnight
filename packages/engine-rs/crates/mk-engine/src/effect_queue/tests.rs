@@ -2868,19 +2868,62 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Discard,
             },
             Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
 
-        // Card discarded
+        // Card discarded and flag set
         assert!(state.players[0].hand.is_empty());
-        assert_eq!(state.players[0].discard.len(), 1);
+        assert_eq!(state.players[0].discard, vec![CardId::from(CARD_MARCH)]);
+        assert!(state.players[0].removed_cards.is_empty());
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
 
         // Attack applied
         let acc = &state.players[0].combat_accumulator.attack;
         assert_eq!(acc.siege, 2);
+    }
+
+    #[test]
+    fn discard_for_attack_auto_throws_away_single_eligible_card() {
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState::default()));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
+
+        let attacks = vec![(
+            BasicManaColor::Green,
+            CardEffect::GainAttack {
+                amount: 2,
+                combat_type: CombatType::Siege,
+                element: Element::Physical,
+            },
+        )];
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::DiscardForAttack {
+                attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
+            },
+            Some(CardId::from(CARD_RITUAL_ATTACK)),
+        );
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+
+        assert!(state.players[0].hand.is_empty());
+        assert!(state.players[0].discard.is_empty());
+        assert_eq!(
+            state.players[0].removed_cards,
+            vec![CardId::from(CARD_MARCH)]
+        );
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+        assert_eq!(state.players[0].combat_accumulator.attack.siege, 2);
     }
 
     #[test]
@@ -2904,13 +2947,16 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             None,
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        // Card NOT discarded
+        // Card NOT discarded or removed
         assert_eq!(state.players[0].hand.len(), 1);
+        assert!(state.players[0].discard.is_empty());
+        assert!(state.players[0].removed_cards.is_empty());
     }
 
     #[test]
@@ -2945,12 +2991,13 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
 
-        // Should need a choice: which card to discard
+        // Should need a choice: which card to throw away
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 2);
@@ -2973,8 +3020,62 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 ));
                 assert!(matches!(
                     resolution,
-                    ChoiceResolution::DiscardThenContinue { .. }
+                    ChoiceResolution::DiscardThenContinue {
+                        destination: HandCardDestination::Removed,
+                        ..
+                    }
                 ));
+
+                // Install pending choice and verify labels + resolution throw away instead of discarding.
+                let pending = ActivePending::Choice(PendingChoice {
+                    card_id: Some(CardId::from(CARD_RITUAL_ATTACK)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: Vec::new(),
+                    movement_bonus_applied: false,
+                    resolution,
+                });
+                assert_eq!(
+                    crate::choice_description::pending_label(&pending),
+                    "Choose a card to throw away"
+                );
+                state.players[0].pending.active = Some(pending);
+                let owner_view =
+                    crate::client_state::to_client_state(&state, &state.players[0].id);
+                let opt_label = &owner_view.players[0].pending.as_ref().unwrap().options[1];
+                assert!(
+                    opt_label.starts_with("Throw away "),
+                    "expected 'Throw away ...' label, got {opt_label}"
+                );
+                assert_eq!(
+                    CardEffect::DiscardForAttack {
+                        attacks_by_color: vec![],
+                        destination: HandCardDestination::Removed,
+                    }
+                    .describe(),
+                    Some("Throw away card for attack".to_string())
+                );
+                assert_eq!(
+                    CardEffect::DiscardForAttack {
+                        attacks_by_color: vec![],
+                        destination: HandCardDestination::Discard,
+                    }
+                    .describe(),
+                    Some("Discard card for attack".to_string())
+                );
+
+                resolve_pending_choice(&mut state, 0, 1).unwrap();
+                assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+                assert!(state.players[0].discard.is_empty());
+                assert_eq!(
+                    state.players[0].removed_cards,
+                    vec![CardId::from(CARD_RAGE)]
+                );
+                assert!(!state.players[0]
+                    .flags
+                    .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+                assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
             }
             _ => panic!("Expected NeedsChoice, got {:?}", result),
         }
@@ -3001,11 +3102,39 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             None,
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+    }
+
+    #[test]
+    fn discard_for_attack_serde_defaults_destination_to_discard() {
+        let effect: CardEffect = serde_json::from_str(
+            r#"{"type":"discard_for_attack","attacks_by_color":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            effect,
+            CardEffect::DiscardForAttack {
+                destination: HandCardDestination::Discard,
+                ..
+            }
+        ));
+
+        let resolution: ChoiceResolution = serde_json::from_str(
+            r#"{"DiscardThenContinue":{"eligible_indices":[0]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            resolution,
+            ChoiceResolution::DiscardThenContinue {
+                destination: HandCardDestination::Discard,
+                ..
+            }
+        ));
     }
 
     // =========================================================================
@@ -3212,14 +3341,51 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
 
     #[test]
     fn discard_for_attack_is_resolvable() {
-        let state = test_state();
-        assert!(is_resolvable(
+        let attacks = vec![(
+            BasicManaColor::Red,
+            CardEffect::GainAttack {
+                amount: 5,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            },
+        )];
+        let effect = CardEffect::DiscardForAttack {
+            attacks_by_color: attacks,
+            destination: HandCardDestination::Removed,
+        };
+
+        // Outside combat: not resolvable even with a matching Action card.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        assert!(!is_resolvable(&state, 0, &effect));
+
+        // In combat with empty attacks_by_color: not resolvable.
+        state.combat = Some(Box::new(CombatState::default()));
+        assert!(!is_resolvable(
             &state,
             0,
             &CardEffect::DiscardForAttack {
-                attacks_by_color: vec![]
+                attacks_by_color: vec![],
+                destination: HandCardDestination::Removed,
             }
         ));
+
+        // In combat with matching Action card: resolvable when not excluded, rejected when excluded.
+        assert!(is_resolvable(&state, 0, &effect));
+        assert!(!is_resolvable_excluding_hand_index(
+            &state,
+            0,
+            &effect,
+            Some(0)
+        ));
+
+        // In combat with non-Action cards (Wound, Spell, Artifact): not resolvable.
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_RUBY_RING),
+        ];
+        assert!(!is_resolvable(&state, 0, &effect));
     }
 
     // =========================================================================
@@ -7953,12 +8119,17 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 assert!(matches!(options[4], CardEffect::Noop));
                 assert!(matches!(
                     &pending.resolution,
-                    ChoiceResolution::DiscardThenContinue { eligible_indices }
-                        if eligible_indices.as_slice() == [2, 3, 4, 5, 6]
+                    ChoiceResolution::DiscardThenContinue {
+                        eligible_indices,
+                        destination: HandCardDestination::Discard,
+                    } if eligible_indices.as_slice() == [2, 3, 4, 5, 6]
                 ));
 
                 resolve_pending_choice(&mut state, 0, 4).unwrap();
                 assert_eq!(state.players[0].discard, vec![CardId::from(CARD_RUBY_RING)]);
+                assert!(state.players[0]
+                    .flags
+                    .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
                 assert_eq!(state.players[0].hand.len(), 6);
             }
             other => panic!("Expected pending choice with DiscardThenContinue, got {other:?}"),
@@ -8338,8 +8509,10 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             Some(ActivePending::Choice(choice)) => {
                 assert!(matches!(
                     &choice.resolution,
-                    ChoiceResolution::DiscardThenContinue { eligible_indices }
-                        if eligible_indices.as_slice() == [5, 6]
+                    ChoiceResolution::DiscardThenContinue {
+                        eligible_indices,
+                        destination: HandCardDestination::Discard,
+                    } if eligible_indices.as_slice() == [5, 6]
                 ));
                 assert!(is_same_color_crystal_choice(&choice.options[0]));
                 assert!(matches!(choice.options[1], CardEffect::ReadyUnit { max_level: 3 }));

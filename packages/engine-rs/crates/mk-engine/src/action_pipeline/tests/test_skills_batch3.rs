@@ -1162,7 +1162,7 @@ fn mana_overload_covers_all_special_effect_variants() {
     assert_eq!(state.players[1].combat_accumulator.block, 7, "Stout Resolve (3) + Overload (4) = 7");
     assert!(state.interactive_skill_center.is_empty());
 
-    // 3. DiscardForAttack (Ritual Attack powered, Red; discards White card -> Ranged Fire 4).
+    // 3. DiscardForAttack (Ritual Attack powered, Red; throws away White card -> Ranged Fire 4).
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut state, 0, ManaColor::Red);
     switch_to_player_1(&mut state);
@@ -1187,6 +1187,14 @@ fn mana_overload_covers_all_special_effect_variants() {
     let atk = &state.players[1].combat_accumulator.attack;
     assert_eq!(atk.ranged, 8, "Ritual Attack powered White (4) + Overload (4) = 8 Ranged Fire");
     assert_eq!(atk.ranged_elements.fire, 8);
+    assert_eq!(
+        state.players[1].removed_cards,
+        vec![CardId::from(CARD_SONG_OF_WIND)]
+    );
+    assert!(state.players[1].discard.is_empty());
+    assert!(!state.players[1]
+        .flags
+        .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
     assert!(state.interactive_skill_center.is_empty());
 
     // 4. Sacrifice (Offering powered, Red + Black with Black Overload, Green+Red crystal pair -> Siege Fire 4).
