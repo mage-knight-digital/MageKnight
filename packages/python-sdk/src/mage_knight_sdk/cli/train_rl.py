@@ -1338,6 +1338,7 @@ def _train_curriculum(
     )
     global_ep = resume_episode_offset
     last_saved_ep = resume_episode_offset
+    has_unsaved_updates = False
     reward_normalizer = (
         RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
     )
@@ -1410,6 +1411,7 @@ def _train_curriculum(
         phase_remaining_budget = max(0, phase.episodes - phase_start_done)
 
         def _save_phase_episode_checkpoint() -> Path:
+            nonlocal last_saved_ep, has_unsaved_updates
             cp_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
             ckpt_lr_completed = lr_completed_base + min(
                 max(0, phase_episodes_done - phase_start_done),
@@ -1432,6 +1434,8 @@ def _train_curriculum(
                 ),
                 reward_config=phase.reward_config,
             )
+            last_saved_ep = global_ep
+            has_unsaved_updates = False
             return cp_path
 
         ran_any_phase = True
@@ -1565,6 +1569,7 @@ def _train_curriculum(
                     target_kl=getattr(args, "target_kl", None),
                     entropy_floor=getattr(args, "entropy_floor", 0.0),
                 )
+                has_unsaved_updates = True
             else:
                 opt_stats = OptimizationStats(
                     loss=0.0, total_reward=0.0, mean_reward=0.0,
@@ -1657,10 +1662,9 @@ def _train_curriculum(
                 and (global_ep // args.checkpoint_every) > (prev_global_ep // args.checkpoint_every)
             ):
                 _save_phase_episode_checkpoint()
-                last_saved_ep = global_ep
 
             if stop_requested is not None and stop_requested():
-                if global_ep > last_saved_ep:
+                if has_unsaved_updates or global_ep > last_saved_ep:
                     cp_path = _save_phase_episode_checkpoint()
                     print(f"SIGTERM flush checkpoint: {cp_path}", flush=True)
                 else:
@@ -1691,6 +1695,7 @@ def _train_curriculum(
             reward_config=phase.reward_config,
         )
         last_saved_ep = global_ep
+        has_unsaved_updates = False
         print(f"Phase checkpoint: {cp_path}")
         last_phase_idx = phase_idx
         last_phase_name = phase.name

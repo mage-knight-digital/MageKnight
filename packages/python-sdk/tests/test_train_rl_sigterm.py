@@ -267,10 +267,11 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
             self.assertFalse((ckpt_dir / "policy_phase_0_phase_zero.pt").exists())
             self.assertFalse((ckpt_dir / "policy_final.pt").exists())
 
-    def test_curriculum_sigterm_skips_duplicate_write_when_already_saved_or_zero_new_episodes(self) -> None:
-        for case_name, completed_seeds, checkpoint_every, resume_offset in (
-            ("periodic_just_saved", [100, 101], 2, 0),
-            ("zero_new_episodes_after_resume", [], 10, 50),
+    def test_curriculum_sigterm_saves_optimizer_update_without_completed_episodes_and_skips_duplicates(self) -> None:
+        for case_name, completed_seeds, has_valid, checkpoint_every, resume_offset, expected_names in (
+            ("periodic_just_saved", [100, 101], True, 2, 0, ["policy_ep_000002.pt"]),
+            ("optimizer_update_without_completed_episode", [], True, 10, 50, ["policy_ep_000050.pt"]),
+            ("zero_valid_and_zero_completed_after_resume", [], False, 10, 50, []),
         ):
             with self.subTest(case=case_name), tempfile.TemporaryDirectory() as tmpdir:
                 root = Path(tmpdir)
@@ -278,13 +279,16 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
                 metrics_path = root / "training_log.ndjson"
                 policy = _RecordingPolicy()
                 schedule = _two_phase_schedule(phase0_episodes=2, phase1_episodes=5)
-                args = _curriculum_args(checkpoint_every=checkpoint_every, reward_norm="none")
+                args = _curriculum_args(checkpoint_every=checkpoint_every, reward_norm="rms")
                 stop_flag = False
 
                 def fake_collect(*_a: Any, **_kw: Any) -> SimpleNamespace:
                     nonlocal stop_flag
                     stop_flag = True
-                    return _fake_rollout_result(completed_seeds)
+                    res = _fake_rollout_result(completed_seeds)
+                    if not has_valid:
+                        res.batch.valid_mask[:] = False
+                    return res
 
                 def fake_gae(batch: Any, *_a: Any, **_kw: Any) -> tuple[np.ndarray, np.ndarray]:
                     zeros = np.zeros_like(batch.rewards)
@@ -315,8 +319,11 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
                     )
 
                 self.assertEqual(rc, 143)
-                expected_names = ["policy_ep_000002.pt"] if completed_seeds else []
                 self.assertEqual([c["name"] for c in policy.saved_checkpoints], expected_names)
+                if case_name == "optimizer_update_without_completed_episode":
+                    saved = policy.saved_checkpoints[0]
+                    self.assertIsNotNone(saved["reward_normalizer_state"])
+                    self.assertEqual(saved["reward_normalizer_state"]["count"], 2)
                 self.assertFalse((ckpt_dir / "policy_phase_0_phase_zero.pt").exists())
                 self.assertFalse((ckpt_dir / "policy_final.pt").exists())
 

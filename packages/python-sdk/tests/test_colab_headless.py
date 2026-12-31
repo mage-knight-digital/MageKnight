@@ -339,6 +339,9 @@ class TestParsersPreflightAndHelpers(unittest.TestCase):
         self.assertIn("os.setsid()", rendered)
         self.assertIn('fields[0] != "Z"', rendered)
         self.assertIn("os.replace(tmp, path)", rendered)
+        self.assertIn("os.devnull", rendered)
+        self.assertIn("os.dup2", rendered)
+        self.assertIn("os.killpg(pg, 0)", rendered)
         # Never exit early before reaching EXEC_OK_SENTINEL in the parent process.
         self.assertNotIn("raise SystemExit", rendered)
         self.assertTrue(rendered.rstrip().endswith(f'print("{ch.EXEC_OK_SENTINEL}", flush=True)'))
@@ -359,6 +362,9 @@ class _MockColabHarness:
         fail_sync_attempts: set[int] | None = None,
         new_raises: Exception | None = None,
         materialize_after_new_error: bool = False,
+        sessions_raises_after_new: bool = False,
+        stop_fails: bool = False,
+        poll_raises_on_idx: int | None = None,
     ) -> None:
         self.balance = initial_balance
         self.rate_cu_hr = rate_cu_hr
@@ -369,6 +375,10 @@ class _MockColabHarness:
         self.fail_sync_attempts = set(fail_sync_attempts or set())
         self.new_raises = new_raises
         self.materialize_after_new_error = materialize_after_new_error
+        self.sessions_raises_after_new = sessions_raises_after_new
+        self.stop_fails = stop_fails
+        self.poll_raises_on_idx = poll_raises_on_idx
+        self._new_attempted = False
 
         self.cmds: list[list[str]] = []
         self.exec_configs: list[tuple[str, dict[str, Any]]] = []
@@ -405,12 +415,15 @@ class _MockColabHarness:
             return subprocess.CompletedProcess(cmd, 0, out, "")
 
         if sub == "sessions":
+            if self.sessions_raises_after_new and self._new_attempted:
+                raise RuntimeError("transient sessions API failure")
             if not self.active_sessions:
                 return subprocess.CompletedProcess(cmd, 0, SAMPLE_SESSIONS_EMPTY_WITH_BANNER, "")
             lines = [f"[{i + 1}] {s} (Hardware: L4)" for i, s in enumerate(self.active_sessions)]
             return subprocess.CompletedProcess(cmd, 0, "\n".join(lines) + "\n", "")
 
         if sub == "new":
+            self._new_attempted = True
             sess = cmd[cmd.index("-s") + 1]
             if self.new_raises is not None:
                 if self.materialize_after_new_error and sess not in self.active_sessions:
@@ -423,6 +436,8 @@ class _MockColabHarness:
         if sub == "stop":
             sess = cmd[cmd.index("-s") + 1]
             self.stop_calls.append(sess)
+            if self.stop_fails:
+                return subprocess.CompletedProcess(cmd, 1, "", "stop failed")
             if sess in self.active_sessions:
                 self.active_sessions.remove(sess)
             return subprocess.CompletedProcess(cmd, 0, f"Stopped {sess}\n", "")
@@ -461,6 +476,9 @@ class _MockColabHarness:
                 )
 
             if cfg.get("prefix") == ch.POLL_JSON_PREFIX:
+                if self.poll_raises_on_idx is not None and self._poll_idx == self.poll_raises_on_idx:
+                    self._poll_idx += 1
+                    raise RuntimeError("transient poll transport drop")
                 if self._poll_idx < len(self.polls):
                     poll_payload = self.polls[self._poll_idx]
                     self._poll_idx += 1
@@ -1095,6 +1113,288 @@ class TestOrchestratorFlows(unittest.TestCase):
         t0 = _time.monotonic()
         ch._interruptible_sleep(30.0, lambda: True, sleep_fn=_time.sleep)
         self.assertLess(_time.monotonic() - t0, 0.5)
+
+    def test_broad_drive_scope_rejected_before_vm_creation_and_token_upload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            harness = _MockColabHarness()
+
+            def broad_scope_extractor(_remote: str) -> tuple[dict[str, str], str]:
+                return (
+                    {"access_token": "tok_broad", "token_type": "Bearer", "expiry": "2099-01-01T00:00:00Z"},
+                    "drive",
+                )
+
+            args, extra = self._parse_train(["train", "--run-name", "scope-test"])
+            with self.assertRaises(RuntimeError) as ctx:
+                ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    token_extractor=broad_scope_extractor,
+                )
+            self.assertIn("drive.file", str(ctx.exception))
+            self.assertFalse(any(c[1] == "new" for c in harness.cmds))
+
+            cli = harness.make_cli()
+            with self.assertRaises(RuntimeError):
+                ch.sync_vm_drive(
+                    cli,
+                    session_name="s1",
+                    mode="vm-push",
+                    artifact="runs/r1",
+                    remote_path="/content/mk_runs/r1",
+                    remote_prefix="mage-knight-rl",
+                    rclone_remote="gdrive",
+                    token_extractor=broad_scope_extractor,
+                )
+            self.assertFalse(any(c[1] == "upload" for c in harness.cmds))
+
+    def test_supervisor_done_race_recheck_and_watchdog_143_sync_succeed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            # Poll 1: process just exited (alive=False, done=None); recheck poll 2 sees done=143 watchdog.
+            harness = _MockColabHarness(
+                polls=[
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": None,
+                        "checkpoints": [],
+                    },
+                    {
+                        "log_offset": 10,
+                        "log_chunk": "flushed\n",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": {"returncode": 143, "reason": "vm_watchdog_wall_cap"},
+                        "checkpoints": ["policy_ep_000080.pt"],
+                    },
+                ],
+            )
+            args, extra = self._parse_train(["train", "--run-name", "watchdog-race"])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    token_extractor=_fake_token_extractor,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertEqual(rc, 0)
+            # Initial vm-pull + final full vm-push must have executed cleanly.
+            self.assertEqual(len(harness.sync_calls), 2)
+            self.assertEqual(harness.sync_calls[1][2], "vm-push")
+
+    def test_mid_poll_exception_attempts_graceful_stop_and_final_push_before_teardown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            harness = _MockColabHarness(poll_raises_on_idx=0)
+            args, extra = self._parse_train(["train", "--run-name", "poll-boom"])
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(RuntimeError) as ctx,
+            ):
+                ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    token_extractor=_fake_token_extractor,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertIn("transient poll transport drop", str(ctx.exception))
+            self.assertEqual(len(harness.graceful_stop_configs), 1)
+            self.assertEqual(len(harness.sync_calls), 2)
+            self.assertEqual(harness.sync_calls[1][2], "vm-push")
+            self.assertEqual(harness.stop_calls, ["mk-poll-boom"])
+
+    def test_teardown_failure_returns_nonzero_and_preserves_active_session_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            harness = _MockColabHarness(
+                stop_fails=True,
+                polls=[
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": {"returncode": 0, "reason": "completed"},
+                        "checkpoints": [],
+                    }
+                ],
+            )
+            args, extra = self._parse_train(["train", "--run-name", "stuck-vm", "--no-drive"])
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertEqual(rc, 1)
+            run_dir = sdk / "training" / "runs" / "stuck-vm"
+            self.assertTrue((run_dir / "active_session.json").is_file())
+            summary = json.loads((run_dir / "headless_run_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["exit_code"], 1)
+            self.assertTrue(summary["teardown"]["failed"])
+
+    def test_uncertain_new_session_failure_when_sessions_check_also_fails_still_attempts_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            harness = _MockColabHarness(
+                new_raises=RuntimeError("503 during new"),
+                sessions_raises_after_new=True,
+            )
+            args, extra = self._parse_train(["train", "--run-name", "uncertain-new", "--no-drive"])
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(RuntimeError),
+            ):
+                ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertEqual(harness.stop_calls, ["mk-uncertain-new"])
+
+    def test_post_train_eval_skipped_when_remaining_budget_exhausted_and_eval_enforces_balance_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            # Training finishes cleanly, then post-train usage check shows balance < floor -> skip eval!
+            harness = _MockColabHarness(
+                initial_balance=3500.0,
+                usage_sequence=[
+                    (3500.0, 2.73, 0),  # preflight
+                    (3499.0, 2.73, 1),  # poll
+                    (50.0, 2.73, 1),    # pre-post-eval usage check (< floor 100)
+                    (50.0, 0.0, 0),     # teardown
+                ],
+                polls=[
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": {"returncode": 0, "reason": "completed"},
+                        "checkpoints": [],
+                    }
+                ],
+            )
+            args, extra = self._parse_train([
+                "train", "--run-name", "skip-post-eval", "--no-drive",
+                "--eval-suite", "mk-solo-skill-v1", "--balance-floor", "100",
+            ])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertEqual(rc, 0)
+            self.assertIsNone(harness.eval_run_config)
+
+            # Standalone eval: balance drops below floor during bootstrap -> fails closed before eval!
+            local_ckpt = Path(tmpdir) / "ckpt.pt"
+            local_ckpt.write_bytes(b"weights")
+            eval_harness = _MockColabHarness(
+                initial_balance=3500.0,
+                usage_sequence=[
+                    (3500.0, 1.32, 0),  # preflight
+                    (50.0, 1.32, 1),    # bootstrap budget check (< floor 100)
+                    (50.0, 0.0, 0),     # teardown
+                ],
+            )
+            eval_args = ch.build_parser().parse_args([
+                "eval", "--suite", "mk-solo-skill-v1", "--checkpoint-local", str(local_ckpt),
+                "--balance-floor", "100", "--no-drive",
+            ])
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(RuntimeError) as ctx,
+            ):
+                ch.cmd_eval(eval_args, sdk_dir=sdk, colab_factory=eval_harness.make_cli)
+            self.assertIn("budget exhausted", str(ctx.exception).lower())
+            self.assertIsNone(eval_harness.eval_run_config)
+            self.assertEqual(len(eval_harness.stop_calls), 1)
+
+    def test_cmd_eval_handles_sigterm_teardown_and_restores_handler(self) -> None:
+        import os as _os
+        import signal as _signal
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+            local_ckpt = Path(tmpdir) / "ckpt.pt"
+            local_ckpt.write_bytes(b"weights")
+
+            harness = _MockColabHarness()
+            orig_run = harness._run
+
+            def sigterm_during_bootstrap(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+                if cmd[1] == "exec":
+                    _os.kill(_os.getpid(), _signal.SIGTERM)
+                return orig_run(cmd, **kw)
+
+            def make_sigterm_cli() -> Any:
+                return ch.ColabCLI(
+                    colab_bin="/fake/colab",
+                    runner=sigterm_during_bootstrap,
+                    sleep_fn=lambda _: None,
+                )
+
+            def sentinel(_s: int, _f: Any) -> None:
+                pass
+
+            prev = _signal.getsignal(_signal.SIGTERM)
+            _signal.signal(_signal.SIGTERM, sentinel)
+            try:
+                args = ch.build_parser().parse_args([
+                    "eval", "--suite", "mk-solo-skill-v1", "--checkpoint-local", str(local_ckpt), "--no-drive",
+                ])
+                err_buf = io.StringIO()
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(err_buf),
+                    self.assertRaises(ch._MacStopInterrupt),
+                ):
+                    ch.cmd_eval(args, sdk_dir=sdk, colab_factory=make_sigterm_cli)
+                self.assertEqual(len(harness.stop_calls), 1, "SIGTERM during eval must still run colab stop")
+                self.assertIn("Signal received during eval teardown", err_buf.getvalue())
+                self.assertIs(_signal.getsignal(_signal.SIGTERM), sentinel)
+            finally:
+                _signal.signal(_signal.SIGTERM, prev)
 
 
 if __name__ == "__main__":

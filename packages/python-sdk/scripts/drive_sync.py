@@ -69,6 +69,12 @@ DOWNLOAD_CHUNK_BYTES = 4 * 1024 * 1024
 HASH_CHUNK_BYTES = 4 * 1024 * 1024
 
 RETRYABLE_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+RETRYABLE_403_REASONS = frozenset({
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "sharingRateLimitExceeded",
+})
+REQUIRED_VM_DRIVE_SCOPE = "drive.file"
 EXIT_AUTH_EXPIRED = 42
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
@@ -446,8 +452,21 @@ def extract_local_ephemeral_token(
         "expiry": str(full_tok.get("expiry", "")),
     }
     assert "refresh_token" not in ephemeral and "client_secret" not in ephemeral
-    scope = str(remote_section.get("scope", "drive.file"))
+    # WHY: In rclone, omitting `scope` defaults to full `"drive"` access, never `"drive.file"`.
+    scope = str(remote_section.get("scope") or "").strip()
     return ephemeral, scope
+
+
+def assert_vm_drive_scope(scope: str, *, remote: str = DEFAULT_RCLONE_REMOTE) -> None:
+    """Reject tokens broader than `drive.file` before transmitting them to a Colab VM."""
+    normalized = (scope or "").strip()
+    if normalized != REQUIRED_VM_DRIVE_SCOPE:
+        raise RuntimeError(
+            f"Refusing to send rclone remote {remote!r} token with scope "
+            f"{normalized or '<unspecified (defaults to full drive)>'!r} to a Colab VM. "
+            f"Only scope={REQUIRED_VM_DRIVE_SCOPE!r} is permitted on Colab VMs; "
+            f"reconfigure with `rclone config` (choose scope=drive.file)."
+        )
 
 
 def audit_zero_credential_residue(
@@ -511,6 +530,30 @@ def _parse_range_end(range_hdr: str | None) -> int | None:
         return int(end_str)
     except ValueError:
         return None
+
+
+def _is_retryable_http_error(code: int, err_body: bytes) -> bool:
+    """Return True for transient HTTP codes and Drive v3 HTTP 403 rate-limit errors."""
+    if code in RETRYABLE_HTTP_CODES:
+        return True
+    if code != 403 or not err_body:
+        return False
+    try:
+        parsed = json.loads(err_body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    err_obj = parsed.get("error")
+    if not isinstance(err_obj, dict):
+        return False
+    errors_list = err_obj.get("errors")
+    if not isinstance(errors_list, list):
+        return False
+    for entry in errors_list:
+        if isinstance(entry, dict) and str(entry.get("reason") or "") in RETRYABLE_403_REASONS:
+            return True
+    return False
 
 
 def _sanitize_url_for_log(url: str) -> str:
@@ -634,7 +677,7 @@ class DriveV3Client:
                         f"Drive API HTTP 401 (expired/invalid access token) on "
                         f"{req.get_method()} {_sanitize_url_for_log(req.full_url)}"
                     ) from None
-                if code in RETRYABLE_HTTP_CODES and attempt + 1 < self.max_retries:
+                if _is_retryable_http_error(code, err_body) and attempt + 1 < self.max_retries:
                     self._sleep_backoff(attempt, retry_after=headers.get("retry-after"))
                     last_err = exc
                     continue
@@ -944,7 +987,7 @@ class DriveV3Client:
                     raise DriveAuthExpiredError(
                         f"Drive download HTTP 401 (expired/invalid access token) for {dst_path.name}"
                     ) from None
-                if code in RETRYABLE_HTTP_CODES and attempt + 1 < self.max_retries:
+                if _is_retryable_http_error(code, err_body) and attempt + 1 < self.max_retries:
                     self._sleep_backoff(attempt, retry_after=headers.get("retry-after"))
                     last_err = exc
                     continue
@@ -1109,6 +1152,7 @@ class DriveV3Client:
                 existing_id=existing_id,
             )
             offset = 0
+            stalled_attempts = 0
             restart_needed = False
             while offset < total_size:
                 chunk = _read_source_slice(source, offset, self.resumable_chunk_bytes)
@@ -1158,7 +1202,17 @@ class DriveV3Client:
                                 exc.close()
                         if code == 308:
                             range_end = _parse_range_end(headers.get("range"))
-                            offset = (range_end + 1) if range_end is not None else (chunk_end + 1)
+                            next_off = (range_end + 1) if range_end is not None else (chunk_end + 1)
+                            if next_off > offset:
+                                stalled_attempts = 0
+                            else:
+                                stalled_attempts += 1
+                                if stalled_attempts >= self.max_retries:
+                                    raise RuntimeError(
+                                        f"Drive resumable upload made no progress for {label} "
+                                        f"after {stalled_attempts} consecutive retries at offset {offset}"
+                                    ) from None
+                            offset = next_off
                             print(
                                 f"[drive_sync] chunk {label}: {fmt_bytes(offset)}/{fmt_bytes(total_size)}",
                                 flush=True,
@@ -1172,12 +1226,26 @@ class DriveV3Client:
                         if code in (404, 410) and session_restart < 2:
                             restart_needed = True
                             break
-                        if code in RETRYABLE_HTTP_CODES and attempt + 1 < self.max_retries:
-                            self._sleep_backoff(attempt, retry_after=headers.get("retry-after"))
+                        if _is_retryable_http_error(code, err_body) and attempt + 1 < self.max_retries:
                             next_off, done_obj = self._query_resumable_offset(session_uri, total_size)
                             if done_obj is not None:
                                 return done_obj
                             assert next_off is not None
+                            if next_off > offset:
+                                stalled_attempts = 0
+                                backoff_idx = 0
+                            else:
+                                stalled_attempts += 1
+                                if stalled_attempts >= self.max_retries:
+                                    snippet = self._scrub_error_text(
+                                        err_body.decode("utf-8", errors="replace").strip()[:400]
+                                    )
+                                    raise RuntimeError(
+                                        f"Drive resumable upload HTTP {code} made no progress for "
+                                        f"{label} after {stalled_attempts} retries at {content_range}: {snippet}"
+                                    ) from None
+                                backoff_idx = stalled_attempts - 1
+                            self._sleep_backoff(backoff_idx, retry_after=headers.get("retry-after"))
                             offset = next_off
                             chunk_done = True
                             break
@@ -1199,7 +1267,6 @@ class DriveV3Client:
                         OSError,
                     ) as exc:
                         if attempt + 1 < self.max_retries:
-                            self._sleep_backoff(attempt)
                             try:
                                 next_off, done_obj = self._query_resumable_offset(
                                     session_uri, total_size,
@@ -1207,12 +1274,27 @@ class DriveV3Client:
                                 if done_obj is not None:
                                     return done_obj
                                 assert next_off is not None
+                                if next_off > offset:
+                                    stalled_attempts = 0
+                                    backoff_idx = 0
+                                else:
+                                    stalled_attempts += 1
+                                    if stalled_attempts >= self.max_retries:
+                                        raise RuntimeError(
+                                            f"Drive resumable upload network error made no progress for "
+                                            f"{label} after {stalled_attempts} retries at offset {offset}: "
+                                            f"{type(exc).__name__}: {self._scrub_error_text(str(exc))}"
+                                        ) from None
+                                    backoff_idx = stalled_attempts - 1
+                                self._sleep_backoff(backoff_idx)
                                 offset = next_off
                                 chunk_done = True
                                 break
                             except DriveAuthExpiredError:
                                 raise
                             except RuntimeError:
+                                if stalled_attempts >= self.max_retries:
+                                    raise
                                 if session_restart < 2:
                                     restart_needed = True
                                     break
@@ -1685,10 +1767,10 @@ def sync_pull(
         for rel, (m_size, m_sha) in sorted(scoped_manifest.items()):
             rm = remote_files[rel]
             if not _check_drive_vs_manifest_entry(rel, rm["size"], rm["sha256"], m_size, m_sha):
-                if not strict_manifest and is_mutable_file(rel):
+                if not strict_manifest:
                     msg = (
-                        f"Mutable file {rel!r} is ahead of {MANIFEST_FILENAME}; "
-                        "verifying against Drive authoritative sha256Checksum."
+                        f"File {rel!r} differs from {MANIFEST_FILENAME} (likely interrupted push); "
+                        "downloading and verifying against Drive authoritative sha256Checksum."
                     )
                     warnings.append(msg)
                     print(f"[drive_sync] WARNING: {msg}", file=sys.stderr, flush=True)

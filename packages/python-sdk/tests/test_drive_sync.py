@@ -67,7 +67,12 @@ class _MockDriveState:
         self.patch_requests: list[dict[str, Any]] = []
         self.folder_create_calls: list[tuple[str, str]] = []
         self.inject_429_list_once = False
+        self.inject_403_ratelimit_list_once = False
+        self.inject_403_forbidden_list = False
+        self.list_call_count = 0
         self.inject_503_chunk_once = False
+        self.always_503_chunk = False
+        self.chunk_put_count = 0
         self.omit_sha_for_empty = True
         self.corrupt_download_filename: str | None = None
         self.corrupt_upload_sha_filename: str | None = None
@@ -299,9 +304,35 @@ class _MockDriveServer:
                 qs = urllib.parse.parse_qs(parsed.query)
                 if parsed.path == "/drive/v3/files":
                     with state.lock:
+                        state.list_call_count += 1
                         if state.inject_429_list_once:
                             state.inject_429_list_once = False
                             self._send_json(429, {"error": "rateLimitExceeded"}, {"Retry-After": "0.01"})
+                            return
+                        if state.inject_403_ratelimit_list_once:
+                            state.inject_403_ratelimit_list_once = False
+                            self._send_json(
+                                403,
+                                {
+                                    "error": {
+                                        "code": 403,
+                                        "errors": [{"reason": "userRateLimitExceeded"}],
+                                        "message": "User rate limit exceeded.",
+                                    }
+                                },
+                            )
+                            return
+                        if state.inject_403_forbidden_list:
+                            self._send_json(
+                                403,
+                                {
+                                    "error": {
+                                        "code": 403,
+                                        "errors": [{"reason": "insufficientPermissions"}],
+                                        "message": "Insufficient Permission",
+                                    }
+                                },
+                            )
                             return
                         q = qs.get("q", [""])[0]
                         parent_m = re.search(r"'([^']+)' in parents", q)
@@ -411,6 +442,10 @@ class _MockDriveServer:
                     self._send_json(400, {"error": f"invalid Content-Range {cr} for len={len(chunk)}"})
                     return
                 with state.lock:
+                    state.chunk_put_count += 1
+                    if state.always_503_chunk:
+                        self._send_json(503, {"error": "backendError"})
+                        return
                     if start > 0 and state.inject_503_chunk_once:
                         state.inject_503_chunk_once = False
                         self._send_json(503, {"error": "backendError"})
@@ -1038,6 +1073,120 @@ class TestDriveV3PushPullVerify(unittest.TestCase):
                 self.assertFalse((td / "nested" / "escape.txt").exists())
             finally:
                 client.close()
+
+    def test_non_strict_pull_recovers_replaced_immutable_file_while_strict_fails(self) -> None:
+        state = _MockDriveState()
+        with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            src = td / "run_imm"
+            (src / "checkpoints").mkdir(parents=True)
+            (src / "checkpoints" / "policy_final.pt").write_bytes(b"v1-final-weights")
+
+            client = _make_client(srv)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    drive_sync.sync_push(
+                        client, remote_prefix="mage-knight-rl", artifact="runs/imm", src_dir=src,
+                    )
+
+                # Simulate interrupted push that replaced immutable policy_final.pt before manifest update.
+                ckpt_item = client.resolve_path_item(["mage-knight-rl", "runs", "imm", "checkpoints"])
+                assert ckpt_item is not None
+                final_item = client.find_child(ckpt_item["id"], "policy_final.pt")
+                assert final_item is not None
+                with state.lock:
+                    v2 = b"v2-final-weights-updated"
+                    state.blobs[final_item["id"]] = v2
+                    state.items[final_item["id"]]["size"] = str(len(v2))
+                    state.items[final_item["id"]]["sha256Checksum"] = hashlib.sha256(v2).hexdigest()
+
+                dst = td / "recovered_imm"
+                stderr = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                    pull_res = drive_sync.sync_pull(
+                        client, remote_prefix="mage-knight-rl", artifact="runs/imm", dest=dst,
+                    )
+                self.assertEqual(pull_res["downloaded_files"], 1)
+                self.assertEqual(len(pull_res["warnings"]), 1)
+                self.assertEqual((dst / "checkpoints" / "policy_final.pt").read_bytes(), v2)
+
+                with self.assertRaises(RuntimeError):
+                    drive_sync.sync_pull(
+                        client,
+                        remote_prefix="mage-knight-rl",
+                        artifact="runs/imm",
+                        dest=td / "strict_imm",
+                        strict_manifest=True,
+                    )
+                with self.assertRaises(RuntimeError):
+                    drive_sync.sync_verify(client, remote_prefix="mage-knight-rl", artifact="runs/imm")
+            finally:
+                client.close()
+
+    def test_http_403_rate_limit_retries_while_403_permission_fails_fast(self) -> None:
+        state = _MockDriveState()
+        state.inject_403_ratelimit_list_once = True
+        with _MockDriveServer(state) as srv:
+            client = _make_client(srv, max_retries=3)
+            try:
+                children = client.list_children("root")
+                self.assertEqual(children, [])
+                self.assertFalse(state.inject_403_ratelimit_list_once)
+                self.assertEqual(state.list_call_count, 2)
+
+                state.list_call_count = 0
+                state.inject_403_forbidden_list = True
+                with self.assertRaises(RuntimeError) as ctx:
+                    client.list_children("root")
+                self.assertIn("HTTP 403", str(ctx.exception))
+                self.assertEqual(state.list_call_count, 1, "permission 403 must not retry")
+            finally:
+                client.close()
+
+    def test_resumable_upload_bounds_no_progress_retries(self) -> None:
+        state = _MockDriveState()
+        state.always_503_chunk = True
+        with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
+            src = Path(tmpdir) / "stall"
+            src.mkdir()
+            (src / "big.bin").write_bytes(b"Z" * 80_000)
+
+            client = _make_client(srv, max_retries=3, multipart_max_bytes=16_384, resumable_chunk_bytes=16_384)
+            try:
+                with self.assertRaises(RuntimeError) as ctx:
+                    drive_sync.sync_push(
+                        client, remote_prefix="mage-knight-rl", artifact="runs/stall", src_dir=src, transfers=1,
+                    )
+                self.assertIn("no progress", str(ctx.exception).lower())
+                self.assertEqual(state.chunk_put_count, 3)
+            finally:
+                client.close()
+
+    def test_scope_missing_defaults_empty_and_vm_scope_guard_fails_closed(self) -> None:
+        dump_no_scope = {
+            "gdrive": {
+                "type": "drive",
+                "token": json.dumps({
+                    "access_token": "tok_no_scope",
+                    "token_type": "Bearer",
+                    "expiry": "2099-01-01T00:00:00Z",
+                }),
+            }
+        }
+
+        def runner_no_scope(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "about":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(dump_no_scope), "")
+
+        _tok, scope = drive_sync.extract_local_ephemeral_token(
+            "gdrive", runner=runner_no_scope, which=lambda _: "/usr/bin/rclone",
+        )
+        self.assertEqual(scope, "")
+        for bad_scope in ("", "drive", "drive.readonly"):
+            with self.assertRaises(RuntimeError):
+                drive_sync.assert_vm_drive_scope(bad_scope, remote="gdrive")
+        drive_sync.assert_vm_drive_scope("drive.file", remote="gdrive")
 
     def test_http_401_exits_42_and_errors_never_leak_token(self) -> None:
         state = _MockDriveState(expected_token=VALID_TOKEN)
