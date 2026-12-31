@@ -9584,6 +9584,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 "HealAllUnits must be unresolvable in PvE {phase:?}"
             );
 
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+
             assert!(matches!(
                 super::artifacts::apply_ready_all_units(&mut state, 0),
                 ResolveResult::Skipped
@@ -9623,6 +9634,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 !is_resolvable(&state, 0, &CardEffect::HealAllUnits),
                 "HealAllUnits must be unresolvable in PvP {phase:?}/{sub_phase:?}"
             );
+
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
 
             assert!(matches!(
                 super::artifacts::apply_ready_all_units(&mut state, 0),
