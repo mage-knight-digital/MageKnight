@@ -300,6 +300,9 @@ pub(super) fn resolve_one(
         CardEffect::CircletOfProficiencyPowered => apply_circlet_of_proficiency(state, player_idx, EffectMode::Powered),
         CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx, undo),
         CardEffect::DruidicStaffBasic => apply_druidic_staff_basic(state, player_idx),
+        CardEffect::DruidicStaffMove => {
+            apply_druidic_staff_move(state, player_idx, undo.as_deref_mut())
+        }
         CardEffect::DruidicStaffPowered => apply_druidic_staff_powered(state, player_idx),
         CardEffect::GainAttackBowResolved {
             amount,

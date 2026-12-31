@@ -626,7 +626,9 @@ pub enum CardEffect {
     MysteriousBox,
     /// Druidic Staff basic: discard card → effect based on card color.
     DruidicStaffBasic,
-    /// Druidic Staff powered: choose one of 6 dual-color combinations.
+    /// Druidic Staff white effect: move 0, 1, or 2 revealed spaces to a safe space at 0 move cost.
+    DruidicStaffMove,
+    /// Druidic Staff powered: choose two of the four color options.
     DruidicStaffPowered,
 
     /// BowAttackTransformation resolved: apply the chosen attack (doubled or converted).
@@ -879,7 +881,10 @@ impl CardEffect {
             CardEffect::CircletOfProficiencyPowered => Some("Gain offer skill".to_string()),
             CardEffect::MysteriousBox => Some("Mysterious Box".to_string()),
             CardEffect::DruidicStaffBasic => Some("Druidic Staff".to_string()),
-            CardEffect::DruidicStaffPowered => Some("Druidic Staff (dual mana)".to_string()),
+            CardEffect::DruidicStaffMove => {
+                Some("Move up to 2 revealed spaces (safe space)".to_string())
+            }
+            CardEffect::DruidicStaffPowered => Some("Druidic Staff (choose two)".to_string()),
             CardEffect::GainAttackBowResolved { amount, element, combat_type } => {
                 let combat = match combat_type {
                     CombatType::Melee => "",
