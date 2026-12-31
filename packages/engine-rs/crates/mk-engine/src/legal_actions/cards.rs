@@ -813,7 +813,7 @@ enum EffectLeafClass {
     Healing,
     /// `Disease`: neutral for move/influence gating; useful in Block and Attack, not RangedSiege.
     Disease,
-    /// `WingsOfNight` / `SkipBlockAndDamage`: skips enemy attacks — Block only in PvP, RangedSiege & Block in PvE.
+    /// `WingsOfNight` / `BannerOfFearPowered` / `SkipBlockAndDamage`: skips enemy attacks — Block only in PvP, RangedSiege & Block in PvE.
     SkipEnemyAttack,
     /// `PossessEnemy`: Block only in PvP, all combat phases in PvE.
     PossessEnemy,
@@ -1042,7 +1042,9 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::Healing)
         }
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
-        CardEffect::WingsOfNight | CardEffect::SkipBlockAndDamage => {
+        CardEffect::WingsOfNight
+        | CardEffect::BannerOfFearPowered
+        | CardEffect::SkipBlockAndDamage => {
             ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack)
         }
         CardEffect::PossessEnemy => ClassifiedEffect::Leaf(EffectLeafClass::PossessEnemy),

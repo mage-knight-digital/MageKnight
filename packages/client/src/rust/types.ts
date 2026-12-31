@@ -252,6 +252,7 @@ export const PVP_TARGET_PICKER_KNOW_YOUR_PREY = "know_your_prey_target" as const
 export const PVP_TARGET_PICKER_BURNING_SHIELD = "burning_shield_wound" as const;
 export const PVP_TARGET_PICKER_SHIELD_BASH = "shield_bash_armor" as const;
 export const PVP_TARGET_PICKER_WINGS_OF_NIGHT = "wings_of_night_target" as const;
+export const PVP_TARGET_PICKER_BANNER_OF_FEAR = "banner_of_fear_target" as const;
 export const PVP_TARGET_PICKER_POSSESS_ENEMY = "possess_enemy_target" as const;
 
 export const CLIENT_MSG_SELECT_TEAM = "select_team" as const;

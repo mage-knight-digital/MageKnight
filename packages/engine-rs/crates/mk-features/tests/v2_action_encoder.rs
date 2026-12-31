@@ -670,6 +670,7 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::WolfsHowlAttackTarget { .. }
                             | ChoiceResolution::PossessEnemyTarget { .. }
                             | ChoiceResolution::WingsOfNightTarget { .. }
+                            | ChoiceResolution::BannerOfFearTarget { .. }
                             | ChoiceResolution::ForkedLightningTarget { .. }
                             | ChoiceResolution::CurseMode { .. }
                             | ChoiceResolution::KnowYourPreyOption { .. }

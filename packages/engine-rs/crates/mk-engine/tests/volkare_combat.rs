@@ -1167,6 +1167,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         s.players[0].hand = vec![
             CardId::from(CARD_CHILLING_STARE),
             CardId::from(CARD_WINGS_OF_WIND),
+            CardId::from(CARD_BANNER_OF_FEAR),
             CardId::from(CARD_CHARM),
         ];
         add_mana_token(&mut s, ManaColor::Blue);
@@ -1174,14 +1175,17 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
         add_mana_token(&mut s, ManaColor::Black);
         add_mana_token(&mut s, ManaColor::Black);
         let legal = enumerate_legal_actions(&s, 0);
-        // Wings of Night (powered Wings of Wind) and Possess (powered Charm) require a spell-targetable enemy.
+        // Wings of Night (powered Wings of Wind), Banner of Fear powered, and Possess (powered Charm)
+        // require a spell-targetable enemy.
         assert!(
             !legal.actions.iter().any(|a| matches!(
                 a,
                 LegalAction::PlayCardPowered { card_id, .. }
-                    if card_id.as_str() == CARD_WINGS_OF_WIND || card_id.as_str() == CARD_CHARM
+                    if card_id.as_str() == CARD_WINGS_OF_WIND
+                        || card_id.as_str() == CARD_BANNER_OF_FEAR
+                        || card_id.as_str() == CARD_CHARM
             )),
-            "Wings of Night and Possess must not be playable with only Volkare standing"
+            "Wings of Night, Banner of Fear powered, and Possess must not be playable with only Volkare standing"
         );
 
         // Chilling Stare powered (`nullify_all_attack_abilities: true`): playing it with only Volkare produces no choice & no modifier.

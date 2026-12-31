@@ -1431,6 +1431,11 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
+        }
+        | ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            ..
         } => {
             if *targets_so_far > 0 && choice_index == 0 {
                 ActionEntityPointers::none()

@@ -7303,7 +7303,7 @@ mod tests {
             "Disease must only apply to P0's blocked enemy"
         );
 
-        let won_ids = crate::effect_queue::wings_of_night_eligible_enemies_pub(&state, 0);
+        let won_ids = crate::effect_queue::skip_enemy_attack_eligible_enemies_pub(&state, 0);
         assert_eq!(won_ids, vec![p0_enemy_id.clone()]);
 
         let mut q_possess = crate::effect_queue::EffectQueue::new();

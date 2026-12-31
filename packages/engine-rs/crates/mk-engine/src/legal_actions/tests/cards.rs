@@ -2194,6 +2194,38 @@ fn wings_of_night_available_in_ranged_siege_and_block_phases() {
 }
 
 #[test]
+fn banner_of_fear_powered_phase_gating() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    // Attack phase: pruned.
+    let (mut state, _undo) = setup_card_combat(CARD_BANNER_OF_FEAR, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+        )),
+        "banner_of_fear powered must be pruned during Attack phase"
+    );
+
+    // RangedSiege & Block phases: available (free powered).
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut state, _undo) = setup_card_combat(CARD_BANNER_OF_FEAR, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+            )),
+            "banner_of_fear powered should be available in {:?} phase",
+            phase
+        );
+    }
+}
+
+#[test]
 fn possess_enemy_available_in_attack_phase() {
 
     let (mut state, _undo) = setup_card_combat(CARD_CHARM, &[ENEMY_PROWLERS]);

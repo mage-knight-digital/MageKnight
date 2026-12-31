@@ -3,4 +3,4 @@
 /**
  * Which PvP interactive target picker is active.
  */
-export type ClientPvpTargetPickerKind = "select_combat_enemy" | "know_your_prey_target" | "burning_shield_wound" | "shield_bash_armor" | "wings_of_night_target" | "possess_enemy_target";
+export type ClientPvpTargetPickerKind = "select_combat_enemy" | "know_your_prey_target" | "burning_shield_wound" | "shield_bash_armor" | "wings_of_night_target" | "banner_of_fear_target" | "possess_enemy_target";
