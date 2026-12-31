@@ -301,7 +301,7 @@ const DRUIDIC_STAFF_POWERED_PAIRS: [(BasicManaColor, BasicManaColor); 6] = [
     (BasicManaColor::Red, BasicManaColor::Green),
 ];
 
-pub(super) fn is_druidic_staff_move_allowed(state: &GameState, player_idx: usize) -> bool {
+fn is_druidic_staff_move_flags_allowed(state: &GameState, player_idx: usize) -> bool {
     if crate::pvp::is_in_any_combat(state) {
         return false;
     }
@@ -310,6 +310,19 @@ pub(super) fn is_druidic_staff_move_allowed(state: &GameState, player_idx: usize
         && !player.flags.contains(PlayerFlags::IS_INTERACTING)
         && !player.flags.contains(PlayerFlags::IS_RESTING)
         && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
+}
+
+pub(super) fn is_druidic_staff_move_allowed(state: &GameState, player_idx: usize) -> bool {
+    is_druidic_staff_move_flags_allowed(state, player_idx)
+        && !crate::skills::skills_complex::safe_space_move_destinations(
+            state,
+            player_idx,
+            Some(0),
+            true,
+        )
+        .is_empty()
 }
 
 fn is_druidic_staff_color_allowed(
@@ -368,7 +381,7 @@ pub(super) fn apply_druidic_staff_move(
     player_idx: usize,
     undo: Option<&mut UndoStack>,
 ) -> ResolveResult {
-    if !is_druidic_staff_move_allowed(state, player_idx) {
+    if !is_druidic_staff_move_flags_allowed(state, player_idx) {
         return ResolveResult::Skipped;
     }
     let options = crate::skills::skills_complex::safe_space_move_destinations(

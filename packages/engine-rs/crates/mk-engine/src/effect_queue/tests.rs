@@ -41,6 +41,9 @@ const TEST_ANY_PHASE_UNIT_ID: &str = UNIT_SHOCKTROOPS;
 const TEST_FREE_RECRUIT_UNIT_ID: &str = UNIT_PEASANTS;
 const TEST_ENEMY_INSTANCE_0: &str = "enemy_0";
 const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
+const TEST_LEVEL_4_UNIT_INSTANCE: &str = "u_l4";
+const TEST_LEVEL_3_UNIT_INSTANCE: &str = "u_l3";
+const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
 
     /// Create a minimal GameState for testing with one player.
     fn test_state() -> GameState {
@@ -7728,6 +7731,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn druidic_staff_powered_offers_six_choices() {
         let mut state = test_state();
+        let origin = HexCoord::new(0, 0);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DruidicStaffPowered, None);
         let result = queue.drain(&mut state, 0);
@@ -7777,6 +7782,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn druidic_staff_basic_with_cards_offers_discard_choice() {
         let mut state = test_state();
+        let origin = HexCoord::new(0, 0);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
             CardId::from(CARD_DRUIDIC_STAFF),
@@ -7827,7 +7834,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut state = test_state();
         state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card
         state.players[0].units.push(PlayerUnit {
-            instance_id: UnitInstanceId::from("u_l4"),
+            instance_id: UnitInstanceId::from(TEST_LEVEL_4_UNIT_INSTANCE),
             unit_id: UnitId::from(UNIT_ALTEM_GUARDIANS), // Level 4
             level: 4,
             state: UnitState::Spent,
@@ -7851,7 +7858,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // Now add a spent Level III unit; Red must ready only the Level III unit.
         state.players[0].hand = vec![CardId::from(CARD_RAGE)];
         state.players[0].units.push(PlayerUnit {
-            instance_id: UnitInstanceId::from("u_l3"),
+            instance_id: UnitInstanceId::from(TEST_LEVEL_3_UNIT_INSTANCE),
             unit_id: UnitId::from(UNIT_AMOTEP_FREEZERS), // Level 3
             level: 3,
             state: UnitState::Spent,
@@ -8018,7 +8025,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         {
             let mut state = setup_map();
             state.map.hexes.get_mut(&far_east.key()).unwrap().ruins_token = Some(RuinsToken {
-                token_id: mk_types::ids::RuinsTokenId::from("ruins_test_0"),
+                token_id: mk_types::ids::RuinsTokenId::from(TEST_RUINS_TOKEN_ID),
                 is_revealed: false,
             });
             let mut undo = crate::undo::UndoStack::new();
@@ -8093,10 +8100,29 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
         assert_eq!(state.players[0].position, Some(safe_east));
 
-        // Trapped on unsafe Mountain with no safe hexes within distance 2 -> unresolvable.
+        // Trapped on unsafe Mountain with no safe hexes within distance 2 -> unresolvable
+        // across DruidicStaffMove, Basic (White-only hand), and Powered (no White pairs).
         state.players[0].position = Some(mountain);
         state.map.hexes.remove(&safe_east.key());
+        state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffMove));
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+
+        let mut powered_queue = EffectQueue::new();
+        powered_queue.push(CardEffect::DruidicStaffPowered, None);
+        match powered_queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 3);
+                assert!(options.iter().all(|opt| {
+                    matches!(
+                        opt,
+                        CardEffect::Compound { effects }
+                            if !effects.iter().any(|e| matches!(e, CardEffect::DruidicStaffMove))
+                    )
+                }));
+            }
+            other => panic!("Expected 3 non-White powered options when trapped, got {other:?}"),
+        }
     }
 
     #[test]
@@ -8106,8 +8132,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
             PlayerFlags::IS_RESTING,
             PlayerFlags::HAS_RESTED_THIS_TURN,
+            PlayerFlags::PURSUIT_RESOLVED_THIS_TURN,
+            PlayerFlags::MOVEMENT_ENDED_THIS_TURN,
         ] {
             let mut state = test_state();
+            let origin = HexCoord::new(0, 0);
+            state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
             state.players[0].flags.insert(flag);
             state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)]; // White only
 
