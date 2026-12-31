@@ -433,9 +433,10 @@ fn commerce_state_hash(state: &GameState) -> u64 {
         card.hash(&mut h);
     }
 
-    // Influence accumulated
+    // Influence accumulated & current reputation (affects recruit/Heroes/Thugs costs)
     p.influence_points.hash(&mut h);
     p.healing_points.hash(&mut h);
+    p.reputation.hash(&mut h);
 
     // Wounds in hand (relevant for healing)
     let wounds_in_hand = p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count();
@@ -526,19 +527,29 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     flipped.sort_unstable();
     flipped.hash(&mut h);
 
-    // Active modifiers (include RecruitDiscount entries in order so states with
-    // equal modifier counts but different/consumed discounts cannot collide).
+    // Active modifiers (include RecruitDiscount and RecruitmentBonus entries in order
+    // so states with equal modifier counts but different bonuses cannot collide).
     state.active_modifiers.len().hash(&mut h);
     for m in crate::modifiers::modifiers_for_in_state(
         state,
         crate::modifiers::ModifierTarget::Player(&p.id),
     ) {
-        if let ModifierEffect::RecruitDiscount {
-            discount,
-            reputation_change,
-        } = m.effect
-        {
-            (discount, reputation_change).hash(&mut h);
+        match m.effect {
+            ModifierEffect::RecruitDiscount {
+                discount,
+                reputation_change,
+            } => {
+                0u8.hash(&mut h);
+                (discount, reputation_change).hash(&mut h);
+            }
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit,
+                fame_per_recruit,
+            } => {
+                1u8.hash(&mut h);
+                (reputation_per_recruit, fame_per_recruit).hash(&mut h);
+            }
+            _ => {}
         }
     }
 
@@ -1503,6 +1514,144 @@ mod tests {
             commerce_state_hash(&state_discount),
             commerce_state_hash(&state_discount_2),
             "commerce_state_hash must distinguish different RecruitDiscount values"
+        );
+
+        let mut state_bonus = state_discount.clone();
+        state_bonus.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 3,
+                fame_per_recruit: 0,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_other),
+            commerce_state_hash(&state_bonus),
+            "commerce_state_hash must distinguish RecruitmentBonus from unrelated modifiers of equal count"
+        );
+        assert_ne!(
+            commerce_state_hash(&state_discount),
+            commerce_state_hash(&state_bonus),
+            "commerce_state_hash must distinguish RecruitmentBonus from RecruitDiscount with equal numeric fields"
+        );
+
+        let mut state_bonus_diff_fame = state_bonus.clone();
+        state_bonus_diff_fame.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 3,
+                fame_per_recruit: 1,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_bonus),
+            commerce_state_hash(&state_bonus_diff_fame),
+            "commerce_state_hash must distinguish RecruitmentBonus entries differing only in fame_per_recruit"
+        );
+
+        let mut state_bonus_diff_rep = state_bonus.clone();
+        state_bonus_diff_rep.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 0,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_bonus),
+            commerce_state_hash(&state_bonus_diff_rep),
+            "commerce_state_hash must distinguish RecruitmentBonus entries differing only in reputation_per_recruit"
+        );
+    }
+
+    #[test]
+    fn commerce_search_preserves_recruit_order_when_reputation_changes_thugs_cost() {
+        use mk_data::cards::CARD_HEROIC_TALE;
+        use mk_data::units::UNIT_THUGS;
+        use mk_types::enums::SiteType;
+        use mk_types::ids::UnitId;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state);
+        state.round_phase = mk_types::enums::RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+
+        let village_coord = state
+            .map
+            .hexes
+            .values()
+            .find(|hex| {
+                hex.site
+                    .as_ref()
+                    .is_some_and(|s| s.site_type == SiteType::Village && !s.is_conquered)
+            })
+            .expect("starting tiles should contain a village")
+            .coord;
+        state.players[0].position = Some(village_coord);
+        state.players[0].level = 3; // 2 command slots
+        state.players[0].reputation = 1; // +0 modifier; bumping to 2 reverses Thugs to cost 7
+        state.players[0].influence_points = 7;
+        state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        state.players[0].hand = vec![CardId::from(CARD_HEROIC_TALE)];
+        state.offers.units = vec![UnitId::from(UNIT_THUGS), UnitId::from(UNIT_THUGS)];
+        state.players[0].flags.insert(
+            PlayerFlags::IS_INTERACTING | PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN,
+        );
+
+        let result = search_commerce(
+            &state,
+            &CommerceSearchConfig {
+                seed_rollouts: 0,
+                ..CommerceSearchConfig::default()
+            },
+        );
+        let recruited_thugs = result
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_THUGS))
+            .count();
+        assert_eq!(
+            recruited_thugs, 2,
+            "DFS must recruit both Thugs: {:?}",
+            result.actions
+        );
+        assert!(
+            result.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_HEROIC_TALE
+            )) && !result
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ActivateUnit { .. })),
+            "DFS must preserve RecruitUnit -> PlayCardBasic(Heroic Tale) -> RecruitUnit (keeping both Thugs Ready) instead of pruning it and activating a Thugs: {:?}",
+            result.actions
+        );
+
+        let (state_a, _) = step(&state, &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HEROIC_TALE),
+        })
+        .and_then(|(s, _)| {
+            step(&s, &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_THUGS),
+                offer_index: 0,
+                influence_cost: 5,
+                use_bonds_of_loyalty: false,
+            })
+        })
+        .unwrap();
+        let (state_b, _) = step(&state, &LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_THUGS),
+            offer_index: 0,
+            influence_cost: 5,
+            use_bonds_of_loyalty: false,
+        })
+        .and_then(|(s, _)| {
+            step(&s, &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_HEROIC_TALE),
+            })
+        })
+        .unwrap();
+        assert_ne!(state_a.players[0].reputation, state_b.players[0].reputation);
+        assert_ne!(
+            commerce_state_hash(&state_a),
+            commerce_state_hash(&state_b),
+            "commerce_state_hash must distinguish states differing only in current reputation"
         );
     }
 }

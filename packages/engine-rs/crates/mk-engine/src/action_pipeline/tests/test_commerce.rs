@@ -5,8 +5,8 @@ use super::*;
 use arrayvec::ArrayVec;
 use mk_data::cards::{
     CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS, CARD_CHARM, CARD_CRYSTAL_MASTERY,
-    CARD_FIREBALL, CARD_ICE_BOLT, CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RESTORATION,
-    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
+    CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT, CARD_MARCH, CARD_MAXIMAL_EFFECT,
+    CARD_POWER_OF_CRYSTALS, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
 };
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{
@@ -1407,4 +1407,510 @@ fn recruit_discount_expires_at_end_of_turn() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
     assert_eq!(count_recruit_discounts(&state), 0);
+}
+
+// =========================================================================
+// Heroic Tale RecruitmentBonus modifier enforcement (#1749)
+// =========================================================================
+
+#[test]
+fn heroic_tale_basic_and_powered_apply_recruitment_bonus() {
+    // Basic: Influence 3, +1 Rep, +0 Fame per recruit
+    let mut state = setup_playing_game(vec![CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 1; // 1 + 3 = 4 for Peasants
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HEROIC_TALE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+
+    let recruit = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 1, "Heroic Tale basic must grant +1 Rep");
+    assert_eq!(state.players[0].fame, 0, "Heroic Tale basic must grant +0 Fame");
+    assert!(
+        res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::ReputationChanged {
+                old_value: 0,
+                new_value: 1,
+                ..
+            }
+        )),
+        "expected ReputationChanged(0 -> 1) on basic Heroic Tale recruit"
+    );
+    assert!(
+        !res.events.iter().any(|e| matches!(e, GameEvent::FameGained { .. })),
+        "Heroic Tale basic must not emit FameGained"
+    );
+
+    // Powered: Influence 6, +1 Rep, +1 Fame per recruit
+    let mut state = setup_playing_game(vec![CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 0; // 6 >= 4 for Peasants
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HEROIC_TALE),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 6);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 1, "Heroic Tale powered must grant +1 Rep");
+    assert_eq!(state.players[0].fame, 1, "Heroic Tale powered must grant +1 Fame");
+    assert!(
+        res.events.iter().any(|e| matches!(
+            e,
+            GameEvent::ReputationChanged {
+                old_value: 0,
+                new_value: 1,
+                ..
+            }
+        )),
+        "expected ReputationChanged(0 -> 1) on powered Heroic Tale recruit"
+    );
+    assert!(
+        res.events.iter().any(|e| matches!(e, GameEvent::FameGained { amount: 1, .. })),
+        "expected FameGained(1) on powered Heroic Tale recruit"
+    );
+}
+
+fn count_recruitment_bonuses(state: &GameState) -> usize {
+    state
+        .active_modifiers
+        .iter()
+        .filter(|m| matches!(m.effect, ModifierEffect::RecruitmentBonus { .. }))
+        .count()
+}
+
+fn push_recruitment_bonus(
+    state: &mut GameState,
+    player_idx: usize,
+    reputation_per_recruit: i32,
+    fame_per_recruit: u32,
+) {
+    let player_id = state.players[player_idx].id.clone();
+    const TEST_BONUS_PREFIX: &str = "test_recruit_bonus";
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        TEST_BONUS_PREFIX,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_HEROIC_TALE),
+            player_id,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RecruitmentBonus {
+            reputation_per_recruit,
+            fame_per_recruit,
+        },
+    );
+}
+
+#[test]
+fn heroic_tale_persists_across_multiple_recruits_and_expires_at_end_of_turn() {
+    let mut state = setup_playing_game(vec![CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].level = 3; // 2 command slots
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 3; // 3 + 6 = 9 (Peasants 4 + Foresters 5)
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_FORESTERS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HEROIC_TALE),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(count_recruitment_bonuses(&state), 1);
+
+    let first = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 1);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(
+        count_recruitment_bonuses(&state),
+        1,
+        "RecruitmentBonus must not be consumed on first recruit"
+    );
+
+    let second = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+    };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&second));
+    apply_legal_action(&mut state, &mut undo, 0, &second, legal.epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 2);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(
+        count_recruitment_bonuses(&state),
+        1,
+        "RecruitmentBonus must stay active through turn end"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(
+        count_recruitment_bonuses(&state),
+        0,
+        "Turn-scoped RecruitmentBonus must expire at end of turn"
+    );
+}
+
+#[test]
+fn heroic_tale_maximal_effect_basic_stacks_additively() {
+    let mut state = setup_playing_game(vec![CARD_MAXIMAL_EFFECT, CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.offers.advanced_actions = vec![];
+    state.decks.advanced_action_deck = vec![];
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 0; // 3x Influence 3 = 9
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 9);
+    assert_eq!(count_recruitment_bonuses(&state), 3);
+
+    let recruit = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
+    assert_eq!(
+        state.players[0].reputation, 3,
+        "3x Heroic Tale basic must stack additively to +3 Rep"
+    );
+    assert_eq!(state.players[0].fame, 0);
+}
+
+#[test]
+fn heroic_tale_clamps_reputation_and_awards_fame_crossing_level_threshold() {
+    let mut state = setup_playing_game(vec![CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = mk_data::sites::MAX_REPUTATION; // 7
+    state.players[0].fame = 2; // 1 below level 2 threshold (3)
+    state.players[0].level = 1;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    push_recruitment_bonus(&mut state, 0, 1, 1);
+
+    let mut undo = UndoStack::new();
+    // At rep +7, Village gives +5 Influence bonus (applied once on first recruit) —
+    // give 0 influence and let the rep bonus cover Peasants cost 4.
+    let recruit = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
+    assert_eq!(
+        state.players[0].reputation,
+        mk_data::sites::MAX_REPUTATION,
+        "reputation must clamp at MAX_REPUTATION"
+    );
+    assert_eq!(
+        state.players[0].fame, 3,
+        "Fame +1 must still be awarded when reputation is clamped"
+    );
+    assert!(
+        !res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::ReputationChanged { .. })),
+        "clamped reputation with zero delta must not emit ReputationChanged"
+    );
+    assert!(
+        res.events
+            .iter()
+            .any(|e| matches!(e, GameEvent::FameGained { amount: 1, .. })),
+        "expected FameGained(1) when reputation is clamped"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(
+        state.players[0].level, 2,
+        "crossing level threshold via Heroic Tale Fame must level up at turn end"
+    );
+}
+
+#[test]
+fn heroic_tale_applies_to_free_recruit_without_influence_flag_and_skips_site_reward() {
+    // 1. FreeRecruit (Call to Arms powered) triggers RecruitmentBonus without HAS_RECRUITED_UNIT_THIS_TURN
+    let mut state = setup_playing_game(vec![CARD_CALL_TO_ARMS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.time_of_day = TimeOfDay::Night;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_recruitment_bonus(&mut state, 0, 1, 1);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        state.players[0].reputation, 1,
+        "FreeRecruit must trigger RecruitmentBonus reputation"
+    );
+    assert_eq!(
+        state.players[0].fame, 1,
+        "FreeRecruit must trigger RecruitmentBonus fame"
+    );
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN),
+        "FreeRecruit must not set HAS_RECRUITED_UNIT_THIS_TURN (On Her Own invariant)"
+    );
+    assert!(res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::ReputationChanged {
+            old_value: 0,
+            new_value: 1,
+            ..
+        }
+    )));
+    assert!(res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::FameGained { amount: 1, .. })));
+
+    // 2. SiteReward::Unit must NOT trigger RecruitmentBonus
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_recruitment_bonus(&mut state, 0, 1, 1);
+    state.players[0].pending.active = Some(ActivePending::SiteRewardChoice {
+        reward: mk_types::pending::SiteReward::Unit,
+        reward_index: 0,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(UNIT_PEASANTS),
+            unit_id: Some(UnitId::from(UNIT_PEASANTS)),
+            reward_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        state.players[0].reputation, 0,
+        "SiteReward::Unit must not trigger RecruitmentBonus reputation"
+    );
+    assert_eq!(
+        state.players[0].fame, 0,
+        "SiteReward::Unit must not trigger RecruitmentBonus fame"
+    );
+}
+
+#[test]
+fn heroic_tale_recruit_undo_reverts_rep_fame_and_keeps_modifier_active() {
+    let mut state = setup_playing_game(vec![CARD_HEROIC_TALE]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.players[0].influence_points = 4;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_recruitment_bonus(&mut state, 0, 1, 1);
+
+    let mut undo = UndoStack::new();
+    let recruit = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 1);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].units.len(), 1);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 0);
+    assert_eq!(state.players[0].fame, 0);
+    assert!(state.players[0].units.is_empty());
+    assert_eq!(
+        count_recruitment_bonuses(&state),
+        1,
+        "RecruitmentBonus installed before the recruit must remain active after Undo"
+    );
+}
+
+#[test]
+fn heroic_tale_self_scope_does_not_apply_to_other_player() {
+    let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.phase = GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 1;
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::Village,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[1].position = Some(coord);
+    state.players[1].reputation = 0;
+    state.players[1].fame = 0;
+    state.players[1].influence_points = 4;
+    state.players[1].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_recruitment_bonus(&mut state, 0, 1, 1);
+
+    let mut undo = UndoStack::new();
+    let recruit = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &recruit, epoch).unwrap();
+    assert_eq!(state.players[0].reputation, 0);
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[1].reputation, 0);
+    assert_eq!(state.players[1].fame, 0);
 }
