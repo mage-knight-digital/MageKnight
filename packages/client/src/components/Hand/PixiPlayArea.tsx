@@ -43,7 +43,10 @@ export const LAY_DOWN_DURATION_MS = 320;
 /** Tactile landing settle overshoot duration after card touches down on the leather mat. */
 export const LAY_DOWN_SETTLE_DURATION_MS = 110;
 export const LAY_DOWN_SETTLE_OVERSHOOT = 1.045;
-const MANA_ARC_DURATION_MS = 260;
+const MANA_ARC_DURATION_MS = 285;
+const MANA_ARC_TAIL_SPAN = 0.30;
+const MANA_ARC_SEGMENTS_GPU = 10;
+const MANA_ARC_SEGMENTS_SW = 6;
 const MANA_BURST_DURATION_MS = 280;
 const SHIFT_DURATION_MS = 220;
 /** Fade effect pill & powered crystal in strictly during the final 30% of flight (never 3.8x mid-air). */
@@ -171,18 +174,57 @@ function spawnManaInfusionBurst(params: {
       burst.stroke({ color, width: Math.max(1, 2.6 * (1 - eased * 0.65)), alpha: ringAlpha });
 
       const sparkAlpha = Math.max(0, 1 - eased);
-      const sparkRadius = Math.max(1.2, 3.2 * (1 - eased * 0.65));
+      const needleLen = Math.max(2.5, 9.5 * (1 - eased * 0.55));
+      const needleHalfW = Math.max(0.8, 2.2 * (1 - eased * 0.7));
       for (let i = 0; i < sparkCount; i++) {
-        const travel = 6 + dist[i]! * eased;
-        const sx = x + dirX[i]! * travel;
-        const sy = y + dirY[i]! * travel;
-        burst.circle(sx, sy, sparkRadius);
-        burst.fill({ color: i % 2 === 0 ? 0xffffff : color, alpha: sparkAlpha * 0.92 });
+        const dx = dirX[i]!;
+        const dy = dirY[i]!;
+        const nx = -dy * needleHalfW;
+        const ny = dx * needleHalfW;
+        const travel = 7 + dist[i]! * eased;
+        const sx = x + dx * travel;
+        const sy = y + dy * travel;
+        burst
+          .moveTo(sx + dx * needleLen * 0.65, sy + dy * needleLen * 0.65)
+          .lineTo(sx + nx, sy + ny)
+          .lineTo(sx - dx * needleLen * 0.85, sy - dy * needleLen * 0.85)
+          .lineTo(sx - nx, sy - ny)
+          .closePath();
+        burst.fill({ color: i % 2 === 0 ? 0xffffff : color, alpha: sparkAlpha * 0.94 });
       }
     },
     onComplete: cleanup,
     onCancel: cleanup,
   });
+}
+
+function fillTaperedRibbon(
+  gfx: Graphics,
+  sampleX: Float32Array,
+  sampleY: Float32Array,
+  normX: Float32Array,
+  normY: Float32Array,
+  startIdx: number,
+  endIdx: number,
+  maxHalfWidth: number,
+  color: number,
+  alpha: number,
+): void {
+  const span = endIdx - startIdx;
+  if (span < 1) return;
+  gfx.moveTo(sampleX[startIdx]!, sampleY[startIdx]!);
+  for (let i = startIdx + 1; i <= endIdx; i++) {
+    const u = (i - startIdx) / span;
+    const w = maxHalfWidth * Math.pow(u, 1.55);
+    gfx.lineTo(sampleX[i]! + normX[i]! * w, sampleY[i]! + normY[i]! * w);
+  }
+  for (let i = endIdx; i >= startIdx + 1; i--) {
+    const u = (i - startIdx) / span;
+    const w = maxHalfWidth * Math.pow(u, 1.55);
+    gfx.lineTo(sampleX[i]! - normX[i]! * w, sampleY[i]! - normY[i]! * w);
+  }
+  gfx.closePath();
+  gfx.fill({ color, alpha });
 }
 
 function spawnManaSparkArc(params: {
@@ -198,15 +240,22 @@ function spawnManaSparkArc(params: {
   const { fxRoot, animationManager, key, startX, startY, targetX, targetY, color } = params;
   if (fxRoot.destroyed || prefersReducedMotion()) return;
 
-  const trailCount = scaleParticleCount(6, 3);
   const useGlow = shouldUseGlowHalos();
+  const segments = useGlow ? MANA_ARC_SEGMENTS_GPU : MANA_ARC_SEGMENTS_SW;
+  const pointCount = segments + 1;
+  // Pre-allocated curve buffers (zero per-frame allocations inside onUpdate).
+  const sampleX = new Float32Array(pointCount);
+  const sampleY = new Float32Array(pointCount);
+  const normX = new Float32Array(pointCount);
+  const normY = new Float32Array(pointCount);
+
   const arcGfx = new Graphics();
   arcGfx.label = `mana-spark-arc-${key}`;
   arcGfx.eventMode = "none";
   fxRoot.addChild(arcGfx);
 
   const midX = (startX + targetX) * 0.5;
-  const arcLift = Math.min(110, Math.max(36, Math.hypot(targetX - startX, targetY - startY) * 0.24));
+  const arcLift = Math.min(115, Math.max(40, Math.hypot(targetX - startX, targetY - startY) * 0.25));
   const ctrlX = midX;
   const ctrlY = Math.min(startY, targetY) - arcLift;
 
@@ -219,34 +268,93 @@ function spawnManaSparkArc(params: {
 
   animationManager.animate(`mana-arc-${key}`, arcGfx, {
     duration: MANA_ARC_DURATION_MS,
-    easing: Easing.easeOutCubic,
+    easing: Easing.easeInOutQuad,
     onUpdate: (eased) => {
       if (arcGfx.destroyed) return;
       arcGfx.clear();
 
-      // Trailing micro-sparks sampled slightly behind the leading orb on the same Bezier curve.
-      for (let i = trailCount; i >= 1; i--) {
-        const lag = Math.max(0, eased - i * 0.055);
-        const inv = 1 - lag;
-        const px = inv * inv * startX + 2 * inv * lag * ctrlX + lag * lag * targetX;
-        const py = inv * inv * startY + 2 * inv * lag * ctrlY + lag * lag * targetY;
-        const fade = (1 - i / (trailCount + 1)) * 0.72;
-        const radius = Math.max(1.2, 4.2 * (1 - i / (trailCount + 2)));
-        arcGfx.circle(px, py, radius);
-        arcGfx.fill({ color, alpha: fade });
+      // Continuous tapered comet ribbon (zero discrete dots / ghosting).
+      const activeTailSpan = MANA_ARC_TAIL_SPAN * (1 - eased * 0.42);
+      const tStart = Math.max(0, eased - activeTailSpan);
+      const tRange = eased - tStart;
+
+      let headTanX = targetX - startX;
+      let headTanY = targetY - startY;
+      const fallbackLen = Math.hypot(headTanX, headTanY) || 1;
+      headTanX /= fallbackLen;
+      headTanY /= fallbackLen;
+
+      if (tRange > 0.002) {
+        for (let i = 0; i <= segments; i++) {
+          const t = tStart + (i / segments) * tRange;
+          const inv = 1 - t;
+          sampleX[i] = inv * inv * startX + 2 * inv * t * ctrlX + t * t * targetX;
+          sampleY[i] = inv * inv * startY + 2 * inv * t * ctrlY + t * t * targetY;
+
+          // Analytical quadratic Bezier derivative B'(t) = 2(1-t)(ctrl-start) + 2t(target-ctrl)
+          const tx = 2 * inv * (ctrlX - startX) + 2 * t * (targetX - ctrlX);
+          const ty = 2 * inv * (ctrlY - startY) + 2 * t * (targetY - ctrlY);
+          const len = Math.hypot(tx, ty);
+          if (len > 0.0001) {
+            const ux = tx / len;
+            const uy = ty / len;
+            normX[i] = -uy;
+            normY[i] = ux;
+            if (i === segments) {
+              headTanX = ux;
+              headTanY = uy;
+            }
+          } else {
+            normX[i] = -headTanY;
+            normY[i] = headTanX;
+          }
+        }
+
+        if (useGlow) {
+          fillTaperedRibbon(arcGfx, sampleX, sampleY, normX, normY, 0, segments, 7.6, color, 0.2);
+        }
+        fillTaperedRibbon(arcGfx, sampleX, sampleY, normX, normY, 0, segments, 4.1, color, 0.8);
+        const coreStartIdx = Math.floor(segments * 0.35);
+        fillTaperedRibbon(
+          arcGfx,
+          sampleX,
+          sampleY,
+          normX,
+          normY,
+          coreStartIdx,
+          segments,
+          1.6,
+          0xffffff,
+          0.95,
+        );
       }
 
+      // Crisp 4-point velocity-aligned comet head flare (no fuzzy multi-circle smear).
       const inv = 1 - eased;
       const headX = inv * inv * startX + 2 * inv * eased * ctrlX + eased * eased * targetX;
       const headY = inv * inv * startY + 2 * inv * eased * ctrlY + eased * eased * targetY;
+      const hNormX = -headTanY;
+      const hNormY = headTanX;
+
       if (useGlow) {
-        arcGfx.circle(headX, headY, 9.5);
-        arcGfx.fill({ color, alpha: 0.34 });
+        arcGfx.circle(headX, headY, 9);
+        arcGfx.fill({ color, alpha: 0.22 });
       }
-      arcGfx.circle(headX, headY, 5.2);
-      arcGfx.fill({ color, alpha: 0.95 });
-      arcGfx.circle(headX, headY, 2.4);
-      arcGfx.fill({ color: 0xffffff, alpha: 0.95 });
+      arcGfx
+        .moveTo(headX + headTanX * 9.5, headY + headTanY * 9.5)
+        .lineTo(headX + hNormX * 4.2, headY + hNormY * 4.2)
+        .lineTo(headX - headTanX * 8.5, headY - headTanY * 8.5)
+        .lineTo(headX - hNormX * 4.2, headY - hNormY * 4.2)
+        .closePath();
+      arcGfx.fill({ color, alpha: 0.96 });
+
+      arcGfx
+        .moveTo(headX + headTanX * 5.8, headY + headTanY * 5.8)
+        .lineTo(headX + hNormX * 2.1, headY + hNormY * 2.1)
+        .lineTo(headX - headTanX * 5.2, headY - headTanY * 5.2)
+        .lineTo(headX - hNormX * 2.1, headY - hNormY * 2.1)
+        .closePath();
+      arcGfx.fill({ color: 0xffffff, alpha: 0.98 });
     },
     onComplete: () => {
       cleanup();
