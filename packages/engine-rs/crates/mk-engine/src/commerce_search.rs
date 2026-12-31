@@ -24,6 +24,7 @@ use std::hash::{Hash, Hasher};
 use mk_data::cards::CARD_WOUND;
 use mk_types::enums::DeedCardType;
 use mk_types::legal_action::{LegalAction, LegalActionSet};
+use mk_types::modifier::ModifierEffect;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::action_pipeline::{apply_legal_action, ApplyResult};
@@ -525,8 +526,21 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     flipped.sort_unstable();
     flipped.hash(&mut h);
 
-    // Active modifiers
+    // Active modifiers (include RecruitDiscount entries in order so states with
+    // equal modifier counts but different/consumed discounts cannot collide).
     state.active_modifiers.len().hash(&mut h);
+    for m in crate::modifiers::modifiers_for_in_state(
+        state,
+        crate::modifiers::ModifierTarget::Player(&p.id),
+    ) {
+        if let ModifierEffect::RecruitDiscount {
+            discount,
+            reputation_change,
+        } = m.effect
+        {
+            (discount, reputation_change).hash(&mut h);
+        }
+    }
 
     h.finish()
 }
@@ -1428,6 +1442,67 @@ mod tests {
         assert_ne!(
             hash_normal, hash_bonds,
             "commerce_state_hash must distinguish normal-slot vs Bonds-slot occupancy"
+        );
+    }
+
+    #[test]
+    fn commerce_state_hash_distinguishes_recruit_discount_with_equal_modifier_count() {
+        const TEST_OTHER_MOD: &str = "test_other";
+        const TEST_DISCOUNT_MOD: &str = "test_discount";
+
+        let mut state_other = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state_other);
+        let pid = state_other.players[0].id.clone();
+        crate::modifiers::push_modifier(
+            &mut state_other,
+            0,
+            TEST_OTHER_MOD,
+            mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_CHARM),
+                player_id: pid.clone(),
+            },
+            mk_types::modifier::ModifierDuration::Turn,
+            mk_types::modifier::ModifierScope::SelfScope,
+            mk_types::modifier::ModifierEffect::RuleOverride {
+                rule: mk_types::modifier::RuleOverride::CannotRecruit,
+            },
+        );
+
+        let mut state_discount = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut state_discount);
+        crate::modifiers::push_modifier(
+            &mut state_discount,
+            0,
+            TEST_DISCOUNT_MOD,
+            mk_types::modifier::ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_CHARM),
+                player_id: pid.clone(),
+            },
+            mk_types::modifier::ModifierDuration::Turn,
+            mk_types::modifier::ModifierScope::SelfScope,
+            mk_types::modifier::ModifierEffect::RecruitDiscount {
+                discount: 3,
+                reputation_change: 0,
+            },
+        );
+
+        assert_eq!(state_other.active_modifiers.len(), state_discount.active_modifiers.len());
+        assert_ne!(
+            commerce_state_hash(&state_other),
+            commerce_state_hash(&state_discount),
+            "commerce_state_hash must distinguish RecruitDiscount from unrelated modifiers of equal count"
+        );
+
+        let mut state_discount_2 = state_discount.clone();
+        state_discount_2.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitDiscount {
+                discount: 2,
+                reputation_change: 0,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_discount),
+            commerce_state_hash(&state_discount_2),
+            "commerce_state_hash must distinguish different RecruitDiscount values"
         );
     }
 }
