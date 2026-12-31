@@ -2,7 +2,7 @@
 //!
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
-use mk_data::cards::{get_card, CARD_WOUND};
+use mk_data::cards::{get_card, PoweredBy, CARD_WOUND};
 #[cfg(test)]
 use mk_data::skills::SKILL_ARYTHEA_POWER_OF_PAIN;
 use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
@@ -125,6 +125,11 @@ pub(crate) fn play_card_with_undo(
     player.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
 
+    let target_color = match (mode, card_def.powered_by) {
+        (EffectMode::Powered, PoweredBy::AnyBasic | PoweredBy::Either(..)) => override_mana_color,
+        _ => None,
+    };
+
     if payments.len() > 1 {
         let options = vec![CardEffect::Noop; payments.len()];
         player.pending.active = Some(ActivePending::Choice(PendingChoice {
@@ -138,13 +143,24 @@ pub(crate) fn play_card_with_undo(
                 payments,
                 effect,
                 basic: !powered,
+                target_color,
             },
         }));
         return Ok(CardPlayResult::PendingChoice);
     }
 
-    Ok(resolve_paid_card(
-        state, player_idx, card_id, mode, effect, payments.first(), undo,
+    Ok(resolve_paid_card_with_continuation(
+        state,
+        player_idx,
+        PaidCardCast {
+            card_id,
+            mode,
+            effect,
+            payment: payments.first(),
+            target_color,
+        },
+        Vec::new(),
+        undo,
     ))
 }
 
@@ -154,30 +170,9 @@ pub(crate) struct PaidCardCast<'a> {
     pub mode: EffectMode,
     pub effect: CardEffect,
     pub payment: Option<&'a CardManaPayment>,
-}
-
-/// Finish a cast after a complete payment has been validated.
-pub(crate) fn resolve_paid_card(
-    state: &mut GameState,
-    player_idx: usize,
-    card_id: CardId,
-    mode: EffectMode,
-    effect: CardEffect,
-    payment: Option<&CardManaPayment>,
-    undo: Option<&mut UndoStack>,
-) -> CardPlayResult {
-    resolve_paid_card_with_continuation(
-        state,
-        player_idx,
-        PaidCardCast {
-            card_id,
-            mode,
-            effect,
-            payment,
-        },
-        Vec::new(),
-        undo,
-    )
+    /// Target basic color selected for `PoweredBy::AnyBasic` / `PoweredBy::Either`
+    /// cards so Gold-as-wild payments trigger the substituted color's `ManaCurse`.
+    pub target_color: Option<BasicManaColor>,
 }
 
 /// Finish a cast after a complete payment has been validated, preserving any
@@ -187,19 +182,32 @@ pub(crate) fn resolve_paid_card_with_continuation(
     player_idx: usize,
     cast: PaidCardCast<'_>,
     continuation: Vec<ContinuationEntry>,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) -> CardPlayResult {
     let PaidCardCast {
         card_id,
         mode,
         effect,
         payment,
+        target_color,
     } = cast;
     let definition = (payment.is_some() || mode == EffectMode::Powered)
         .then(|| get_card(card_id.as_str()))
         .flatten();
     if let Some(payment) = payment {
-        card_payment::spend(state, player_idx, payment);
+        let effective_target_color = target_color.or_else(|| {
+            definition.as_ref().and_then(|card| match card.powered_by {
+                PoweredBy::Single(color) => Some(color),
+                _ => None,
+            })
+        });
+        card_payment::spend(
+            state,
+            player_idx,
+            payment,
+            effective_target_color,
+            undo.as_deref_mut(),
+        );
     }
 
     let effect = crate::skills::skills_complex::consume_shapeshift_for_card(

@@ -13,7 +13,9 @@ use mk_types::rng::RngState;
 use mk_types::state::*;
 
 use crate::card_play::{is_die_available_with_overrides, to_basic_mana_color};
-use crate::modifiers::{is_rule_active, modifier_applies_to_player};
+use crate::modifiers::{
+    is_rule_active, modifier_applies_to_in_state, modifier_applies_to_player, ModifierTarget,
+};
 
 // =============================================================================
 // Die operations
@@ -1425,11 +1427,103 @@ pub(crate) fn can_afford_mana_cost_after_sources(
     plan_mana_payment_after_sources(state, player_idx, &[color], spent).is_some()
 }
 
-/// Consume a pre-validated payment plan, returning the consumed colors in plan order.
-pub(crate) fn consume_mana_payment_plan(
+/// Resolve the effective basic mana colors represented by a mana payment.
+///
+/// When `required_costs` is non-empty, Gold mana substituting for a basic cost
+/// resolves to that required basic color (rulebook p. 285: Gold is identical
+/// "for all purposes" to the basic color it replaces). When `required_costs` is
+/// empty (untyped spends such as Seal Graveyard), only directly spent basic
+/// colors match; untyped Gold and Black never match a basic-color curse.
+fn effective_basic_colors(
+    consumed_colors: &[ManaColor],
+    required_costs: &[ManaColor],
+) -> Vec<BasicManaColor> {
+    let source = if required_costs.is_empty() {
+        consumed_colors
+    } else {
+        required_costs
+    };
+    source.iter().filter_map(|c| c.to_basic()).collect()
+}
+
+/// Trigger active `ManaCurse` modifiers when `player_idx` spends mana whose
+/// effective basic colors are `effective_colors` on their own turn.
+///
+/// Skipped during out-of-turn limited combat (Coop City Assault invitee /
+/// Volkare limited defense) and Partial PvP defense. Normal turns, Time Bending
+/// extra turns, and Full PvP / Full Volkare defenses do trigger. Each matching
+/// curse triggers at most once per player turn; Cloak of Shielding
+/// (`IgnoreNextWound`) absorbs the wound in combat while still consuming that
+/// turn's curse trigger.
+pub(crate) fn check_mana_curse_trigger(
+    state: &mut GameState,
+    player_idx: usize,
+    effective_colors: &[BasicManaColor],
+    undo: Option<&mut crate::undo::UndoStack>,
+) -> u32 {
+    if effective_colors.is_empty() {
+        return 0;
+    }
+    let player = &state.players[player_idx];
+    if player
+        .flags
+        .contains(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT)
+        || crate::pvp::is_pvp_partial_defender(state, player_idx)
+    {
+        return 0;
+    }
+
+    let player_id = player.id.clone();
+    let target = ModifierTarget::Player(&player_id);
+    let matched_indices: Vec<usize> = state
+        .active_modifiers
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, m)| {
+            if !modifier_applies_to_in_state(state, m, target) {
+                return None;
+            }
+            match &m.effect {
+                ModifierEffect::ManaCurse {
+                    color,
+                    wounded_player_ids_this_turn,
+                    ..
+                } if effective_colors.contains(color)
+                    && !wounded_player_ids_this_turn.contains(&player_id) =>
+                {
+                    Some(idx)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+
+    if matched_indices.is_empty() {
+        return 0;
+    }
+
+    let wounds = matched_indices.len() as u32;
+    for idx in matched_indices {
+        if let ModifierEffect::ManaCurse {
+            wounded_player_ids_this_turn,
+            ..
+        } = &mut state.active_modifiers[idx].effect
+        {
+            wounded_player_ids_this_turn.push(player_id.clone());
+        }
+    }
+
+    crate::effect_queue::apply_non_enemy_spell_wound(state, player_idx, wounds, true, undo)
+}
+
+/// Consume a pre-validated payment plan for `required_costs`, returning the
+/// consumed colors in plan order and checking `ManaCurse` triggers using
+/// Gold-as-wild effective basic color attribution.
+pub(crate) fn consume_mana_payment_plan_for_costs(
     state: &mut GameState,
     player_idx: usize,
     plan: &[ManaPaymentSource],
+    required_costs: &[ManaColor],
 ) -> Result<Vec<ManaColor>, String> {
     let consumed_colors: Vec<ManaColor> = plan.iter().map(ManaPaymentSource::color).collect();
 
@@ -1475,7 +1569,19 @@ pub(crate) fn consume_mana_payment_plan(
     }
 
     crate::pvp::record_pvp_attack_mana_spent(state, player_idx, plan.len() as u32);
+    let effective = effective_basic_colors(&consumed_colors, required_costs);
+    check_mana_curse_trigger(state, player_idx, &effective, None);
     Ok(consumed_colors)
+}
+
+/// Consume a pre-validated payment plan with no required basic substitution color
+/// (untyped spends such as Seal Graveyard), returning the consumed colors in plan order.
+pub(crate) fn consume_mana_payment_plan(
+    state: &mut GameState,
+    player_idx: usize,
+    plan: &[ManaPaymentSource],
+) -> Result<Vec<ManaColor>, String> {
+    consume_mana_payment_plan_for_costs(state, player_idx, plan, &[])
 }
 
 /// Consume one mana of `color` using the shared priority order, returning the
@@ -1486,7 +1592,7 @@ pub(crate) fn consume_mana_cost(
     color: ManaColor,
 ) -> Option<ManaColor> {
     let source = select_mana_payment(state, player_idx, color)?;
-    consume_mana_payment_plan(state, player_idx, &[source])
+    consume_mana_payment_plan_for_costs(state, player_idx, &[source], &[color])
         .ok()?
         .into_iter()
         .next()
@@ -1499,7 +1605,7 @@ pub(crate) fn consume_mana_costs(
     costs: &[ManaColor],
 ) -> Option<Vec<ManaColor>> {
     let plan = plan_mana_payment(state, player_idx, costs)?;
-    consume_mana_payment_plan(state, player_idx, &plan).ok()
+    consume_mana_payment_plan_for_costs(state, player_idx, &plan, costs).ok()
 }
 
 fn validate_source_die(

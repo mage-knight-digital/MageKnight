@@ -150,7 +150,7 @@ fn setup_mana_claim_mode_choice(
 }
 
 /// Execute Mana Claim mode choice.
-/// Index 0 = Burst (3 tokens), Index 1 = Sustained (1 token/turn modifier).
+/// Index 0 = Burst (3 tokens), Index 1 = Sustained (1 token/turn starting next turn).
 fn execute_mana_claim_mode(
     state: &mut GameState,
     player_idx: usize,
@@ -159,6 +159,10 @@ fn execute_mana_claim_mode(
     with_curse: bool,
     choice_index: usize,
 ) -> bool {
+    if choice_index > 1 {
+        return false;
+    }
+
     let player_id = state.players[player_idx].id.clone();
 
     let Some(index) = state.source.dice.iter().position(|die| {
@@ -185,14 +189,14 @@ fn execute_mana_claim_mode(
             }
         }
         1 => {
-            // Sustained: add modifier that grants 1 token per turn
+            // Sustained: add modifier that grants 1 token per turn starting next turn.
             crate::modifiers::push_modifier(
                 state,
                 player_idx,
                 "mana_claim_sustained",
                 ModifierSource::Card {
                     card_id: CardId::from(CARD_MANA_CLAIM),
-                    player_id,
+                    player_id: player_id.clone(),
                 },
                 ModifierDuration::Round,
                 ModifierScope::SelfScope,
@@ -201,20 +205,27 @@ fn execute_mana_claim_mode(
                     claimed_die_id: die_id.clone(),
                 },
             );
-
-            // Also grant 1 immediate token (sustained starts producing this turn)
-            let mana_color = ManaColor::from(color);
-            state.players[player_idx].pure_mana.push(ManaToken {
-                color: mana_color,
-                source: ManaTokenSource::Die,
-                cannot_power_spells: false,
-            });
         }
-        _ => {} // Invalid index, ignore
+        _ => unreachable!("validated choice_index <= 1 above"),
     }
 
-    // with_curse: In solo mode, the curse part is a no-op (no other players).
-    // In multiplayer it would apply ManaCurse modifiers to other players.
-    let _ = with_curse;
+    if with_curse {
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            "mana_curse",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MANA_CLAIM),
+                player_id,
+            },
+            ModifierDuration::Round,
+            ModifierScope::OtherPlayers,
+            ModifierEffect::ManaCurse {
+                color,
+                claimed_die_id: die_id.clone(),
+                wounded_player_ids_this_turn: Vec::new(),
+            },
+        );
+    }
     true
 }

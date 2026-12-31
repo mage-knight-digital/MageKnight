@@ -1358,6 +1358,7 @@ fn mana_overload_covers_all_special_effect_variants() {
                 rolled: false,
             },
             payment: Some(&payment),
+            target_color: None,
         },
         Vec::new(),
         Some(&mut undo),
@@ -1739,6 +1740,7 @@ fn mana_overload_solo_next_turn_undo_and_outer_continuation_isolation() {
             mode: mk_types::pending::EffectMode::Powered,
             effect: tranq.powered_effect.clone(),
             payment: Some(&payment),
+            target_color: None,
         },
         vec![mk_types::pending::ContinuationEntry {
             effect: mk_types::effect::CardEffect::GainMove { amount: 2 },
@@ -1785,6 +1787,7 @@ fn mana_overload_solo_next_turn_undo_and_outer_continuation_isolation() {
             mode: mk_types::pending::EffectMode::Basic,
             effect: fireball.basic_effect.clone(),
             payment: Some(&red_payment),
+            target_color: None,
         },
         vec![mk_types::pending::ContinuationEntry {
             effect: mk_types::effect::CardEffect::GainMove { amount: 2 },
@@ -1823,6 +1826,7 @@ fn mana_overload_solo_next_turn_undo_and_outer_continuation_isolation() {
             mode: mk_types::pending::EffectMode::Powered,
             effect: stout.powered_effect.clone(),
             payment: Some(&green_payment),
+            target_color: None,
         },
         vec![mk_types::pending::ContinuationEntry {
             effect: mk_types::effect::CardEffect::GainMove { amount: 2 },

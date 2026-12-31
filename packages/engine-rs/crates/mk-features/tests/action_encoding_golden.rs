@@ -826,6 +826,7 @@ fn mana_color_and_offer_choice_resolutions_encode_colors_cards_and_order() {
             ],
             effect: CardEffect::GainMove { amount: 4 },
             basic: false,
+            target_color: None,
         },
     ));
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);

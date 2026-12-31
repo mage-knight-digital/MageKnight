@@ -214,7 +214,13 @@ pub(super) fn can_crystallize(state: &GameState, player_idx: usize) -> bool {
 /// Pay Crystallize's mana for `color`.
 pub(super) fn consume_crystallize_source(state: &mut GameState, player_idx: usize, color: BasicManaColor) -> bool {
     crystallize_payment(state, player_idx, color).is_some_and(|source| {
-        crate::mana::consume_mana_payment_plan(state, player_idx, &[source]).is_ok()
+        crate::mana::consume_mana_payment_plan_for_costs(
+            state,
+            player_idx,
+            &[source],
+            &[ManaColor::from(color)],
+        )
+        .is_ok()
     })
 }
 

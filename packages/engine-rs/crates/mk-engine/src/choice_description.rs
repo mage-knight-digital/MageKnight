@@ -1714,7 +1714,7 @@ pub(crate) fn describe_choice_resolution(
                 if is_burst {
                     format!("Burst: gain 3 {:?} tokens", color)
                 } else {
-                    format!("Sustained: gain 1 {:?} token/turn", color)
+                    format!("Sustained: gain 1 {:?} token/turn (from next turn)", color)
                 }
             }
             ChoiceManaColorKind::SpellForgeCrystal(basic) => {

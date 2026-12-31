@@ -236,17 +236,37 @@ pub fn expire_modifiers_combat(modifiers: &mut Vec<ActiveModifier>) {
     modifiers.retain(|m| m.duration != ModifierDuration::Combat);
 }
 
-/// Expire `Turn` duration modifiers created by the given player.
+fn clear_mana_curse_trigger(modifier: &mut ActiveModifier, player_id: &PlayerId) {
+    if let ModifierEffect::ManaCurse {
+        wounded_player_ids_this_turn,
+        ..
+    } = &mut modifier.effect
+    {
+        wounded_player_ids_this_turn.retain(|pid| pid != player_id);
+    }
+}
+
+/// Expire `Turn` duration modifiers created by the given player, and clear
+/// per-turn `ManaCurse` trigger tracking for `player_id`.
 pub fn expire_modifiers_turn_end(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
-    modifiers.retain(|m| {
-        !(m.duration == ModifierDuration::Turn && m.created_by_player_id == *player_id)
+    modifiers.retain_mut(|m| {
+        if m.duration == ModifierDuration::Turn && m.created_by_player_id == *player_id {
+            return false;
+        }
+        clear_mana_curse_trigger(m, player_id);
+        true
     });
 }
 
-/// Expire `UntilNextTurn` modifiers created by the given player (at their turn start).
+/// Expire `UntilNextTurn` modifiers created by the given player (at their turn start),
+/// and clear per-turn `ManaCurse` trigger tracking for `player_id`.
 pub fn expire_modifiers_turn_start(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
-    modifiers.retain(|m| {
-        !(m.duration == ModifierDuration::UntilNextTurn && m.created_by_player_id == *player_id)
+    modifiers.retain_mut(|m| {
+        if m.duration == ModifierDuration::UntilNextTurn && m.created_by_player_id == *player_id {
+            return false;
+        }
+        clear_mana_curse_trigger(m, player_id);
+        true
     });
 }
 

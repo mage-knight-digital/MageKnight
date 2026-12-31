@@ -372,7 +372,12 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 Some(unhandled) => choice = unhandled,
             }
         }
-        ChoiceResolution::ManaSourceSelect { payments, effect, basic } => {
+        ChoiceResolution::ManaSourceSelect {
+            payments,
+            effect,
+            basic,
+            target_color,
+        } => {
             use mk_types::pending::EffectMode;
 
             let mode = if *basic { EffectMode::Basic } else { EffectMode::Powered };
@@ -394,6 +399,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                         mode,
                         effect: effect.clone(),
                         payment: Some(payment),
+                        target_color: *target_color,
                     },
                     choice.continuation,
                     undo,
