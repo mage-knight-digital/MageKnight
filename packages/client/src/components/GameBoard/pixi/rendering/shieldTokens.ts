@@ -10,11 +10,54 @@ import { Container, Graphics, Text, TextStyle } from "pixi.js";
 import { hexKey } from "@mage-knight/shared";
 import type { ClientHexState, ClientPlayer } from "../../../../rust";
 import { getConqueredCityLeaderId, getShieldAppearance } from "../../../../utils/cityShields";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
+import { Easing, type AnimationManager } from "../animations";
+import type { ParticleManager } from "../particles";
 import { SITE_MARKER_LABEL_PREFIX } from "./siteMarkers";
 import { hexToPixel } from "../hexMath";
 import type { WorldLayers } from "../types";
 import { HEX_SIZE } from "../types";
 import { PIXI_FONT_UI } from "../../../../utils/pixiFonts";
+
+const SHIELD_STAMP_DURATION_MS = 360;
+const SHIELD_STAMP_START_SCALE = 1.55;
+const SHIELD_STAMP_START_Y = -14;
+const SHIELD_STAMP_START_ALPHA = 0.2;
+
+export interface RenderShieldTokensOptions {
+  readonly animManager?: AnimationManager | null;
+  readonly particleManager?: ParticleManager | null;
+  readonly newlyStampedKeys?: ReadonlySet<string> | null;
+}
+
+/**
+ * Diff `hex.shieldTokens.length` against the previous snapshot to find newly
+ * stamped conquest shield tokens (`${hexKey}:${tokenIndex}`).
+ * When `prevCounts` is `null` (first render / reconnect / reset), records the
+ * baseline without marking any pre-existing shields as newly stamped.
+ */
+export function collectNewlyStampedShieldKeys(
+  prevCounts: ReadonlyMap<string, number> | null,
+  hexes: Record<string, ClientHexState>
+): { nextCounts: Map<string, number>; newlyStampedKeys: Set<string> } {
+  const nextCounts = new Map<string, number>();
+  const newlyStampedKeys = new Set<string>();
+
+  for (const hex of Object.values(hexes)) {
+    const count = hex.shieldTokens?.length ?? 0;
+    if (count <= 0) continue;
+    const hKey = hexKey(hex.coord);
+    nextCounts.set(hKey, count);
+    if (prevCounts !== null) {
+      const prevCount = prevCounts.get(hKey) ?? 0;
+      for (let i = prevCount; i < count; i++) {
+        newlyStampedKeys.add(`${hKey}:${i}`);
+      }
+    }
+  }
+
+  return { nextCounts, newlyStampedKeys };
+}
 
 const SHIELD_HALF_WIDTH = 9;
 const SHIELD_HALF_HEIGHT = 11;
@@ -80,7 +123,8 @@ function createLeaderMarker(): Graphics {
 export function renderShieldTokens(
   layers: WorldLayers,
   hexes: Record<string, ClientHexState>,
-  players?: readonly Pick<ClientPlayer, "id" | "hero">[]
+  players?: readonly Pick<ClientPlayer, "id" | "hero">[],
+  options?: RenderShieldTokensOptions
 ): void {
   const previous = layers.shields.children.filter(
     (child) => !child.label?.startsWith(SITE_MARKER_LABEL_PREFIX),
@@ -89,6 +133,12 @@ export function renderShieldTokens(
     layers.shields.removeChild(child);
     child.destroy({ children: true });
   }
+
+  const animManager = options?.animManager ?? null;
+  const particleManager = options?.particleManager ?? null;
+  const newlyStampedKeys = options?.newlyStampedKeys ?? null;
+  const reducedMotion = prefersReducedMotion();
+  const burstHexes = new Set<string>();
 
   const sortedKeys = Object.keys(hexes).sort();
 
@@ -101,9 +151,10 @@ export function renderShieldTokens(
 
     const leaderId = getConqueredCityLeaderId(hex.site);
 
+    const hKey = hexKey(hex.coord);
     const hexCenter = hexToPixel(hex.coord);
     const stackContainer = new Container();
-    stackContainer.label = `shield-stack-${hexKey(hex.coord)}`;
+    stackContainer.label = `shield-stack-${hKey}`;
     stackContainer.eventMode = "none";
     stackContainer.interactiveChildren = false;
     stackContainer.position.set(hexCenter.x, hexCenter.y + SHIELD_Y_OFFSET);
@@ -122,10 +173,11 @@ export function renderShieldTokens(
 
       const appearance = getShieldAppearance(playerId, players);
       const isLeaderToken = leaderId !== null && playerId === leaderId;
+      const finalX = startX + i * spacing;
 
       const tokenContainer = new Container();
       tokenContainer.label = `shield-token-${i}-${playerId}`;
-      tokenContainer.position.set(startX + i * spacing, 0);
+      tokenContainer.position.set(finalX, 0);
 
       const shieldGraphics = new Graphics();
       shieldGraphics.label = "shield-shape";
@@ -151,6 +203,46 @@ export function renderShieldTokens(
       if (isLeaderToken && !leaderMarkerPlaced) {
         tokenContainer.addChild(createLeaderMarker());
         leaderMarkerPlaced = true;
+      }
+
+      const isNewlyStamped = Boolean(newlyStampedKeys?.has(`${hKey}:${i}`));
+      if (isNewlyStamped) {
+        if (particleManager && !layers.particles.destroyed && !burstHexes.has(hKey)) {
+          burstHexes.add(hKey);
+          particleManager.conquestBurst(layers.particles, hexCenter);
+        }
+        if (!reducedMotion && animManager) {
+          tokenContainer.scale.set(SHIELD_STAMP_START_SCALE);
+          tokenContainer.position.set(finalX, SHIELD_STAMP_START_Y);
+          tokenContainer.alpha = SHIELD_STAMP_START_ALPHA;
+          animManager.animate(`shield-stamp-${hKey}-${i}`, tokenContainer, {
+            endX: finalX,
+            endY: 0,
+            endScale: 1,
+            endAlpha: 1,
+            duration: SHIELD_STAMP_DURATION_MS,
+            easing: Easing.easeOutBack,
+            onUpdate: () => {
+              if (!tokenContainer.destroyed) {
+                tokenContainer.alpha = Math.min(1, Math.max(0, tokenContainer.alpha));
+              }
+            },
+            onCancel: () => {
+              if (!tokenContainer.destroyed) {
+                tokenContainer.position.set(finalX, 0);
+                tokenContainer.scale.set(1, 1);
+                tokenContainer.alpha = 1;
+              }
+            },
+            onComplete: () => {
+              if (!tokenContainer.destroyed) {
+                tokenContainer.position.set(finalX, 0);
+                tokenContainer.scale.set(1, 1);
+                tokenContainer.alpha = 1;
+              }
+            },
+          });
+        }
       }
 
       stackContainer.addChild(tokenContainer);

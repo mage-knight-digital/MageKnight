@@ -6,6 +6,7 @@
  * pool: that takes the lowest one by itself.
  */
 
+import { useEffect, useRef } from "react";
 import { ROUND_PHASE_TACTICS_SELECTION, formatEntityName } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
 import { useGame } from "../../hooks/useGame";
@@ -13,6 +14,7 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractLevelUpAAOptions, extractLevelUpSkillOptions } from "../../rust/legalActionUtils";
 import type { SkillId } from "../../rust/types";
 import { getSkillDescription } from "../../rust/generated/skillDescriptions";
+import { playSound } from "../../utils/audioManager";
 import { PIECE_CARD, PIECE_SKILL, PiecePicker, type PieceGroup } from "../PiecePicker";
 
 const PENDING_KIND_LEVEL_UP_REWARD = "level_up_reward";
@@ -22,6 +24,20 @@ export function LevelUpRewardSelection() {
   const player = useMyPlayer();
 
   const levelUp = player?.pending?.kind === PENDING_KIND_LEVEL_UP_REWARD ? player.pending.levelUpData : undefined;
+  const announcedLevelRef = useRef<number | null>(null);
+  const activeLevel = levelUp?.level ?? null;
+
+  useEffect(() => {
+    if (activeLevel === null) {
+      announcedLevelRef.current = null;
+      return;
+    }
+    if (announcedLevelRef.current !== activeLevel) {
+      announcedLevelRef.current = activeLevel;
+      playSound("levelUp");
+    }
+  }, [activeLevel]);
+
   if (!levelUp) return null;
 
   const actionOptions = extractLevelUpAAOptions(legalActions);
@@ -29,6 +45,7 @@ export function LevelUpRewardSelection() {
     return (
       <PiecePicker
         emblemSrc={UI_ART.victoryCrestEmblem}
+        celebrateEmblem
         question={`Level ${levelUp.level}, step 2 of 2: choose an Advanced Action`}
         note="It goes on top of your Deed deck."
         groups={[{
@@ -85,6 +102,7 @@ export function LevelUpRewardSelection() {
   return (
     <PiecePicker
       emblemSrc={UI_ART.victoryCrestEmblem}
+      celebrateEmblem
       question={
         isHigherLevelDraft
           ? `Level ${levelUp.level}: choose a Skill`

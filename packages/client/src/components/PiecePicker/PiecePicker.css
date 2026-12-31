@@ -18,6 +18,25 @@
   pointer-events: none;
 }
 
+.piece-picker__emblem--celebrate {
+  animation: piece-picker-emblem-celebrate 380ms var(--ease-out-expo);
+}
+
+@keyframes piece-picker-emblem-celebrate {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 /* Bespoke oiled-slate & brass header plaque (overlay-banner-plaque.webp, kept near 4:1-6.5:1 ratio so top brass diamond lug stays crisp). */
 .piece-picker__header {
   position: relative;
@@ -150,5 +169,8 @@
 @media (prefers-reduced-motion: reduce) {
   .piece-picker__button {
     transition: none;
+  }
+  .piece-picker__emblem--celebrate {
+    animation: none;
   }
 }

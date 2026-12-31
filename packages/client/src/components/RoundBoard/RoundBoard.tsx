@@ -21,6 +21,7 @@ import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { SITE_TYPE_KEEP } from "../../rust/types";
+import { playSound } from "../../utils/audioManager";
 import { getTacticMetadata } from "../Hand/tacticCatalog";
 import { PlayerListPanel } from "../PlayerList";
 import "./RoundBoard.css";
@@ -31,6 +32,7 @@ const LazyHotkeyHelp = lazy(loadHotkeyHelp);
 
 const DUMMY_PLAYER_ANNOUNCER_ID = "__dummy__" as const;
 const SITE_TYPE_CITY = "city" as const;
+const DAY_NIGHT_SHIFT_DURATION_MS = 500;
 
 interface ConcedeConfirmDialogProps {
   readonly onCancel: () => void;
@@ -131,6 +133,26 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isConcedeOpen, setIsConcedeOpen] = useState(false);
+
+  // Detect actual Day <-> Night transitions (never firing on initial mount).
+  const currentTimeOfDay = state?.timeOfDay ?? null;
+  const [prevTimeOfDay, setPrevTimeOfDay] = useState<typeof currentTimeOfDay>(currentTimeOfDay);
+  const [dayNightShiftKey, setDayNightShiftKey] = useState(0);
+  const [isShiftingTimeOfDay, setIsShiftingTimeOfDay] = useState(false);
+  if (currentTimeOfDay !== prevTimeOfDay) {
+    setPrevTimeOfDay(currentTimeOfDay);
+    if (prevTimeOfDay !== null && currentTimeOfDay !== null) {
+      setDayNightShiftKey((k) => k + 1);
+      setIsShiftingTimeOfDay(true);
+    }
+  }
+
+  useEffect(() => {
+    if (dayNightShiftKey === 0) return;
+    playSound("dayNightShift", { isNight: currentTimeOfDay === TIME_OF_DAY_NIGHT });
+    const timer = setTimeout(() => setIsShiftingTimeOfDay(false), DAY_NIGHT_SHIFT_DURATION_MS);
+    return () => clearTimeout(timer);
+  }, [dayNightShiftKey, currentTimeOfDay]);
 
   const canOfferConcede =
     state !== null &&
@@ -261,12 +283,12 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
       <header className={revealState === REVEAL_REVEALING ? "round-board round-board--arriving" : "round-board"}>
         <div className="round-board__plate">
           <div
-            className="round-board__sky"
+            className={isShiftingTimeOfDay ? "round-board__sky round-board__sky--shifting" : "round-board__sky"}
             style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
           >
             <div className="round-board__heading">
               <img
-                className="round-board__crest"
+                className={isShiftingTimeOfDay ? "round-board__crest round-board__crest--pulse" : "round-board__crest"}
                 src={isNight ? UI_ART.crestMoonNight : UI_ART.crestSunDay}
                 alt=""
                 aria-hidden="true"

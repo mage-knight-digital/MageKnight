@@ -268,12 +268,22 @@
   margin-top: 0.25rem;
 }
 
-/* Clicks between the cards go back to the map (normal mode). */
+/* Clicks between the cards go back to the map (normal mode).
+   Crisp 160ms opacity-only crossfade on tab switch (zero vertical bounce that could shift callouts). */
 .offer-view__row {
   pointer-events: none;
   align-items: stretch;
+  animation: offer-row-fade 160ms ease-out;
+}
+.offer-view__row > li {
+  animation: none;
 }
 .offer-view__row .piece { pointer-events: auto; }
+
+@keyframes offer-row-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 /* Recessed oiled-leather and mitered-brass card sockets (offer-card-socket.webp, 44px corner clasp safe 9-slice). */
 .offer-view__slot {
@@ -310,6 +320,39 @@
 .offer-view__slot--inspectable:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
+}
+
+/* Subtle inner brass specular sheen inside card face on hover (0.00px socket shift). */
+.offer-view__slot--inspectable .piece__face:not(.piece__face--loading)::after,
+.offer-view__slot--acquirable .piece__face:not(.piece__face--loading)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgb(255 244 214 / 0.24) 48%,
+    rgb(239 195 55 / 0.18) 54%,
+    transparent 70%
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+.offer-view__slot--inspectable:hover .piece__face:not(.piece__face--loading)::after,
+.offer-view__slot--acquirable:hover .piece__face:not(.piece__face--loading)::after {
+  animation: offer-card-sheen 240ms var(--ease-out-expo) forwards;
+}
+
+@keyframes offer-card-sheen {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(120%);
+    opacity: 0;
+  }
 }
 
 /* Hearthstone-style hover/focus Recruit At callout anchored outside the card socket (opaque plaque, zero layout shift). */
@@ -443,6 +486,9 @@
   .offer-view__tab:active,
   .offer-view__close:active,
   .offer-view__forfeit:active { transform: none; }
+  .offer-view__row,
+  .offer-view__slot--inspectable:hover .piece__face:not(.piece__face--loading)::after,
+  .offer-view__slot--acquirable:hover .piece__face:not(.piece__face--loading)::after,
   .offer-view__recruit-callout { animation: none; }
 }
 .offer-view__slot--acquirable {
@@ -511,6 +557,10 @@
 :root[data-software-webgl="true"] .offer-view__slot--disband-selected {
   filter: none;
   box-shadow: 0 0 0 1px rgb(212 96 86 / 0.65), 0 4px 14px rgb(6 9 16 / 0.74);
+}
+:root[data-software-webgl="true"] .offer-view__slot .piece__face::after {
+  display: none;
+  animation: none;
 }
 :root[data-software-webgl="true"] .offer-view__reward-banner {
   filter: none;

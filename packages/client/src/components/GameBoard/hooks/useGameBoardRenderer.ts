@@ -35,6 +35,7 @@ import { ParticleManager } from "../pixi/particles";
 import { BackgroundAtmosphere } from "../pixi/background";
 import { hexToPixel } from "../pixi/hexMath";
 import type { WorldLayers } from "../pixi/types";
+import { playSound } from "../../../utils/audioManager";
 import {
   renderTiles,
   renderCityMarkers,
@@ -44,6 +45,7 @@ import {
   renderPursuingEnemies,
   renderRuinsTokens,
   renderShieldTokens,
+  collectNewlyStampedShieldKeys,
   renderSiteMarkers,
   computeSiteMarkersSignature,
   renderBoardShape,
@@ -153,6 +155,7 @@ export function useGameBoardRenderer({
   const prevHeroVisualKeysRef = useRef<Map<string, string>>(new Map());
   const prevMapSignaturesRef = useRef<MapRenderSignatures | null>(null);
   const lastRenderedShieldKeyRef = useRef<string | null>(null);
+  const prevShieldCountsRef = useRef<Map<string, number> | null>(null);
   const introPlayedRef = useRef(false);
   const introInProgressRef = useRef(false);
   const prevTileCountRef = useRef(0);
@@ -248,6 +251,7 @@ export function useGameBoardRenderer({
     revealingHexKeysRef.current = new Set();
     prevMapSignaturesRef.current = null;
     lastRenderedShieldKeyRef.current = null;
+    prevShieldCountsRef.current = null;
     prevHeroPositionsRef.current = new Map();
     prevHeroVisualKeysRef.current = new Map();
     introInProgressRef.current = false;
@@ -456,7 +460,19 @@ export function useGameBoardRenderer({
         planRenderShields
       );
       if (didRenderShields) {
-        renderShieldTokens(layers, currentMap.hexes, playersForShields);
+        const { nextCounts, newlyStampedKeys } = collectNewlyStampedShieldKeys(
+          prevShieldCountsRef.current,
+          currentMap.hexes
+        );
+        prevShieldCountsRef.current = nextCounts;
+        if (newlyStampedKeys.size > 0) {
+          playSound("conquestStamp");
+        }
+        renderShieldTokens(layers, currentMap.hexes, playersForShields, {
+          animManager,
+          particleManager,
+          newlyStampedKeys,
+        });
       }
       renderSiteMarkers(layers, currentMap.hexes, latestIsNightRef.current, revealingHexKeysRef.current);
       lastRenderedShieldKeyRef.current = resolvePostRenderShieldKey(
@@ -900,6 +916,7 @@ export function useGameBoardRenderer({
     postIntroHeroCounter,
     layersRef,
     animationManagerRef,
+    particleManagerRef,
     heroContainersRef,
     latestPlayersRef,
     latestMyPlayerIdRef,

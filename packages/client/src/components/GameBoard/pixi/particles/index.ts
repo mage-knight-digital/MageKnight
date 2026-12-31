@@ -34,8 +34,13 @@ export {
 // Shadow effects
 export { DropShadow, CircleShadow } from "./shadows";
 
-// Dust effects
-export { DustBurstEffect, MiniDustBurstEffect } from "./dustEffects";
+// Dust & conquest effects
+export {
+  ConquestStampEffect,
+  DustBurstEffect,
+  MiniDustBurstEffect,
+  type MiniDustBurstOptions,
+} from "./dustEffects";
 
 // Portal effect
 export { PortalEffect } from "./PortalEffect";

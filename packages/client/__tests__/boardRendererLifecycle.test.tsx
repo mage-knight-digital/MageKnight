@@ -1469,6 +1469,7 @@ describe("board renderer lifecycle integration", () => {
         (id, _target, opts) => {
           if (
             id === "board-fade-in" ||
+            id.startsWith("tile-bounce-") ||
             id.startsWith("enemy-drop-") ||
             id.startsWith("enemy-bounce-")
           ) {

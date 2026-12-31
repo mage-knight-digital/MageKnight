@@ -282,6 +282,41 @@ export const HeroMat = memo(function HeroMat({
     return () => clearTimeout(timeout);
   }, [spentSlots, isSpectating, lastSpentColor]);
 
+  // Track same-player level-up increments for portrait golden aura, fame bar celebration shimmer & fanfare.
+  const currentLevel = player?.level;
+  const [prevLevelSnapshot, setPrevLevelSnapshot] = useState({
+    playerId: currentPlayerId,
+    level: currentLevel,
+  });
+  const [levelUpPulseKey, setLevelUpPulseKey] = useState(0);
+  const [isCelebratingLevelUp, setIsCelebratingLevelUp] = useState(false);
+  if (
+    currentPlayerId !== prevLevelSnapshot.playerId ||
+    currentLevel !== prevLevelSnapshot.level
+  ) {
+    const isSamePlayer = currentPlayerId === prevLevelSnapshot.playerId;
+    const didLevelUp =
+      isSamePlayer &&
+      !isSpectating &&
+      prevLevelSnapshot.level !== undefined &&
+      currentLevel !== undefined &&
+      currentLevel > prevLevelSnapshot.level;
+    setPrevLevelSnapshot({ playerId: currentPlayerId, level: currentLevel });
+    if (!isSamePlayer) {
+      if (isCelebratingLevelUp) setIsCelebratingLevelUp(false);
+    } else if (didLevelUp) {
+      setLevelUpPulseKey((k) => k + 1);
+      setIsCelebratingLevelUp(true);
+    }
+  }
+
+  useEffect(() => {
+    if (levelUpPulseKey === 0) return;
+    playSound("levelUp");
+    const timeout = setTimeout(() => setIsCelebratingLevelUp(false), 520);
+    return () => clearTimeout(timeout);
+  }, [levelUpPulseKey]);
+
   const rolledFame = useRollingNumber(player?.fame ?? 0, { resetKey: currentPlayerId });
   const rolledReputation = useRollingNumber(player?.reputation ?? 0, { resetKey: currentPlayerId });
 
@@ -400,7 +435,13 @@ export const HeroMat = memo(function HeroMat({
       )}
 
       <div className="hero-mat__body">
-        <div className="hero-mat__portrait">
+        <div
+          className={
+            isCelebratingLevelUp
+              ? "hero-mat__portrait hero-mat__portrait--levelup"
+              : "hero-mat__portrait"
+          }
+        >
           <img src={getHeroTokenUrl(player.hero as HeroId)} alt="" />
           <img className="hero-mat__bezel" src={UI_ART.heroHexBezel} alt="" aria-hidden="true" />
         </div>
@@ -474,7 +515,11 @@ export const HeroMat = memo(function HeroMat({
           {progression.nextLevel !== null && (
             <div className="hero-mat__progress">
               <div
-                className="hero-mat__fame-bar"
+                className={
+                  isCelebratingLevelUp
+                    ? "hero-mat__fame-bar hero-mat__fame-bar--celebrate"
+                    : "hero-mat__fame-bar"
+                }
                 data-testid="hero-mat-fame-bar"
                 role="progressbar"
                 aria-label="Fame toward next level"

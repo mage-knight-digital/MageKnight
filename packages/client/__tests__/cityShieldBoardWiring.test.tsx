@@ -542,7 +542,11 @@ describe("useGameBoardRenderer shield layer behavior", () => {
       const animationManager = new AnimationManager();
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
-          if (id === "board-fade-in" || id.startsWith("tile-reveal-")) {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-reveal-") ||
+            id.startsWith("tile-bounce-")
+          ) {
             opts.onComplete?.();
           }
         }
@@ -1041,7 +1045,11 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, target, opts) => {
           animatedTargets.push({ id, label: (target as Container).label ?? "" });
-          if (id === "board-fade-in" || id.startsWith("tile-reveal-")) {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-reveal-") ||
+            id.startsWith("tile-bounce-")
+          ) {
             opts.onComplete?.();
           }
         }
@@ -1853,7 +1861,11 @@ describe("useGameBoardRenderer Ancient Ruins token behavior", () => {
       const animateSpy = spyOn(animationManager, "animate").mockImplementation(
         (id, _target, opts) => {
           startedAnimations.push(id);
-          if (id === "board-fade-in" || id.startsWith("tile-reveal-")) {
+          if (
+            id === "board-fade-in" ||
+            id.startsWith("tile-reveal-") ||
+            id.startsWith("tile-bounce-")
+          ) {
             opts.onComplete?.();
           }
         }

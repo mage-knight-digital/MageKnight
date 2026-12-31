@@ -48,6 +48,8 @@
 
 /* The scan is at full strength; only the strip under the words is darkened. */
 .round-board__sky {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -62,7 +64,35 @@
   border-bottom: 1px solid var(--brass-subtle);
 }
 
+.round-board__sky--shifting::after {
+  content: "";
+  position: absolute;
+  inset: -15% -40%;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgb(255 244 214 / 0.34) 48%,
+    rgb(168 202 255 / 0.24) 55%,
+    transparent 68%
+  );
+  pointer-events: none;
+  animation: round-board-sky-shimmer 500ms var(--ease-out-expo) forwards;
+}
+
+@keyframes round-board-sky-shimmer {
+  from {
+    transform: translateX(-55%);
+    opacity: 0.95;
+  }
+  to {
+    transform: translateX(55%);
+    opacity: 0;
+  }
+}
+
 .round-board__heading {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 0.45em;
@@ -74,6 +104,16 @@
   flex: none;
   object-fit: contain;
   filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.85));
+}
+
+.round-board__crest--pulse {
+  animation: round-board-crest-pulse 380ms var(--ease-out-expo);
+}
+
+@keyframes round-board-crest-pulse {
+  0% { transform: scale(0.85); }
+  55% { transform: scale(1.12); }
+  100% { transform: scale(1); }
 }
 
 .round-board__meta {
@@ -505,5 +545,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .round-board--arriving { animation: none; }
+  .round-board--arriving,
+  .round-board__sky--shifting::after,
+  .round-board__crest--pulse { animation: none; }
 }
