@@ -209,7 +209,10 @@ export function renderShieldTokens(
       if (isNewlyStamped) {
         if (particleManager && !layers.particles.destroyed && !burstHexes.has(hKey)) {
           burstHexes.add(hKey);
-          particleManager.conquestBurst(layers.particles, hexCenter);
+          particleManager.conquestBurst(layers.particles, {
+            x: hexCenter.x + finalX,
+            y: hexCenter.y + SHIELD_Y_OFFSET,
+          });
         }
         if (!reducedMotion && animManager) {
           tokenContainer.scale.set(SHIELD_STAMP_START_SCALE);
@@ -307,8 +310,9 @@ export function previewConquestShieldStamp(
   container.addChild(createLeaderMarker());
   layers.shields.addChild(container);
 
+  const stampCenter = { x: hexCenter.x, y: hexCenter.y + SHIELD_Y_OFFSET };
   if (particleManager && !layers.particles.destroyed) {
-    particleManager.conquestBurst(layers.particles, hexCenter);
+    particleManager.conquestBurst(layers.particles, stampCenter);
   }
 
   const scheduleFadeOut = () => {

@@ -26,7 +26,7 @@ import { computeHeroVisualKey, getPositionedPlayerIds } from "./boardRenderState
 
 export const HERO_STEP_AUDIO_THROTTLE_MS = 80;
 const HERO_STEP_HOP_SCALE = 0.075;
-const HERO_STEP_DUST_RADIUS = 18;
+const HERO_STEP_DUST_RADIUS = 30;
 const HERO_STEP_DUST_MAX_LIFE_MS = 380;
 
 let lastHeroStepAudioAt = -Infinity;

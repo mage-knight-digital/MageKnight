@@ -304,7 +304,7 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
         <div className="round-board__plate">
           <div
             className={isShiftingTimeOfDay ? "round-board__sky round-board__sky--shifting" : "round-board__sky"}
-            style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
+            style={{ backgroundImage: `url("${getBoardImageUrl(effectiveTimeOfDay ?? state.timeOfDay)}")` }}
           >
             <div className="round-board__heading">
               <img
@@ -314,7 +314,7 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
                 aria-hidden="true"
               />
               <div className="round-board__meta">
-                <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
+                <span className="round-board__time">{formatTimeOfDay(effectiveTimeOfDay ?? state.timeOfDay)}</span>
                 <span className="round-board__round">
                   Round {state.round}
                   {state.totalRounds ? ` of ${state.totalRounds}` : ""}

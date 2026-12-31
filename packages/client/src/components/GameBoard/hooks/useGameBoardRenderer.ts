@@ -357,12 +357,20 @@ export function useGameBoardRenderer({
             onComplete: () => {
               restoreScale();
               if (particleManager && !layers.particles.destroyed) {
-                particleManager.miniDustBurst(layers.particles, heroPixel, 18);
+                particleManager.miniDustBurst(layers.particles, heroPixel, 30, undefined, {
+                  warmOchre: true,
+                  maxLifeMs: 380,
+                  baseCount: 10,
+                });
               }
             },
           });
         } else if (particleManager && !layers.particles.destroyed) {
-          particleManager.miniDustBurst(layers.particles, heroPixel, 18);
+          particleManager.miniDustBurst(layers.particles, heroPixel, 30, undefined, {
+            warmOchre: true,
+            maxLifeMs: 380,
+            baseCount: 10,
+          });
         }
       } else if (kind === DEV_WORLD_VFX_TILE_REVEAL && layers && world) {
         playSound("tileReveal");

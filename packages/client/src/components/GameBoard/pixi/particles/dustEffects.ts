@@ -97,27 +97,34 @@ export class MiniDustBurstEffect {
     const maxLife2 = this.options?.maxLifeMs ? Math.round(this.options.maxLifeMs * 0.85) : 450;
     const minLife2 = Math.min(maxLife2, Math.round(maxLife2 * 0.55));
 
-    // Layer 1: Small mid-ground puffs
+    // Layer 1: Mid-ground dust puffs kicking cleanly outward around token rim
+    const baseOutward1 = warmOchre ? 42 : 8;
+    const randOutward1 = warmOchre ? 48 : 15;
+    const vyFactor1 = warmOchre ? 0.78 : 0.25;
+    const startSz1 = warmOchre ? 6 : 3;
+    const endSz1 = warmOchre ? 14 : 8;
+    const startAlpha1 = warmOchre ? 0.72 : 0.35;
+
     for (let i = 0; i < layer1Count; i++) {
-      const angle = Math.random() * Math.PI * 2;
+      const angle = (i / Math.max(1, layer1Count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
       const startX = this.center.x + Math.cos(angle) * this.radius;
       const startY = this.center.y + Math.sin(angle) * this.radius;
-      const outwardSpeed = 8 + Math.random() * 15;
+      const outwardSpeed = baseOutward1 + Math.random() * randOutward1;
       const life = minLife1 + Math.random() * Math.max(0, maxLife1 - minLife1);
 
       this.particles.push({
         x: startX,
         y: startY,
         vx: Math.cos(angle) * outwardSpeed,
-        vy: Math.sin(angle) * outwardSpeed * 0.25,
+        vy: Math.sin(angle) * outwardSpeed * vyFactor1,
         life,
         maxLife: maxLife1,
-        size: 3 + Math.random() * 3,
-        startSize: 3,
-        endSize: 8,
+        size: startSz1 + Math.random() * 2.5,
+        startSize: startSz1,
+        endSize: endSz1,
         color: layer1Palette[Math.floor(Math.random() * layer1Palette.length)] ?? layer1Palette[0],
-        alpha: 0.3,
-        startAlpha: 0.35,
+        alpha: startAlpha1,
+        startAlpha: startAlpha1,
         endAlpha: 0,
         rotation: Math.random() * Math.PI * 2,
         rotationSpeed: (Math.random() - 0.5) * 0.6,
@@ -129,27 +136,34 @@ export class MiniDustBurstEffect {
       });
     }
 
-    // Layer 2: Tiny foreground puffs
+    // Layer 2: Brighter foreground rim puffs
+    const baseOutward2 = warmOchre ? 52 : 12;
+    const randOutward2 = warmOchre ? 56 : 18;
+    const vyFactor2 = warmOchre ? 0.82 : 0.3;
+    const startSz2 = warmOchre ? 4.5 : 2;
+    const endSz2 = warmOchre ? 11 : 5;
+    const startAlpha2 = warmOchre ? 0.62 : 0.45;
+
     for (let i = 0; i < layer2Count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const startX = this.center.x + Math.cos(angle) * (this.radius * 1.1);
-      const startY = this.center.y + Math.sin(angle) * (this.radius * 1.1);
-      const outwardSpeed = 12 + Math.random() * 18;
+      const angle = (i / Math.max(1, layer2Count)) * Math.PI * 2 + 0.45 + (Math.random() - 0.5) * 0.5;
+      const startX = this.center.x + Math.cos(angle) * (this.radius * 1.08);
+      const startY = this.center.y + Math.sin(angle) * (this.radius * 1.08);
+      const outwardSpeed = baseOutward2 + Math.random() * randOutward2;
       const life = minLife2 + Math.random() * Math.max(0, maxLife2 - minLife2);
 
       this.particles.push({
         x: startX,
         y: startY,
         vx: Math.cos(angle) * outwardSpeed,
-        vy: Math.sin(angle) * outwardSpeed * 0.3,
+        vy: Math.sin(angle) * outwardSpeed * vyFactor2,
         life,
         maxLife: maxLife2,
-        size: 2 + Math.random() * 2,
-        startSize: 2,
-        endSize: 5,
+        size: startSz2 + Math.random() * 2,
+        startSize: startSz2,
+        endSize: endSz2,
         color: layer2Palette[Math.floor(Math.random() * layer2Palette.length)] ?? layer2Palette[0],
-        alpha: 0.4,
-        startAlpha: 0.45,
+        alpha: startAlpha2,
+        startAlpha: startAlpha2,
         endAlpha: 0,
         rotation: Math.random() * Math.PI * 2,
         rotationSpeed: (Math.random() - 0.5) * 0.8,
