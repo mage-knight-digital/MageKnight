@@ -705,6 +705,8 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
 
     def test_colab_train_run_training_process_preserves_nonzero_crash_after_sigterm(self) -> None:
         import importlib.util
+        import threading as _threading
+        import time as _time
 
         colab_train_path = Path(__file__).resolve().parent.parent / "scripts" / "colab_train.py"
         spec = importlib.util.spec_from_file_location("_colab_train_proc_check", colab_train_path)
@@ -712,34 +714,33 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
         colab_train = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(colab_train)
 
-        # Child traps SIGTERM and simulates a checkpoint write failure (exit code 2).
-        child_fail = (
-            "import signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))\n"
-            "print('READY', flush=True)\n"
-            "time.sleep(30)\n"
-        )
-        # Child traps SIGTERM and exits cleanly with 143.
-        child_ok = (
-            "import signal, sys, time\n"
-            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))\n"
-            "print('READY', flush=True)\n"
-            "time.sleep(30)\n"
-        )
+        for label, child_exit, expected_rc in (("flush_crash", 2, 2), ("clean_flush", 143, 143)):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmpdir:
+                ready_file = Path(tmpdir) / "child_ready"
+                child_code = (
+                    "import pathlib, signal, sys, time\n"
+                    f"signal.signal(signal.SIGTERM, lambda *_: sys.exit({child_exit}))\n"
+                    f"pathlib.Path({str(ready_file)!r}).write_text('ok', encoding='utf-8')\n"
+                    "time.sleep(30)\n"
+                )
+                prev_handler = signal.getsignal(signal.SIGTERM)
+                stop_sender = _threading.Event()
 
-        import threading as _threading
-        import time as _time
-
-        for label, code, expected_rc in (("flush_crash", child_fail, 2), ("clean_flush", child_ok, 143)):
-            with self.subTest(case=label):
                 def _send_sigterm() -> None:
-                    _time.sleep(0.2)
-                    os.kill(os.getpid(), signal.SIGTERM)
+                    deadline = _time.monotonic() + 10.0
+                    while not stop_sender.is_set() and _time.monotonic() < deadline:
+                        if ready_file.is_file() and signal.getsignal(signal.SIGTERM) is not prev_handler:
+                            os.kill(os.getpid(), signal.SIGTERM)
+                            return
+                        _time.sleep(0.02)
 
                 t = _threading.Thread(target=_send_sigterm, daemon=True)
                 t.start()
-                rc = colab_train._run_training_process([sys.executable, "-c", code])
-                t.join(timeout=5.0)
+                try:
+                    rc = colab_train._run_training_process([sys.executable, "-c", child_code])
+                finally:
+                    stop_sender.set()
+                    t.join(timeout=5.0)
                 self.assertEqual(rc, expected_rc)
 
 
