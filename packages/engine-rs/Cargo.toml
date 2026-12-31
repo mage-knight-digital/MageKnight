@@ -5,6 +5,7 @@ members = [
     "crates/mk-data",
     "crates/mk-engine",
     "crates/mk-features",
+    "crates/mk-search",
     "crates/mk-env",
     "crates/mk-python",
     "tools/mk-cli",
@@ -26,6 +27,7 @@ mk-types = { path = "crates/mk-types" }
 mk-data = { path = "crates/mk-data" }
 mk-engine = { path = "crates/mk-engine" }
 mk-features = { path = "crates/mk-features" }
+mk-search = { path = "crates/mk-search" }
 mk-env = { path = "crates/mk-env" }
 
 serde = { version = "1", features = ["derive"] }

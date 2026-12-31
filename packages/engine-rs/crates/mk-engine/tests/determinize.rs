@@ -2286,3 +2286,115 @@ fn hidden_drawn_pending_pools_resample_with_source_decks_and_skills() {
     }
     assert!(seen_art_choices.len() > 1, "opponent ArtifactSelection.choices must resample");
 }
+
+#[test]
+fn determinize_state_is_pointwise_invariant_to_hidden_input_order() {
+    let state_a = create_solo_game(42, Hero::Arythea);
+    let mut state_b = state_a.clone();
+
+    // Radically scramble every hidden zone while keeping observable state + multisets identical.
+    state_b.rng = RngState::new(999_999);
+    state_b.players[0].deck.reverse();
+    state_b.players[0].remaining_hero_skills.reverse();
+    state_b.decks.spell_deck.reverse();
+    state_b.decks.advanced_action_deck.reverse();
+    state_b.decks.unit_deck.reverse();
+    state_b.decks.elite_unit_deck.reverse();
+    state_b.decks.artifact_deck.reverse();
+    state_b.map.tile_deck.countryside.reverse();
+    state_b.map.tile_deck.city_colors.reverse();
+    if let Some(ref mut dummy) = state_b.dummy_player {
+        dummy.deck.reverse();
+    }
+    state_b.enemy_tokens.green_draw.reverse();
+    state_b.enemy_tokens.brown_draw.reverse();
+    state_b.enemy_tokens.red_draw.reverse();
+    state_b.enemy_tokens.violet_draw.reverse();
+    state_b.enemy_tokens.gray_draw.reverse();
+    state_b.enemy_tokens.white_draw.reverse();
+    state_b.ruins_tokens.draw.reverse();
+
+    let p0_id = state_a.players[0].id.clone();
+    assert_eq!(to_client_state(&state_a, &p0_id), to_client_state(&state_b, &p0_id));
+
+    for seed in [1u32, 7, 1337, 0xDEAD_BEEF] {
+        let mut rng_a = RngState::new(seed);
+        let mut rng_b = RngState::new(seed);
+        let det_a = determinize_state(&state_a, 0, &mut rng_a);
+        let det_b = determinize_state(&state_b, 0, &mut rng_b);
+        assert_eq!(
+            serde_json::to_value(&det_a).unwrap(),
+            serde_json::to_value(&det_b).unwrap(),
+            "determinize_state must be pointwise identical for seed {seed}"
+        );
+    }
+
+    // Solo Conquest core tile deck: reversing non-city prefix and city suffix separately
+    // must produce identical determinized tile stacks for any matching seed, while
+    // preserving fixed-city order and pinned trailing CoreVolkare in scenario-specific modes.
+    let solo_a = create_solo_game_with_scenario(
+        7,
+        Hero::Arythea,
+        get_scenario(SCENARIO_SOLO_CONQUEST).unwrap(),
+        SCENARIO_SOLO_CONQUEST,
+    );
+    let split = solo_a
+        .map
+        .tile_deck
+        .core
+        .iter()
+        .position(|&t| is_city_tile(t))
+        .expect("Solo Conquest core deck must contain city tiles");
+    assert!(split >= 2 && solo_a.map.tile_deck.core.len() - split >= 2);
+    let mut solo_b = solo_a.clone();
+    solo_b.map.tile_deck.core[..split].reverse();
+    solo_b.map.tile_deck.core[split..].reverse();
+    assert_ne!(solo_a.map.tile_deck.core, solo_b.map.tile_deck.core);
+
+    for seed in [11u32, 42, 999] {
+        let det_a = determinize_state(&solo_a, 0, &mut RngState::new(seed));
+        let det_b = determinize_state(&solo_b, 0, &mut RngState::new(seed));
+        assert_eq!(det_a.map.tile_deck.core, det_b.map.tile_deck.core);
+    }
+
+    // Fixed city suffix order stays pinned while reversed non-city prefix canonicalizes.
+    let mut fixed_a = solo_a.clone();
+    fixed_a.scenario_config.fixed_city_tiles = vec![TileId::Core5GreenCity, TileId::Core8RedCity];
+    fixed_a.scenario_config.volkare_camp_tile = VolkareCampTileMode::Excluded;
+    fixed_a.map.tile_deck.core = vec![
+        TileId::Core1,
+        TileId::Core2,
+        TileId::Core3,
+        TileId::Core5GreenCity,
+        TileId::Core8RedCity,
+    ];
+    let mut fixed_b = fixed_a.clone();
+    fixed_b.map.tile_deck.core[..3].reverse();
+    let det_fa = determinize_state(&fixed_a, 0, &mut RngState::new(77));
+    let det_fb = determinize_state(&fixed_b, 0, &mut RngState::new(77));
+    assert_eq!(det_fa.map.tile_deck.core, det_fb.map.tile_deck.core);
+    assert_eq!(
+        &det_fa.map.tile_deck.core[3..],
+        &[TileId::Core5GreenCity, TileId::Core8RedCity]
+    );
+
+    // CityReplacementFinalChallenge keeps trailing CoreVolkare pinned while canonicalizing
+    // non-city prefix and unpinned cities.
+    let mut final_a = solo_a;
+    final_a.scenario_config.fixed_city_tiles.clear();
+    final_a.scenario_config.volkare_camp_tile = VolkareCampTileMode::CityReplacementFinalChallenge;
+    final_a.map.tile_deck.core = vec![
+        TileId::Core1,
+        TileId::Core2,
+        TileId::Core5GreenCity,
+        TileId::Core8RedCity,
+        TileId::CoreVolkare,
+    ];
+    let mut final_b = final_a.clone();
+    final_b.map.tile_deck.core[..2].reverse();
+    final_b.map.tile_deck.core[2..4].reverse();
+    let det_ca = determinize_state(&final_a, 0, &mut RngState::new(88));
+    let det_cb = determinize_state(&final_b, 0, &mut RngState::new(88));
+    assert_eq!(det_ca.map.tile_deck.core, det_cb.map.tile_deck.core);
+    assert_eq!(det_ca.map.tile_deck.core.last(), Some(&TileId::CoreVolkare));
+}
