@@ -1751,8 +1751,14 @@ fn sparing_power_stored_cards_survive_empty_hand_and_deck_end_turn_solo_and_2p()
     // Solo: stashed card survives empty hand+deck EndTurn and retains Glade turn-start mana.
     {
         let mut state = create_solo_game(1746, Hero::Arythea);
+        // Sparing Power is a Night tactic; switch to Night tactics so SelectTactic is strictly legal.
+        state.time_of_day = mk_types::enums::TimeOfDay::Night;
+        state.available_tactics = vec![TacticId::from(TACTIC_SPARING_POWER)];
         let mut undo = UndoStack::new();
-        let epoch = state.action_epoch;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(legal.actions.contains(&LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_SPARING_POWER),
+        }));
         apply_legal_action(
             &mut state,
             &mut undo,
@@ -1760,7 +1766,7 @@ fn sparing_power_stored_cards_survive_empty_hand_and_deck_end_turn_solo_and_2p()
             &LegalAction::SelectTactic {
                 tactic_id: TacticId::from(TACTIC_SPARING_POWER),
             },
-            epoch,
+            legal.epoch,
         )
         .unwrap();
         // Resolve the immediate SparingPower prompt? Note: solo setup puts dummy in turn_order.
@@ -1819,8 +1825,8 @@ fn sparing_power_stored_cards_survive_empty_hand_and_deck_end_turn_solo_and_2p()
             state.players[0]
                 .pure_mana
                 .iter()
-                .any(|t| t.color == ManaColor::Gold),
-            "Turn-start Magical Glade mana must be granted when Sparing Power has stored cards"
+                .any(|t| t.color == ManaColor::Black),
+            "Turn-start Night Magical Glade mana must be granted when Sparing Power has stored cards"
         );
 
         let epoch = state.action_epoch;
@@ -2240,16 +2246,26 @@ fn scenario_end_time_efficiency_bonus_preserved_on_last_card_conquest() {
     }));
 
     let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    // Play last card sideways as Attack during combat so the conquest genuinely empties hand via a legal action.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let play_last = LegalAction::PlayCardSideways {
+        hand_index: 0,
+        card_id: CardId::from(CARD_MARCH),
+        sideways_as: mk_types::enums::SidewaysAs::Attack,
+    };
+    assert!(legal.actions.contains(&play_last));
+    apply_legal_action(&mut state, &mut undo, 0, &play_last, legal.epoch).unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::EndCombatPhase));
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, legal.epoch).unwrap();
     assert!(state.scenario_end_triggered);
     assert_eq!(state.final_turns_remaining, Some(3));
 
     // P0 finishes conquering turn with empty hand & deck (final_turns_remaining == 3 -> 2).
-    state.players[0].hand.clear();
-    state.players[0].deck.clear();
-    let epoch = state.action_epoch;
-    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(state.players[0].hand.is_empty());
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::EndTurn));
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, legal.epoch).unwrap();
     assert_eq!(
         state.end_of_round_announced_by, None,
         "Conquering last city on last card with final_turns_remaining >= 2 must not announce EoR"
