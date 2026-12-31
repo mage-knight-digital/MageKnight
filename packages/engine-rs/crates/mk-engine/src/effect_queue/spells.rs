@@ -10,7 +10,6 @@ use mk_types::state::*;
 
 use super::{ResolveChoiceError, ResolveResult};
 use super::utils::*;
-use super::MAX_CRYSTALS_PER_COLOR;
 use crate::mana::crystal_count;
 use crate::undo::UndoStack;
 
@@ -79,13 +78,10 @@ pub(super) fn ready_caster_unit_for_energy_flow(
     }
 }
 
-/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
-/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
-/// whose `turn_order` omits some or all players.
-pub(super) fn energy_flow_rival_order(
-    state: &GameState,
-    caster_idx: usize,
-) -> Vec<mk_types::ids::PlayerId> {
+/// Collect active (non-eliminated) rival player indices in deterministic cyclic `turn_order`
+/// starting after `caster_idx`, reusing `cooperative_assault::round_order_participants`.
+/// Falls back to ascending `player_idx` for synthetic states whose `turn_order` omits players.
+fn active_rival_indices_in_turn_order(state: &GameState, caster_idx: usize) -> Vec<usize> {
     let caster_id = &state.players[caster_idx].id;
     let active_rival_ids: std::collections::BTreeSet<&mk_types::ids::PlayerId> =
         crate::end_turn::active_players(state)
@@ -105,20 +101,35 @@ pub(super) fn energy_flow_rival_order(
             caster_pos + 1,
             |id| active_rival_ids.contains(id),
         ) {
-            let id = &state.players[idx].id;
-            if seen.insert(id) {
-                ordered.push(id.clone());
+            if seen.insert(idx) {
+                ordered.push(idx);
             }
         }
     }
 
-    for player in crate::end_turn::active_players(state) {
-        if player.id != *caster_id && seen.insert(&player.id) {
-            ordered.push(player.id.clone());
+    for (idx, player) in state.players.iter().enumerate() {
+        if idx != caster_idx
+            && !player.flags.contains(PlayerFlags::ELIMINATED)
+            && seen.insert(idx)
+        {
+            ordered.push(idx);
         }
     }
 
     ordered
+}
+
+/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
+/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
+/// whose `turn_order` omits some or all players.
+pub(super) fn energy_flow_rival_order(
+    state: &GameState,
+    caster_idx: usize,
+) -> Vec<mk_types::ids::PlayerId> {
+    active_rival_indices_in_turn_order(state, caster_idx)
+        .into_iter()
+        .map(|idx| state.players[idx].id.clone())
+        .collect()
 }
 
 /// Advance through `remaining_rival_ids` to the next active rival holding at least one
@@ -619,8 +630,11 @@ pub(super) fn resolve_select_combat_enemy(
 // Spell resolvers (Batch 3)
 // =============================================================================
 
-/// Mana Meltdown basic (solo): no opponents → skip.
-/// Mana Radiance powered (solo): choose color → take wounds = crystals of that color → gain 2 crystals.
+/// Mana Meltdown basic: each active rival loses 1 random crystal (weighted by token count)
+/// or takes 1 Wound if they have 0 crystals; caster may gain 1 crystal lost this way
+/// (auto-gained when only 1 distinct color was lost; prompted `[lost..., Skip]` when 2+).
+/// Mana Radiance powered: choose any basic color; every active player (including caster)
+/// takes 1 Wound per crystal of that color owned before gain, then caster gains 2 crystals.
 pub(super) fn apply_mana_meltdown(
     state: &mut GameState,
     player_idx: usize,
@@ -628,54 +642,73 @@ pub(super) fn apply_mana_meltdown(
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     if !powered {
-        // Basic (Mana Meltdown): steal 1 crystal of each color from each active opponent
         if crate::end_turn::active_player_count(state) <= 1 {
             return ResolveResult::Skipped;
         }
-        let mut gained = Crystals::default();
-        // Collect opponent indices (avoid borrowing state.players mutably during iteration)
-        let opponent_indices: Vec<usize> = (0..state.players.len())
-            .filter(|&i| {
-                i != player_idx
-                    && !state.players[i].flags.contains(PlayerFlags::ELIMINATED)
-            })
-            .collect();
-        for &opp_idx in &opponent_indices {
-            let opp = &mut state.players[opp_idx];
+        let rival_indices = active_rival_indices_in_turn_order(state, player_idx);
+        if rival_indices.is_empty() {
+            return ResolveResult::Skipped;
+        }
+
+        let mut lost_flags = [false; 4];
+        for opp_idx in rival_indices {
+            let mut tokens = Vec::new();
             for color in ALL_BASIC_MANA_COLORS {
-                if crystal_count(&opp.crystals, color) > 0 {
-                    decrement_crystal(&mut opp.crystals, color);
-                    increment_crystal(&mut gained, color);
+                let count = crystal_count(&state.players[opp_idx].crystals, color);
+                for _ in 0..count {
+                    tokens.push(color);
                 }
             }
-        }
-        // Caster gains the stolen crystals (capped)
-        let caster = &mut state.players[player_idx];
-        for color in ALL_BASIC_MANA_COLORS {
-            for _ in 0..crystal_count(&gained, color) {
-                if crystal_count(&caster.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-                    increment_crystal(&mut caster.crystals, color);
+            if tokens.is_empty() {
+                super::apply_non_enemy_spell_wound(state, opp_idx, 1, true, undo.as_deref_mut());
+                continue;
+            }
+            let first = tokens[0];
+            let lost_color = if tokens.iter().all(|&c| c == first) {
+                first
+            } else {
+                let picked_idx = state
+                    .rng
+                    .random_index(tokens.len())
+                    .expect("non-empty crystal token list has valid random index");
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
                 }
+                tokens[picked_idx]
+            };
+            decrement_crystal(&mut state.players[opp_idx].crystals, lost_color);
+            if let Some(slot) = ALL_BASIC_MANA_COLORS.iter().position(|&c| c == lost_color) {
+                lost_flags[slot] = true;
             }
         }
-        let any_gained = gained.red > 0 || gained.blue > 0 || gained.green > 0 || gained.white > 0;
-        return if any_gained { ResolveResult::Applied } else { ResolveResult::Skipped };
+
+        let lost_colors: Vec<BasicManaColor> = ALL_BASIC_MANA_COLORS
+            .into_iter()
+            .zip(lost_flags)
+            .filter_map(|(color, lost)| lost.then_some(color))
+            .collect();
+
+        return match lost_colors.len() {
+            0 => ResolveResult::Applied,
+            1 => {
+                gain_crystal_color(state, player_idx, lost_colors[0]);
+                ResolveResult::Applied
+            }
+            _ => {
+                let options = vec![CardEffect::Noop; lost_colors.len() + 1];
+                ResolveResult::NeedsChoiceWith(
+                    options,
+                    ChoiceResolution::ManaMeltdownGainCrystal {
+                        lost_colors,
+                        optional: true,
+                    },
+                )
+            }
+        };
     }
-    // Powered (Mana Radiance): choose crystal color
-    let player = &state.players[player_idx];
-    let mut available_colors = Vec::new();
-    if player.crystals.red > 0 {
-        available_colors.push(BasicManaColor::Red);
-    }
-    if player.crystals.blue > 0 {
-        available_colors.push(BasicManaColor::Blue);
-    }
-    if player.crystals.green > 0 {
-        available_colors.push(BasicManaColor::Green);
-    }
-    if player.crystals.white > 0 {
-        available_colors.push(BasicManaColor::White);
-    }
+
+    // Powered (Mana Radiance): always offer all 4 basic mana colors regardless of ownership.
+    let available_colors = ALL_BASIC_MANA_COLORS.to_vec();
     resolve_eligible_noop_choice(
         available_colors,
         |color| {
@@ -686,26 +719,31 @@ pub(super) fn apply_mana_meltdown(
     )
 }
 
-/// Execute Mana Radiance: take wounds = crystals of chosen color, gain 2 crystals of that color.
+/// Execute Mana Radiance: every active player (including caster and teammates) takes
+/// wounds equal to their crystals of `color` owned before the caster gains 2 crystals
+/// of `color` (overflowing to mana tokens at cap 3).
 pub(super) fn resolve_mana_radiance(
     state: &mut GameState,
     player_idx: usize,
     color: BasicManaColor,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) {
-    let count = {
-        let player = &mut state.players[player_idx];
-        let count = u32::from(crystal_count(&player.crystals, color));
-        super::add_wounds_to_hand(player, count);
-        player.wounds_received_this_turn.hand += count;
-        for _ in 0..2 {
-            if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-                increment_crystal(&mut player.crystals, color);
-            }
+    let mut active_indices = Vec::with_capacity(state.players.len());
+    if !state.players[player_idx].flags.contains(PlayerFlags::ELIMINATED) {
+        active_indices.push(player_idx);
+    }
+    active_indices.extend(active_rival_indices_in_turn_order(state, player_idx));
+    let wound_counts: Vec<(usize, u32)> = active_indices
+        .into_iter()
+        .map(|idx| (idx, u32::from(crystal_count(&state.players[idx].crystals, color))))
+        .collect();
+    for (idx, count) in wound_counts {
+        if count > 0 {
+            super::apply_non_enemy_spell_wound(state, idx, count, true, undo.as_deref_mut());
         }
-        count
-    };
-    super::advanced_actions::process_rush_of_adrenaline_on_wound(state, player_idx, count, undo);
+    }
+    gain_crystal_color(state, player_idx, color);
+    gain_crystal_color(state, player_idx, color);
 }
 
 /// Mind Read / Mind Steal: choose a basic mana color (all 4 always offered;

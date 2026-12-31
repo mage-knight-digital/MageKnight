@@ -559,7 +559,8 @@ pub enum CardEffect {
 
     // === Spell effects (new) ===
 
-    /// Mana Meltdown: basic (solo: skip), powered (Mana Radiance: choose color → wounds → crystals).
+    /// Mana Meltdown (basic: rivals lose 1 random crystal or take a Wound; caster may gain 1 lost)
+    /// / Mana Radiance (powered: choose basic color; all active players take wounds per crystal, then caster gains 2).
     ManaMeltdown { powered: bool },
     /// Mind Read: basic/powered (solo: choose color → gain crystal).
     MindRead { powered: bool },

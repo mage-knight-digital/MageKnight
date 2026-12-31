@@ -1957,7 +1957,7 @@ fn enrich_choice_resolution_semantics(
                     };
                 }
                 ChoiceManaColorKind::GainCrystal
-                | ChoiceManaColorKind::SacrificeCrystals
+                | ChoiceManaColorKind::ManaRadianceColor
                 | ChoiceManaColorKind::SpendBasicMana
                 | ChoiceManaColorKind::ManaStormDie(_)
                 | ChoiceManaColorKind::ManaClaimDie

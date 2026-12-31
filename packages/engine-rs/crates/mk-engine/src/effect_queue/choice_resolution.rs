@@ -597,6 +597,20 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
         // === Spell ChoiceResolutions ===
 
+        ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors,
+            optional,
+        } => {
+            if let Some(&color) = lost_colors.get(choice_index) {
+                apply_gain_crystal_color(state, player_idx, color);
+                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                return Ok(());
+            }
+            if *optional && choice_index == lost_colors.len() {
+                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                return Ok(());
+            }
+        }
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => {
             if choice_index < available_colors.len() {
                 let color = available_colors[choice_index];

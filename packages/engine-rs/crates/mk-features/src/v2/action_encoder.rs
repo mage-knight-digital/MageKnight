@@ -1524,6 +1524,7 @@ fn resolve_choice_resolution_pointers(
         | ChoiceResolution::ManaStormDieSelect { .. }
         | ChoiceResolution::BloodBasicManaSelect { .. }
         | ChoiceResolution::BloodPoweredWoundSelect
+        | ChoiceResolution::ManaMeltdownGainCrystal { .. }
         | ChoiceResolution::ManaMeltdownColorSelect { .. }
         | ChoiceResolution::MindReadColorSelect { .. }
         | ChoiceResolution::MindStealSelect { .. }

@@ -546,7 +546,12 @@ pub enum ChoiceResolution {
 
     // === Spell ChoiceResolutions ===
 
-    /// Mana Meltdown powered (Mana Radiance solo): choose crystal color to sacrifice + gain.
+    /// Mana Meltdown basic: caster chooses 1 crystal color lost by rivals (or Skip when optional).
+    ManaMeltdownGainCrystal {
+        lost_colors: Vec<BasicManaColor>,
+        optional: bool,
+    },
+    /// Mana Meltdown powered (Mana Radiance): choose any basic mana color.
     ManaMeltdownColorSelect {
         available_colors: Vec<BasicManaColor>,
     },

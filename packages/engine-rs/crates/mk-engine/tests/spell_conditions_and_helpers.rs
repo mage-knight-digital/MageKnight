@@ -353,7 +353,7 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
 
 #[test]
 fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
-    // Multiplayer basic: steals 1 crystal of each color from opponent, capped at 3 on caster.
+    // Multiplayer basic: steals 1 random crystal from opponent and auto-gains it when only 1 color is lost.
     let mut mp_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     mp_state.round_phase = RoundPhase::PlayerTurns;
     mp_state.source.dice.clear();
@@ -365,21 +365,51 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     mp_state.players[1].crystals.blue = 1;
     mp_state.players[1].crystals.green = 1;
 
-    // Note: is_resolvable for ManaMeltdown basic returns false in solo simplification;
-    // execute directly via EffectQueue to verify the multiplayer crystal-steal helper path.
-    let mut queue = mk_engine::effect_queue::EffectQueue::new();
-    queue.push(mk_types::effect::CardEffect::ManaMeltdown { powered: false }, None);
-    queue.drain(&mut mp_state, 0);
-    assert_eq!(mp_state.players[1].crystals.red, 1);
-    assert_eq!(mp_state.players[1].crystals.blue, 0);
-    assert_eq!(mp_state.players[1].crystals.green, 0);
+    let mut mp_undo = UndoStack::new();
+    let play_basic = enumerate_legal_actions(&mp_state, 0)
+        .actions
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN
+            )
+        })
+        .expect("Mana Meltdown basic must be enumerable in multiplayer");
+    let mp_epoch = mp_state.action_epoch;
+    apply_legal_action(&mut mp_state, &mut mp_undo, 0, &play_basic, mp_epoch)
+        .expect("Mana Meltdown basic must succeed");
+    // Both Red token and Red crystal can pay basic cost; pick index 0 (Red token).
+    if matches!(
+        mp_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaSourceSelect { .. })
+    ) {
+        let pay_epoch = mp_state.action_epoch;
+        apply_legal_action(
+            &mut mp_state,
+            &mut mp_undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            pay_epoch,
+        )
+        .expect("selecting Red token payment must succeed");
+    }
+    let p1_lost_red = 2 - mp_state.players[1].crystals.red;
+    let p1_lost_blue = 1 - mp_state.players[1].crystals.blue;
+    let p1_lost_green = 1 - mp_state.players[1].crystals.green;
+    assert_eq!(p1_lost_red + p1_lost_blue + p1_lost_green, 1);
     assert_eq!(mp_state.players[0].crystals.red, 3, "caster red capped at 3");
-    assert_eq!(mp_state.players[0].crystals.blue, 2);
-    assert_eq!(mp_state.players[0].crystals.green, 1);
+    assert_eq!(mp_state.players[0].crystals.blue, 1 + p1_lost_blue);
+    assert_eq!(mp_state.players[0].crystals.green, p1_lost_green);
+    if p1_lost_red == 1 {
+        assert_eq!(mp_state.players[0].pure_mana.len(), 1, "capped red overflows to token");
+        assert_eq!(mp_state.players[0].pure_mana[0].color, ManaColor::Red);
+    }
+    assert!(!mp_undo.can_undo(), "random crystal selection must checkpoint undo");
 
     // Powered (Mana Radiance) end-to-end: 2 red + 1 blue crystals + red/black tokens.
     // Because both Red token and Red crystal can pay for Red, PlayCardPowered prompts
-    // ManaSourceSelect first (index 0 = pay Red token + Black token), then ManaMeltdownColorSelect.
+    // ManaSourceSelect first (index 0 = pay Red token + Black token), then ManaMeltdownColorSelect (4 colors).
     let mut solo = solo_turn_state(&[CARD_MANA_MELTDOWN], TimeOfDay::Night);
     solo.players[0].pure_mana = vec![
         make_token(ManaColor::Red, false),
@@ -401,14 +431,421 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
         Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaMeltdownColorSelect { .. })
     ));
     let color_choices = enumerate_legal_actions(&solo, 0).actions;
-    assert_eq!(color_choices.len(), 2);
+    assert_eq!(color_choices.len(), 4);
     apply_action(&mut solo, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(solo.players[0].crystals.red, 3);
     assert_eq!(
         solo.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
         2
     );
-    assert!(solo.players[0].pure_mana.is_empty(), "capped crystal must not overflow to token");
+    assert_eq!(solo.players[0].pure_mana.len(), 1, "capped red crystal overflows to token");
+    assert_eq!(solo.players[0].pure_mana[0].color, ManaColor::Red);
+}
+
+#[test]
+fn mana_meltdown_basic_multiplayer_enumerates_and_steals_one_random_crystal() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+    state.players[1].crystals.red = 3;
+    state.players[1].crystals.blue = 1;
+
+    let legal = enumerate_legal_actions(&state, 0).actions;
+    let play_basic = legal
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN
+            )
+        })
+        .expect("Mana Meltdown basic must be enumerable in multiplayer");
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &play_basic, epoch)
+        .expect("Mana Meltdown basic must apply");
+    let p1_total = state.players[1].crystals.red
+        + state.players[1].crystals.blue
+        + state.players[1].crystals.green
+        + state.players[1].crystals.white;
+    assert_eq!(p1_total, 3, "rival must lose exactly 1 random crystal");
+    assert!(!undo.can_undo(), "random crystal selection must checkpoint undo");
+}
+
+#[test]
+fn mana_meltdown_4p_mix_weighted_rng_optional_choice_and_undo_policy() {
+    use mk_data::scenarios::{full_conquest_4p, SCENARIO_FULL_CONQUEST_4P};
+    use mk_engine::setup::create_multiplayer_game;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    let build_4p = |seed: u32| {
+        let mut state = create_multiplayer_game(
+            seed,
+            &heroes,
+            full_conquest_4p(),
+            SCENARIO_FULL_CONQUEST_4P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+        state.wound_pile_count = Some(10);
+        state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+        state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+        state.players[0].crystals = Default::default();
+        // P1: 3 Red + 1 Blue (weighted 75% Red / 25% Blue)
+        state.players[1].crystals = Default::default();
+        state.players[1].crystals.red = 3;
+        state.players[1].crystals.blue = 1;
+        // P2: 1 Green (deterministic)
+        state.players[2].crystals = Default::default();
+        state.players[2].crystals.green = 1;
+        // P3: 0 crystals (takes 1 Wound)
+        state.players[3].crystals = Default::default();
+        state
+    };
+
+    // Weighted token sampling across 200 seeds: Red should strongly dominate Blue.
+    let mut red_losses = 0usize;
+    let mut blue_losses = 0usize;
+    for seed in 1..=200 {
+        let mut state = build_4p(seed);
+        let mut undo = UndoStack::new();
+        let play_basic = LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        };
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &play_basic, epoch).unwrap();
+        assert_eq!(state.players[2].crystals.green, 0);
+        assert_eq!(
+            state.players[3].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+            1
+        );
+        assert_eq!(state.players[3].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.wound_pile_count, Some(9));
+        assert!(!undo.can_undo(), "RNG crystal pick must checkpoint undo");
+        if state.players[1].crystals.red == 2 {
+            red_losses += 1;
+        } else if state.players[1].crystals.blue == 0 {
+            blue_losses += 1;
+        } else {
+            panic!("P1 must lose either 1 Red or 1 Blue");
+        }
+    }
+    assert!(
+        red_losses > 110 && blue_losses > 20,
+        "expected ~75/25 weighted split, got red={red_losses} blue={blue_losses}"
+    );
+
+    // Optional choice: pick 1 lost color OR Skip (index 2).
+    let mut pick_state = build_4p(7);
+    let mut undo = UndoStack::new();
+    let epoch = pick_state.action_epoch;
+    apply_legal_action(
+        &mut pick_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        epoch,
+    )
+    .unwrap();
+    let Some(ActivePending::Choice(ref choice)) = pick_state.players[0].pending.active else {
+        panic!("expected ManaMeltdownGainCrystal choice");
+    };
+    let ChoiceResolution::ManaMeltdownGainCrystal {
+        ref lost_colors,
+        optional,
+    } = choice.resolution
+    else {
+        panic!("expected ManaMeltdownGainCrystal");
+    };
+    assert!(optional);
+    assert_eq!(lost_colors.len(), 2);
+    assert_eq!(choice.options.len(), 3);
+    let chosen_color = lost_colors[0];
+
+    // Pick first lost color -> gains strictly 1 crystal.
+    let mut skip_state = pick_state.clone();
+    let mut skip_undo = UndoStack::new();
+    let epoch = pick_state.action_epoch;
+    apply_legal_action(
+        &mut pick_state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let caster_total = pick_state.players[0].crystals.red
+        + pick_state.players[0].crystals.blue
+        + pick_state.players[0].crystals.green
+        + pick_state.players[0].crystals.white;
+    assert_eq!(caster_total, 1);
+    assert_eq!(
+        match chosen_color {
+            BasicManaColor::Red => pick_state.players[0].crystals.red,
+            BasicManaColor::Blue => pick_state.players[0].crystals.blue,
+            BasicManaColor::Green => pick_state.players[0].crystals.green,
+            BasicManaColor::White => pick_state.players[0].crystals.white,
+        },
+        1
+    );
+
+    // Pick Skip (index 2) -> gains 0 crystals.
+    let skip_epoch = skip_state.action_epoch;
+    apply_legal_action(
+        &mut skip_state,
+        &mut skip_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 2 },
+        skip_epoch,
+    )
+    .unwrap();
+    assert_eq!(skip_state.players[0].crystals, Default::default());
+
+    // Deterministic case (rival holds only 1 distinct crystal color): undo remains available.
+    let mut det_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    det_state.round_phase = RoundPhase::PlayerTurns;
+    det_state.source.dice.clear();
+    det_state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    det_state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+    det_state.players[0].crystals = Default::default();
+    det_state.players[1].crystals = Default::default();
+    det_state.players[1].crystals.green = 2;
+    let rng_before = det_state.rng.clone();
+    let mut det_undo = UndoStack::new();
+    let det_epoch = det_state.action_epoch;
+    apply_legal_action(
+        &mut det_state,
+        &mut det_undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        det_epoch,
+    )
+    .unwrap();
+    assert_eq!(det_state.rng, rng_before, "single-color rival must not consume RNG");
+    assert!(det_undo.can_undo(), "deterministic Mana Meltdown must preserve undo");
+    assert_eq!(det_state.players[1].crystals.green, 1);
+    assert_eq!(det_state.players[0].crystals.green, 1);
+}
+
+#[test]
+fn mana_meltdown_processes_rivals_in_cyclic_turn_order() {
+    use mk_data::scenarios::{full_conquest_4p, SCENARIO_FULL_CONQUEST_4P};
+    use mk_engine::setup::create_multiplayer_game;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    // Find a deterministic seed where cyclic order [P3, P1] produces a strictly different
+    // crystal-loss outcome from ascending order [P1, P3] (P3 has 3R+1B, P1 has 1R+1B).
+    let (seed, expected_p3_red, expected_p1_red) = (1u32..=100)
+        .find_map(|seed| {
+            let base = create_multiplayer_game(
+                seed,
+                &heroes,
+                full_conquest_4p(),
+                SCENARIO_FULL_CONQUEST_4P,
+            );
+            let mut cyc_rng = base.rng.clone();
+            let cyc_p3 = cyc_rng.random_index(4).unwrap();
+            let cyc_p1 = cyc_rng.random_index(2).unwrap();
+            let mut asc_rng = base.rng.clone();
+            let asc_p1 = asc_rng.random_index(2).unwrap();
+            let asc_p3 = asc_rng.random_index(4).unwrap();
+            let cyc_p3_red = if cyc_p3 < 3 { 2 } else { 3 };
+            let cyc_p1_red = if cyc_p1 == 0 { 0 } else { 1 };
+            let asc_p3_red = if asc_p3 < 3 { 2 } else { 3 };
+            let asc_p1_red = if asc_p1 == 0 { 0 } else { 1 };
+            (cyc_p3_red != asc_p3_red || cyc_p1_red != asc_p1_red)
+                .then_some((seed, cyc_p3_red, cyc_p1_red))
+        })
+        .expect("must find a seed distinguishing cyclic vs ascending RNG draw order");
+
+    let mut state = create_multiplayer_game(
+        seed,
+        &heroes,
+        full_conquest_4p(),
+        SCENARIO_FULL_CONQUEST_4P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.turn_order = vec![
+        state.players[0].id.clone(),
+        state.players[1].id.clone(),
+        state.players[2].id.clone(),
+        state.players[3].id.clone(),
+    ];
+    // Caster is P2: cyclic order after P2 is [P3, P0, P1] (NOT ascending [P0, P1, P3]).
+    state.current_player_index = 2;
+    state.players[2].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    state.players[2].pure_mana = vec![make_token(ManaColor::Red, false)];
+    state.players[2].crystals = Default::default();
+    state.players[0].crystals = Default::default();
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.red = 1;
+    state.players[1].crystals.blue = 1;
+    state.players[3].crystals = Default::default();
+    state.players[3].crystals.red = 3;
+    state.players[3].crystals.blue = 1;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        2,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        epoch,
+    )
+    .expect("Mana Meltdown basic by P2 must succeed");
+
+    assert_eq!(
+        state.players[3].crystals.red, expected_p3_red,
+        "P3 must receive the FIRST RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[1].crystals.red, expected_p1_red,
+        "P1 must receive the SECOND RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1
+    );
+}
+
+#[test]
+fn mana_radiance_multiplayer_zero_crystals_hits_all_active_players_and_emits_events() {
+    use mk_data::scenarios::{full_conquest_3p, SCENARIO_FULL_CONQUEST_3P};
+    use mk_engine::setup::create_multiplayer_game;
+    use mk_types::events::GameEvent;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx];
+    let mut state = create_multiplayer_game(
+        42,
+        &heroes,
+        full_conquest_3p(),
+        SCENARIO_FULL_CONQUEST_3P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    // Caster pays their last crystal (Red) + Black token -> 0 crystals remaining!
+    state.players[0].crystals = Default::default();
+    state.players[0].crystals.red = 1;
+    state.players[0].pure_mana = vec![make_token(ManaColor::Black, false)];
+    // Rivals hold Blue crystals (2 and 3)
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.blue = 2;
+    state.players[2].crystals = Default::default();
+    state.players[2].crystals.blue = 3;
+
+    let mut undo = UndoStack::new();
+    let play_radiance = find_powered_play(&state, CARD_MANA_MELTDOWN)
+        .expect("Mana Radiance must be playable even when payment consumes last crystal");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &play_radiance, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c))
+            if matches!(&c.resolution, ChoiceResolution::ManaMeltdownColorSelect { available_colors } if available_colors.len() == 4)
+    ));
+    // Index 1 is Blue in ALL_BASIC_MANA_COLORS.
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 0);
+    assert_eq!(state.players[0].crystals.blue, 2);
+    assert_eq!(state.players[1].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+    assert_eq!(state.players[2].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 3);
+    let wound_events = res
+        .events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::WoundTaken { .. }))
+        .count();
+    assert_eq!(wound_events, 5, "expected WoundTaken event for each rival wound");
+
+    // Pre-gain wound count check: caster owning 1 Red takes 1 wound (NOT 3), ends with 3 Red.
+    let mut pre_gain = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    pre_gain.round_phase = RoundPhase::PlayerTurns;
+    pre_gain.time_of_day = TimeOfDay::Night;
+    pre_gain.source.dice.clear();
+    pre_gain.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    pre_gain.players[0].crystals = Default::default();
+    pre_gain.players[0].crystals.red = 1;
+    pre_gain.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    pre_gain.players[1].crystals = Default::default();
+    let mut pg_undo = UndoStack::new();
+    let play = find_powered_play(&pre_gain, CARD_MANA_MELTDOWN).unwrap();
+    apply_action(&mut pre_gain, &mut pg_undo, &play);
+    // Pay Red token + Black token (keeps Red crystal).
+    apply_action(&mut pre_gain, &mut pg_undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    // Choose Red (index 0).
+    apply_action(&mut pre_gain, &mut pg_undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(
+        pre_gain.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1,
+        "wounds must be counted before gaining +2 crystals"
+    );
+    assert_eq!(pre_gain.players[0].crystals.red, 3);
+}
+
+#[test]
+fn mana_meltdown_and_radiance_solo_vs_multiplayer_enumeration_gate() {
+    let mut solo = solo_turn_state(&[CARD_MANA_MELTDOWN], TimeOfDay::Night);
+    solo.players[0].crystals = Default::default();
+    solo.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    let solo_actions = enumerate_legal_actions(&solo, 0).actions;
+    assert!(
+        !solo_actions.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "solo must omit Mana Meltdown basic"
+    );
+    assert!(
+        solo_actions.iter().any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "solo must allow Mana Radiance with 0 crystals"
+    );
+
+    let mut mp = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    mp.round_phase = RoundPhase::PlayerTurns;
+    mp.time_of_day = TimeOfDay::Night;
+    mp.source.dice.clear();
+    mp.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    mp.players[0].crystals = Default::default();
+    mp.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    let mp_actions = enumerate_legal_actions(&mp, 0).actions;
+    assert!(
+        mp_actions.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "multiplayer must include Mana Meltdown basic"
+    );
+    assert!(
+        mp_actions.iter().any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "multiplayer must include Mana Radiance with 0 crystals"
+    );
 }
 
 // =========================================================================

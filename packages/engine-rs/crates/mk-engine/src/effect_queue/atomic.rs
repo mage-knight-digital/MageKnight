@@ -572,11 +572,13 @@ pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
 /// Apply `count` non-enemy spell wounds directly to `player_idx`'s hand.
 ///
 /// - Never consumes or is blocked by Veil of Mist (`WOUND_IMMUNITY_ACTIVE`).
-/// - When `respect_cloak` is true and the player is in active combat (`combat` or
-///   `pvp_combat`), each active Cloak of Shielding (`IgnoreNextWound`) absorbs 1 wound.
+/// - When `respect_cloak` is true and the player is a participant in active combat
+///   (`combat` or `pvp_combat`), each active Cloak of Shielding (`IgnoreNextWound`)
+///   absorbs 1 wound.
 /// - Increments `wounds_received_this_turn.hand` and decrements `wound_pile_count`.
-/// - Updates combat/PvP `wounds_to_hand_by_player` and checks Knockout (discarding
-///   non-wounds from hand when combat wounds reach printed hand limit).
+/// - Updates combat/PvP `wounds_to_hand_by_player` (and `combat.wounds_this_combat`)
+///   and checks Knockout (discarding non-wounds from hand and checkpointing undo on
+///   newly triggered Knockout when combat wounds reach printed hand limit).
 /// - Triggers `RushOfAdrenalineActive` for the wounds actually added to hand.
 ///
 /// Returns the number of wounds actually added to hand.
@@ -591,13 +593,20 @@ pub(crate) fn apply_non_enemy_spell_wound(
         return 0;
     }
     let player_id = state.players[player_idx].id.clone();
-    let in_combat = state.combat.is_some()
-        || state
-            .pvp_combat
-            .as_ref()
-            .is_some_and(|pvp| pvp.aggressor_idx == player_idx || pvp.defender_idx == player_idx);
+    let is_turn_owner = crate::legal_actions::turn_owner_player_id(state) == Some(&player_id);
+    let in_pve_combat = state.combat.as_deref().is_some_and(|combat| {
+        if !combat.cooperative_participants.is_empty() {
+            combat.cooperative_participants.contains(&player_id)
+        } else {
+            is_turn_owner
+        }
+    });
+    let in_pvp_combat = state
+        .pvp_combat
+        .as_deref()
+        .is_some_and(|pvp| pvp.aggressor_idx == player_idx || pvp.defender_idx == player_idx);
 
-    let applied = if respect_cloak && in_combat {
+    let applied = if respect_cloak && (in_pve_combat || in_pvp_combat) {
         let mut taken = 0u32;
         for _ in 0..count {
             if let Some(mod_id) = crate::combat_resolution::find_ignore_next_wound_modifier(
@@ -624,26 +633,28 @@ pub(crate) fn apply_non_enemy_spell_wound(
         *pile = pile.saturating_sub(applied);
     }
 
-    let mut newly_knocked_out = false;
-    let wounds_to_hand = if let Some(combat) = state.combat.as_deref_mut() {
-        combat.wounds_added_to_hand_this_combat = true;
-        let entry = combat
-            .wounds_to_hand_by_player
-            .entry(player_id.clone())
-            .or_insert(0);
-        *entry += applied;
-        Some(*entry)
-    } else if let Some(pvp) = state.pvp_combat.as_deref_mut() {
-        if pvp.aggressor_idx == player_idx || pvp.defender_idx == player_idx {
+    let wounds_to_hand = if in_pve_combat {
+        state.combat.as_deref_mut().map(|combat| {
+            if is_turn_owner {
+                combat.wounds_this_combat += applied;
+            }
+            combat.wounds_added_to_hand_this_combat = true;
+            let entry = combat
+                .wounds_to_hand_by_player
+                .entry(player_id.clone())
+                .or_insert(0);
+            *entry += applied;
+            *entry
+        })
+    } else if in_pvp_combat {
+        state.pvp_combat.as_deref_mut().map(|pvp| {
             let entry = pvp
                 .wounds_to_hand_by_player
                 .entry(player_id.clone())
                 .or_insert(0);
             *entry += applied;
-            Some(*entry)
-        } else {
-            None
-        }
+            *entry
+        })
     } else {
         None
     };
@@ -658,14 +669,10 @@ pub(crate) fn apply_non_enemy_spell_wound(
             player.flags.insert(PlayerFlags::KNOCKED_OUT);
             if !was_knocked_out {
                 crate::action_pipeline::discard_non_wounds_from_hand(player);
-                newly_knocked_out = true;
+                if let Some(stack) = undo.as_deref_mut() {
+                    stack.set_checkpoint();
+                }
             }
-        }
-    }
-
-    if newly_knocked_out {
-        if let Some(stack) = undo.as_deref_mut() {
-            stack.set_checkpoint();
         }
     }
 
