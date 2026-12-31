@@ -5794,6 +5794,10 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
                 assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
                 assert_eq!(continuation.len(), 1);
+                assert_eq!(
+                    continuation[0].source_card_id.as_ref().map(|c| c.as_str()),
+                    Some(CARD_POWER_OF_CRYSTALS)
+                );
                 match &continuation[0].effect {
                     CardEffect::Choice { options: set_opts } => {
                         assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
@@ -6023,9 +6027,26 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 panic!("Expected set 1 choice after Draw 2");
             };
             assert_eq!(c2.options.len(), 2);
+            assert_eq!(
+                c2.card_id.as_ref().map(|c| c.as_str()),
+                Some(CARD_POWER_OF_CRYSTALS)
+            );
             assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
             assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
             assert!(!undo.can_undo());
+
+            // Pick Move 2: completes cleanly with source retained and base Draw 2 not replayed
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                0,
+                Some(&mut undo),
+            )
+            .unwrap();
+            assert_eq!(state.players[0].move_points, 2);
+            assert_eq!(state.players[0].hand.len(), 3);
+            assert!(state.players[0].deck.is_empty());
+            assert!(state.players[0].pending.active.is_none());
         }
     }
 
