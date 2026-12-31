@@ -4,15 +4,19 @@
 use super::*;
 use arrayvec::ArrayVec;
 use mk_data::cards::{
-    CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_ICE_BOLT, CARD_MARCH,
-    CARD_POWER_OF_CRYSTALS, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
+    CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS, CARD_CHARM, CARD_CRYSTAL_MASTERY,
+    CARD_FIREBALL, CARD_ICE_BOLT, CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RESTORATION,
+    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
 };
+use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{
-    UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_HERBALIST, UNIT_HERO_BLUE, UNIT_NORTHERN_MONKS,
-    UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_GUARDSMEN, UNIT_UTEM_SWORDSMEN,
+    UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_HERO_BLUE,
+    UNIT_NORTHERN_MONKS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS, UNIT_UTEM_GUARDSMEN,
+    UNIT_UTEM_SWORDSMEN,
 };
 use mk_types::hex::HexCoord;
 use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
+use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
 use mk_types::state::{ManaToken, ManaTokenSource};
 
 
@@ -953,4 +957,454 @@ fn thugs_negative_rep_execution_matches_enumerated_cost_and_leaves_zero_influenc
     assert_eq!(state.players[0].units.len(), 1);
     assert_eq!(state.players[0].units[0].unit_id, UnitId::from(UNIT_THUGS));
     assert!(state.offers.units.is_empty());
+}
+
+// =========================================================================
+// Charm RecruitDiscount modifier application & consumption (#1748)
+// =========================================================================
+
+#[test]
+fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
+    let mut state = setup_playing_game(vec![CARD_CHARM]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].level = 3; // 2 command slots
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 0;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_FORESTERS)];
+
+    let mut undo = UndoStack::new();
+
+    // Cast Charm basic (+4 Influence + choice of crystal or RecruitDiscount(3))
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+
+    // Choose option 4: RecruitDiscount { discount: 3, reputation_change: 0 }
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 4 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state
+            .active_modifiers
+            .iter()
+            .filter(|m| matches!(
+                m.effect,
+                mk_types::modifier::ModifierEffect::RecruitDiscount { discount: 3, .. }
+            ))
+            .count(),
+        1,
+        "Charm should install one RecruitDiscount(3) modifier"
+    );
+
+    // Peasants (base 4) should enumerate at cost 1 (4 - 3), Foresters (base 5) at cost 2 (5 - 3).
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 1,
+            use_bonds_of_loyalty: false,
+        }),
+        "Peasants should enumerate at discounted cost 1, got {:?}",
+        legal.actions
+    );
+    assert!(
+        legal.actions.contains(&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_FORESTERS),
+            offer_index: 1,
+            influence_cost: 2,
+            use_bonds_of_loyalty: false,
+        }),
+        "Foresters should enumerate at discounted cost 2, got {:?}",
+        legal.actions
+    );
+
+    // Recruit Peasants -> leaves 3 Influence and consumes the RecruitDiscount modifier.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 1,
+            use_bonds_of_loyalty: false,
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 3);
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::RecruitDiscount { .. }
+        )),
+        "RecruitDiscount must be consumed after recruiting Peasants"
+    );
+
+    // With 3 Influence left and discount consumed, Foresters (cost 5) is unaffordable
+    // and validates only at full cost 5.
+    let legal_after = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_after.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS
+        )),
+        "Foresters should be unaffordable at full cost 5 with 3 Influence"
+    );
+    state.players[0].influence_points = 5;
+    let legal_full = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal_full.actions.contains(&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_FORESTERS),
+            offer_index: 0,
+            influence_cost: 5,
+            use_bonds_of_loyalty: false,
+        }),
+        "Foresters should enumerate at full cost 5 after discount was consumed"
+    );
+}
+
+const TEST_CHARM_DISCOUNT_MOD: &str = "test_charm_discount";
+
+fn push_recruit_discount(state: &mut GameState, player_idx: usize, discount: u32, rep_change: i32) {
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        TEST_CHARM_DISCOUNT_MOD,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_CHARM),
+            player_id,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RecruitDiscount {
+            discount,
+            reputation_change: rep_change,
+        },
+    );
+}
+
+fn count_recruit_discounts(state: &GameState) -> usize {
+    state
+        .active_modifiers
+        .iter()
+        .filter(|m| matches!(m.effect, ModifierEffect::RecruitDiscount { .. }))
+        .count()
+}
+
+#[test]
+fn recruit_discount_drops_cost_to_zero_with_zero_influence() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 0;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST)]; // base cost 3
+    push_recruit_discount(&mut state, 0, 3, 0);
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let expected = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_HERBALIST),
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: false,
+    };
+    assert!(legal.actions.contains(&expected));
+
+    apply_legal_action(&mut state, &mut undo, 0, &expected, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(count_recruit_discounts(&state), 0);
+}
+
+#[test]
+fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
+    // Part A: Peasants (cost 4) in Bonds slot -> 4 - 5 = 0 pre-discount -> Charm preserved.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].hero = Hero::Norowas;
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state.players[0].level = 1; // 1 normal + 1 Bonds slot
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 2;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_FORESTERS)];
+    push_recruit_discount(&mut state, 0, 3, 0);
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let bonds_peasants = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: true,
+    };
+    assert!(legal.actions.contains(&bonds_peasants));
+    apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
+    assert_eq!(
+        count_recruit_discounts(&state),
+        1,
+        "Bonds recruit already at cost 0 must not consume RecruitDiscount"
+    );
+
+    // Second recruit uses the preserved Charm discount: Foresters (5 - 3 = 2).
+    let legal2 = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let normal_foresters = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 2,
+        use_bonds_of_loyalty: false,
+    };
+    assert!(legal2.actions.contains(&normal_foresters));
+    apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal2.epoch).unwrap();
+    assert_eq!(count_recruit_discounts(&state), 0);
+    assert_eq!(state.players[0].influence_points, 0);
+
+    // Part B: Guardian Golems (cost 7) in Bonds slot -> 7 - 5 = 2 pre-discount -> Charm reduces to 0 and is consumed.
+    let mut state_b = setup_playing_game(vec![CARD_MARCH]);
+    state_b.players[0].hero = Hero::Norowas;
+    state_b.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state_b.players[0].level = 1;
+    state_b.players[0].reputation = 0;
+    state_b.players[0].influence_points = 0;
+    state_b.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let pid = state_b.players[0].id.clone();
+    place_site(&mut state_b, SiteType::Keep, true, Some(pid.clone()), None, vec![pid]);
+    state_b.offers.units = vec![UnitId::from(UNIT_GUARDIAN_GOLEMS)];
+    push_recruit_discount(&mut state_b, 0, 3, 0);
+
+    let mut undo_b = UndoStack::new();
+    let legal_b = enumerate_legal_actions_with_undo(&state_b, 0, &undo_b);
+    let bonds_golems = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_GUARDIAN_GOLEMS),
+        offer_index: 0,
+        influence_cost: 0,
+        use_bonds_of_loyalty: true,
+    };
+    assert!(legal_b.actions.contains(&bonds_golems));
+    apply_legal_action(&mut state_b, &mut undo_b, 0, &bonds_golems, legal_b.epoch).unwrap();
+    assert_eq!(
+        count_recruit_discounts(&state_b),
+        0,
+        "Bonds recruit with pre-discount cost > 0 must apply and consume RecruitDiscount"
+    );
+}
+
+#[test]
+fn recruit_discount_undo_restores_modifier_and_discounted_action() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 1;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)]; // 4 - 3 = 1
+    push_recruit_discount(&mut state, 0, 3, 0);
+
+    let mut undo = UndoStack::new();
+    let discounted = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 1,
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &discounted, epoch).unwrap();
+    assert_eq!(count_recruit_discounts(&state), 0);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(count_recruit_discounts(&state), 1);
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&discounted));
+}
+
+#[test]
+fn recruit_discount_stacks_after_camp_surcharge_and_rep_deltas_and_applies_rep_change() {
+    // Refugee Camp +3 surcharge on Altem Mages (base 12) -> 15 - 3 = 12 (no underflow).
+    let mut state_camp = setup_playing_game(vec![CARD_MARCH]);
+    state_camp.players[0].reputation = 0;
+    state_camp.players[0].influence_points = 12;
+    state_camp.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    place_site(&mut state_camp, SiteType::RefugeeCamp, false, None, None, vec![]);
+    state_camp.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+    push_recruit_discount(&mut state_camp, 0, 3, 0);
+    let camp_cost = crate::commerce::compute_unit_recruit_cost(
+        &state_camp,
+        0,
+        state_camp
+            .map
+            .hexes
+            .get(&state_camp.players[0].position.unwrap().key())
+            .unwrap()
+            .site
+            .as_ref()
+            .unwrap(),
+        RecruitSite::Camp,
+        mk_data::units::get_unit(UNIT_ALTEM_MAGES).unwrap(),
+        state_camp.players[0].influence_points,
+        false,
+    );
+    assert_eq!(camp_cost, 12);
+
+    // Thugs (base 5) with rep +2 (blanket +1, reversed rep_delta +2) -> 7 - 3 = 4.
+    // Heroes (base 9) with rep +2 (blanket +1, hero delta -1) -> 8 - 3 = 5.
+    let mut state_rep = setup_playing_game(vec![CARD_MARCH]);
+    place_site(&mut state_rep, SiteType::Village, false, None, None, vec![]);
+    state_rep.players[0].reputation = 2;
+    state_rep.players[0].influence_points = 10; // effective 11
+    state_rep.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state_rep.offers.units = vec![UnitId::from(UNIT_THUGS), UnitId::from(UNIT_HERO_BLUE)];
+    push_recruit_discount(&mut state_rep, 0, 3, -1); // synthetic non-zero reputation_change
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state_rep, 0, &undo);
+    let thugs_action = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_THUGS),
+        offer_index: 0,
+        influence_cost: 4,
+        use_bonds_of_loyalty: false,
+    };
+    let hero_action = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_HERO_BLUE),
+        offer_index: 1,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+    };
+    assert!(legal.actions.contains(&thugs_action), "got {:?}", legal.actions);
+    assert!(legal.actions.contains(&hero_action), "got {:?}", legal.actions);
+
+    apply_legal_action(&mut state_rep, &mut undo, 0, &thugs_action, legal.epoch).unwrap();
+    assert_eq!(
+        state_rep.players[0].reputation, 1,
+        "synthetic non-zero reputation_change (-1) must apply on consumption"
+    );
+    assert_eq!(count_recruit_discounts(&state_rep), 0);
+}
+
+#[test]
+fn recruit_discount_not_consumed_by_free_recruit() {
+    let mut state = setup_playing_game(vec![CARD_CALL_TO_ARMS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Black,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.time_of_day = TimeOfDay::Night;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    push_recruit_discount(&mut state, 0, 3, 0);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CALL_TO_ARMS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        count_recruit_discounts(&state),
+        1,
+        "FreeRecruit must not consume RecruitDiscount"
+    );
+}
+
+#[test]
+fn recruit_discount_consumes_only_first_positive_modifier() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].level = 3; // 2 command slots
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 5;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_FORESTERS)];
+
+    push_recruit_discount(&mut state, 0, 0, 0); // skipped
+    push_recruit_discount(&mut state, 0, 3, 0); // consumed first
+    push_recruit_discount(&mut state, 0, 2, 0); // preserved for second recruit
+
+    let mut undo = UndoStack::new();
+    let first = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        offer_index: 0,
+        influence_cost: 1, // 4 - 3
+        use_bonds_of_loyalty: false,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
+    assert_eq!(count_recruit_discounts(&state), 2);
+
+    let second = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 3, // 5 - 2
+        use_bonds_of_loyalty: false,
+    };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&second));
+    apply_legal_action(&mut state, &mut undo, 0, &second, legal.epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 1);
+    assert_eq!(count_recruit_discounts(&state), 1); // only the 0-discount entry remains
+}
+
+#[test]
+fn recruit_discount_expires_at_end_of_turn() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    push_recruit_discount(&mut state, 0, 3, 0);
+    assert_eq!(count_recruit_discounts(&state), 1);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(count_recruit_discounts(&state), 0);
 }

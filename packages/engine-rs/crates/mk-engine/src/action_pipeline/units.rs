@@ -87,6 +87,15 @@ pub(super) fn apply_recruit_unit(
 
     crate::volkare::remove_unit_offer_at(state, plan.offer_index);
 
+    if let Some((mod_id, rep_change)) = plan.consumed_recruit_discount {
+        if let Some(pos) = state.active_modifiers.iter().position(|m| m.id == mod_id) {
+            state.active_modifiers.remove(pos);
+        }
+        if rep_change != 0 {
+            crate::effect_queue::change_reputation(&mut state.players[player_idx], rep_change);
+        }
+    }
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,

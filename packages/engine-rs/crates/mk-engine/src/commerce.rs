@@ -16,9 +16,9 @@ use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{get_unit, is_hero_unit, UnitDefinition, UNIT_THUGS};
 use mk_types::enums::{BasicManaColor, GamePhase, RecruitSite, RoundPhase, SiteType};
 use mk_types::hex::HexCoord;
-use mk_types::ids::{CardId, PlayerId, UnitId, UnitInstanceId};
+use mk_types::ids::{CardId, ModifierId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::RuleOverride;
+use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::state::{
     GameState, PlayerFlags, PlayerState, PlayerUnit, Site, VolkareCoopPhase,
 };
@@ -1091,6 +1091,33 @@ pub(crate) fn compute_camp_or_site_recruit_cost(
     effective_influence: u32,
     use_bonds_of_loyalty: bool,
 ) -> u32 {
+    compute_camp_or_site_recruit_cost_with_discount(
+        state,
+        player_idx,
+        site,
+        recruit_site,
+        unit,
+        effective_influence,
+        use_bonds_of_loyalty,
+    )
+    .0
+}
+
+/// Compute the influence cost to recruit `unit` together with the single
+/// active `RecruitDiscount` modifier that would be consumed (`(id, reputation_change)`),
+/// if any.
+///
+/// Bonds of Loyalty (-5) is applied first; if the pre-discount cost is already `0`,
+/// no `RecruitDiscount` modifier is applied or consumed.
+pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
+    state: &GameState,
+    player_idx: usize,
+    site: Option<&Site>,
+    recruit_site: Option<RecruitSite>,
+    unit: &UnitDefinition,
+    effective_influence: u32,
+    use_bonds_of_loyalty: bool,
+) -> (u32, Option<(ModifierId, i32)>) {
     let player = &state.players[player_idx];
     let has_recruited_hero = player
         .units_recruited_this_interaction
@@ -1141,16 +1168,36 @@ pub(crate) fn compute_camp_or_site_recruit_cost(
         total_cost = total_cost.saturating_sub(5);
     }
 
-    total_cost
+    // Consume at most one matching RecruitDiscount (e.g. Charm) when pre-discount cost > 0.
+    let mut consumed_recruit_discount = None;
+    if total_cost > 0 {
+        if let Some((mod_id, discount, reputation_change)) = crate::modifiers::modifiers_for_in_state(
+            state,
+            crate::modifiers::ModifierTarget::Player(&player.id),
+        )
+        .find_map(|m| match m.effect {
+            ModifierEffect::RecruitDiscount {
+                discount,
+                reputation_change,
+            } if discount > 0 => Some((m.id.clone(), discount, reputation_change)),
+            _ => None,
+        }) {
+            total_cost = total_cost.saturating_sub(discount);
+            consumed_recruit_discount = Some((mod_id, reputation_change));
+        }
+    }
+
+    (total_cost, consumed_recruit_discount)
 }
 
 /// Validated unit recruitment transaction (`RecruitUnit`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecruitUnitPlan {
     pub offer_index: usize,
     pub influence_cost: u32,
     pub level: u8,
     pub use_bonds_of_loyalty: bool,
+    pub consumed_recruit_discount: Option<(ModifierId, i32)>,
 }
 
 /// Validate `RecruitUnit` before mutating state or undo stack.
@@ -1227,7 +1274,7 @@ pub(crate) fn validate_recruit_unit(
         ));
     }
 
-    let computed_cost = compute_camp_or_site_recruit_cost(
+    let (computed_cost, consumed_recruit_discount) = compute_camp_or_site_recruit_cost_with_discount(
         state,
         player_idx,
         ctx.site,
@@ -1254,6 +1301,7 @@ pub(crate) fn validate_recruit_unit(
         influence_cost: computed_cost,
         level: unit_def.level,
         use_bonds_of_loyalty,
+        consumed_recruit_discount,
     })
 }
 
