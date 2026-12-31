@@ -323,6 +323,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::RitualOfPainDiscard { .. }
         | ChoiceResolution::DiscardForCrystalSelect { .. }
         | ChoiceResolution::MagicTalentDiscardSelect { .. }
+        | ChoiceResolution::MindReadRivalDiscard { .. }
         | ChoiceResolution::RegenerateMana { .. } => true,
         ChoiceResolution::PeacefulMomentConversion { option_map, .. } => option_map
             .iter()
@@ -377,6 +378,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::MagicTalentGainSelect { .. }
         | ChoiceResolution::ManaMeltdownColorSelect { .. }
         | ChoiceResolution::MindReadColorSelect { .. }
+        | ChoiceResolution::MindStealSelect { .. }
         | ChoiceResolution::CallToArmsUnitSelect { .. }
         | ChoiceResolution::CallToArmsAbilitySelect { .. }
         | ChoiceResolution::FreeRecruitTarget { .. }

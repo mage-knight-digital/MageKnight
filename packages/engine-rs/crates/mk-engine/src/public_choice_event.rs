@@ -332,6 +332,8 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::MagicTalentGainSelect { .. }
                 | ChoiceResolution::ManaMeltdownColorSelect { .. }
                 | ChoiceResolution::MindReadColorSelect { .. }
+                | ChoiceResolution::MindReadRivalDiscard { .. }
+                | ChoiceResolution::MindStealSelect { .. }
                 | ChoiceResolution::CallToArmsUnitSelect { .. }
                 | ChoiceResolution::FreeRecruitTarget { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }

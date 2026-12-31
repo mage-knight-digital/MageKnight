@@ -608,32 +608,295 @@ pub(super) fn resolve_mana_radiance(
     super::advanced_actions::process_rush_of_adrenaline_on_wound(state, player_idx, count, undo);
 }
 
-/// Mind Read basic/powered: choose color → gain crystal.
+/// Mind Read / Mind Steal: choose a basic mana color (all 4 always offered;
+/// crystals at cap 3 overflow to mana tokens per Rulebook p.6).
 ///
-/// In multiplayer, the basic reveals opponents' hands (informational) and powered
-/// forces each opponent to discard a non-wound. For RL training, the crystal gain
-/// is the meaningful mechanical effect; hand reveals/forced discard are simplified
-/// to just the crystal gain in the current implementation.
+/// In multiplayer, each other active player in cyclic turn order discards a
+/// matching-color Spell or Action card from hand (auto-discarding when only 1
+/// distinct `CardId` matches) or emits `GameEvent::HandRevealed` when holding none.
+/// When `powered` (Mind Steal), the caster may permanently steal one discarded
+/// Action card (never a Spell) into hand.
 pub(super) fn apply_mind_read(
-    state: &mut GameState,
-    player_idx: usize,
-    _powered: bool,
+    _state: &mut GameState,
+    _player_idx: usize,
+    powered: bool,
 ) -> ResolveResult {
-    // Both basic and powered: gain a crystal of chosen color
-    let player = &state.players[player_idx];
-    let eligible = eligible_crystal_gain_colors(
-        &player.crystals,
-        CrystalGainEligibility::AnyBelowMaximum,
-    );
-
-    resolve_eligible_noop_choice(
-        eligible,
-        |color| {
-            apply_gain_crystal_color(state, player_idx, color);
-            ResolveResult::Applied
+    let eligible_colors = ALL_BASIC_MANA_COLORS.to_vec();
+    let options = vec![CardEffect::Noop; eligible_colors.len()];
+    ResolveResult::NeedsChoiceWith(
+        options,
+        ChoiceResolution::MindReadColorSelect {
+            eligible_colors,
+            powered,
         },
-        |eligible_colors| ChoiceResolution::MindReadColorSelect { eligible_colors },
     )
+}
+
+fn active_rival_indices_after(state: &GameState, caster_idx: usize) -> Vec<usize> {
+    let caster_id = &state.players[caster_idx].id;
+    let len = state.turn_order.len();
+    let Some(start_pos) = state.turn_order.iter().position(|id| id == caster_id) else {
+        return Vec::new();
+    };
+    let mut rivals = Vec::new();
+    for offset in 1..len {
+        let id = &state.turn_order[(start_pos + offset) % len];
+        if let Some(rival_idx) = state.players.iter().position(|p| p.id == *id) {
+            if rival_idx != caster_idx
+                && !state.players[rival_idx]
+                    .flags
+                    .contains(PlayerFlags::ELIMINATED)
+            {
+                rivals.push(rival_idx);
+            }
+        }
+    }
+    rivals
+}
+
+struct MindReadContext {
+    caster_idx: usize,
+    color: BasicManaColor,
+    powered: bool,
+    remaining_rival_indices: Vec<usize>,
+    discarded_action_cards: Vec<(usize, CardId)>,
+    caster_source_card_id: Option<CardId>,
+    caster_continuation: Vec<mk_types::pending::ContinuationEntry>,
+}
+
+fn advance_mind_read_rivals(
+    state: &mut GameState,
+    mut ctx: MindReadContext,
+    undo: Option<&mut UndoStack>,
+) {
+    while !ctx.remaining_rival_indices.is_empty() {
+        let rival_idx = ctx.remaining_rival_indices.remove(0);
+        let matching = super::card_queries::eligible_hand_card_indices(
+            &state.players[rival_idx].hand,
+            |card_id| super::card_queries::is_spell_or_action_of_color(card_id, ctx.color),
+        );
+
+        if matching.is_empty() {
+            let player_id = state.players[rival_idx].id.clone();
+            let cards = state.players[rival_idx].hand.clone();
+            state
+                .event_buffer
+                .push(mk_types::events::GameEvent::HandRevealed { player_id, cards });
+            continue;
+        }
+
+        let first_card = &state.players[rival_idx].hand[matching[0]];
+        let has_multiple_distinct = matching
+            .iter()
+            .any(|&idx| &state.players[rival_idx].hand[idx] != first_card);
+
+        if !has_multiple_distinct {
+            let card_id = state.players[rival_idx].hand.remove(matching[0]);
+            state.players[rival_idx].discard.push(card_id.clone());
+            let public_source = crate::public_choice_event::public_card_source(
+                state,
+                ctx.caster_source_card_id.as_ref(),
+            );
+            let card_label = crate::choice_description::card_display_name(&card_id);
+            state
+                .event_buffer
+                .push(mk_types::events::GameEvent::ChoiceResolved {
+                    player_id: state.players[rival_idx].id.clone(),
+                    choice_index: 0,
+                    card_id: public_source,
+                    skill_id: None,
+                    chosen_description: Some(format!("Discard {card_label}")),
+                });
+            if ctx.powered && super::card_queries::is_action_card(&card_id) {
+                ctx.discarded_action_cards.push((rival_idx, card_id));
+            }
+            continue;
+        }
+
+        let option_count = matching.len();
+        state.players[rival_idx].pending.stash_turn_start_pending();
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: ctx.caster_source_card_id.clone(),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop; option_count],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::MindReadRivalDiscard {
+                caster_idx: ctx.caster_idx,
+                color: ctx.color,
+                powered: ctx.powered,
+                eligible_hand_indices: matching,
+                remaining_rival_indices: ctx.remaining_rival_indices,
+                discarded_action_cards: ctx.discarded_action_cards,
+                caster_source_card_id: ctx.caster_source_card_id,
+                caster_continuation: ctx.caster_continuation,
+            },
+        }));
+        return;
+    }
+
+    if ctx.powered && !ctx.discarded_action_cards.is_empty() {
+        let option_count = 1 + ctx.discarded_action_cards.len();
+        state.players[ctx.caster_idx].pending.active =
+            Some(ActivePending::Choice(PendingChoice {
+                card_id: ctx.caster_source_card_id,
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop; option_count],
+                continuation: ctx.caster_continuation,
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::MindStealSelect {
+                    discarded_action_cards: ctx.discarded_action_cards,
+                },
+            }));
+    } else {
+        resume_continuation(
+            state,
+            ctx.caster_idx,
+            ctx.caster_source_card_id,
+            ctx.caster_continuation,
+            undo,
+        );
+        super::choice_resolution::restore_choice_interrupted_turn_start_pending(
+            state,
+            ctx.caster_idx,
+        );
+    }
+}
+
+pub(super) fn resolve_mind_read_color_choice(
+    state: &mut GameState,
+    caster_idx: usize,
+    choice_index: usize,
+    eligible_colors: &[BasicManaColor],
+    powered: bool,
+    choice: PendingChoice,
+    mut undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    let Some(&color) = eligible_colors.get(choice_index) else {
+        state.players[caster_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    };
+
+    apply_gain_crystal_color(state, caster_idx, color);
+
+    let remaining_rival_indices = active_rival_indices_after(state, caster_idx);
+    if !remaining_rival_indices.is_empty() {
+        if let Some(u) = undo.as_deref_mut() {
+            u.set_checkpoint();
+        }
+    }
+
+    advance_mind_read_rivals(
+        state,
+        MindReadContext {
+            caster_idx,
+            color,
+            powered,
+            remaining_rival_indices,
+            discarded_action_cards: Vec::new(),
+            caster_source_card_id: choice.card_id,
+            caster_continuation: choice.continuation,
+        },
+        undo,
+    );
+    Ok(())
+}
+
+pub(super) fn resolve_mind_read_rival_discard_choice(
+    state: &mut GameState,
+    rival_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    let ChoiceResolution::MindReadRivalDiscard {
+        caster_idx,
+        color,
+        powered,
+        eligible_hand_indices,
+        remaining_rival_indices,
+        mut discarded_action_cards,
+        caster_source_card_id,
+        caster_continuation,
+    } = choice.resolution.clone()
+    else {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "expected MindReadRivalDiscard resolution".into(),
+        ));
+    };
+
+    let Some(&hand_idx) = eligible_hand_indices.get(choice_index) else {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    };
+    if hand_idx >= state.players[rival_idx].hand.len() {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "MindReadRivalDiscard hand index out of bounds".into(),
+        ));
+    }
+
+    let card_id = state.players[rival_idx].hand.remove(hand_idx);
+    state.players[rival_idx].discard.push(card_id.clone());
+    if powered && super::card_queries::is_action_card(&card_id) {
+        discarded_action_cards.push((rival_idx, card_id));
+    }
+
+    super::choice_resolution::restore_choice_interrupted_turn_start_pending(state, rival_idx);
+
+    advance_mind_read_rivals(
+        state,
+        MindReadContext {
+            caster_idx,
+            color,
+            powered,
+            remaining_rival_indices,
+            discarded_action_cards,
+            caster_source_card_id,
+            caster_continuation,
+        },
+        undo,
+    );
+    Ok(())
+}
+
+pub(super) fn resolve_mind_steal_select_choice(
+    state: &mut GameState,
+    caster_idx: usize,
+    choice_index: usize,
+    discarded_action_cards: &[(usize, CardId)],
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    if choice_index > discarded_action_cards.len() {
+        state.players[caster_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    }
+
+    if choice_index > 0 {
+        let (source_rival_idx, card_id) = &discarded_action_cards[choice_index - 1];
+        if let Some(pos) = state.players[*source_rival_idx]
+            .discard
+            .iter()
+            .rposition(|c| c == card_id)
+        {
+            let stolen = state.players[*source_rival_idx].discard.remove(pos);
+            state.players[caster_idx].hand.push(stolen);
+        }
+    }
+
+    resume_continuation(
+        state,
+        caster_idx,
+        choice.card_id,
+        choice.continuation,
+        undo,
+    );
+    super::choice_resolution::restore_choice_interrupted_turn_start_pending(state, caster_idx);
+    Ok(())
 }
 
 /// Free Recruit (Call to Glory / Banner of Command powered): recruit any unit from offer for free.

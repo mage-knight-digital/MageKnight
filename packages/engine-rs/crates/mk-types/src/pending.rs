@@ -540,9 +540,26 @@ pub enum ChoiceResolution {
     ManaMeltdownColorSelect {
         available_colors: Vec<BasicManaColor>,
     },
-    /// Mind Read (solo): choose color for crystal gain.
+    /// Mind Read / Mind Steal step 1: choose a basic mana color for crystal gain and rival targeting.
     MindReadColorSelect {
         eligible_colors: Vec<BasicManaColor>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        powered: bool,
+    },
+    /// Mind Read / Mind Steal step 2: rival chooses a matching-color Spell or Action card to discard.
+    MindReadRivalDiscard {
+        caster_idx: usize,
+        color: BasicManaColor,
+        powered: bool,
+        eligible_hand_indices: Vec<usize>,
+        remaining_rival_indices: Vec<usize>,
+        discarded_action_cards: Vec<(usize, CardId)>,
+        caster_source_card_id: Option<CardId>,
+        caster_continuation: Vec<ContinuationEntry>,
+    },
+    /// Mind Steal step 3: caster optionally steals one discarded Action card permanently into hand.
+    MindStealSelect {
+        discarded_action_cards: Vec<(usize, CardId)>,
     },
     /// Call to Arms basic: choose unit from offer to borrow ability.
     CallToArmsUnitSelect {

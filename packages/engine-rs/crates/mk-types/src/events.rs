@@ -319,6 +319,12 @@ pub enum GameEvent {
         card_id: CardId,
     },
 
+    /// A player's hand was revealed to the table (e.g., Mind Read / Mind Steal with no matching card).
+    HandRevealed {
+        player_id: PlayerId,
+        cards: Vec<CardId>,
+    },
+
     /// A player declared rest.
     Rested {
         player_id: PlayerId,

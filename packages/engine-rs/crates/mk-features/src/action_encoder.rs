@@ -1939,7 +1939,9 @@ fn enrich_choice_resolution_semantics(
                 | ChoiceCardTargetKind::ShapeshiftTransform
                 | ChoiceCardTargetKind::DiscardForCrystal
                 | ChoiceCardTargetKind::BloodBasicAa
-                | ChoiceCardTargetKind::BloodPoweredAa => {
+                | ChoiceCardTargetKind::BloodPoweredAa
+                | ChoiceCardTargetKind::MindReadDiscard
+                | ChoiceCardTargetKind::MindSteal => {
                     // Explicit omission: card identity and `SLOT_HAS_CARD` fully capture the target.
                 }
             }

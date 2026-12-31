@@ -617,6 +617,7 @@ fn assert_step_v2_valid(
                             ChoiceResolution::DiscardThenContinue { .. }
                             | ChoiceResolution::BoostTarget { .. }
                             | ChoiceResolution::MagicTalentDiscardSelect { .. }
+                            | ChoiceResolution::MindReadRivalDiscard { .. }
                             | ChoiceResolution::ShapeshiftCardSelect { .. }
                             | ChoiceResolution::ShapeshiftTypeSelect { .. }
                             | ChoiceResolution::InvocationDiscard { .. }
@@ -698,6 +699,7 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::BloodPoweredWoundSelect
                             | ChoiceResolution::ManaMeltdownColorSelect { .. }
                             | ChoiceResolution::MindReadColorSelect { .. }
+                            | ChoiceResolution::MindStealSelect { .. }
                             | ChoiceResolution::MysteriousBoxUse { .. }
                             | ChoiceResolution::OrbOfTwilightColor { .. } => {
                                 assert_eq!(p, -1);

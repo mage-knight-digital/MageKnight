@@ -315,7 +315,7 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
 
 #[test]
 fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
-    // Basic: red maxed → 3 choices [Blue, Green, White]; index 0 gains Blue.
+    // Basic: red maxed → all 4 choices [Red, Blue, Green, White]; index 0 overflows to Red token.
     let mut basic_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Day);
     basic_state.players[0].crystals.red = 3;
     basic_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
@@ -323,12 +323,13 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
     let play_basic = find_basic_play(&basic_state, CARD_MIND_READ).expect("Mind Read basic playable");
     apply_action(&mut basic_state, &mut undo, &play_basic);
     let choices = enumerate_legal_actions(&basic_state, 0).actions;
-    assert_eq!(choices.len(), 3);
+    assert_eq!(choices.len(), 4);
     apply_action(&mut basic_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
-    assert_eq!(basic_state.players[0].crystals.blue, 1);
-    assert!(basic_state.players[0].pure_mana.is_empty());
+    assert_eq!(basic_state.players[0].crystals.red, 3);
+    assert_eq!(basic_state.players[0].pure_mana.len(), 1);
+    assert_eq!(basic_state.players[0].pure_mana[0].color, ManaColor::Red);
 
-    // Powered: red maxed → index 2 gains White with no overflow tokens.
+    // Powered: red maxed → index 3 gains White with no overflow tokens.
     let mut powered_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Night);
     powered_state.players[0].crystals.red = 3;
     powered_state.players[0].pure_mana = vec![
@@ -340,8 +341,8 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
         find_powered_play(&powered_state, CARD_MIND_READ).expect("Mind Read powered playable");
     apply_action(&mut powered_state, &mut undo, &play_powered);
     let choices = enumerate_legal_actions(&powered_state, 0).actions;
-    assert_eq!(choices.len(), 3);
-    apply_action(&mut powered_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 2 });
+    assert_eq!(choices.len(), 4);
+    apply_action(&mut powered_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 3 });
     assert_eq!(powered_state.players[0].crystals.white, 1);
     assert!(powered_state.players[0].pure_mana.is_empty());
 }

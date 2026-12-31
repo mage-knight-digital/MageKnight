@@ -337,14 +337,7 @@ pub(crate) fn is_resolvable_with_context(
                 false
             }
         }
-        CardEffect::MindRead { .. } => {
-            // Solo: choose color → gain crystal (always resolvable if any color < max)
-            !eligible_crystal_gain_colors(
-                &player.crystals,
-                CrystalGainEligibility::AnyBelowMaximum,
-            )
-            .is_empty()
-        }
+        CardEffect::MindRead { .. } => true,
         CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
         CardEffect::FreeRecruit => {
             let has_command_slot = player.units.len() < crate::commerce::player_command_slots(player);
@@ -443,7 +436,6 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaMeltdownPowered,
     ManaClaim,
     ManaDrawPowered,
-    MindRead,
     CallToArms,
     SongOfWindPowered,
 }
@@ -460,7 +452,6 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         }
         CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
-        CardEffect::MindRead { .. } => PostPaymentResourceCheck::MindRead,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
         CardEffect::SongOfWindPowered => PostPaymentResourceCheck::SongOfWindPowered,
         _ => PostPaymentResourceCheck::None,
@@ -561,11 +552,6 @@ impl PostPaymentResourceCheck {
             Self::ManaDrawPowered => state.source.dice.iter().any(|d| {
                 crate::mana::is_in_source(state, d) && !payment_spends_die(payment, d.id.as_str())
             }),
-            Self::MindRead => {
-                let c = crystals_after_payment(&player.crystals, payment);
-                !eligible_crystal_gain_colors(&c, CrystalGainEligibility::AnyBelowMaximum)
-                    .is_empty()
-            }
             Self::CallToArms => {
                 super::call_to_arms::is_resolvable_after_payment(state, player_idx, payment)
             }
@@ -607,8 +593,7 @@ impl PostPaymentResourceCheck {
             | Self::Sacrifice
             | Self::ManaMeltdownPowered
             | Self::ManaClaim
-            | Self::ManaDrawPowered
-            | Self::MindRead => false,
+            | Self::ManaDrawPowered => false,
         }
     }
 }

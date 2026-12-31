@@ -1129,4 +1129,36 @@ describe("narrateRustEvent", () => {
       playerId: "player_1",
     });
   });
+
+  it("formats handRevealed with card names and empty hand", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "handRevealed",
+          player_id: "player_1",
+          cards: ["ruby_ring", "wound"],
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea revealed hand: Ruby Ring, Wound",
+      category: "cards",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "handRevealed",
+          player_id: "player_0",
+          cards: [],
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang revealed hand: empty hand",
+      category: "cards",
+      playerId: "player_0",
+    });
+  });
 });

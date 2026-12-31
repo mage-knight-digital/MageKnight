@@ -624,6 +624,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::SiteConquered { .. } => "siteConquered",
         GameEvent::RewardSelected { .. } => "rewardSelected",
         GameEvent::CardGained { .. } => "cardGained",
+        GameEvent::HandRevealed { .. } => "handRevealed",
         GameEvent::Rested { .. } => "rested",
         GameEvent::RestCompleted { .. } => "restCompleted",
         GameEvent::SkillUsed { .. } => "skillUsed",

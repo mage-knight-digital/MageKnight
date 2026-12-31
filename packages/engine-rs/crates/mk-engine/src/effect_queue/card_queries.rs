@@ -53,6 +53,17 @@ pub(crate) fn is_action_card(card_id: &CardId) -> bool {
     })
 }
 
+/// Check whether a card ID refers to a Spell, Basic Action, or Advanced Action
+/// matching `color`. Excludes colored Artifacts (e.g. Ring artifacts).
+pub(crate) fn is_spell_or_action_of_color(card_id: &CardId, color: BasicManaColor) -> bool {
+    mk_data::cards::get_card(card_id.as_str()).is_some_and(|definition| {
+        matches!(
+            definition.card_type,
+            DeedCardType::BasicAction | DeedCardType::AdvancedAction | DeedCardType::Spell
+        ) && definition.color.to_basic_mana_color() == Some(color)
+    })
+}
+
 /// Check whether `source_card_id` qualifies as a standalone single Action card for
 /// *Fire Gem*, *Ice Shard*, and *Ghostly Elixir*.
 ///
