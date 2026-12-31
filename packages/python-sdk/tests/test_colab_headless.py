@@ -52,11 +52,16 @@ SAMPLE_SESSIONS_WITH_ACTIVE_AND_UNMANAGED = """
 
 
 def _fake_token_extractor(_remote: str) -> tuple[dict[str, str], str]:
+    import datetime as _dt
+
+    exp = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=50)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
     return (
         {
             "access_token": "tok_ephemeral_test_123",
             "token_type": "Bearer",
-            "expiry": "2099-01-01T00:00:00Z",
+            "expiry": exp,
         },
         "drive.file",
     )
@@ -603,8 +608,10 @@ class TestOrchestratorFlows(unittest.TestCase):
             )
 
             pulled_to_mac: list[tuple[str, Path]] = []
+            stop_seen_before_pull: list[bool] = []
 
             def fake_pull_mac(*, artifact: str, dest: Path, **_kw: Any) -> None:
+                stop_seen_before_pull.append(bool(harness.stop_calls))
                 pulled_to_mac.append((artifact, dest))
 
             init_sha = "a" * 64
@@ -672,7 +679,12 @@ class TestOrchestratorFlows(unittest.TestCase):
                 ],
             )
             self.assertEqual(harness.stop_calls, ["mk-c2c-mixed-v1"])
-            self.assertFalse((run_dir / "active_session.json").exists())
+            self.assertEqual(
+                stop_seen_before_pull,
+                [True, True],
+                "Drive-backed --pull-to-mac must run AFTER paid Colab VM is stopped",
+            )
+            self.assertFalse(ch.active_session_marker_path(run_dir, "mk-c2c-mixed-v1").exists())
             self.assertTrue((run_dir / "remote_train.log").is_file())
             self.assertIn("ep=0001 ok", (run_dir / "remote_train.log").read_text(encoding="utf-8"))
             summary = json.loads((run_dir / "headless_run_summary.json").read_text(encoding="utf-8"))
@@ -785,8 +797,13 @@ class TestOrchestratorFlows(unittest.TestCase):
 
             harness = _MockColabHarness(
                 initial_balance=3500.0,
-                # Usage 0 (preflight): 3500.0; Usage 1 (poll): 3465.0 -> delta=35 >= cu_cap(30)
-                usage_sequence=[(3500.0, 2.73, 0), (3465.0, 2.73, 1), (3465.0, 0.0, 0)],
+                # Usage 0 (preflight), 1 (pre-launch), 2 (poll: delta=35 >= cu_cap 30), 3 (teardown)
+                usage_sequence=[
+                    (3500.0, 2.73, 0),
+                    (3500.0, 2.73, 1),
+                    (3465.0, 2.73, 1),
+                    (3465.0, 0.0, 0),
+                ],
                 polls=[
                     {
                         "log_offset": 0,
@@ -918,7 +935,11 @@ class TestOrchestratorFlows(unittest.TestCase):
                     sleep_fn=lambda _: None,
                 )
             self.assertEqual(harness.stop_calls, ["mk-orphan-test"])
-            self.assertFalse((sdk / "training" / "runs" / "orphan-test" / "active_session.json").exists())
+            self.assertFalse(
+                ch.active_session_marker_path(
+                    sdk / "training" / "runs" / "orphan-test", "mk-orphan-test",
+                ).exists()
+            )
             summary = json.loads(
                 (sdk / "training" / "runs" / "orphan-test" / "headless_run_summary.json").read_text(
                     encoding="utf-8"
@@ -1254,7 +1275,7 @@ class TestOrchestratorFlows(unittest.TestCase):
                 )
             self.assertEqual(rc, 1)
             run_dir = sdk / "training" / "runs" / "stuck-vm"
-            self.assertTrue((run_dir / "active_session.json").is_file())
+            self.assertTrue(ch.active_session_marker_path(run_dir, "mk-stuck-vm").is_file())
             summary = json.loads((run_dir / "headless_run_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["exit_code"], 1)
             self.assertTrue(summary["teardown"]["failed"])
@@ -1293,6 +1314,7 @@ class TestOrchestratorFlows(unittest.TestCase):
                 initial_balance=3500.0,
                 usage_sequence=[
                     (3500.0, 2.73, 0),  # preflight
+                    (3500.0, 2.73, 1),  # pre-launch
                     (3499.0, 2.73, 1),  # poll
                     (50.0, 2.73, 1),    # pre-post-eval usage check (< floor 100)
                     (50.0, 0.0, 0),     # teardown
@@ -1395,6 +1417,235 @@ class TestOrchestratorFlows(unittest.TestCase):
                 self.assertIs(_signal.getsignal(_signal.SIGTERM), sentinel)
             finally:
                 _signal.signal(_signal.SIGTERM, prev)
+
+    def test_concurrent_train_and_eval_markers_do_not_collide_and_stop_rejects_ambiguity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            # Seed an active training session marker for run `shared-run`.
+            run_dir = sdk / "training" / "runs" / "shared-run"
+            train_marker = ch.active_session_marker_path(run_dir, "mk-shared-run")
+            ch.write_json_atomic(
+                train_marker,
+                {"mode": "train", "run_name": "shared-run", "session_name": "mk-shared-run", "gpu": "L4"},
+            )
+
+            # Running standalone eval on the same run_name must NOT overwrite or delete train_marker!
+            eval_harness = _MockColabHarness(preexisting_sessions=["mk-shared-run"])
+            eval_args = ch.build_parser().parse_args([
+                "eval", "--suite", "mk-solo-skill-v1", "--run-name", "shared-run", "--gpu", "T4",
+            ])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = ch.cmd_eval(
+                    eval_args,
+                    sdk_dir=sdk,
+                    colab_factory=eval_harness.make_cli,
+                    token_extractor=_fake_token_extractor,
+                )
+            self.assertEqual(rc, 0)
+            self.assertTrue(train_marker.is_file(), "eval teardown must not delete training marker")
+            self.assertFalse(ch.active_session_marker_path(run_dir, "mk-eval-shared-run").exists())
+
+            # When two markers exist for the same run, `stop --run-name` must refuse ambiguity.
+            eval_marker = ch.active_session_marker_path(run_dir, "mk-eval-shared-run")
+            ch.write_json_atomic(
+                eval_marker,
+                {"mode": "eval", "run_name": "shared-run", "session_name": "mk-eval-shared-run", "gpu": "T4"},
+            )
+            stop_args = ch.build_parser().parse_args(["stop", "--run-name", "shared-run"])
+            with self.assertRaises(ValueError) as ctx:
+                ch.cmd_stop(stop_args, sdk_dir=sdk, colab_factory=eval_harness.make_cli)
+            self.assertIn("Multiple tracked sessions", str(ctx.exception))
+
+    def test_failed_train_skips_post_eval_unconfirmed_flush_fails_and_no_drive_pull_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            # train --no-drive --pull-to-mac rejected in preflight before colab new.
+            h_nodrive = _MockColabHarness()
+            args_nd, extra_nd = self._parse_train([
+                "train", "--run-name", "nd", "--no-drive", "--pull-to-mac",
+            ])
+            with self.assertRaises(ValueError) as ctx_nd:
+                ch.cmd_train(args_nd, extra_nd, sdk_dir=sdk, colab_factory=h_nodrive.make_cli)
+            self.assertIn("requires Google Drive", str(ctx_nd.exception))
+            self.assertFalse(any(c[1] == "new" for c in h_nodrive.cmds))
+
+            # Non-zero train_rc with reason="completed" MUST skip post-train eval and return 1.
+            h_fail = _MockColabHarness(
+                polls=[
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "crash\n",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": {"returncode": 1, "reason": "completed"},
+                        "checkpoints": [],
+                    }
+                ],
+            )
+            args_f, extra_f = self._parse_train([
+                "train", "--run-name", "failed-train", "--no-drive", "--eval-suite", "mk-solo-skill-v1",
+            ])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_f = ch.cmd_train(
+                    args_f, extra_f, sdk_dir=sdk, colab_factory=h_fail.make_cli, sleep_fn=lambda _: None,
+                )
+            self.assertEqual(rc_f, 1)
+            self.assertIsNone(h_fail.eval_run_config)
+
+            # Budget stop without `.done` confirmation MUST NOT fabricate 143 -> returns 1!
+            h_unconf = _MockColabHarness(
+                initial_balance=3500.0,
+                usage_sequence=[
+                    (3500.0, 2.73, 0),
+                    (3500.0, 2.73, 1),
+                    (3460.0, 2.73, 1),
+                    (3460.0, 0.0, 0),
+                ],
+                polls=[
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": True,
+                        "done": None,
+                        "checkpoints": [],
+                    }
+                ]
+                + [
+                    {
+                        "log_offset": 0,
+                        "log_chunk": "",
+                        "pid": 4242,
+                        "pgid": 4242,
+                        "alive": False,
+                        "done": None,
+                        "checkpoints": [],
+                    }
+                ]
+                * 5,
+            )
+            args_u, extra_u = self._parse_train([
+                "train", "--run-name", "unconfirmed-flush", "--cu-cap", "30", "--no-drive",
+            ])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_u = ch.cmd_train(
+                    args_u, extra_u, sdk_dir=sdk, colab_factory=h_unconf.make_cli, sleep_fn=lambda _: None,
+                )
+            self.assertEqual(rc_u, 1)
+            summary = json.loads(
+                (sdk / "training" / "runs" / "unconfirmed-flush" / "headless_run_summary.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertIn("unconfirmed_flush", summary["stop_reason"])
+
+    def test_real_subprocess_detached_launcher_lock_sigterm_and_done_publication(self) -> None:
+        import time as _time
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            lock_path = td / "launch.lock"
+            pid_path = td / "train.pid"
+            done_path = td / "train.done"
+            log_path = td / "train.log"
+            flushed_marker = td / "flushed.txt"
+
+            child_script = td / "child_train.py"
+            child_script.write_text(
+                "import pathlib, signal, sys, time\n"
+                f"marker = pathlib.Path({str(flushed_marker)!r})\n"
+                "def _on_term(_s, _f):\n"
+                "    marker.write_text('flushed-ok', encoding='utf-8')\n"
+                "    print('CHILD_FLUSHED', flush=True)\n"
+                "    sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, _on_term)\n"
+                "print('CHILD_STARTED', flush=True)\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+
+            launch_cfg = {
+                "launch_lock": str(lock_path),
+                "pid_path": str(pid_path),
+                "done_path": str(done_path),
+                "log_path": str(log_path),
+                "cmd": [sys.executable, str(child_script)],
+                "cwd": str(td),
+                "max_wall_secs": 30.0,
+                "stop_grace_secs": 10.0,
+                "prefix": ch.LAUNCH_JSON_PREFIX,
+            }
+            rendered_launch = ch.render_remote_python_script(
+                ch._REMOTE_DETACHED_LAUNCH_CODE, config=launch_cfg,
+            )
+
+            # Launch must return promptly even though detached child runs for 30s (proves /dev/null dup2!).
+            proc1 = subprocess.run(
+                [sys.executable, "-c", rendered_launch],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=True,
+            )
+            self.assertIn(ch.EXEC_OK_SENTINEL, proc1.stdout)
+            info1 = ch.extract_prefixed_json(proc1.stdout, ch.LAUNCH_JSON_PREFIX)
+            self.assertFalse(info1["already_running"])
+            pid = int(info1["pid"])
+            pgid = int(info1["pgid"])
+
+            # Wait briefly for child to install SIGTERM handler and log CHILD_STARTED.
+            deadline = _time.monotonic() + 5.0
+            while _time.monotonic() < deadline and "CHILD_STARTED" not in log_path.read_text(encoding="utf-8"):
+                _time.sleep(0.05)
+            self.assertIn("CHILD_STARTED", log_path.read_text(encoding="utf-8"))
+
+            # Second launch attempt while running MUST report already_running=True (flock idempotency!).
+            proc2 = subprocess.run(
+                [sys.executable, "-c", rendered_launch],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=True,
+            )
+            info2 = ch.extract_prefixed_json(proc2.stdout, ch.LAUNCH_JSON_PREFIX)
+            self.assertTrue(info2["already_running"])
+            self.assertEqual(info2["pid"], pid)
+
+            # Graceful stop sends SIGTERM -> child flushes marker & exits 143 -> supervisor writes .done!
+            rendered_stop = ch.render_remote_python_script(
+                ch._REMOTE_GRACEFUL_STOP_CODE,
+                config={
+                    "pid": pid,
+                    "pgid": pgid,
+                    "done_path": str(done_path),
+                    "grace_secs": 10.0,
+                },
+            )
+            stop_proc = subprocess.run(
+                [sys.executable, "-c", rendered_stop],
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                check=True,
+            )
+            self.assertIn(ch.EXEC_OK_SENTINEL, stop_proc.stdout)
+
+            # Wait briefly for supervisor to publish .done.
+            deadline_done = _time.monotonic() + 5.0
+            while _time.monotonic() < deadline_done and not done_path.is_file():
+                _time.sleep(0.05)
+            self.assertTrue(done_path.is_file())
+            done_payload = json.loads(done_path.read_text(encoding="utf-8"))
+            self.assertEqual(done_payload["returncode"], 143)
+            self.assertEqual(flushed_marker.read_text(encoding="utf-8"), "flushed-ok")
 
 
 if __name__ == "__main__":

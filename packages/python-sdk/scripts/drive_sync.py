@@ -75,6 +75,9 @@ RETRYABLE_403_REASONS = frozenset({
     "sharingRateLimitExceeded",
 })
 REQUIRED_VM_DRIVE_SCOPE = "drive.file"
+DRIVE_FILE_SCOPE_URI = "https://www.googleapis.com/auth/drive.file"
+OAUTH_TOKENINFO_URL = "https://www.googleapis.com/oauth2/v3/tokeninfo"
+MAX_EPHEMERAL_TOKEN_TTL_SECS = 3900
 EXIT_AUTH_EXPIRED = 42
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
@@ -466,6 +469,114 @@ def assert_vm_drive_scope(scope: str, *, remote: str = DEFAULT_RCLONE_REMOTE) ->
             f"{normalized or '<unspecified (defaults to full drive)>'!r} to a Colab VM. "
             f"Only scope={REQUIRED_VM_DRIVE_SCOPE!r} is permitted on Colab VMs; "
             f"reconfigure with `rclone config` (choose scope=drive.file)."
+        )
+
+
+def _parse_iso_expiry_utc(expiry_raw: str) -> datetime.datetime | None:
+    cleaned = (expiry_raw or "").strip()
+    if not cleaned:
+        return None
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    # Handle Go/rclone nanosecond timestamps (Python accepts up to microseconds).
+    if "." in cleaned:
+        head, tail = cleaned.split(".", 1)
+        tz_pos = max(tail.find("+"), tail.find("-"))
+        if tz_pos != -1:
+            frac = tail[:tz_pos][:6].ljust(6, "0")
+            cleaned = f"{head}.{frac}{tail[tz_pos:]}"
+        else:
+            cleaned = f"{head}.{tail[:6].ljust(6, '0')}"
+    parsed = datetime.datetime.fromisoformat(cleaned)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(datetime.timezone.utc)
+
+
+def verify_ephemeral_token_grant(
+    token: dict[str, str],
+    *,
+    verify_remote: bool = True,
+    tokeninfo_url: str = OAUTH_TOKENINFO_URL,
+    max_ttl_secs: int = MAX_EPHEMERAL_TOKEN_TTL_SECS,
+    timeout: float = 15.0,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> None:
+    """Verify issued token expiry and (optionally) OAuth tokeninfo granted scopes before VM upload."""
+    access_token = str(token.get("access_token") or "")
+    if not access_token:
+        raise RuntimeError("Refusing empty access_token before VM transmission.")
+
+    expiry_str = str(token.get("expiry") or "").strip()
+    if expiry_str:
+        try:
+            expiry_dt = _parse_iso_expiry_utc(expiry_str)
+        except ValueError as exc:
+            raise RuntimeError(f"Unparseable ephemeral token expiry {expiry_str!r}: {exc}") from exc
+        if expiry_dt is not None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            ttl_secs = (expiry_dt - now_utc).total_seconds()
+            if ttl_secs <= 0:
+                raise RuntimeError(
+                    "Local ephemeral Drive access token is already expired; "
+                    "refresh with `rclone config reconnect gdrive:`."
+                )
+            if ttl_secs > max_ttl_secs:
+                raise RuntimeError(
+                    f"Refusing Drive token with unexpected TTL ({ttl_secs:.0f}s > {max_ttl_secs}s)."
+                )
+
+    if not verify_remote:
+        return
+
+    req = urllib.request.Request(
+        tokeninfo_url,
+        data=b"",
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "User-Agent": "mage-knight-drive-sync/1.0",
+        },
+        method="POST",
+    )
+    try:
+        resp_cm = (
+            opener.open(req, timeout=timeout)
+            if opener is not None
+            else urllib.request.urlopen(req, timeout=timeout)
+        )
+        with resp_cm as resp:
+            raw = resp.read()
+        info = json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        with contextlib.suppress(Exception):
+            exc.close()
+        raise RuntimeError(
+            f"OAuth tokeninfo grant verification failed (HTTP {exc.code}); "
+            "refusing to transmit unverified Drive token to Colab VM."
+        ) from None
+    except Exception as exc:
+        raise RuntimeError(
+            f"Unable to verify OAuth token grant ({type(exc).__name__}); "
+            "refusing to transmit unverified Drive token to Colab VM."
+        ) from None
+
+    scopes = {s for s in str(info.get("scope") or "").split() if s}
+    if scopes != {DRIVE_FILE_SCOPE_URI}:
+        raise RuntimeError(
+            f"Refusing to transmit Drive token with granted scopes {sorted(scopes)!r} "
+            f"(expected strictly [{DRIVE_FILE_SCOPE_URI!r}]). "
+            "Re-authenticate with `rclone config reconnect gdrive:` after setting scope=drive.file."
+        )
+    raw_exp_in = info.get("expires_in")
+    try:
+        exp_in = int(raw_exp_in)
+    except (TypeError, ValueError):
+        raise RuntimeError(
+            f"OAuth tokeninfo missing valid expires_in ({raw_exp_in!r}); refusing unverified token."
+        ) from None
+    if exp_in <= 0 or exp_in > max_ttl_secs:
+        raise RuntimeError(
+            f"Refusing Drive token with invalid expires_in={exp_in}s (allowed: 1..{max_ttl_secs}s)."
         )
 
 
@@ -1201,8 +1312,20 @@ class DriveV3Client:
                             with contextlib.suppress(Exception):
                                 exc.close()
                         if code == 308:
-                            range_end = _parse_range_end(headers.get("range"))
-                            next_off = (range_end + 1) if range_end is not None else (chunk_end + 1)
+                            range_hdr = headers.get("range")
+                            if range_hdr:
+                                range_end = _parse_range_end(range_hdr)
+                                next_off = (range_end + 1) if range_end is not None else offset
+                            else:
+                                # Absent Range header means 0 bytes acknowledged — query server offset
+                                # instead of advancing past unacknowledged bytes.
+                                next_off_q, done_obj = self._query_resumable_offset(
+                                    session_uri, total_size,
+                                )
+                                if done_obj is not None:
+                                    return done_obj
+                                assert next_off_q is not None
+                                next_off = next_off_q
                             if next_off > offset:
                                 stalled_attempts = 0
                             else:
@@ -1212,6 +1335,7 @@ class DriveV3Client:
                                         f"Drive resumable upload made no progress for {label} "
                                         f"after {stalled_attempts} consecutive retries at offset {offset}"
                                     ) from None
+                                self._sleep_backoff(stalled_attempts - 1)
                             offset = next_off
                             print(
                                 f"[drive_sync] chunk {label}: {fmt_bytes(offset)}/{fmt_bytes(total_size)}",
@@ -1440,14 +1564,19 @@ def collect_local_sync_files(
     *,
     skip_mutable: bool = False,
 ) -> list[tuple[Path, str]]:
-    """Collect local files to upload, filtering temp artifacts and optional mutable files."""
+    """Collect local files to upload, filtering temp artifacts, symlinks, and optional mutable files."""
     if not local_dir.is_dir():
         raise FileNotFoundError(f"Local source directory does not exist: {local_dir}")
+    root_resolved = local_dir.resolve()
     collected: list[tuple[Path, str]] = []
     for path in sorted(local_dir.rglob("*")):
+        rel = path.relative_to(local_dir).as_posix()
+        if path.is_symlink():
+            raise RuntimeError(f"Refusing to upload symlink {rel!r} inside {local_dir}")
         if not path.is_file():
             continue
-        rel = path.relative_to(local_dir).as_posix()
+        if not path.resolve().is_relative_to(root_resolved):
+            raise RuntimeError(f"Refusing to upload path escaping source directory: {rel!r}")
         if is_excluded_local_file(rel):
             continue
         if skip_mutable and is_mutable_file(rel):
@@ -1683,6 +1812,23 @@ def sync_pull(
             # Single-file subpath pull.
             rem_size = int(sub_item["size"]) if sub_item.get("size") is not None else 0
             rem_sha = str(sub_item.get("sha256Checksum") or "").lower()
+            if strict_manifest:
+                if manifest_map is None:
+                    raise RuntimeError(
+                        f"--strict-manifest requested, but {MANIFEST_FILENAME} is missing in "
+                        f"{'/'.join(root_parts)}"
+                    )
+                if clean_subpath not in manifest_map:
+                    raise RuntimeError(
+                        f"--strict-manifest requested, but {clean_subpath!r} is not listed in "
+                        f"{MANIFEST_FILENAME}"
+                    )
+                m_size, m_sha = manifest_map[clean_subpath]
+                if not _check_drive_vs_manifest_entry(clean_subpath, rem_size, rem_sha, m_size, m_sha):
+                    raise RuntimeError(
+                        f"Manifest mismatch for {clean_subpath}: "
+                        f"drive=({rem_size}, {rem_sha}) manifest=({m_size}, {m_sha})"
+                    )
             if exp_single_sha and rem_sha and rem_sha != exp_single_sha:
                 raise RuntimeError(
                     f"Remote SHA-256 mismatch for {clean_subpath}: "
@@ -1733,6 +1879,10 @@ def sync_pull(
             }
 
         # Subdirectory pull.
+        if exp_single_sha is not None:
+            raise ValueError(
+                "--expected-sha256 requires --subpath targeting a single file, not a directory."
+            )
         remote_files = client.list_tree_files(str(sub_item["id"]))
         remote_files.pop(MANIFEST_FILENAME, None)
         scoped_manifest: dict[str, tuple[int, str]] | None = None
@@ -2015,8 +2165,11 @@ def _add_common_args(parser: argparse.ArgumentParser, *, vm_mode: bool) -> None:
         )
     parser.add_argument(
         "--token-file",
-        default=REMOTE_TOKEN_TMP if vm_mode else None,
-        help="Path to ephemeral access-token JSON (scrubbed & unlinked immediately before HTTP calls)",
+        default=None,
+        help=(
+            "Path to ephemeral access-token JSON (scrubbed & unlinked immediately before HTTP calls; "
+            f"defaults to {REMOTE_TOKEN_TMP} on VM commands unless --token-stdin is set)"
+        ),
     )
     parser.add_argument(
         "--token-stdin",
@@ -2096,8 +2249,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             guard_fuse_path(Path(args.dest), allow_fuse=args.allow_fuse)
         except RuntimeError as exc:
-            if vm_mode and args.token_file and not args.keep_token_file:
-                scrub_and_unlink(Path(args.token_file))
+            if vm_mode and not args.keep_token_file:
+                if args.token_file:
+                    scrub_and_unlink(Path(args.token_file))
+                elif not args.token_stdin:
+                    scrub_and_unlink(Path(REMOTE_TOKEN_TMP))
             print(f"error: {exc}", file=sys.stderr, flush=True)
             return 2
 

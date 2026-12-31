@@ -72,7 +72,12 @@ class _MockDriveState:
         self.list_call_count = 0
         self.inject_503_chunk_once = False
         self.always_503_chunk = False
+        self.always_308_no_range = False
         self.chunk_put_count = 0
+        self.tokeninfo_response: tuple[int, dict[str, Any]] = (
+            200,
+            {"scope": drive_sync.DRIVE_FILE_SCOPE_URI, "expires_in": "3500"},
+        )
         self.omit_sha_for_empty = True
         self.corrupt_download_filename: str | None = None
         self.corrupt_upload_sha_filename: str | None = None
@@ -377,9 +382,14 @@ class _MockDriveServer:
                 self._send_json(404, {"error": "unknown route"})
 
             def do_POST(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/oauth2/v3/tokeninfo":
+                    self._read_body()
+                    code, payload = state.tokeninfo_response
+                    self._send_json(code, payload)
+                    return
                 if not self._check_auth():
                     return
-                parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/drive/v3/files":
                     meta = json.loads((self._read_body() or b"{}").decode("utf-8"))
                     with state.lock:
@@ -443,6 +453,9 @@ class _MockDriveServer:
                     return
                 with state.lock:
                     state.chunk_put_count += 1
+                    if state.always_308_no_range:
+                        self._send_bytes(308, b"", {})
+                        return
                     if state.always_503_chunk:
                         self._send_json(503, {"error": "backendError"})
                         return
@@ -1187,6 +1200,151 @@ class TestDriveV3PushPullVerify(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 drive_sync.assert_vm_drive_scope(bad_scope, remote="gdrive")
         drive_sync.assert_vm_drive_scope("drive.file", remote="gdrive")
+
+    def test_verify_ephemeral_token_grant_checks_remote_scope_and_ttl(self) -> None:
+        import datetime as _dt
+
+        state = _MockDriveState()
+        with _MockDriveServer(state) as srv:
+            tokeninfo_url = f"{srv.base_url}/oauth2/v3/tokeninfo"
+            good_exp = (
+                _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=45)
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            good_tok = {"access_token": VALID_TOKEN, "token_type": "Bearer", "expiry": good_exp}
+            drive_sync.verify_ephemeral_token_grant(good_tok, verify_remote=True, tokeninfo_url=tokeninfo_url)
+
+            # Broad granted scope from tokeninfo MUST fail closed even if rclone config said drive.file.
+            state.tokeninfo_response = (
+                200,
+                {"scope": "https://www.googleapis.com/auth/drive", "expires_in": "3500"},
+            )
+            with self.assertRaises(RuntimeError) as ctx_broad:
+                drive_sync.verify_ephemeral_token_grant(good_tok, verify_remote=True, tokeninfo_url=tokeninfo_url)
+            self.assertIn("granted scopes", str(ctx_broad.exception))
+
+            # Expired local timestamp fails before remote call.
+            expired_tok = {
+                "access_token": VALID_TOKEN,
+                "token_type": "Bearer",
+                "expiry": "2020-01-01T00:00:00Z",
+            }
+            with self.assertRaises(RuntimeError) as ctx_exp:
+                drive_sync.verify_ephemeral_token_grant(expired_tok, verify_remote=False)
+            self.assertIn("expired", str(ctx_exp.exception).lower())
+
+            # Excessively long TTL fails closed.
+            long_exp = (
+                _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=5)
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            with self.assertRaises(RuntimeError) as ctx_ttl:
+                drive_sync.verify_ephemeral_token_grant(
+                    {"access_token": VALID_TOKEN, "expiry": long_exp},
+                    verify_remote=False,
+                )
+            self.assertIn("TTL", str(ctx_ttl.exception))
+
+    def test_single_file_strict_manifest_and_directory_expected_sha256_rejection(self) -> None:
+        state = _MockDriveState()
+        with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            src = td / "src"
+            (src / "checkpoints").mkdir(parents=True)
+            (src / "checkpoints" / "policy_final.pt").write_bytes(b"v1")
+
+            client = _make_client(srv)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    drive_sync.sync_push(
+                        client, remote_prefix="mage-knight-rl", artifact="runs/strict-sub", src_dir=src,
+                    )
+
+                # Expected-sha256 on directory subpath MUST fail with ValueError.
+                with self.assertRaises(ValueError):
+                    drive_sync.sync_pull(
+                        client,
+                        remote_prefix="mage-knight-rl",
+                        artifact="runs/strict-sub",
+                        dest=td / "dir_out",
+                        subpath="checkpoints",
+                        expected_sha256="a" * 64,
+                    )
+
+                # Unlisted single file fails under --strict-manifest.
+                ckpt_item = client.resolve_path_item(["mage-knight-rl", "runs", "strict-sub", "checkpoints"])
+                assert ckpt_item is not None
+                state.seed_file(ckpt_item["id"], "unlisted.pt", b"secret")
+                with self.assertRaises(RuntimeError) as ctx_unlisted:
+                    drive_sync.sync_pull(
+                        client,
+                        remote_prefix="mage-knight-rl",
+                        artifact="runs/strict-sub",
+                        dest=td / "unlisted.pt",
+                        subpath="checkpoints/unlisted.pt",
+                        strict_manifest=True,
+                    )
+                self.assertIn("not listed", str(ctx_unlisted.exception))
+            finally:
+                client.close()
+
+    def test_308_without_range_does_not_advance_and_symlinks_and_vm_token_stdin(self) -> None:
+        from unittest.mock import patch
+
+        state = _MockDriveState()
+        state.always_308_no_range = True
+        with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            src = td / "no_range"
+            src.mkdir()
+            (src / "big.bin").write_bytes(b"X" * 80_000)
+
+            client = _make_client(srv, max_retries=3, multipart_max_bytes=16_384, resumable_chunk_bytes=16_384)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError) as ctx:
+                    drive_sync.sync_push(
+                        client, remote_prefix="mage-knight-rl", artifact="runs/norange", src_dir=src, transfers=1,
+                    )
+                self.assertIn("no progress", str(ctx.exception).lower())
+            finally:
+                client.close()
+
+            # Symlink pointing outside src_dir MUST be refused.
+            outside = td / "outside_secret.txt"
+            outside.write_text("top secret", encoding="utf-8")
+            sym_src = td / "sym_run"
+            sym_src.mkdir()
+            (sym_src / "leak.txt").symlink_to(outside)
+            with self.assertRaises(RuntimeError) as sym_ctx:
+                drive_sync.collect_local_sync_files(sym_src)
+            self.assertIn("symlink", str(sym_ctx.exception).lower())
+
+            # vm-push --token-stdin reads stdin cleanly without defaulting --token-file.
+            state.always_308_no_range = False
+            vm_home = td / "vm_home"
+            vm_home.mkdir()
+            stdin_src = td / "stdin_run"
+            stdin_src.mkdir()
+            (stdin_src / "a.txt").write_text("ok", encoding="utf-8")
+            tok_json = json.dumps({
+                "access_token": VALID_TOKEN,
+                "token_type": "Bearer",
+                "expiry": "",
+            })
+            with (
+                patch.dict(os.environ, {"HOME": str(vm_home)}),
+                patch.object(drive_sync.sys, "stdin", io.StringIO(tok_json)),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                rc = drive_sync.main([
+                    "vm-push",
+                    "--artifact", "runs/stdin-test",
+                    "--src", str(stdin_src),
+                    "--token-stdin",
+                    "--lock-file", str(td / "sync.lock"),
+                    "--api-base", srv.api_base,
+                    "--upload-base", srv.upload_base,
+                    "--backoff-scale", "0",
+                ])
+            self.assertEqual(rc, 0)
 
     def test_http_401_exits_42_and_errors_never_leak_token(self) -> None:
         state = _MockDriveState(expected_token=VALID_TOKEN)

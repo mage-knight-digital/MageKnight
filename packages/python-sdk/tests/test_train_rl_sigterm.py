@@ -642,6 +642,106 @@ class TestTrainRlSigtermFlush(unittest.TestCase):
             finally:
                 signal.signal(signal.SIGTERM, original_handler)
 
+    def test_colab_train_find_latest_checkpoint_prefers_newer_phase_sigterm_flush_on_episode_tie(self) -> None:
+        import importlib.util
+        import torch
+
+        colab_train_path = Path(__file__).resolve().parent.parent / "scripts" / "colab_train.py"
+        spec = importlib.util.spec_from_file_location("_colab_train_sigterm_check", colab_train_path)
+        assert spec is not None and spec.loader is not None
+        colab_train = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(colab_train)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run_dir = Path(tmpdir) / "run"
+            ckpt_dir = run_dir / "checkpoints"
+            ckpt_dir.mkdir(parents=True)
+
+            # Phase 0 finishes at ep 50 and writes policy_phase_0_phase_zero.pt.
+            phase_ckpt = ckpt_dir / "policy_phase_0_phase_zero.pt"
+            torch.save(
+                {
+                    "metadata": {
+                        "episode": 50,
+                        "phase_index": 0,
+                        "phase_episodes_done": 50,
+                        "timestamp": "2026-12-31T01:00:00+00:00",
+                    }
+                },
+                phase_ckpt,
+            )
+            # Phase 1 runs an optimizer update without completing an episode, then SIGTERM flushes ep 50.
+            ep_ckpt = ckpt_dir / "policy_ep_000050.pt"
+            torch.save(
+                {
+                    "metadata": {
+                        "episode": 50,
+                        "phase_index": 1,
+                        "phase_episodes_done": 0,
+                        "timestamp": "2026-12-31T01:05:00+00:00",
+                    }
+                },
+                ep_ckpt,
+            )
+
+            chosen = colab_train.find_latest_checkpoint(run_dir)
+            self.assertEqual(chosen, ep_ckpt)
+
+            # Conversely, when ep 50 is an earlier Phase-0 periodic checkpoint before Phase-0 boundary,
+            # policy_phase_0_phase_zero.pt still wins.
+            torch.save(
+                {
+                    "metadata": {
+                        "episode": 50,
+                        "phase_index": 0,
+                        "phase_episodes_done": 50,
+                        "timestamp": "2026-12-31T00:59:00+00:00",
+                    }
+                },
+                ep_ckpt,
+            )
+            chosen_phase = colab_train.find_latest_checkpoint(run_dir)
+            self.assertEqual(chosen_phase, phase_ckpt)
+
+    def test_colab_train_run_training_process_preserves_nonzero_crash_after_sigterm(self) -> None:
+        import importlib.util
+
+        colab_train_path = Path(__file__).resolve().parent.parent / "scripts" / "colab_train.py"
+        spec = importlib.util.spec_from_file_location("_colab_train_proc_check", colab_train_path)
+        assert spec is not None and spec.loader is not None
+        colab_train = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(colab_train)
+
+        # Child traps SIGTERM and simulates a checkpoint write failure (exit code 2).
+        child_fail = (
+            "import signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))\n"
+            "print('READY', flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        # Child traps SIGTERM and exits cleanly with 143.
+        child_ok = (
+            "import signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))\n"
+            "print('READY', flush=True)\n"
+            "time.sleep(30)\n"
+        )
+
+        import threading as _threading
+        import time as _time
+
+        for label, code, expected_rc in (("flush_crash", child_fail, 2), ("clean_flush", child_ok, 143)):
+            with self.subTest(case=label):
+                def _send_sigterm() -> None:
+                    _time.sleep(0.2)
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+                t = _threading.Thread(target=_send_sigterm, daemon=True)
+                t.start()
+                rc = colab_train._run_training_process([sys.executable, "-c", code])
+                t.join(timeout=5.0)
+                self.assertEqual(rc, expected_rc)
+
 
 if __name__ == "__main__":
     unittest.main()

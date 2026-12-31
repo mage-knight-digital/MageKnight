@@ -136,6 +136,26 @@ def local_eval_suite_dir(suite_id: str, *, sdk_dir: Path | None = None) -> Path:
     return base / "evaluation" / "results" / _safe_suite_dir_name(suite_id)
 
 
+def active_session_marker_path(state_dir: Path, session_name: str) -> Path:
+    """Store one session marker per Colab session so concurrent train & eval never collide."""
+    safe_sess = re.sub(r"[^A-Za-z0-9._-]+", "_", session_name.strip()).strip("._-") or "session"
+    return state_dir / "active_sessions" / f"{safe_sess}.json"
+
+
+def _unlink_owned_session_marker(marker_path: Path, session_name: str) -> None:
+    """Remove `marker_path` only if it does not belong to a different session."""
+    if not marker_path.is_file():
+        return
+    try:
+        data = json.loads(marker_path.read_text(encoding="utf-8"))
+        owner = data.get("session_name") if isinstance(data, dict) else None
+        if owner and str(owner) != session_name:
+            return
+    except (OSError, json.JSONDecodeError):
+        pass
+    marker_path.unlink(missing_ok=True)
+
+
 def validate_run_name(run_name: str) -> str:
     cleaned = run_name.strip()
     if (
@@ -772,15 +792,24 @@ stop_grace_secs = float(CONFIG["stop_grace_secs"])
 prefix = CONFIG["prefix"]
 
 def is_pid_alive(pid):
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if Path("/proc").is_dir():
+        try:
+            stat_text = proc_stat.read_text(encoding="utf-8")
+        except OSError:
+            return False
+        rparen = stat_text.rfind(")")
+        if rparen == -1:
+            return False
+        fields = stat_text[rparen + 2:].split()
+        return bool(fields) and fields[0] != "Z"
     try:
-        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
         return False
-    rparen = stat_text.rfind(")")
-    if rparen == -1:
-        return False
-    fields = stat_text[rparen + 2:].split()
-    return bool(fields) and fields[0] != "Z"
+    except PermissionError:
+        return True
 
 def write_atomic(path, payload):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -1010,15 +1039,23 @@ grace_secs = float(CONFIG["grace_secs"])
 def is_alive(p):
     if done_path.is_file():
         return False
+    if Path("/proc").is_dir():
+        try:
+            txt = Path(f"/proc/{p}/stat").read_text(encoding="utf-8")
+        except OSError:
+            return False
+        rp = txt.rfind(")")
+        if rp == -1:
+            return False
+        fields = txt[rp + 2:].split()
+        return bool(fields) and fields[0] != "Z"
     try:
-        txt = Path(f"/proc/{p}/stat").read_text(encoding="utf-8")
-    except OSError:
+        os.kill(p, 0)
+        return True
+    except ProcessLookupError:
         return False
-    rp = txt.rfind(")")
-    if rp == -1:
-        return False
-    fields = txt[rp + 2:].split()
-    return bool(fields) and fields[0] != "Z"
+    except PermissionError:
+        return True
 
 def pgid_alive(pg):
     try:
@@ -1194,11 +1231,19 @@ class _MacStopInterrupt(BaseException):
 def _mint_vm_drive_token(
     rclone_remote: str,
     token_extractor: Callable[[str], tuple[dict[str, str], str]] = drive_sync.extract_local_ephemeral_token,
+    *,
+    verify_grant_remote: bool | None = None,
 ) -> dict[str, str]:
-    """Mint an ephemeral Drive token and strictly enforce `scope=drive.file` before VM upload."""
+    """Mint an ephemeral Drive token and verify both scope=drive.file and issued token grant/TTL."""
     tok, scope = token_extractor(rclone_remote)
+    use_remote_tokeninfo = (
+        verify_grant_remote
+        if verify_grant_remote is not None
+        else (token_extractor is drive_sync.extract_local_ephemeral_token)
+    )
     try:
         drive_sync.assert_vm_drive_scope(scope, remote=rclone_remote)
+        drive_sync.verify_ephemeral_token_grant(tok, verify_remote=use_remote_tokeninfo)
     except BaseException:
         tok["access_token"] = ""
         tok.clear()
@@ -1225,10 +1270,11 @@ def _check_remaining_session_budget(
         observed_rate_cu_hr=float(latest_usage["rate_cu_hr"]),
         gpu=gpu,
     )
-    if float(latest_usage["balance"]) < float(balance_floor):
+    balance_headroom = float(latest_usage["balance"]) - float(balance_floor)
+    if balance_headroom <= 0.0:
         return (
             None,
-            f"balance_floor_reached ({latest_usage['balance']:.2f} < {balance_floor:.2f})",
+            f"balance_floor_reached ({latest_usage['balance']:.2f} <= {balance_floor:.2f})",
             cu_est,
         )
     remaining_wall_s = float(max_wall_hours) * 3600.0 - wall_elapsed_s
@@ -1238,14 +1284,15 @@ def _check_remaining_session_budget(
             f"max_wall_hours_reached ({wall_elapsed_s / 3600.0:.2f}h >= {max_wall_hours:.2f}h)",
             cu_est,
         )
-    remaining_cu = float(cu_cap) - cu_est["cu_spent_est"]
-    if remaining_cu <= 0.0:
+    remaining_cap_cu = float(cu_cap) - cu_est["cu_spent_est"]
+    if remaining_cap_cu <= 0.0:
         return (
             None,
             f"cu_cap_reached ({cu_est['cu_spent_est']:.2f} >= {cu_cap:.2f})",
             cu_est,
         )
-    remaining_cu_wall_s = (remaining_cu / max(cu_est["effective_rate_cu_hr"], 1e-6)) * 3600.0
+    effective_remaining_cu = min(remaining_cap_cu, balance_headroom)
+    remaining_cu_wall_s = (effective_remaining_cu / max(cu_est["effective_rate_cu_hr"], 1e-6)) * 3600.0
     return min(remaining_wall_s, remaining_cu_wall_s), None, cu_est
 
 
@@ -1536,7 +1583,7 @@ def _teardown_session(
         "failed": False,
     }
     if not session_may_exist:
-        active_session_file.unlink(missing_ok=True)
+        _unlink_owned_session_marker(active_session_file, session_name)
         return teardown_info
     if keep_session:
         print(
@@ -1568,7 +1615,7 @@ def _teardown_session(
                 flush=True,
             )
         else:
-            active_session_file.unlink(missing_ok=True)
+            _unlink_owned_session_marker(active_session_file, session_name)
         if sess_info.get("unmanaged_sessions"):
             print(
                 f"[teardown] WARNING: unmanaged server-side assignment(s) detected: "
@@ -1579,7 +1626,7 @@ def _teardown_session(
     except Exception as exc:
         print(f"[teardown] WARNING: unable to verify `colab sessions`: {exc}", file=sys.stderr, flush=True)
         if stopped:
-            active_session_file.unlink(missing_ok=True)
+            _unlink_owned_session_marker(active_session_file, session_name)
 
     teardown_info["failed"] = (still_active is True) or (
         not stopped and not teardown_info["verified_gone"]
@@ -1636,6 +1683,10 @@ def cmd_train(
         raise ValueError("--sync-interval-secs must be > 0")
     if args.stop_grace_secs < 0:
         raise ValueError("--stop-grace-secs must be >= 0")
+    if args.no_drive and args.pull_to_mac:
+        raise ValueError(
+            "--pull-to-mac for `train` requires Google Drive (omit --no-drive)."
+        )
 
     forwarded_extra = validate_forwarded_extra_args_stdlib(extra_args)
     validate_forwarded_extra_args_deep(forwarded_extra, sdk_dir=base_sdk)
@@ -1717,10 +1768,11 @@ def cmd_train(
         return 0
 
     run_dir.mkdir(parents=True, exist_ok=True)
-    active_session_file = run_dir / "active_session.json"
+    active_session_file = active_session_marker_path(run_dir, session_name)
     cu_ledger_path = run_dir / "colab_cu_ledger.jsonl"
     summary_path = run_dir / "headless_run_summary.json"
     remote_log_local = run_dir / "remote_train.log"
+    pending_mac_pulls: list[tuple[str, Path]] = []
 
     caf_proc = _start_caffeinate(bool(args.caffeinate))
     session_may_exist = False
@@ -1900,6 +1952,22 @@ def cmd_train(
                 )
                 staged_init_weights = REMOTE_INIT_WEIGHTS_PATH
 
+        with contextlib.suppress(Exception):
+            latest_usage = colab.usage()
+        launch_rem_s, launch_exhausted, _launch_cu = _check_remaining_session_budget(
+            wall_start_mono=wall_start_mono,
+            max_wall_hours=float(args.max_wall_hours),
+            cu_cap=float(args.cu_cap),
+            balance_floor=float(args.balance_floor),
+            gpu=args.gpu,
+            start_balance=start_balance,
+            latest_usage=latest_usage,
+        )
+        if launch_exhausted is not None or launch_rem_s is None or launch_rem_s <= 0.0:
+            raise RuntimeError(
+                f"Training session budget exhausted during setup: {launch_exhausted or 'timeout'}"
+            )
+
         train_cmd = _build_remote_colab_train_cmd(
             args,
             remote_run_dir=remote_run_dir,
@@ -1917,7 +1985,7 @@ def cmd_train(
                 "log_path": REMOTE_TRAIN_LOG,
                 "cmd": train_cmd,
                 "cwd": REMOTE_REPO_DIR,
-                "max_wall_secs": float(args.max_wall_hours) * 3600.0,
+                "max_wall_secs": float(launch_rem_s),
                 "stop_grace_secs": float(args.stop_grace_secs),
                 "prefix": LAUNCH_JSON_PREFIX,
             },
@@ -2034,10 +2102,20 @@ def cmd_train(
                 print(f"[budget] Triggering graceful VM stop: {budget_trigger}", flush=True)
                 _graceful_stop_vm(remote_pid, remote_pgid)
                 log_offset, post_probe = _tail_remote_log(log_offset)
-                if isinstance(post_probe.get("done"), dict):
-                    train_rc = int(post_probe["done"].get("returncode", 143))
+                post_done = post_probe.get("done")
+                if not isinstance(post_done, dict):
+                    for _wait_done in range(3):
+                        _interruptible_sleep(2.0, lambda: False, sleep_fn=sleep_fn)
+                        log_offset, post_probe = _tail_remote_log(log_offset)
+                        post_done = post_probe.get("done")
+                        if isinstance(post_done, dict):
+                            break
+                if isinstance(post_done, dict) and "returncode" in post_done:
+                    train_rc = int(post_done["returncode"])
                 else:
-                    train_rc = 143
+                    # Never fabricate 143 when completion / flush was not confirmed by `.done`.
+                    stop_reason = f"{budget_trigger}:unconfirmed_flush"
+                    train_rc = 1
                 break
 
             # Mid-run Drive syncs: full periodic push vs checkpoint-immediate --skip-mutable push.
@@ -2124,10 +2202,10 @@ def cmd_train(
 
         # Optional post-train GPU evaluation on the same VM before teardown.
         if args.eval_suite and exit_code == 0 and final_push_error is None:
-            if stop_reason != "completed" or mac_stop_requested:
+            if stop_reason != "completed" or train_rc != 0 or mac_stop_requested:
                 print(
-                    f"[eval] Skipping post-train evaluation because training stopped early "
-                    f"({stop_reason}, mac_stop={mac_stop_requested}).",
+                    f"[eval] Skipping post-train evaluation because training did not complete cleanly "
+                    f"(stop_reason={stop_reason}, train_rc={train_rc}, mac_stop={mac_stop_requested}).",
                     flush=True,
                 )
             else:
@@ -2192,13 +2270,7 @@ def cmd_train(
                             token_extractor=token_extractor,
                         )
                         if args.pull_to_mac and not mac_stop_requested:
-                            pull_to_mac_fn(
-                                artifact=eval_artifact,
-                                dest=mac_eval_dst,
-                                remote_prefix=args.remote_prefix,
-                                rclone_remote=args.rclone_remote,
-                                token_extractor=token_extractor,
-                            )
+                            pending_mac_pulls.append((eval_artifact, mac_eval_dst))
                     elif args.pull_to_mac and not mac_stop_requested:
                         mac_eval_dst.mkdir(parents=True, exist_ok=True)
                         for fname in ("manifest.json", "summary.json", "cases.ndjson"):
@@ -2209,16 +2281,9 @@ def cmd_train(
                             )
                     eval_result_summary = {**eval_info, "drive_artifact": eval_artifact}
 
-        # Pull run artifacts back to Mac canonical local run_dir if requested.
+        # Defer Drive-backed Mac downloads until AFTER finally: stops the paid Colab VM.
         if args.pull_to_mac and not args.no_drive and final_push_error is None and not mac_stop_requested:
-            print(f"[drive] Pulling {run_artifact} -> {run_dir}...", flush=True)
-            pull_to_mac_fn(
-                artifact=run_artifact,
-                dest=run_dir,
-                remote_prefix=args.remote_prefix,
-                rclone_remote=args.rclone_remote,
-                token_extractor=token_extractor,
-            )
+            pending_mac_pulls.append((run_artifact, run_dir))
 
         # Preserve non-zero training exit codes (unless graceful budget/signal/watchdog stop).
         graceful_reasons = (
@@ -2337,6 +2402,17 @@ def cmd_train(
             signal.signal(signal.SIGINT, prev_sigint)
             signal.signal(signal.SIGTERM, prev_sigterm)
 
+    # Perform Drive-backed Mac pulls AFTER the paid Colab VM is already stopped.
+    for pull_art, pull_dst in pending_mac_pulls:
+        print(f"[drive] Pulling {pull_art} -> {pull_dst} (VM already stopped)...", flush=True)
+        pull_to_mac_fn(
+            artifact=pull_art,
+            dest=pull_dst,
+            remote_prefix=args.remote_prefix,
+            rclone_remote=args.rclone_remote,
+            token_extractor=token_extractor,
+        )
+
     return exit_code
 
 
@@ -2419,7 +2495,9 @@ def cmd_eval(
 
     tier_min_rate = TIER_MIN_RATE_CU_HR.get(args.gpu, TIER_MIN_RATE_CU_HR["L4"])
     effective_rate_start = max(float(start_usage["rate_cu_hr"]), tier_min_rate)
-    cu_cap_wall_secs = (float(args.cu_cap) / effective_rate_start) * 3600.0
+    balance_headroom = max(0.0, float(start_usage["balance"]) - float(args.balance_floor))
+    effective_cu_budget = min(float(args.cu_cap), balance_headroom)
+    cu_cap_wall_secs = (effective_cu_budget / effective_rate_start) * 3600.0
     effective_eval_timeout = min(EVAL_EXEC_TIMEOUT, float(args.max_wall_hours) * 3600.0, cu_cap_wall_secs)
 
     if args.dry_run:
@@ -2450,8 +2528,9 @@ def cmd_eval(
         else local_eval_suite_dir(args.suite, sdk_dir=base_sdk)
     )
     state_dir.mkdir(parents=True, exist_ok=True)
-    active_session_file = state_dir / "active_session.json"
+    active_session_file = active_session_marker_path(state_dir, session_name)
     cu_ledger_path = state_dir / "colab_cu_ledger.jsonl"
+    pending_eval_mac_pull: tuple[str, Path] | None = None
 
     caf_proc = _start_caffeinate(bool(args.caffeinate))
     session_may_exist = False
@@ -2633,13 +2712,7 @@ def cmd_eval(
                 token_extractor=token_extractor,
             )
             if args.pull_to_mac:
-                pull_to_mac_fn(
-                    artifact=eval_artifact,
-                    dest=mac_eval_dst,
-                    remote_prefix=args.remote_prefix,
-                    rclone_remote=args.rclone_remote,
-                    token_extractor=token_extractor,
-                )
+                pending_eval_mac_pull = (eval_artifact, mac_eval_dst)
         elif args.pull_to_mac:
             mac_eval_dst.mkdir(parents=True, exist_ok=True)
             for fname in ("manifest.json", "summary.json", "cases.ndjson"):
@@ -2700,6 +2773,17 @@ def cmd_eval(
             signal.signal(signal.SIGINT, prev_sigint)
             signal.signal(signal.SIGTERM, prev_sigterm)
 
+    if pending_eval_mac_pull is not None:
+        pull_art, pull_dst = pending_eval_mac_pull
+        print(f"[drive] Pulling {pull_art} -> {pull_dst} (VM already stopped)...", flush=True)
+        pull_to_mac_fn(
+            artifact=pull_art,
+            dest=pull_dst,
+            remote_prefix=args.remote_prefix,
+            rclone_remote=args.rclone_remote,
+            token_extractor=token_extractor,
+        )
+
     return eval_exit_code
 
 
@@ -2710,16 +2794,21 @@ def cmd_eval(
 
 def _discover_local_active_sessions(sdk_dir: Path) -> list[tuple[Path, dict[str, Any]]]:
     found: list[tuple[Path, dict[str, Any]]] = []
+    seen: set[Path] = set()
     for root in (sdk_dir / "training" / "runs", sdk_dir / "evaluation" / "results"):
         if not root.is_dir():
             continue
-        for marker in sorted(root.glob("*/active_session.json")):
-            try:
-                data = json.loads(marker.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    found.append((marker, data))
-            except (OSError, json.JSONDecodeError):
-                found.append((marker, {"corrupt": True}))
+        for pattern in ("*/active_sessions/*.json", "*/active_session.json"):
+            for marker in sorted(root.glob(pattern)):
+                if marker in seen:
+                    continue
+                seen.add(marker)
+                try:
+                    data = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        found.append((marker, data))
+                except (OSError, json.JSONDecodeError):
+                    found.append((marker, {"corrupt": True}))
     return found
 
 
@@ -2787,15 +2876,25 @@ def cmd_stop(
 
     if args.run_name:
         run_name = validate_run_name(args.run_name)
-        marker = local_run_dir(run_name, sdk_dir=base_sdk) / "active_session.json"
-        if marker.is_file():
-            marker_paths.append(marker)
-            with contextlib.suppress(OSError, json.JSONDecodeError):
-                data = json.loads(marker.read_text(encoding="utf-8"))
-                if not session_name and isinstance(data, dict) and data.get("session_name"):
-                    session_name = str(data["session_name"])
+        run_root = local_run_dir(run_name, sdk_dir=base_sdk)
+        run_markers: list[tuple[Path, str]] = []
+        for pattern in ("active_sessions/*.json", "active_session.json"):
+            for marker in sorted(run_root.glob(pattern)):
+                with contextlib.suppress(OSError, json.JSONDecodeError):
+                    data = json.loads(marker.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and data.get("session_name"):
+                        run_markers.append((marker, str(data["session_name"])))
         if not session_name:
-            session_name = default_session_name(run_name)
+            unique_sessions = sorted({sname for _, sname in run_markers})
+            if len(unique_sessions) > 1:
+                raise ValueError(
+                    f"Multiple tracked sessions exist for run {run_name!r}: {unique_sessions}. "
+                    "Pass --session-name explicitly to avoid stopping the wrong VM."
+                )
+            if len(unique_sessions) == 1:
+                session_name = unique_sessions[0]
+            else:
+                session_name = default_session_name(run_name)
 
     if not session_name:
         raise ValueError("Provide --session-name or --run-name to stop a Colab session.")
@@ -2827,7 +2926,7 @@ def cmd_stop(
         return 1
 
     for marker in marker_paths:
-        marker.unlink(missing_ok=True)
+        _unlink_owned_session_marker(marker, session_name)
     return 0
 
 
