@@ -6119,7 +6119,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         1
     );
 
-    // 4. Swift Reflexes powered under -> Move in RangedSiege discards Move, so charge is NOT consumed.
+    // 4. Swift Reflexes powered under -> Block in RangedSiege drops the new Block 4 option, so charge is NOT consumed.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -6131,7 +6131,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
     push_shapeshift_modifier(
         &mut state,
         CARD_WOLFHAWK_SWIFT_REFLEXES,
-        mk_types::modifier::ShapeshiftTarget::Move,
+        mk_types::modifier::ShapeshiftTarget::Block,
     );
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -6146,14 +6146,14 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         epoch,
     )
     .unwrap();
-    // Swift Reflexes stays its untransformed Choice([Ranged 3, Block 3]); legal_actions keeps Ranged (0) in RangedSiege.
+    // Under -> Block, Move 4 becomes Block 4 (filtered out in RangedSiege), leaving [Ranged 3, ReduceAttack -2].
     let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let choice_count = choice_legal
         .actions
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 1);
+    assert_eq!(choice_count, 2);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -6164,7 +6164,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
-    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
     assert_eq!(
         state.active_modifiers.iter().filter(|m| matches!(
             &m.effect,
@@ -6173,7 +6173,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         1
     );
 
-    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 3 option, so charge is NOT consumed.
+    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 4 option, so charge is NOT consumed.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -6206,7 +6206,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 1);
+    assert_eq!(choice_count, 2);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -6459,8 +6459,9 @@ fn shapeshift_type_select_labels_reflect_qualifying_modes() {
             0,
         )
     };
-    // Swift Reflexes offers [Move(0), Attack(1), Block(2)]; Move qualifies via powered Block 3 -> Move 3.
-    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("3 Move"));
+    // Swift Reflexes offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only labels.
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("Attack"));
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 1).as_deref(), Some("Block"));
     // March offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only label.
     assert_eq!(label_for(CARD_MARCH, 0).as_deref(), Some("Attack"));
     // Determination offers [Move(0), Attack(1)]; Attack qualifies via powered Block 5 -> Attack 5.

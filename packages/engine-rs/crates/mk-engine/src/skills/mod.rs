@@ -32,6 +32,39 @@ pub(crate) fn set_skill_placeholder_choice(
     }));
 }
 
+/// Set a `PendingChoice` selecting which attack of a multi-attack enemy to target.
+pub(crate) fn set_enemy_attack_index_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    source: crate::effect_queue::continuation::PendingChoiceSource,
+    enemy_instance_id: &str,
+    num_attacks: usize,
+    target: EnemyAttackIndexTarget,
+) {
+    use crate::effect_queue::continuation::PendingChoiceSource;
+
+    let (card_id, skill_id, unit_instance_id) = match source {
+        PendingChoiceSource::Card(id) => (Some(id), None, None),
+        PendingChoiceSource::Skill(id) => (None, Some(id), None),
+        PendingChoiceSource::Unit(id) => (None, None, Some(id)),
+        PendingChoiceSource::None => (None, None, None),
+    };
+    let pending = &mut state.players[player_idx].pending;
+    pending.stash_turn_start_pending();
+    pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id,
+        skill_id,
+        unit_instance_id,
+        options: vec![CardEffect::Noop; num_attacks],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::EnemyAttackIndex {
+            enemy_instance_id: enemy_instance_id.to_string(),
+            target,
+        },
+    }));
+}
+
 /// Prompt for an attack index when `enemy_instance_id` has multiple attacks, or apply
 /// the single-attack effect immediately otherwise.
 pub(crate) fn resolve_enemy_attack_index_or_apply(
@@ -61,15 +94,13 @@ pub(crate) fn resolve_enemy_attack_index_or_apply(
         .unwrap_or(1);
 
     if num_attacks > 1 {
-        set_skill_placeholder_choice(
+        set_enemy_attack_index_choice(
             state,
             player_idx,
-            skill_id,
+            crate::effect_queue::continuation::PendingChoiceSource::Skill(skill_id.clone()),
+            enemy_instance_id,
             num_attacks,
-            ChoiceResolution::EnemyAttackIndex {
-                enemy_instance_id: enemy_instance_id.to_string(),
-                target,
-            },
+            target,
         );
     } else {
         apply_single_attack(state);

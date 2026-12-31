@@ -119,6 +119,27 @@ pub(crate) fn apply_select_enemy_effects(
     template: &mk_types::pending::SelectEnemyTemplate,
     undo_stack: Option<&mut crate::undo::UndoStack>,
 ) -> Result<(), ApplyError> {
+    apply_select_enemy_effects_with_card(
+        state,
+        player_idx,
+        unit_instance_id,
+        None,
+        enemy_instance_id,
+        template,
+        undo_stack,
+    )
+}
+
+/// Apply the template effects to a chosen enemy, preserving `source_card_id` when invoked by a card.
+pub(crate) fn apply_select_enemy_effects_with_card(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &Option<mk_types::ids::UnitInstanceId>,
+    source_card_id: Option<&mk_types::ids::CardId>,
+    enemy_instance_id: &str,
+    template: &mk_types::pending::SelectEnemyTemplate,
+    undo_stack: Option<&mut crate::undo::UndoStack>,
+) -> Result<(), ApplyError> {
     use mk_types::modifier::{
         EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
     };
@@ -138,7 +159,9 @@ pub(crate) fn apply_select_enemy_effects(
         }
     } else {
         ModifierSource::Card {
-            card_id: mk_types::ids::CardId::from(SELECT_COMBAT_ENEMY),
+            card_id: source_card_id
+                .cloned()
+                .unwrap_or_else(|| mk_types::ids::CardId::from(SELECT_COMBAT_ENEMY)),
             player_id: player_id.clone(),
         }
     };
@@ -283,18 +306,69 @@ pub(crate) fn apply_select_enemy_effects(
 
     // attack_change — NOT blocked by ArcaneImmunity (FAQ S1)
     if template.attack_change != 0 {
-        push_modifier(
-            state,
-            ModifierEffect::EnemyStat {
-                stat: ModEnemyStat::Attack,
-                amount: template.attack_change,
-                minimum: template.attack_minimum,
-                attack_index: None,
-                per_resistance: false,
-                fortified_amount: None,
-                exclude_resistance: None,
-            },
-        );
+        if template.single_attack_only {
+            let num_attacks = state
+                .combat
+                .as_deref()
+                .and_then(|c| {
+                    c.enemies
+                        .iter()
+                        .find(|e| e.instance_id.as_str() == enemy_instance_id)
+                })
+                .and_then(combat_resolution::enemy_definition)
+                .map(mk_data::enemies::attack_count)
+                .unwrap_or(1);
+            let unit_index = match &source {
+                ModifierSource::Unit { unit_index, .. } => Some(*unit_index),
+                _ => None,
+            };
+            if num_attacks > 1 {
+                use crate::effect_queue::continuation::PendingChoiceSource;
+
+                let choice_source = if let Some(uid) = unit_instance_id {
+                    PendingChoiceSource::Unit(uid.clone())
+                } else if let Some(cid) = source_card_id {
+                    PendingChoiceSource::Card(cid.clone())
+                } else {
+                    PendingChoiceSource::None
+                };
+                crate::skills::set_enemy_attack_index_choice(
+                    state,
+                    player_idx,
+                    choice_source,
+                    enemy_instance_id,
+                    num_attacks,
+                    mk_types::pending::EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+                        amount: template.attack_change,
+                        minimum: template.attack_minimum,
+                        unit_index,
+                    },
+                );
+            } else {
+                push_single_attack_reduction_modifier(
+                    state,
+                    player_idx,
+                    enemy_instance_id,
+                    source.clone(),
+                    template.attack_change,
+                    template.attack_minimum,
+                    0,
+                );
+            }
+        } else {
+            push_modifier(
+                state,
+                ModifierEffect::EnemyStat {
+                    stat: ModEnemyStat::Attack,
+                    amount: template.attack_change,
+                    minimum: template.attack_minimum,
+                    attack_index: None,
+                    per_resistance: false,
+                    fortified_amount: None,
+                    exclude_resistance: None,
+                },
+            );
+        }
     }
 
     // nullify_fortified — blocked by ArcaneImmunity
@@ -400,6 +474,60 @@ pub(crate) fn apply_select_enemy_effects(
     }
 
     Ok(())
+}
+
+/// Build a `ModifierSource` for a `SelectCombatEnemy` effect.
+pub(crate) fn select_enemy_modifier_source(
+    player_id: mk_types::ids::PlayerId,
+    card_id: Option<&mk_types::ids::CardId>,
+    unit_index: Option<u32>,
+) -> mk_types::modifier::ModifierSource {
+    if let Some(unit_index) = unit_index {
+        mk_types::modifier::ModifierSource::Unit {
+            unit_index,
+            player_id,
+        }
+    } else {
+        mk_types::modifier::ModifierSource::Card {
+            card_id: card_id
+                .cloned()
+                .unwrap_or_else(|| mk_types::ids::CardId::from(SELECT_COMBAT_ENEMY)),
+            player_id,
+        }
+    }
+}
+
+/// Push a combat-duration attack modifier scoped to one attack index of `enemy_instance_id`.
+pub(crate) fn push_single_attack_reduction_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    enemy_instance_id: &str,
+    source: mk_types::modifier::ModifierSource,
+    amount: i32,
+    minimum: u32,
+    attack_index: usize,
+) {
+    use mk_types::modifier::{EnemyStat as ModEnemyStat, ModifierDuration, ModifierScope};
+
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        MODIFIER_ID,
+        source,
+        ModifierDuration::Combat,
+        ModifierScope::OneEnemy {
+            enemy_id: enemy_instance_id.to_string(),
+        },
+        ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Attack,
+            amount,
+            minimum,
+            attack_index: Some(attack_index as u32),
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+    );
 }
 
 /// Compute `(attack_bonus, block_bonus)` from active modifiers and attached Banner of Glory

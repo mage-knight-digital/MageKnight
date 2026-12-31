@@ -809,17 +809,39 @@ fn wolfhawk_swift_reflexes() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainAttack {
+                    amount: 1,
+                    combat_type: CombatType::Ranged,
+                    element: Element::Physical,
+                },
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        attack_change: -1,
+                        attack_minimum: 0,
+                        single_attack_only: true,
+                        ..SelectEnemyTemplate::new()
+                    },
+                },
+            ],
+        },
         powered_effect: CardEffect::Choice {
             options: vec![
+                CardEffect::GainMove { amount: 4 },
                 CardEffect::GainAttack {
                     amount: 3,
                     combat_type: CombatType::Ranged,
                     element: Element::Physical,
                 },
-                CardEffect::GainBlock {
-                    amount: 3,
-                    element: Element::Physical,
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        attack_change: -2,
+                        attack_minimum: 0,
+                        single_attack_only: true,
+                        ..SelectEnemyTemplate::new()
+                    },
                 },
             ],
         },
