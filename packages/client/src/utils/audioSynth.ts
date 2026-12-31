@@ -43,7 +43,9 @@ export type SynthSoundEvent =
   | "conquestStamp"
   | "dayNightShift"
   | "levelUp"
-  | "offerAcquire";
+  | "offerAcquire"
+  | "marchLaunch"
+  | "pageTurn";
 
 export interface PlaySoundOptions {
   /** Optional mana color pitch offset for `manaInfuse`. */
@@ -1049,6 +1051,51 @@ export function triggerSynthSound(
         attackSec: 0.003,
         decaySec: 0.05,
         gain: 0.1,
+      });
+      break;
+
+    case "marchLaunch":
+      // Warm low brass fifth (D3 + A3) paired with a parchment map unfurl noise sweep (~360ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "triangle",
+        startFreq: 146.83,
+        attackSec: 0.025,
+        decaySec: 0.335,
+        gain: 0.18,
+        filterType: "lowpass",
+        filterFreq: 900,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.02,
+        type: "sawtooth",
+        startFreq: 220.0,
+        attackSec: 0.03,
+        decaySec: 0.31,
+        gain: 0.08,
+        filterType: "lowpass",
+        filterFreq: 900,
+      });
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 620,
+        endFreq: 1450,
+        q: 1.0,
+        attackSec: 0.015,
+        decaySec: 0.24,
+        gain: 0.12,
+      });
+      break;
+
+    case "pageTurn":
+      // Soft bandpass parchment page-turn sweep (850 -> 1850Hz, ~90ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 850,
+        endFreq: 1850,
+        q: 1.2,
+        attackSec: 0.008,
+        decaySec: 0.082,
+        gain: 0.11,
       });
       break;
   }

@@ -106,6 +106,8 @@ const defaultAssignments: Record<SoundEvent, SoundAssignment> = {
   dayNightShift: { soundIds: [], volume: 1.0 },
   levelUp: { soundIds: [], volume: 1.0 },
   offerAcquire: { soundIds: [], volume: 1.0 },
+  marchLaunch: { soundIds: [], volume: 1.0 },
+  pageTurn: { soundIds: [], volume: 1.0 },
 };
 
 function cloneAssignments(): Record<SoundEvent, SoundAssignment> {

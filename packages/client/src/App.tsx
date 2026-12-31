@@ -2,6 +2,13 @@ import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react"
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary";
 import { GameProvider, type OnlineSessionParams } from "./contexts/GameProvider";
 import { MainMenu } from "./components/Setup/MainMenu";
+import { MenuScene, type SetupViewDir } from "./components/Setup/MenuScene";
+import {
+  CURTAIN_MODE_LAUNCH,
+  CURTAIN_MODE_RETURN,
+  LaunchCurtain,
+  type LaunchCurtainMode,
+} from "./components/Setup/LaunchCurtain";
 import {
   SETUP_FILTER_HOTSEAT,
   SETUP_FILTER_SOLO,
@@ -9,6 +16,7 @@ import {
   SETUP_MODE_LOCAL,
 } from "./components/Setup/setupModes";
 import type { CreateOnlineRoomParams } from "./components/Setup/SetupScreen";
+import { playSound } from "./utils/audioManager";
 import {
   OnlineRoomApiError,
   buildGamePath,
@@ -116,10 +124,42 @@ export function App() {
   const [view, setView] = useState<AppView>(() => resolveViewFromLocation());
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [viewDir, setViewDir] = useState<SetupViewDir | undefined>(undefined);
+  const [hasSwitchedMenuPanel, setHasSwitchedMenuPanel] = useState(false);
+  const [joinMenuTitle, setJoinMenuTitle] = useState("Join Game");
+  const [isJoinFullScreen, setIsJoinFullScreen] = useState(false);
+  const [curtain, setCurtain] = useState<{
+    readonly id: number;
+    readonly mode: LaunchCurtainMode;
+    readonly isReady: boolean;
+  } | null>(null);
+  const curtainSeqRef = useRef(0);
   const onlineOpEpochRef = useRef(0);
 
   // Replay mode state
   const [isReplayMode, setIsReplayMode] = useState<boolean>(() => isReplayModeRequested());
+
+  const openLaunchCurtain = useCallback(() => {
+    curtainSeqRef.current += 1;
+    setCurtain({ id: curtainSeqRef.current, mode: CURTAIN_MODE_LAUNCH, isReady: false });
+  }, []);
+
+  const openReturnCurtain = useCallback(() => {
+    curtainSeqRef.current += 1;
+    setCurtain({ id: curtainSeqRef.current, mode: CURTAIN_MODE_RETURN, isReady: true });
+  }, []);
+
+  const handleTableReady = useCallback(() => {
+    setCurtain((prev) =>
+      prev && prev.mode === CURTAIN_MODE_LAUNCH && !prev.isReady
+        ? { ...prev, isReady: true }
+        : prev,
+    );
+  }, []);
+
+  const handleCurtainExited = useCallback(() => {
+    setCurtain(null);
+  }, []);
 
   // Prefetch the PixiJS tabletop GameShell chunk as soon as the user enters Setup/Join
   // so clicking "March out" transitions immediately with zero chunk-load delay or flicker.
@@ -145,6 +185,10 @@ export function App() {
       onlineOpEpochRef.current += 1;
       setIsCreatingRoom(false);
       setCreateError(null);
+      setCurtain(null);
+      setIsJoinFullScreen(false);
+      setJoinMenuTitle("Join Game");
+      setViewDir(undefined);
       setIsReplayMode(isReplayModeRequested());
       setView(resolveViewFromLocation());
     };
@@ -153,24 +197,52 @@ export function App() {
   }, []);
 
   const handleExitReplay = useCallback(() => {
+    playSound("uiClick");
     window.history.pushState(null, "", buildRootPath(window.location.search));
     setIsReplayMode(false);
+    setViewDir(undefined);
     setView({ kind: "menu" });
   }, []);
 
   const navigateToMenu = useCallback(() => {
+    playSound("uiClick");
     onlineOpEpochRef.current += 1;
     setIsCreatingRoom(false);
     setCreateError(null);
     if (extractGameIdFromPath(window.location.pathname)) {
       window.history.pushState(null, "", buildRootPath(window.location.search));
     }
+    const isLeavingGame = view.kind === "local_game" || view.kind === "online_game";
+    const isLeavingSetup =
+      view.kind === "solo" || view.kind === "hotseat" || view.kind === "create";
+    if (view.kind === "join") {
+      setHasSwitchedMenuPanel(true);
+      setViewDir(undefined);
+    } else if (isLeavingSetup) {
+      setHasSwitchedMenuPanel(false);
+      setViewDir("out");
+    } else {
+      setHasSwitchedMenuPanel(false);
+      setViewDir(undefined);
+    }
+    setIsJoinFullScreen(false);
+    setJoinMenuTitle("Join Game");
+    if (isLeavingGame) {
+      openReturnCurtain();
+    } else {
+      setCurtain(null);
+    }
     setView({ kind: "menu" });
-  }, []);
+  }, [openReturnCurtain, view.kind]);
 
-  const handleLocalSetupComplete = useCallback((config: GameConfig) => {
-    setView({ kind: "local_game", config });
-  }, []);
+  const handleLocalSetupComplete = useCallback(
+    (config: GameConfig) => {
+      playSound("marchLaunch");
+      openLaunchCurtain();
+      setView({ kind: "local_game", config });
+    },
+    [openLaunchCurtain],
+  );
 
   const handleCreateOnlineRoom = useCallback(async (params: CreateOnlineRoomParams) => {
     const opEpoch = ++onlineOpEpochRef.current;
@@ -227,6 +299,8 @@ export function App() {
         sessionToken: resp.sessionToken,
       });
       window.history.pushState(null, "", buildGamePath(resp.gameId, window.location.search));
+      playSound("marchLaunch");
+      openLaunchCurtain();
       setView({
         kind: "online_game",
         session: {
@@ -248,7 +322,7 @@ export function App() {
         setIsCreatingRoom(false);
       }
     }
-  }, []);
+  }, [openLaunchCurtain]);
 
   const handleJoinedOnline = useCallback((session: OnlineSessionParams) => {
     saveOnlineSession({
@@ -260,19 +334,32 @@ export function App() {
     if (currentRouteId !== session.gameId.toUpperCase()) {
       window.history.pushState(null, "", buildGamePath(session.gameId, window.location.search));
     }
+    setIsJoinFullScreen(false);
+    playSound("marchLaunch");
+    openLaunchCurtain();
     setView({ kind: "online_game", session });
-  }, []);
+  }, [openLaunchCurtain]);
 
   const handleExitOnline = useCallback(() => {
+    playSound("uiClick");
     if (view.kind === "online_game") {
       clearOnlineSession(view.session.gameId);
     }
     window.history.pushState(null, "", buildRootPath(window.location.search));
+    setIsJoinFullScreen(false);
+    setHasSwitchedMenuPanel(false);
+    setViewDir(undefined);
+    openReturnCurtain();
     setView({ kind: "menu" });
-  }, [view]);
+  }, [openReturnCurtain, view]);
 
   const handleInvalidOnlineSession = useCallback((gameId: string) => {
     clearOnlineSession(gameId);
+    setCurtain(null);
+    setIsJoinFullScreen(false);
+    setJoinMenuTitle("Join Game");
+    setHasSwitchedMenuPanel(false);
+    setViewDir(undefined);
     setView({
       kind: "join",
       initialGameId: gameId,
@@ -281,138 +368,194 @@ export function App() {
     });
   }, []);
 
+  const curtainNode = curtain ? (
+    <LaunchCurtain
+      key={curtain.id}
+      mode={curtain.mode}
+      isReady={curtain.isReady}
+      onExited={handleCurtainExited}
+    />
+  ) : null;
+
   // Replay mode: lazy-load artifact picker and playback shell on demand
   if (isReplayMode) {
     return (
-      <ChunkErrorBoundary surfaceLabel="replay viewer" onReturnToMenu={handleExitReplay}>
-        <Suspense fallback={<div className="loading">Loading replay viewer...</div>}>
-          <LazyReplayModeShell onExitReplay={handleExitReplay} />
-        </Suspense>
-      </ChunkErrorBoundary>
+      <>
+        <ChunkErrorBoundary surfaceLabel="replay viewer" onReturnToMenu={handleExitReplay}>
+          <Suspense fallback={<div className="loading">Loading replay viewer...</div>}>
+            <LazyReplayModeShell onExitReplay={handleExitReplay} />
+          </Suspense>
+        </ChunkErrorBoundary>
+        {curtainNode}
+      </>
     );
   }
 
-  if (view.kind === "menu") {
+  // Keep a single MenuScene mounted across menu ↔ join so the citadel vista stays anchored.
+  if (view.kind === "menu" || view.kind === "join") {
+    const isJoin = view.kind === "join";
     return (
-      <div className="app">
-        <MainMenu
-          onSelectSolo={() => setView({ kind: "solo" })}
-          onSelectCreate={() => {
-            setCreateError(null);
-            setView({ kind: "create" });
-          }}
-          onSelectJoin={() => setView({ kind: "join" })}
-          onSelectHotseat={() => setView({ kind: "hotseat" })}
-          onPrefetchSetup={prefetchSetupScreen}
-          onPrefetchJoin={prefetchJoinGame}
-        />
-      </div>
+      <>
+        <div className="app">
+          <MenuScene
+            title={isJoin ? joinMenuTitle : "Mage Knight"}
+            panelKey={view.kind}
+            viewDir={viewDir}
+            isFullScreen={isJoin && isJoinFullScreen}
+            animatePanelSwap={hasSwitchedMenuPanel}
+          >
+            {isJoin ? (
+              <ChunkErrorBoundary surfaceLabel="join game" onReturnToMenu={navigateToMenu}>
+                <Suspense fallback={<div className="loading">Loading room lookup...</div>}>
+                  <LazyJoinGame
+                    key={view.initialGameId ?? "manual"}
+                    embedded
+                    serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+                    initialGameId={view.initialGameId}
+                    initialError={view.initialError}
+                    onJoined={handleJoinedOnline}
+                    onBackToMenu={navigateToMenu}
+                    onMenuTitleChange={setJoinMenuTitle}
+                    onSceneFullScreenChange={setIsJoinFullScreen}
+                  />
+                </Suspense>
+              </ChunkErrorBoundary>
+            ) : (
+              <MainMenu
+                embedded
+                onSelectSolo={() => {
+                  setViewDir("in");
+                  setView({ kind: "solo" });
+                }}
+                onSelectCreate={() => {
+                  setCreateError(null);
+                  setViewDir("in");
+                  setView({ kind: "create" });
+                }}
+                onSelectJoin={() => {
+                  setHasSwitchedMenuPanel(true);
+                  setViewDir(undefined);
+                  setJoinMenuTitle("Join Game");
+                  setIsJoinFullScreen(false);
+                  setView({ kind: "join" });
+                }}
+                onSelectHotseat={() => {
+                  setViewDir("in");
+                  setView({ kind: "hotseat" });
+                }}
+                onPrefetchSetup={prefetchSetupScreen}
+                onPrefetchJoin={prefetchJoinGame}
+              />
+            )}
+          </MenuScene>
+        </div>
+        {curtainNode}
+      </>
     );
   }
 
   if (view.kind === "solo") {
     return (
-      <div className="app">
-        <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
-          <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
-            <LazySetupScreen
-              mode={SETUP_MODE_LOCAL}
-              scenarioFilter={SETUP_FILTER_SOLO}
-              onBackToMenu={navigateToMenu}
-              onComplete={handleLocalSetupComplete}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      </div>
+      <>
+        <div className="app">
+          <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
+            <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
+              <LazySetupScreen
+                mode={SETUP_MODE_LOCAL}
+                scenarioFilter={SETUP_FILTER_SOLO}
+                viewDir={viewDir}
+                onBackToMenu={navigateToMenu}
+                onComplete={handleLocalSetupComplete}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
+        </div>
+        {curtainNode}
+      </>
     );
   }
 
   if (view.kind === "hotseat") {
     return (
-      <div className="app">
-        <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
-          <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
-            <LazySetupScreen
-              mode={SETUP_MODE_LOCAL}
-              scenarioFilter={SETUP_FILTER_HOTSEAT}
-              onBackToMenu={navigateToMenu}
-              onComplete={handleLocalSetupComplete}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      </div>
+      <>
+        <div className="app">
+          <ChunkErrorBoundary surfaceLabel="game setup" onReturnToMenu={navigateToMenu}>
+            <Suspense fallback={<div className="loading">Preparing adventure...</div>}>
+              <LazySetupScreen
+                mode={SETUP_MODE_LOCAL}
+                scenarioFilter={SETUP_FILTER_HOTSEAT}
+                viewDir={viewDir}
+                onBackToMenu={navigateToMenu}
+                onComplete={handleLocalSetupComplete}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
+        </div>
+        {curtainNode}
+      </>
     );
   }
 
   if (view.kind === "create") {
     return (
-      <div className="app">
-        <ChunkErrorBoundary surfaceLabel="online room setup" onReturnToMenu={navigateToMenu}>
-          <Suspense fallback={<div className="loading">Preparing room setup...</div>}>
-            <LazySetupScreen
-              mode={SETUP_MODE_CREATE_ONLINE}
-              onBackToMenu={navigateToMenu}
-              onCreateOnlineRoom={handleCreateOnlineRoom}
-              isCreatingRoom={isCreatingRoom}
-              createError={createError}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      </div>
-    );
-  }
-
-  if (view.kind === "join") {
-    return (
-      <div className="app">
-        <ChunkErrorBoundary surfaceLabel="join game" onReturnToMenu={navigateToMenu}>
-          <Suspense fallback={<div className="loading">Loading room lookup...</div>}>
-            <LazyJoinGame
-              key={view.initialGameId ?? "manual"}
-              serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
-              initialGameId={view.initialGameId}
-              initialError={view.initialError}
-              onJoined={handleJoinedOnline}
-              onBackToMenu={navigateToMenu}
-            />
-          </Suspense>
-        </ChunkErrorBoundary>
-      </div>
+      <>
+        <div className="app">
+          <ChunkErrorBoundary surfaceLabel="online room setup" onReturnToMenu={navigateToMenu}>
+            <Suspense fallback={<div className="loading">Preparing room setup...</div>}>
+              <LazySetupScreen
+                mode={SETUP_MODE_CREATE_ONLINE}
+                viewDir={viewDir}
+                onBackToMenu={navigateToMenu}
+                onCreateOnlineRoom={handleCreateOnlineRoom}
+                isCreatingRoom={isCreatingRoom}
+                createError={createError}
+              />
+            </Suspense>
+          </ChunkErrorBoundary>
+        </div>
+        {curtainNode}
+      </>
     );
   }
 
   if (view.kind === "online_game") {
     return (
-      <GameProvider
-        key={`${view.session.gameId}:${view.session.sessionToken}`}
-        serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
-        onlineSession={view.session}
-        onExitOnline={handleExitOnline}
-        onInvalidOnlineSession={handleInvalidOnlineSession}
-      >
-        <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline}>
-          <Suspense fallback={<div className="loading">Loading game table...</div>}>
-            <LazyGameShell onReturnToMenu={handleExitOnline} />
-          </Suspense>
-        </ChunkErrorBoundary>
-      </GameProvider>
+      <>
+        <GameProvider
+          key={`${view.session.gameId}:${view.session.sessionToken}`}
+          serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+          onlineSession={view.session}
+          onExitOnline={handleExitOnline}
+          onInvalidOnlineSession={handleInvalidOnlineSession}
+        >
+          <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline}>
+            <Suspense fallback={<div className="loading">Loading game table...</div>}>
+              <LazyGameShell onReturnToMenu={handleExitOnline} onReady={handleTableReady} />
+            </Suspense>
+          </ChunkErrorBoundary>
+        </GameProvider>
+        {curtainNode}
+      </>
     );
   }
 
   // Local Solo / Hotseat: connect to Rust mk-server
   return (
-    <GameProvider
-      serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
-      gameConfig={view.config}
-      seed={RUNTIME_RUST_CONFIG.seed}
-      playerId={RUNTIME_RUST_CONFIG.playerId}
-      onExitLocal={navigateToMenu}
-    >
-      <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu}>
-        <Suspense fallback={<div className="loading">Loading game table...</div>}>
-          <LazyGameShell onReturnToMenu={navigateToMenu} />
-        </Suspense>
-      </ChunkErrorBoundary>
-    </GameProvider>
+    <>
+      <GameProvider
+        serverUrl={RUNTIME_RUST_CONFIG.serverUrl}
+        gameConfig={view.config}
+        seed={RUNTIME_RUST_CONFIG.seed}
+        playerId={RUNTIME_RUST_CONFIG.playerId}
+        onExitLocal={navigateToMenu}
+      >
+        <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu}>
+          <Suspense fallback={<div className="loading">Loading game table...</div>}>
+            <LazyGameShell onReturnToMenu={navigateToMenu} onReady={handleTableReady} />
+          </Suspense>
+        </ChunkErrorBoundary>
+      </GameProvider>
+      {curtainNode}
+    </>
   );
 }

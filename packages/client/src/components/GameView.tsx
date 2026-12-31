@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { Assets } from "pixi.js";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import { UI_ART } from "../assets/ui";
@@ -96,6 +96,7 @@ const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
 
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
+  readonly onReady?: () => void;
   readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
@@ -125,10 +126,17 @@ const AppSurfaceShell = memo(function AppSurfaceShell({
   return <div className={className}>{children}</div>;
 });
 
-export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
+export function GameView({ onReturnToMenu, onReady, debugToggleRef }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
   const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
+  const hasSignaledReadyRef = useRef(false);
+  const hasState = state !== null;
+  useEffect(() => {
+    if (!hasState || hasSignaledReadyRef.current) return;
+    hasSignaledReadyRef.current = true;
+    onReady?.();
+  }, [hasState, onReady]);
   const myPlayer = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { isInCinematic } = useCinematic();

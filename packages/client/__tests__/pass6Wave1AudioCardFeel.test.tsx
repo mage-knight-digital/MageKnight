@@ -393,7 +393,7 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
       try {
         // Trigger every procedural synth event once
         const synthEvents = audioManager.getSynthSoundEvents();
-        expect(synthEvents).toHaveLength(23);
+        expect(synthEvents).toHaveLength(25);
         for (const event of synthEvents) {
           audioManager.playSound(event);
         }
@@ -518,7 +518,7 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
 
       try {
         const allEvents = audioManager.getSoundEvents();
-        expect(allEvents).toHaveLength(26);
+        expect(allEvents).toHaveLength(28);
         for (const event of allEvents) {
           expect(SOUND_EVENT_LABELS[event]).toBeTruthy();
           expect(() => audioManager.playSound(event)).not.toThrow();
