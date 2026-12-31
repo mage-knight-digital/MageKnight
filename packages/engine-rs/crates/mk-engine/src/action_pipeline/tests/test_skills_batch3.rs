@@ -1,7 +1,8 @@
 use super::*;
 use mk_data::cards::{
     CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY,
-    CARD_DODGE_AND_WEAVE, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_BOLT, CARD_MARCH,
+    CARD_DODGE_AND_WEAVE, CARD_FIREBALL, CARD_FLAME_WALL, CARD_HORN_OF_WRATH, CARD_MANA_BOLT,
+    CARD_MARCH,
     CARD_MIND_READ, CARD_OFFERING,
     CARD_PEACEFUL_MOMENT, CARD_PURE_MAGIC, CARD_RITUAL_ATTACK, CARD_SONG_OF_WIND,
     CARD_STOUT_RESOLVE, CARD_TRANQUILITY, CARD_WOUND,
@@ -1330,7 +1331,8 @@ fn mana_overload_covers_all_special_effect_variants() {
     .unwrap();
     assert_eq!(state.players[1].units[0].state, UnitState::Ready);
 
-    // 7. ChooseBonusWithRisk (Stop branch grants GainAttack -> +4 Ranged Fire).
+    // 7. Horn of Wrath powered Choice + Compound([GainAttack, RollDieForWound]) -> Mana Overload
+    //    applies +4 once to the chosen Siege Physical attack.
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut state, 0, ManaColor::Red);
     switch_to_player_1(&mut state);
@@ -1344,38 +1346,35 @@ fn mana_overload_covers_all_special_effect_variants() {
             die_id: None,
         },
     ));
+    let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+        .unwrap()
+        .powered_effect;
     crate::card_play::resolve_paid_card_with_continuation(
         &mut state,
         1,
         crate::card_play::PaidCardCast {
-            card_id: CardId::from(CARD_FIREBALL),
-            mode: mk_types::pending::EffectMode::Basic,
-            effect: mk_types::effect::CardEffect::ChooseBonusWithRisk {
-                bonus_per_roll: 2,
-                combat_type: CombatType::Ranged,
-                element: Element::Fire,
-                accumulated: 4,
-                rolled: false,
-            },
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
+            mode: mk_types::pending::EffectMode::Powered,
+            effect: horn_powered,
             payment: Some(&payment),
             target_color: None,
         },
         Vec::new(),
         Some(&mut undo),
     );
-    // Option 1 = Stop (take accumulated 4 Ranged Fire)
+    // Option 3 = +3 (Siege Physical 8 + RollDieForWound(3))
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
         &mut undo,
         1,
-        &LegalAction::ResolveChoice { choice_index: 1 },
+        &LegalAction::ResolveChoice { choice_index: 3 },
         epoch,
     )
     .unwrap();
     let atk = &state.players[1].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 8);
-    assert_eq!(atk.ranged_elements.fire, 8);
+    assert_eq!(atk.siege, 12);
+    assert_eq!(atk.siege_elements.physical, 12);
     assert!(state.interactive_skill_center.is_empty());
 
     // 8. TerrainBasedBlock (One With The Land powered, Green, Day = Fire Block on Plains cost 2).

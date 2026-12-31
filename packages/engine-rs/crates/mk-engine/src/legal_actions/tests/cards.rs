@@ -2952,7 +2952,8 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
     );
 
     // 3. Block (with Cumbersome enemy): Swiftness basic Move unlocked at indices 0 & 5,
-    //    Determination basic+powered unlocked, Swiftness powered Ranged pruned, sideways Block emitted.
+    //    Determination basic+powered unlocked, Swiftness powered Ranged and Horn of Wrath
+    //    basic/powered pruned, sideways Block emitted.
     let block_cumb_state = build_combat_state(ENEMY_ZOMBIE_HORDE, CombatPhase::Block);
     assert_eq!(
         card_actions_only(&enumerate_legal_actions(&block_cumb_state, 0).actions),
@@ -2960,7 +2961,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
             LegalAction::PlayCardBasic { hand_index: 0, card_id: CardId::from(CARD_SWIFTNESS) },
             LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(CARD_DETERMINATION) },
             LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY) },
-            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(CARD_HORN_OF_WRATH) },
             LegalAction::PlayCardBasic { hand_index: 5, card_id: CardId::from(CARD_SWIFTNESS) },
             LegalAction::PlayCardPowered {
                 hand_index: 1,
@@ -2976,11 +2976,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::White),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 3,
-                card_id: CardId::from(CARD_HORN_OF_WRATH),
-                mana_color: None,
             },
             LegalAction::PlayCardSideways {
                 hand_index: 0,

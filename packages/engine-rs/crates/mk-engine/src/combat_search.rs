@@ -2025,7 +2025,6 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         | CardEffect::ReadyUnitsBudget { .. }
         | CardEffect::ReadyAllUnits
         | CardEffect::EnergyFlow { .. }
-        | CardEffect::ChooseBonusWithRisk { .. }
         | CardEffect::CallToArms
         | CardEffect::DruidicStaffBasic
         | CardEffect::DruidicStaffPowered

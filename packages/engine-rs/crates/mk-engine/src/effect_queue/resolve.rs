@@ -262,23 +262,6 @@ pub(super) fn resolve_one(
         CardEffect::RollDieForWound { die_count } => {
             apply_roll_die_for_wound(state, player_idx, *die_count, undo)
         }
-        CardEffect::ChooseBonusWithRisk {
-            bonus_per_roll,
-            combat_type,
-            element,
-            accumulated,
-            rolled,
-        } => apply_choose_bonus_with_risk(
-            state,
-            BonusWithRiskParams {
-                bonus_per_roll: *bonus_per_roll,
-                combat_type: *combat_type,
-                element: *element,
-                accumulated: *accumulated,
-                rolled: *rolled,
-            },
-            undo,
-        ),
         CardEffect::RollForCrystals { die_count } => {
             apply_roll_for_crystals(state, player_idx, *die_count, undo)
         }

@@ -56,7 +56,7 @@ use crate::vocab::{
 // =============================================================================
 //
 // Preserves the 34-slot v2 wire layout while bumping encoding semantics
-// to v5 (`FEATURE_ENCODING_VERSION = 5`).
+// to v6 (`FEATURE_ENCODING_VERSION = 6`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - Spatial hex/terrain actions (`Move`, `ForcePvpRetreat`, `ResolveHexCostReduction`,
@@ -1861,6 +1861,17 @@ fn enrich_choice_effect_scalars(scalars: &mut [f32], effect: &CardEffect) {
             color: Some(basic_color),
         } => {
             set_mana_color_one_hot(scalars, ManaColor::from(*basic_color));
+        }
+        CardEffect::Compound { effects } => {
+            // Unpack inner effects so compound choice options (e.g., Horn of Wrath powered)
+            // expose their attack/block/mana scalars while preserving the first non-zero amount.
+            for sub in effects {
+                let prev_amount = scalars[SLOT_AMOUNT];
+                enrich_choice_effect_scalars(scalars, sub);
+                if prev_amount != 0.0 {
+                    scalars[SLOT_AMOUNT] = prev_amount;
+                }
+            }
         }
         _ => {}
     }
@@ -4442,6 +4453,48 @@ mod tests {
             ) => u1 == u2 && c1 == c2 && b1 == b2,
             _ => false,
         }
+    }
+
+    #[test]
+    fn enrich_choice_effect_scalars_unpacks_horn_of_wrath_powered_compounds() {
+        let CardEffect::Choice { options } =
+            mk_data::cards::get_card(mk_data::cards::CARD_HORN_OF_WRATH)
+                .unwrap()
+                .powered_effect
+        else {
+            panic!("expected Choice for Horn of Wrath powered");
+        };
+        assert_eq!(options.len(), 6);
+        for (extra, option) in options.iter().enumerate() {
+            let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+            enrich_choice_effect_scalars(&mut scalars, option);
+            assert!(
+                (scalars[SLOT_AMOUNT] - scale((5 + extra) as f32, 10.0)).abs() < 1e-6,
+                "option {extra}: expected amount {}, got {}",
+                5 + extra,
+                scalars[SLOT_AMOUNT]
+            );
+            assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+            assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
+        }
+
+        // Verify trailing unequal amount writes (e.g. Mysterious Box GainFame(1)) do not
+        // overwrite an earlier primary non-zero amount.
+        let compound_with_trailing_fame = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainAttack {
+                    amount: 5,
+                    combat_type: CombatType::Siege,
+                    element: Element::Physical,
+                },
+                CardEffect::GainFame { amount: 1 },
+            ],
+        };
+        let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+        enrich_choice_effect_scalars(&mut scalars, &compound_with_trailing_fame);
+        assert!((scalars[SLOT_AMOUNT] - scale(5.0, 10.0)).abs() < 1e-6);
+        assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+        assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
     }
 
     #[test]

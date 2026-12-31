@@ -375,7 +375,6 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::ActivateBannerProtection => true,
         CardEffect::FamePerEnemyDefeated { .. } => state.combat.is_some(),
         CardEffect::RollDieForWound { .. } => true,
-        CardEffect::ChooseBonusWithRisk { .. } => crate::pvp::is_in_any_combat(state),
         CardEffect::RollForCrystals { .. } => true,
         CardEffect::BookOfWisdom { .. } => super::book_of_wisdom::is_resolvable(state, player_idx),
         CardEffect::TomeOfAllSpells { mode } => {

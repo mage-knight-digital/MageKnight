@@ -46,8 +46,8 @@ class TestV2ExportsAndDimensions(unittest.TestCase):
     def test_v2_exports_and_feature_dimensions(self) -> None:
         import mk_python
 
-        self.assertEqual(mk_python.FEATURE_ENCODING_VERSION, 5)
-        self.assertEqual(mk_python.FEATURE_ENCODING_VERSION_V2, 6)
+        self.assertEqual(mk_python.FEATURE_ENCODING_VERSION, 6)
+        self.assertEqual(mk_python.FEATURE_ENCODING_VERSION_V2, 7)
 
         dims = mk_python.get_feature_dimensions_v2()
         self.assertEqual(list(dims), sorted(dims))
@@ -56,7 +56,7 @@ class TestV2ExportsAndDimensions(unittest.TestCase):
             {
                 "action_id_count": 6,
                 "action_scalar_dim": 34,
-                "encoding_version": 6,
+                "encoding_version": 7,
                 "entity_id_count": 3,
                 "entity_scalar_dim": 64,
                 "num_entity_types": 11,

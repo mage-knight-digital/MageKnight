@@ -85,7 +85,6 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::ActivateBannerProtection
         | CardEffect::FamePerEnemyDefeated { .. }
         | CardEffect::RollDieForWound { .. }
-        | CardEffect::ChooseBonusWithRisk { .. }
         | CardEffect::CircletOfProficiencyBasic
         | CardEffect::CircletOfProficiencyPowered
         | CardEffect::GainAttackBowResolved { .. }

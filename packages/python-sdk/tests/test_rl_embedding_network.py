@@ -489,7 +489,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
             self.assertEqual(payload["encoding_version"], CHECKPOINT_ENCODING_VERSION)
             self.assertEqual(payload["arch_version"], CHECKPOINT_ARCH_VERSION)
             self.assertEqual(CHECKPOINT_VOCABULARY_VERSION, 30)
-            self.assertEqual(CHECKPOINT_ENCODING_VERSION, 6)
+            self.assertEqual(CHECKPOINT_ENCODING_VERSION, 7)
             self.assertEqual(CHECKPOINT_ARCH_VERSION, 3)
             self.assertNotIn("value_normalizer", payload)
 

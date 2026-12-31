@@ -73,8 +73,10 @@ if TYPE_CHECKING:
 # - arch_version 2 (#1704): replaced scalar MSE critic + ValueNormalizer with DistributionalValueHead.
 # - encoding v6 / arch_version 3 (#1673, #1674): Encoder v2 pre-unified flat entity sequence +
 #   EntityTransformerNetwork + PointerActionHead (clean-cut v1 retirement).
+# - encoding v7 (#1771): unpack CardEffect::Compound in shared choice action scalar enrichment
+#   while preserving the first non-zero SLOT_AMOUNT.
 CHECKPOINT_VOCABULARY_VERSION = 30
-CHECKPOINT_ENCODING_VERSION = 6
+CHECKPOINT_ENCODING_VERSION = 7
 CHECKPOINT_ARCH_VERSION = 3
 _LOGIT_CLAMP = 50.0
 MAX_ENTROPY_FLOOR_BOOST_RATIO = 10.0
