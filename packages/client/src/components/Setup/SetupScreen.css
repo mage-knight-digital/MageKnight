@@ -3126,16 +3126,6 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   filter: none;
 }
 :root[data-software-webgl="true"] .setup-adventure__map image,
-:root[data-software-webgl="true"] .setup-beat--enter,
-:root[data-software-webgl="true"] .setup-beat--enter[data-step-dir="forward"],
-:root[data-software-webgl="true"] .setup-beat--enter[data-step-dir="back"],
-:root[data-software-webgl="true"] .setup-menu__art,
-:root[data-software-webgl="true"] .setup-menu__choice-item,
-:root[data-software-webgl="true"] .setup-menu__panel-swap,
-:root[data-software-webgl="true"] .setup-join--swap,
-:root[data-software-webgl="true"] .setup-button--primary.is-just-enabled,
-:root[data-software-webgl="true"] .setup-screen[data-view-dir="in"],
-:root[data-software-webgl="true"] .setup-screen[data-view-dir="out"],
 :root[data-software-webgl="true"] .setup-variant-ledger,
 :root[data-software-webgl="true"] .setup-sig-zoom-backdrop {
   animation: none;

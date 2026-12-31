@@ -81,6 +81,12 @@ function getRuntimeRustConfig(): RuntimeRustConfig {
   };
 }
 
+import {
+  MENU_HISTORY_STATE_KEY,
+  pushMenuViewHistory,
+  resolveViewKindFromHistoryState,
+} from "./components/Setup/menuHistory";
+
 function resolveViewFromLocation(): AppView {
   const routeGameId = extractGameIdFromPath(window.location.pathname);
   if (routeGameId) {
@@ -96,6 +102,10 @@ function resolveViewFromLocation(): AppView {
       };
     }
     return { kind: "join", initialGameId: routeGameId };
+  }
+  const historyView = resolveViewKindFromHistoryState(window.history.state);
+  if (historyView !== "menu") {
+    return { kind: historyView };
   }
   return { kind: "menu" };
 }
@@ -210,7 +220,13 @@ export function App() {
     setIsCreatingRoom(false);
     setCreateError(null);
     if (extractGameIdFromPath(window.location.pathname)) {
-      window.history.pushState(null, "", buildRootPath(window.location.search));
+      window.history.pushState(
+        { [MENU_HISTORY_STATE_KEY]: "menu" },
+        "",
+        buildRootPath(window.location.search),
+      );
+    } else {
+      pushMenuViewHistory("menu");
     }
     const isLeavingGame = view.kind === "local_game" || view.kind === "online_game";
     const isLeavingSetup =
@@ -424,15 +440,18 @@ export function App() {
               <MainMenu
                 embedded
                 onSelectSolo={() => {
+                  pushMenuViewHistory("solo");
                   setViewDir("in");
                   setView({ kind: "solo" });
                 }}
                 onSelectCreate={() => {
                   setCreateError(null);
+                  pushMenuViewHistory("create");
                   setViewDir("in");
                   setView({ kind: "create" });
                 }}
                 onSelectJoin={() => {
+                  pushMenuViewHistory("join");
                   setHasSwitchedMenuPanel(true);
                   setViewDir(undefined);
                   setJoinMenuTitle("Join Game");
@@ -440,6 +459,7 @@ export function App() {
                   setView({ kind: "join" });
                 }}
                 onSelectHotseat={() => {
+                  pushMenuViewHistory("hotseat");
                   setViewDir("in");
                   setView({ kind: "hotseat" });
                 }}
@@ -530,7 +550,11 @@ export function App() {
         >
           <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline}>
             <Suspense fallback={<div className="loading">Loading game table...</div>}>
-              <LazyGameShell onReturnToMenu={handleExitOnline} onReady={handleTableReady} />
+              <LazyGameShell
+                onReturnToMenu={handleExitOnline}
+                onReady={handleTableReady}
+                suppressLoadingOverlay={curtain?.mode === CURTAIN_MODE_LAUNCH}
+              />
             </Suspense>
           </ChunkErrorBoundary>
         </GameProvider>
@@ -551,7 +575,11 @@ export function App() {
       >
         <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu}>
           <Suspense fallback={<div className="loading">Loading game table...</div>}>
-            <LazyGameShell onReturnToMenu={navigateToMenu} onReady={handleTableReady} />
+            <LazyGameShell
+              onReturnToMenu={navigateToMenu}
+              onReady={handleTableReady}
+              suppressLoadingOverlay={curtain?.mode === CURTAIN_MODE_LAUNCH}
+            />
           </Suspense>
         </ChunkErrorBoundary>
       </GameProvider>

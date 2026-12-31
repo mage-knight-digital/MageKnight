@@ -12,9 +12,11 @@ import {
 import {
   CURTAIN_MODE_LAUNCH,
   CURTAIN_MODE_RETURN,
+  LAUNCH_CURTAIN_ATTR,
   LaunchCurtain,
   REDUCED_MOTION_EXIT_MS,
 } from "../components/Setup/LaunchCurtain";
+import { resolveViewKindFromHistoryState } from "../components/Setup/menuHistory";
 import { MainMenu } from "../components/Setup/MainMenu";
 import { MenuScene } from "../components/Setup/MenuScene";
 import { JoinGame } from "../components/Setup/JoinGame";
@@ -76,6 +78,9 @@ describe("Pass 7 Wave 1 — Menu, Setup Wizard & Launch Bridge Transitions", () 
         expect(curtain).not.toBeNull();
         expect(curtain.getAttribute("data-curtain-mode")).toBe("launch");
         expect(curtain.getAttribute("data-curtain-phase")).toBe("holding");
+        expect(dom.happyWindow.document.documentElement.getAttribute(LAUNCH_CURTAIN_ATTR)).toBe(
+          "holding",
+        );
         expect(curtain.getAttribute("role")).toBe("status");
         expect(curtain.textContent).toContain("Preparing the Realm…");
         expect(dom.query(".launch-curtain__compass")).not.toBeNull();
@@ -101,12 +106,47 @@ describe("Pass 7 Wave 1 — Menu, Setup Wizard & Launch Bridge Transitions", () 
         );
         const exitingCurtain = dom.query('[data-testid="launch-curtain"]') as HTMLElement;
         expect(exitingCurtain.getAttribute("data-curtain-phase")).toBe("exiting");
+        expect(dom.happyWindow.document.documentElement.getAttribute(LAUNCH_CURTAIN_ATTR)).toBe(
+          "exiting",
+        );
         expect(exitingCurtain.style.pointerEvents).toBe("none");
         expect(exitingCurtain.getAttribute("aria-hidden")).toBe("true");
         expect(onExited).not.toHaveBeenCalled();
 
         await act(async () => {
           await sleep(60);
+        });
+        expect(onExited).toHaveBeenCalledTimes(1);
+      } finally {
+        dom.unmount();
+      }
+    });
+
+    it("falls back to exiting via maxWaitMs if isReady never arrives", async () => {
+      const onExited = mock(() => {});
+      const dom = mountInDom(
+        <LaunchCurtain
+          mode={CURTAIN_MODE_LAUNCH}
+          isReady={false}
+          onExited={onExited}
+          minHoldMs={15}
+          softCapMs={20}
+          maxWaitMs={45}
+          exitDurationMs={25}
+        />,
+      );
+      try {
+        expect(
+          dom.query('[data-testid="launch-curtain"]')?.getAttribute("data-curtain-phase"),
+        ).toBe("holding");
+        await act(async () => {
+          await sleep(65);
+        });
+        expect(
+          dom.query('[data-testid="launch-curtain"]')?.getAttribute("data-curtain-phase"),
+        ).toBe("exiting");
+        await act(async () => {
+          await sleep(45);
         });
         expect(onExited).toHaveBeenCalledTimes(1);
       } finally {
@@ -341,15 +381,33 @@ describe("Pass 7 Wave 1 — Menu, Setup Wizard & Launch Bridge Transitions", () 
       expect(() => playSound("uiClick")).not.toThrow();
     });
 
-    it("keeps LaunchCurtain.css and SetupScreen.css free of backdrop-filter and transition: all", () => {
+    it("keeps LaunchCurtain.css and SetupScreen.css free of backdrop-filter and transition: all, and holds opaque frame 0 + SW DOM motion", () => {
       const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
       const setupDir = resolve(import.meta.dir, "../components/Setup");
       const launchCss = stripComments(readFileSync(resolve(setupDir, "LaunchCurtain.css"), "utf8"));
       const setupCss = stripComments(readFileSync(resolve(setupDir, "SetupScreen.css"), "utf8"));
       expect(launchCss).not.toMatch(/backdrop-filter/i);
       expect(launchCss).not.toMatch(/transition\s*:\s*all\b/i);
+      expect(launchCss).not.toMatch(/launch-curtain-in\b/);
+      expect(launchCss).toMatch(/launch-curtain-inner-part\s+160ms/);
       expect(setupCss).not.toMatch(/backdrop-filter/i);
       expect(setupCss).not.toMatch(/transition\s*:\s*all\b/i);
+      const swAnimBlock = setupCss.match(
+        /:root\[data-software-webgl="true"\][^{]*\{[^}]*animation:\s*none;/s,
+      );
+      expect(swAnimBlock?.[0] ?? "").not.toContain(".setup-menu__choice-item");
+      expect(swAnimBlock?.[0] ?? "").not.toContain(".setup-beat--enter");
+    });
+
+    it("resolves pre-game browser history views safely for popstate Back/Forward", () => {
+      expect(resolveViewKindFromHistoryState(null)).toBe("menu");
+      expect(resolveViewKindFromHistoryState({})).toBe("menu");
+      expect(resolveViewKindFromHistoryState({ mkView: "invalid" })).toBe("menu");
+      expect(resolveViewKindFromHistoryState({ mkView: "menu" })).toBe("menu");
+      expect(resolveViewKindFromHistoryState({ mkView: "join" })).toBe("join");
+      expect(resolveViewKindFromHistoryState({ mkView: "solo" })).toBe("solo");
+      expect(resolveViewKindFromHistoryState({ mkView: "hotseat" })).toBe("hotseat");
+      expect(resolveViewKindFromHistoryState({ mkView: "create" })).toBe("create");
     });
   });
 });

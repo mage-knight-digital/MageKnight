@@ -97,6 +97,7 @@ const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
   readonly onReady?: () => void;
+  readonly suppressLoadingOverlay?: boolean;
   readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
@@ -126,17 +127,26 @@ const AppSurfaceShell = memo(function AppSurfaceShell({
   return <div className={className}>{children}</div>;
 });
 
-export function GameView({ onReturnToMenu, onReady, debugToggleRef }: GameViewProps = {}) {
+export function GameView({
+  onReturnToMenu,
+  onReady,
+  suppressLoadingOverlay = false,
+  debugToggleRef,
+}: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
   const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
   const hasSignaledReadyRef = useRef(false);
-  const hasState = state !== null;
-  useEffect(() => {
-    if (!hasState || hasSignaledReadyRef.current) return;
+  const signalReadyOnce = useCallback(() => {
+    if (hasSignaledReadyRef.current) return;
     hasSignaledReadyRef.current = true;
     onReady?.();
-  }, [hasState, onReady]);
+  }, [onReady]);
+  const isHeroAuctionActive = state?.phase === GAME_PHASE_SETUP && Boolean(state.heroAuction);
+  useEffect(() => {
+    if (!isHeroAuctionActive) return;
+    signalReadyOnce();
+  }, [isHeroAuctionActive, signalReadyOnce]);
   const myPlayer = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { isInCinematic } = useCinematic();
@@ -519,6 +529,8 @@ export function GameView({ onReturnToMenu, onReady, debugToggleRef }: GameViewPr
           <PixiHexGrid
             onOpenOffer={handleOpenOffer}
             onOpenHealing={handleOpenHealing}
+            onBoardReady={signalReadyOnce}
+            suppressLoadingOverlay={suppressLoadingOverlay}
           />
         </div>
       </main>

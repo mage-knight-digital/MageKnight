@@ -89,6 +89,10 @@ export interface PixiHexGridProps {
   onOpenOffer?: (pane: OfferPane) => void;
   /** Callback when user wants to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Fires once after Pixi initializes and the initial map finishes loading. */
+  onBoardReady?: () => void;
+  /** Hide the internal loading label while an opaque launch curtain covers the viewport. */
+  suppressLoadingOverlay?: boolean;
 }
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
@@ -224,6 +228,8 @@ const HexTooltipController = memo(function HexTooltipController({
 export const PixiHexGrid = memo(function PixiHexGrid({
   onOpenOffer,
   onOpenHealing,
+  onBoardReady,
+  suppressLoadingOverlay = false,
 }: PixiHexGridProps = {}) {
   // Refs for PixiJS objects
   const containerRef = useRef<HTMLDivElement>(null);
@@ -709,6 +715,13 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     isNight,
   });
 
+  const boardReadyFiredRef = useRef(false);
+  useEffect(() => {
+    if (!isInitialized || isLoading || boardReadyFiredRef.current) return;
+    boardReadyFiredRef.current = true;
+    onBoardReady?.();
+  }, [isInitialized, isLoading, onBoardReady]);
+
   useEffect(() => {
     introStatusRef.current = { phase: introPhase, isIntroComplete, isBoardLoading: isLoading };
   }, [introPhase, isIntroComplete, isLoading]);
@@ -932,9 +945,10 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         data-testid="pixi-hex-grid"
       />
 
-      {/* Loading overlay - shown while assets are loading */}
-      {isLoading && (
+      {/* Loading overlay - shown while assets are loading (suppressed under LaunchCurtain) */}
+      {isLoading && !suppressLoadingOverlay && (
         <div
+          data-testid="pixi-loading-overlay"
           style={{
             position: "absolute",
             top: 0,

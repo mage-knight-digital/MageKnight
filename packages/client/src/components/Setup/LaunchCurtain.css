@@ -22,9 +22,18 @@
     radial-gradient(ellipse 90% 90% at 50% 50%, rgb(24 30 44 / 0.88) 0%, rgb(12 16 26 / 0.96) 100%);
 }
 
+/* Frame 0 MUST be fully opaque so underlying connecting/loading text never bleeds through. */
 .launch-curtain[data-curtain-phase="holding"] {
   opacity: 1;
-  animation: launch-curtain-in 140ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
+}
+
+/* Suppress redundant loading overlays behind the opaque launch curtain. */
+:root[data-launch-curtain="holding"] .loading,
+:root[data-launch-curtain="holding"] .loading-screen:not(.error),
+:root[data-launch-curtain="holding"] [data-testid="pixi-loading-overlay"],
+:root[data-launch-curtain="exiting"] [data-testid="pixi-loading-overlay"] {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .launch-curtain[data-curtain-phase="exiting"] {
@@ -44,11 +53,13 @@
   gap: 1rem;
   padding: 2rem;
   text-align: center;
+  opacity: 1;
   transform: scale(1);
 }
 
+/* Fade the compass & label ahead of the slate backdrop (160ms vs 340ms) so they never ghost over incoming board art. */
 .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__inner {
-  animation: launch-curtain-inner-part 340ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: launch-curtain-inner-part 160ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .launch-curtain__compass {
@@ -83,11 +94,6 @@
   color: var(--text-muted, #b8c1cf);
 }
 
-@keyframes launch-curtain-in {
-  from { opacity: 0.85; }
-  to { opacity: 1; }
-}
-
 @keyframes launch-curtain-part {
   from { opacity: 1; }
   to { opacity: 0; }
@@ -99,8 +105,8 @@
 }
 
 @keyframes launch-curtain-inner-part {
-  from { transform: scale(1); }
-  to { transform: scale(1.03); }
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.03); }
 }
 
 @keyframes launch-curtain-compass-settle {
