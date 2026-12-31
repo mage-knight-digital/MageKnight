@@ -41,13 +41,19 @@ import {
 } from "./combatLayout";
 import { CombatClashHerald } from "./CombatClashHerald";
 import {
+  CLASH_HERALD_DELAY_MS,
   COMBAT_PHASE_BOTTOM_CSS_VAR,
   computeCombatSessionKey,
+  computeEnemyArrivalBaseDelayMs,
   DEV_COMBAT_TRANSITION_CLASH,
+  DEV_COMBAT_TRANSITION_REPLAY_ENTRY,
+  ENEMY_ARRIVAL_BASE_DELAY_MS,
+  ENEMY_CARD_ARRIVAL_DELAY_BASE_MS,
   getClashHeraldCopy,
   shouldSuppressCombatEntry,
   subscribeDevCombatTransitionPreview,
 } from "./combatTransitions";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { playSound } from "../../utils/audioManager";
 import { SESSION_MODE_REPLAY } from "../../rust/types";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
@@ -124,7 +130,8 @@ export const CombatOverlay = memo(function CombatOverlay({
   isOfferViewVisible = false,
 }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { state, sendAction, legalActions, events, sessionMode } = useGame();
+  const { state, sendAction, legalActions, events, lastEvents, sessionMode } = useGame();
+  const recentEvents = lastEvents ?? events;
   const cardInteraction = useContext(CardInteractionContext);
   const cardInteractionState = cardInteraction?.state ?? { type: CARD_INTERACTION_STATE_IDLE };
   const cardInteractionDispatch = cardInteraction?.dispatch;
@@ -571,29 +578,37 @@ export const CombatOverlay = memo(function CombatOverlay({
     readonly skipEntry: boolean;
     readonly showHerald: boolean;
     readonly heraldSeq: number;
+    readonly heraldDelayMs: number;
+    readonly entryReplaySeq: number;
     readonly headline: string;
     readonly badge: string | null;
   }>(() => {
-    const skip = shouldSuppressCombatEntry({ combat, events, isReplay: isReplayMode });
+    const skip = shouldSuppressCombatEntry({ combat, events: recentEvents, isReplay: isReplayMode });
     const copy = getClashHeraldCopy(combat);
+    const delayMs = isSoftwareWebGLRenderer() ? 0 : CLASH_HERALD_DELAY_MS;
     return {
       sessionKey: combatSessionKey,
       skipEntry: skip,
       showHerald: !skip,
       heraldSeq: skip ? 0 : 1,
+      heraldDelayMs: skip ? 0 : delayMs,
+      entryReplaySeq: 0,
       headline: copy.headline,
       badge: copy.badge,
     };
   });
 
   if (entryState.sessionKey !== combatSessionKey) {
-    const skip = shouldSuppressCombatEntry({ combat, events, isReplay: isReplayMode });
+    const skip = shouldSuppressCombatEntry({ combat, events: recentEvents, isReplay: isReplayMode });
     const copy = getClashHeraldCopy(combat);
+    const delayMs = isSoftwareWebGLRenderer() ? 0 : CLASH_HERALD_DELAY_MS;
     setEntryState({
       sessionKey: combatSessionKey,
       skipEntry: skip,
       showHerald: !skip,
       heraldSeq: entryState.heraldSeq + (skip ? 0 : 1),
+      heraldDelayMs: skip ? 0 : delayMs,
+      entryReplaySeq: entryState.entryReplaySeq,
       headline: copy.headline,
       badge: copy.badge,
     });
@@ -604,28 +619,41 @@ export const CombatOverlay = memo(function CombatOverlay({
     if (!entryState.showHerald || entryState.heraldSeq === 0) return;
     if (lastPlayedEnterSeqRef.current === entryState.heraldSeq) return;
     lastPlayedEnterSeqRef.current = entryState.heraldSeq;
-    playSound("combatEnter");
-  }, [entryState.showHerald, entryState.heraldSeq]);
+    if (entryState.heraldDelayMs <= 0) {
+      playSound("combatEnter");
+      return;
+    }
+    const timer = window.setTimeout(() => playSound("combatEnter"), entryState.heraldDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [entryState.showHerald, entryState.heraldSeq, entryState.heraldDelayMs]);
 
   const combatRef = useRef(combat);
   useEffect(() => {
     combatRef.current = combat;
   }, [combat]);
 
-  // Listen for PlaytestTab's dev-only Clash Herald preview trigger.
+  // Listen for PlaytestTab's dev-only Clash Herald and Replay Entry triggers.
   useEffect(() => {
     return subscribeDevCombatTransitionPreview((kind) => {
-      if (kind !== DEV_COMBAT_TRANSITION_CLASH) return;
+      if (kind !== DEV_COMBAT_TRANSITION_CLASH && kind !== DEV_COMBAT_TRANSITION_REPLAY_ENTRY) return;
       const copy = getClashHeraldCopy(combatRef.current);
+      const isReplayEntry = kind === DEV_COMBAT_TRANSITION_REPLAY_ENTRY;
       setEntryState((prev) => ({
         ...prev,
+        skipEntry: isReplayEntry ? false : prev.skipEntry,
         showHerald: true,
         heraldSeq: prev.heraldSeq + 1,
+        heraldDelayMs: 0,
+        entryReplaySeq: isReplayEntry ? prev.entryReplaySeq + 1 : prev.entryReplaySeq,
         headline: copy.headline,
         badge: copy.badge,
       }));
     });
   }, []);
+
+  const enemyArrivalDelayMs = computeEnemyArrivalBaseDelayMs(entryState.heraldDelayMs);
+  const enemyCardArrivalDelayMs =
+    enemyArrivalDelayMs + (ENEMY_CARD_ARRIVAL_DELAY_BASE_MS - ENEMY_ARRIVAL_BASE_DELAY_MS);
 
   const handleDismissHerald = useCallback(() => {
     setEntryState((prev) => (prev.showHerald ? { ...prev, showHerald: false } : prev));
@@ -670,6 +698,7 @@ export const CombatOverlay = memo(function CombatOverlay({
           headline={entryState.headline}
           badge={entryState.badge}
           anchorTopPx={heraldAnchorTopPx}
+          delayMs={entryState.heraldDelayMs}
           onDone={handleDismissHerald}
         />
       )}
@@ -766,6 +795,8 @@ export const CombatOverlay = memo(function CombatOverlay({
         hoveredBridgeRef={hoveredTokenBridgeRef}
         combatSessionKey={combatSessionKey}
         skipEntryAnimation={entryState.skipEntry}
+        arrivalBaseDelayMs={enemyArrivalDelayMs}
+        entryReplaySeq={entryState.entryReplaySeq}
       />
       <PixiEnemyCard
         enemies={cards}
@@ -778,6 +809,8 @@ export const CombatOverlay = memo(function CombatOverlay({
         hoveredCardBridgeRef={hoveredCardBridgeRef}
         combatSessionKey={combatSessionKey}
         skipEntryAnimation={entryState.skipEntry}
+        arrivalBaseDelayMs={enemyCardArrivalDelayMs}
+        entryReplaySeq={entryState.entryReplaySeq}
       />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}

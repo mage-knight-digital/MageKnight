@@ -409,6 +409,10 @@ interface PixiEnemyCardProps {
   combatSessionKey?: string;
   /** Skip arrival animation when entering via Undo, replay scrub, or mid-progress reload. */
   skipEntryAnimation?: boolean;
+  /** Delay before action plates rise (sequenced after enemy tokens slam down). */
+  arrivalBaseDelayMs?: number;
+  /** Incremented by PlaytestTab's Replay Entry action to re-run the arrival sequence on demand. */
+  entryReplaySeq?: number;
 }
 
 interface NamePlateHoverRecord {
@@ -1897,6 +1901,8 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   hoveredCardBridgeRef,
   combatSessionKey,
   skipEntryAnimation = false,
+  arrivalBaseDelayMs = ENTRY_DELAY_MS,
+  entryReplaySeq = 0,
 }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
@@ -1933,20 +1939,23 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     animManagerRef,
     isDestroyedRef,
     scheduleTimeout,
+    clearScheduledTimeouts,
   } = usePixiOverlay({
     label: `enemy-cards-${uniqueId}`,
     zIndex: PIXI_Z_INDEX.ENEMY_CARDS,
     onTeardown: handleTeardown,
   });
 
+  const effectiveSessionKey = `${combatSessionKey ?? ""}#${entryReplaySeq}`;
   const arrivedRef = useRef<Set<string>>(new Set());
-  const seenSessionKeyRef = useRef<string | undefined>(combatSessionKey);
+  const seenSessionKeyRef = useRef<string>(effectiveSessionKey);
+  const lastAppliedReplaySeqRef = useRef<number>(entryReplaySeq);
   useEffect(() => {
-    if (seenSessionKeyRef.current !== combatSessionKey) {
-      seenSessionKeyRef.current = combatSessionKey;
+    if (seenSessionKeyRef.current !== effectiveSessionKey) {
+      seenSessionKeyRef.current = effectiveSessionKey;
       arrivedRef.current.clear();
     }
-  }, [combatSessionKey]);
+  }, [effectiveSessionKey]);
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
   );
@@ -2189,6 +2198,23 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     const arrived = arrivedRef.current;
     const renderedCards = renderedCardsRef.current;
     const latestData = latestCardDataRef.current;
+    if (lastAppliedReplaySeqRef.current !== entryReplaySeq) {
+      lastAppliedReplaySeqRef.current = entryReplaySeq;
+      arrived.clear();
+      clearScheduledTimeouts();
+      for (const [id, entry] of renderedCards.entries()) {
+        animationManager.cancel(`card-entry-${id}`);
+        animationManager.cancel(`band3-snap-${id}`);
+        animationManager.cancel(`band3-sheen-${id}`);
+        if (!entry.container.destroyed) {
+          entry.container.parent?.removeChild(entry.container);
+          entry.container.destroy({ children: true });
+        }
+        renderedCards.delete(id);
+        nameplateHoverRecordsRef.current.delete(id);
+        prevBand3StateRef.current.delete(id);
+      }
+    }
 
     latestData.clear();
     const activeIds = new Set<string>();
@@ -2345,7 +2371,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
           duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, ENTRY_DELAY_MS + cardIndex * staggerMs);
+      }, arrivalBaseDelayMs + cardIndex * staggerMs);
     }
 
     if (rebuiltAny) {
@@ -2369,6 +2395,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     buildEnemyCard,
     applyNameplateHoverHighlight,
     skipEntryAnimation,
+    arrivalBaseDelayMs,
+    entryReplaySeq,
+    clearScheduledTimeouts,
   ]);
 
   return null;

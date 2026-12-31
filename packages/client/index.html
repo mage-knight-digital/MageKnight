@@ -59,6 +59,33 @@
       content="Mage Knight Digital — Open-source Rust rules engine, React and PixiJS hex-map web client, and Python reinforcement learning environment"
     />
 
+    <!-- Preload local display & UI fonts during <head> parse (before React boots) without tripping Bun's static HTML bundler -->
+    <script>
+      (function () {
+        if (document.querySelector('link[data-mk-fonts="true"]')) return;
+        var h = document.head;
+        var fonts = [
+          "/fonts/im-fell-english-sc-latin-400-normal.woff2",
+          "/fonts/spectral-latin-400-normal.woff2",
+          "/fonts/spectral-latin-600-normal.woff2",
+        ];
+        for (var i = 0; i < fonts.length; i++) {
+          var p = document.createElement("link");
+          p.rel = "preload";
+          p.as = "font";
+          p.type = "font/woff2";
+          p.href = fonts[i];
+          p.crossOrigin = "anonymous";
+          h.appendChild(p);
+        }
+        var s = document.createElement("link");
+        s.rel = "stylesheet";
+        s.href = "/fonts.css";
+        s.dataset.mkFonts = "true";
+        h.appendChild(s);
+      })();
+    </script>
+
     <!-- Inline SVG Hex-Spire Favicon -->
     <link
       rel="icon"

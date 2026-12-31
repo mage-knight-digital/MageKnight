@@ -63,6 +63,11 @@ import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import { CAMERA_MAX_ZOOM } from "./pixi/types";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
+import {
+  COMBAT_BOARD_HIDE_DELAY_MS,
+  didArriveViaUndo,
+  resolveCombatFocusHex,
+} from "../Combat/combatTransitions";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
 import { ParticleManager } from "./pixi/particles";
@@ -268,7 +273,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   }, []);
 
   // Game state hooks
-  const { state, sendAction, myPlayerId, legalActions, epoch } = useGame();
+  const { state, sendAction, myPlayerId, legalActions, epoch, events, lastEvents } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { startIntro, isIntroComplete, phase: introPhase } = useGameIntro();
@@ -672,8 +677,13 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 
-  // Board <-> Combat camera plunge (1.48x toward hero + clash burst) & restore, cancelled on manual input/resize.
+  // Board <-> Combat gentle camera push onto the engaged hex (clash burst) & restore.
   const hideBoardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isUndoTransition = didArriveViaUndo(lastEvents ?? events);
+  const combatFocusHex = inCombat
+    ? (resolveCombatFocusHex(state?.map, playerPosition, combat) ?? playerPosition ?? null)
+    : null;
+
   useEffect(() => {
     const wasInCombat = prevInCombatRef.current;
     prevInCombatRef.current = inCombat;
@@ -682,7 +692,11 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       clearTimeout(hideBoardTimerRef.current);
       hideBoardTimerRef.current = null;
     }
-    if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+    const skipPlunge =
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      isUndoTransition;
+    if (skipPlunge) {
       preCombatCameraRef.current = null;
       return;
     }
@@ -694,17 +708,17 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         centerY: camera.center.y,
         zoom: camera.zoom,
       };
-      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.48, 1.32));
+      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.28, 1.18));
       camera.targetZoom = targetZoom;
-      if (playerPosition) {
-        const heroPx = hexToPixel(playerPosition);
-        camera.targetCenter.x = heroPx.x;
-        camera.targetCenter.y = heroPx.y;
+      if (combatFocusHex) {
+        const focusPx = hexToPixel(combatFocusHex);
+        camera.targetCenter.x = focusPx.x;
+        camera.targetCenter.y = focusPx.y;
         const particleManager = particleManagerRef.current;
         const layers = layersRef.current;
         if (particleManager && layers) {
-          particleManager.conquestBurst(layers.particles, heroPx);
-          particleManager.magicSparkles(layers.particles, heroPx);
+          particleManager.conquestBurst(layers.particles, focusPx);
+          particleManager.magicSparkles(layers.particles, focusPx);
         }
       }
       clampCameraCenter(camera);
@@ -716,7 +730,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       camera.targetCenter.y = saved.centerY;
       clampCameraCenter(camera);
     }
-  }, [isInitialized, inCombat, playerPosition, cameraRef, cameraReadyRef]);
+  }, [isInitialized, inCombat, combatFocusHex, isUndoTransition, cameraRef, cameraReadyRef]);
 
   useEffect(() => {
     if (!isInitialized) return;
@@ -737,8 +751,13 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       return;
     }
 
-    // Keep the live map visible during the initial plunge so players actually see the zoom-in.
-    if (prefersReducedMotion() || isSoftwareWebGLRenderer() || !isIntroComplete) {
+    // Keep the live map visible during the gentle plunge until the battleground vignette covers it.
+    if (
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      !isIntroComplete ||
+      isUndoTransition
+    ) {
       if (world && isIntroComplete) world.visible = false;
       if (background) background.getContainer().visible = false;
       return;
@@ -748,7 +767,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       hideBoardTimerRef.current = null;
       if (worldRef.current) worldRef.current.visible = false;
       if (backgroundRef.current) backgroundRef.current.getContainer().visible = false;
-    }, 360);
+    }, COMBAT_BOARD_HIDE_DELAY_MS);
 
     return () => {
       if (hideBoardTimerRef.current !== null) {
@@ -756,7 +775,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         hideBoardTimerRef.current = null;
       }
     };
-  }, [isInitialized, inCombat, isIntroComplete]);
+  }, [isInitialized, inCombat, isIntroComplete, isUndoTransition]);
 
   /**
    * Handle tooltip hover events from hex overlays.

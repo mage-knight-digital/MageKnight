@@ -147,7 +147,8 @@ export function GameView({
 }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
-  const { state, legalActions, sendAction, epoch, sessionMode, events } = useGame();
+  const { state, legalActions, sendAction, epoch, sessionMode, events, lastEvents } = useGame();
+  const recentEvents = lastEvents ?? events;
   const hasSignaledReadyRef = useRef(false);
   const signalReadyOnce = useCallback(() => {
     if (hasSignaledReadyRef.current) return;
@@ -340,7 +341,7 @@ export function GameView({
   if (prevActiveCombat !== activeCombat) {
     setPrevActiveCombat(activeCombat);
     if (prevActiveCombat && !activeCombat) {
-      const isUndo = didArriveViaUndo(events);
+      const isUndo = didArriveViaUndo(recentEvents);
       const isReplay = sessionMode === SESSION_MODE_REPLAY;
       const mode: CombatExitMode =
         prevActiveCombat.isCombatWon && !isUndo && !isReplay
@@ -564,6 +565,7 @@ export function GameView({
             <LazyCombatStage
               combat={activeCombat}
               isOfferViewVisible={effectiveOfferViewVisible}
+              skipEntryDelay={didArriveViaUndo(recentEvents) || sessionMode === SESSION_MODE_REPLAY}
             />
           </Suspense>
         </ChunkErrorBoundary>

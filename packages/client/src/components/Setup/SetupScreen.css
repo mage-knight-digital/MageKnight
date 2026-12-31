@@ -43,10 +43,10 @@
   -webkit-font-smoothing: antialiased;
 }
 .setup-screen[data-view-dir="in"] {
-  animation: setup-view-in 360ms var(--ease-out-expo) both;
+  animation: setup-view-in 460ms var(--ease-out-expo) both;
 }
 .setup-screen[data-view-dir="out"] {
-  animation: setup-view-out 360ms var(--ease-out-expo) both;
+  animation: setup-view-out 460ms var(--ease-out-expo) both;
 }
 @keyframes setup-view-in {
   from { opacity: 0; transform: translateX(68px) scale(0.98); }
@@ -308,9 +308,9 @@
 
 /* ---------- beat wrapper ---------- */
 .setup-beat { position: relative; z-index: 10; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.setup-beat--enter { animation: setup-beat-in 360ms var(--ease-out-expo) both; }
-.setup-beat--enter[data-step-dir="forward"] { animation: setup-beat-in-forward 380ms var(--ease-out-expo) both; }
-.setup-beat--enter[data-step-dir="back"] { animation: setup-beat-in-back 360ms var(--ease-out-expo) both; }
+.setup-beat--enter { animation: setup-beat-in 440ms var(--ease-out-expo) both; }
+.setup-beat--enter[data-step-dir="forward"] { animation: setup-beat-in-forward 460ms var(--ease-out-expo) both; }
+.setup-beat--enter[data-step-dir="back"] { animation: setup-beat-in-back 460ms var(--ease-out-expo) both; }
 @keyframes setup-beat-in {
   from { opacity: 0; transform: translateY(22px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -2554,7 +2554,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   filter: saturate(0.96) brightness(0.95) contrast(1.03);
   transform-origin: 70% 48%;
   transition: transform 460ms var(--ease-out-expo);
-  animation: setup-vista-settle 720ms var(--ease-out-expo) both;
+  animation: setup-vista-settle 1050ms var(--ease-out-expo) both;
 }
 .setup-menu--join .setup-menu__art {
   transform: scale(1.06) translateX(-14px);
@@ -2597,7 +2597,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   flex-direction: column;
 }
 .setup-menu__panel-swap {
-  animation: setup-menu-panel-swap 320ms var(--ease-out-expo) both;
+  animation: setup-menu-panel-swap 420ms var(--ease-out-expo) both;
 }
 @keyframes setup-menu-panel-swap {
   from { opacity: 0; transform: translateX(42px); }
@@ -2629,7 +2629,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   margin-bottom: clamp(0.2rem, 0.8vh, 0.45rem);
   object-fit: contain;
   filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.65));
-  animation: setup-crest-drop 460ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+  animation: setup-crest-drop 640ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 @keyframes setup-crest-drop {
   from { opacity: 0; transform: translateY(-16px) scale(0.75) rotate(-18deg); }
@@ -2656,7 +2656,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   opacity: 0.92;
   filter: drop-shadow(0 2px 4px rgb(6 9 16 / 0.6));
   transform-origin: left center;
-  animation: setup-divider-draw 420ms var(--ease-out-expo) 90ms both;
+  animation: setup-divider-draw 580ms var(--ease-out-expo) 140ms both;
 }
 @keyframes setup-divider-draw {
   from { opacity: 0; transform: scaleX(0); }
@@ -2671,8 +2671,8 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   gap: clamp(0.55rem, 1.3vh, 0.85rem);
 }
 .setup-menu__choice-item {
-  animation: setup-choice-enter 360ms var(--ease-out-expo) both;
-  animation-delay: calc(80ms + var(--choice-index, 0) * 65ms);
+  animation: setup-choice-enter 540ms var(--ease-out-expo) both;
+  animation-delay: calc(140ms + var(--choice-index, 0) * 95ms);
 }
 @keyframes setup-choice-enter {
   from { opacity: 0; transform: translateX(-34px); }

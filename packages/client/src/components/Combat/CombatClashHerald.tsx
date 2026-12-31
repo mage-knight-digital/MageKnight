@@ -17,7 +17,7 @@ import {
 } from "./combatTransitions";
 import "./CombatClashHerald.css";
 
-export type ClashHeraldPhase = "entering" | "holding" | "exiting";
+export type ClashHeraldPhase = "waiting" | "entering" | "holding" | "exiting";
 
 export interface CombatClashHeraldProps {
   readonly headline: string;
@@ -25,6 +25,7 @@ export interface CombatClashHeraldProps {
   /** Vertical center in px inside the measured PhaseTrack.bottom .. enemyControlsBottom safe band. */
   readonly anchorTopPx?: number;
   readonly onDone: () => void;
+  readonly delayMs?: number;
   readonly enterMs?: number;
   readonly holdMs?: number;
   readonly exitMs?: number;
@@ -35,14 +36,17 @@ export function CombatClashHerald({
   badge = null,
   anchorTopPx,
   onDone,
+  delayMs = 0,
   enterMs = CLASH_HERALD_ENTER_MS,
   holdMs = CLASH_HERALD_HOLD_MS,
   exitMs = CLASH_HERALD_EXIT_MS,
 }: CombatClashHeraldProps) {
   const reducedMotion = prefersReducedMotion();
-  const [phase, setPhase] = useState<ClashHeraldPhase>(() =>
-    reducedMotion ? "holding" : "entering",
-  );
+  const safeDelayMs = reducedMotion ? 0 : Math.max(0, delayMs);
+  const [phase, setPhase] = useState<ClashHeraldPhase>(() => {
+    if (reducedMotion) return "holding";
+    return safeDelayMs > 0 ? "waiting" : "entering";
+  });
   const onDoneRef = useRef(onDone);
 
   useEffect(() => {
@@ -62,21 +66,30 @@ export function CombatClashHerald({
       };
     }
 
-    const holdTimer = window.setTimeout(() => setPhase("holding"), Math.max(0, enterMs));
-    const exitTimer = window.setTimeout(
-      () => setPhase("exiting"),
-      Math.max(0, enterMs) + Math.max(0, holdMs),
-    );
-    const doneTimer = window.setTimeout(
-      () => onDoneRef.current(),
-      Math.max(0, enterMs) + Math.max(0, holdMs) + Math.max(0, exitMs),
+    const enterAt = safeDelayMs;
+    const holdAt = enterAt + Math.max(0, enterMs);
+    const exitAt = holdAt + Math.max(0, holdMs);
+    const doneAt = exitAt + Math.max(0, exitMs);
+
+    const timers: number[] = [];
+    if (safeDelayMs > 0) {
+      timers.push(window.setTimeout(() => setPhase("entering"), enterAt));
+    }
+    timers.push(
+      window.setTimeout(() => setPhase("holding"), holdAt),
+      window.setTimeout(() => setPhase("exiting"), exitAt),
+      window.setTimeout(() => onDoneRef.current(), doneAt),
     );
     return () => {
-      window.clearTimeout(holdTimer);
-      window.clearTimeout(exitTimer);
-      window.clearTimeout(doneTimer);
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
     };
-  }, [enterMs, exitMs, holdMs, reducedMotion]);
+  }, [safeDelayMs, enterMs, exitMs, holdMs, reducedMotion]);
+
+  if (phase === "waiting") {
+    return null;
+  }
 
   const style: CSSProperties | undefined =
     anchorTopPx !== undefined

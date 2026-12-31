@@ -155,7 +155,12 @@ async function build() {
   if (headCloseIdx === -1) {
     throw new Error(`Expected ${headCloseTag} in index.html`);
   }
-  const injectedTags = `  <link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
+  const fontPreloadTags =
+    '<link rel="preload" as="font" type="font/woff2" href="/fonts/im-fell-english-sc-latin-400-normal.woff2" crossorigin>' +
+    '<link rel="preload" as="font" type="font/woff2" href="/fonts/spectral-latin-400-normal.woff2" crossorigin>' +
+    '<link rel="preload" as="font" type="font/woff2" href="/fonts/spectral-latin-600-normal.woff2" crossorigin>' +
+    '<link rel="stylesheet" href="/fonts.css" data-mk-fonts="true">';
+  const injectedTags = `  ${fontPreloadTags}<link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
   const builtHtml =
     withoutDevScript.slice(0, headCloseIdx) +
     injectedTags +

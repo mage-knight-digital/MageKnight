@@ -18,6 +18,7 @@ import { getDrawableImageSize } from "../../utils/warmedSpriteCanvas";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
+import { COMBAT_BG_FADE_DELAY_MS, COMBAT_BG_FADE_MS } from "./combatTransitions";
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
 
@@ -46,8 +47,8 @@ const SHADE_STOPS: readonly (readonly [at: number, alpha: number])[] = [
   [1, 0.92],
 ];
 
-const FADE_IN_MS = 360;
-const FADE_IN_DELAY_MS = 140;
+const FADE_IN_MS = COMBAT_BG_FADE_MS;
+const FADE_IN_DELAY_MS = COMBAT_BG_FADE_DELAY_MS;
 const FADE_IN_SW_MS = 200;
 const UNFURL_INITIAL_SCALE = 1.14;
 
@@ -142,7 +143,13 @@ function fitCover(sprite: Sprite, texture: Texture, viewport: Viewport): void {
   );
 }
 
-export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
+export interface PixiCombatOverlayProps {
+  readonly skipEntryDelay?: boolean;
+}
+
+export const PixiCombatOverlay = memo(function PixiCombatOverlay({
+  skipEntryDelay = false,
+}: PixiCombatOverlayProps = {}) {
   const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
     label: "battleground",
     zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
@@ -244,11 +251,11 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
       if (hasRevealedRef.current) return;
       hasRevealedRef.current = true;
       if (prefersReducedMotion()) return;
-      if (isSoftwareWebGLRenderer()) {
+      if (isSoftwareWebGLRenderer() || skipEntryDelay) {
         root.alpha = 0;
         animationManager.animate("battleground-fade-in", root, {
           endAlpha: 1,
-          duration: FADE_IN_SW_MS,
+          duration: skipEntryDelay ? 160 : FADE_IN_SW_MS,
           easing: Easing.easeOutQuad,
         });
         return;
@@ -313,7 +320,7 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
     return () => {
       isActive = false;
     };
-  }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
+  }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport, skipEntryDelay]);
 
   return null;
 });

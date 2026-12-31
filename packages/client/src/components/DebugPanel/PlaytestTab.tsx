@@ -35,6 +35,7 @@ import {
 } from "../../utils/devWorldVfxPreview";
 import {
   DEV_COMBAT_TRANSITION_CLASH,
+  DEV_COMBAT_TRANSITION_REPLAY_ENTRY,
   DEV_COMBAT_TRANSITION_VICTORY_EXIT,
   dispatchDevCombatTransitionPreview,
 } from "../Combat/combatTransitions";
@@ -66,7 +67,7 @@ const COMBAT_VFX_PREVIEW_BUTTONS: readonly {
   { kind: DEV_VFX_PREVIEW_BLOCK, label: "Block" },
   { kind: DEV_VFX_PREVIEW_WOUND, label: "Wound" },
   { kind: DEV_VFX_PREVIEW_DEFEAT, label: "Defeat (All)" },
-  { kind: DEV_VFX_PREVIEW_VICTORY, label: "Victory" },
+  { kind: DEV_VFX_PREVIEW_VICTORY, label: "Victory Embers" },
 ];
 
 const PRESET_EXPLORATION = "exploration" as const;
@@ -520,10 +521,18 @@ export function PlaytestTab() {
           <button
             type="button"
             disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_REPLAY_ENTRY)}
+            data-testid="playtest-preview-replay-entry"
+          >
+            Replay Entry
+          </button>
+          <button
+            type="button"
+            disabled={!isInCombat}
             onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_VICTORY_EXIT)}
             data-testid="playtest-preview-victory-exit"
           >
-            Victory Exit
+            Combat Exit (Victory)
           </button>
         </div>
       </div>

@@ -18,7 +18,7 @@ import {
   mountInDom,
 } from "../../__tests__/helpers/domTestHarness";
 import { UI_ART } from "../assets/ui";
-import type { ClientCombatEnemy, ClientCombatState } from "../rust/types";
+import type { ClientCombatEnemy, ClientCombatState, ClientMapState } from "../rust/types";
 import {
   CombatClashHerald,
 } from "../components/Combat/CombatClashHerald";
@@ -28,7 +28,11 @@ import {
   CombatExitOverlay,
 } from "../components/Combat/CombatExitOverlay";
 import {
+  CLASH_HERALD_DELAY_MS,
+  CLASH_HERALD_ENTER_MS,
+  CLASH_HERALD_HOLD_MS,
   computeCombatSessionKey,
+  computeEnemyArrivalBaseDelayMs,
   computeEnemyArrivalDropPx,
   computeEnemyArrivalStaggerMs,
   didArriveViaUndo,
@@ -38,6 +42,7 @@ import {
   ENEMY_ARRIVAL_MAX_DROP_PX,
   getClashHeraldCopy,
   isMidProgressCombat,
+  resolveCombatFocusHex,
   shouldSuppressCombatEntry,
 } from "../components/Combat/combatTransitions";
 import { CombatPhaseTrack } from "../components/Combat/CombatPhaseTrack";
@@ -108,15 +113,21 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       expect(UI_ART.combatClashCrest.startsWith("data:")).toBe(false);
     });
 
-    it("detects Undo events and suppresses entry herald/slams on Undo, replay, or mid-progress combat", () => {
+    it("detects Undo only on the most recent event and re-enables entry herald on subsequent attacks", () => {
       const undoEvents = [{ type: "undone", player_id: "player_1" }] as unknown as RustEvent[];
+      const undoThenAttack = [
+        { type: "undone", player_id: "player_1" },
+        { type: "combat_started", player_id: "player_1" },
+      ] as unknown as RustEvent[];
       const freshCombat = makeCombat();
       expect(didArriveViaUndo(undefined)).toBe(false);
       expect(didArriveViaUndo([])).toBe(false);
       expect(didArriveViaUndo(undoEvents)).toBe(true);
+      expect(didArriveViaUndo(undoThenAttack)).toBe(false);
 
       expect(shouldSuppressCombatEntry({ combat: freshCombat })).toBe(false);
       expect(shouldSuppressCombatEntry({ combat: freshCombat, events: undoEvents })).toBe(true);
+      expect(shouldSuppressCombatEntry({ combat: freshCombat, events: undoThenAttack })).toBe(false);
       expect(shouldSuppressCombatEntry({ combat: freshCombat, isReplay: true })).toBe(true);
 
       expect(isMidProgressCombat(makeCombat({ phase: COMBAT_PHASE_BLOCK }))).toBe(true);
@@ -124,6 +135,48 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       expect(isMidProgressCombat(makeCombat({ enemies: [makeEnemy({ isBlocked: true })] }))).toBe(true);
       expect(isMidProgressCombat(makeCombat({ enemies: [makeEnemy({ isDefeated: true })] }))).toBe(true);
       expect(isMidProgressCombat(freshCombat)).toBe(false);
+    });
+
+    it("resolves combat focus hex across site assault, adjacent rampaging enemy, and fallback", () => {
+      const diggersCombat = makeCombat({ enemies: [makeEnemy({ enemyId: ENEMY_DIGGERS })] });
+      const summonersCombat = makeCombat({
+        enemies: [makeEnemy({ enemyId: ENEMY_ORC_SUMMONERS })],
+      });
+      const baseHex = {
+        terrain: "plains",
+        tileId: "tile_1",
+        site: null,
+        rampagingEnemies: [],
+        ruinsToken: null,
+        shieldTokens: [],
+      };
+      const map = {
+        hexes: {
+          "0,0": {
+            ...baseHex,
+            coord: { q: 0, r: 0 },
+            enemies: [],
+          },
+          "1,0": {
+            ...baseHex,
+            coord: { q: 1, r: 0 },
+            enemies: [{ color: "green", isRevealed: true, tokenId: `${ENEMY_DIGGERS}_1` }],
+          },
+          "0,1": {
+            ...baseHex,
+            coord: { q: 0, r: 1 },
+            enemies: [{ color: "brown", isRevealed: true, tokenId: `${ENEMY_ORC_SUMMONERS}_2` }],
+          },
+        },
+        tiles: [],
+      } as unknown as ClientMapState;
+
+      // Adjacent rampaging engagement matches exact combat enemyId -> (1, 0)
+      expect(resolveCombatFocusHex(map, { q: 0, r: 0 }, diggersCombat)).toEqual({ q: 1, r: 0 });
+      // Site assault on player's own hex takes top priority over adjacent hex
+      expect(resolveCombatFocusHex(map, { q: 0, r: 1 }, summonersCombat)).toEqual({ q: 0, r: 1 });
+      // Missing map falls back to player position
+      expect(resolveCombatFocusHex(null, { q: 2, r: -1 }, diggersCombat)).toEqual({ q: 2, r: -1 });
     });
 
     it("derives Clash Herald copy and fortification modifier chip cleanly", () => {
@@ -156,14 +209,19 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       });
     });
 
-    it("keeps bold enemy arrival drop/scale/stagger within safe 1280x600 bounds", () => {
+    it("sequences enemy arrival slams cleanly after the Clash Herald within safe 1280x600 bounds", () => {
       expect(ENEMY_ARRIVAL_INITIAL_SCALE).toBeLessThanOrEqual(1.45);
       expect(computeEnemyArrivalDropPx(80)).toBe(ENEMY_ARRIVAL_MAX_DROP_PX);
       expect(computeEnemyArrivalDropPx(40)).toBeCloseTo(32.8, 1);
+      expect(ENEMY_ARRIVAL_BASE_DELAY_MS).toBeGreaterThanOrEqual(
+        CLASH_HERALD_DELAY_MS + CLASH_HERALD_ENTER_MS + CLASH_HERALD_HOLD_MS - 40,
+      );
+      expect(computeEnemyArrivalBaseDelayMs(CLASH_HERALD_DELAY_MS)).toBe(ENEMY_ARRIVAL_BASE_DELAY_MS);
+      expect(computeEnemyArrivalBaseDelayMs(0)).toBe(CLASH_HERALD_ENTER_MS + CLASH_HERALD_HOLD_MS - 20);
       const stagger6 = computeEnemyArrivalStaggerMs(6);
       expect(stagger6).toBeLessThanOrEqual(95);
       const lastLandingMs = ENEMY_ARRIVAL_BASE_DELAY_MS + 5 * stagger6 + ENEMY_ARRIVAL_DURATION_MS;
-      expect(lastLandingMs).toBeLessThanOrEqual(1000);
+      expect(lastLandingMs).toBeLessThanOrEqual(1650);
     });
 
     it("keeps combatSessionKey stable across mid-combat state updates and blocks/defeats", () => {
@@ -188,9 +246,9 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
           badge="Fortified site"
           anchorTopPx={240}
           onDone={onDone}
-          enterMs={20}
-          holdMs={25}
-          exitMs={25}
+          enterMs={40}
+          holdMs={80}
+          exitMs={60}
         />,
       );
       try {
@@ -208,17 +266,44 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
         expect(crestImg.getAttribute("src")).not.toBe(UI_ART.combatDefeatedSeal);
 
         await act(async () => {
-          await sleep(30);
+          await sleep(65);
         });
         expect(herald.getAttribute("data-herald-phase")).toBe("holding");
 
         await act(async () => {
-          await sleep(25);
+          await sleep(80);
         });
         expect(herald.getAttribute("data-herald-phase")).toBe("exiting");
 
         await act(async () => {
-          await sleep(35);
+          await sleep(80);
+        });
+        expect(onDone).toHaveBeenCalledTimes(1);
+      } finally {
+        dom.unmount();
+      }
+    });
+
+    it("delays mounting while delayMs > 0 so beat 1 map focus stays uncluttered", async () => {
+      const onDone = mock(() => {});
+      const dom = mountInDom(
+        <CombatClashHerald
+          headline="TO ARMS"
+          onDone={onDone}
+          delayMs={35}
+          enterMs={15}
+          holdMs={15}
+          exitMs={15}
+        />,
+      );
+      try {
+        expect(dom.query('[data-testid="combat-clash-herald"]')).toBeNull();
+        await act(async () => {
+          await sleep(45);
+        });
+        expect(dom.query('[data-testid="combat-clash-herald"]')).not.toBeNull();
+        await act(async () => {
+          await sleep(60);
         });
         expect(onDone).toHaveBeenCalledTimes(1);
       } finally {

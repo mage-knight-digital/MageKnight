@@ -131,6 +131,7 @@
   border: 0;
   border-radius: 6px;
   overflow: hidden;
+  background-color: var(--table-deep, #1b212e);
   box-shadow:
     0 0 0 1px var(--table-ink),
     0 0 0 2.5px var(--brass-trim),
@@ -139,6 +140,12 @@
   cursor: pointer;
   transition: transform var(--dur-fast) var(--ease-out-expo), box-shadow var(--dur-fast);
   animation: tactic-deal 0.45s calc(var(--deal-order) * 70ms) var(--ease-out-expo) backwards;
+}
+
+/* Hold deal-in animation until the tactics sprite sheet has finished decoding. */
+.tactic-row__cards--awaiting-art .tactic-row__card {
+  opacity: 0;
+  animation: none;
 }
 
 .tactic-row__canvas {

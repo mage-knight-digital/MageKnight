@@ -212,6 +212,7 @@ export function GameProvider(props: GameProviderProps) {
 
   const [state, setState] = useState<ClientGameState | null>(null);
   const [events, setEvents] = useState<readonly RustEvent[]>([]);
+  const [lastEvents, setLastEvents] = useState<readonly RustEvent[]>([]);
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
   const [isActionLogEnabled, setActionLogEnabled] = useState(true);
   const [legalActions, setLegalActions] = useState<LegalAction[]>([]);
@@ -297,6 +298,7 @@ export function GameProvider(props: GameProviderProps) {
         setVisiblePlayerId(nextPlayerId);
       }
 
+      setLastEvents([...update.events]);
       if (replaceEvents) {
         setEvents([...update.events]);
       } else if (update.events.length > 0) {
@@ -749,6 +751,7 @@ export function GameProvider(props: GameProviderProps) {
     () => ({
       state,
       events,
+      lastEvents,
       sendAction,
       concedeGame,
       myPlayerId,
@@ -769,6 +772,7 @@ export function GameProvider(props: GameProviderProps) {
     [
       state,
       events,
+      lastEvents,
       sendAction,
       concedeGame,
       myPlayerId,
