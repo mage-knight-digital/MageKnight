@@ -1119,3 +1119,32 @@ fn edge_cases_frontier_explore_parity_and_maze_unit_and_multi_attack_enemy() {
         "mismatched enemy color on rampage hex must still set is_rampaging"
     );
 }
+
+#[test]
+fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
+    use super::static_stats::{
+        write_card_zone_stats, CARD_COMPACT_STATIC_DIM, CARD_FULL_STATIC_DIM,
+        OFFER_CARD_STATIC_DIM,
+    };
+    use mk_data::cards::{
+        CARD_CHILLING_STARE, CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS, CARD_RUSH_OF_ADRENALINE,
+    };
+
+    assert_eq!(CARD_FULL_STATIC_DIM, 59);
+    assert_eq!(CARD_COMPACT_STATIC_DIM, 53);
+    assert_eq!(OFFER_CARD_STATIC_DIM, 47);
+
+    // Slot order in write_powered_by (&mut dst[11..17]): [Red, Blue, Green, White, AnyBasic, Free].
+    let expected: &[(&str, [f32; 6])] = &[
+        (CARD_POWER_OF_CRYSTALS, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0]), // Green + Blue
+        (CARD_EXPLOSIVE_BOLT, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),    // White + Red
+        (CARD_RUSH_OF_ADRENALINE, [1.0, 0.0, 1.0, 0.0, 0.0, 0.0]), // Red + Green
+        (CARD_CHILLING_STARE, [0.0, 1.0, 0.0, 1.0, 0.0, 0.0]),    // Blue + White
+    ];
+
+    for &(card_id, want) in expected {
+        let mut buf = [0.0f32; CARD_FULL_STATIC_DIM];
+        write_card_zone_stats(&mut buf, card_id);
+        assert_eq!(&buf[11..17], want, "multi-hot powered_by mismatch for {card_id}");
+    }
+}

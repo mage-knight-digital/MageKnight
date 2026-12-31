@@ -86,12 +86,20 @@ fn write_card_color(dst: &mut [f32], color: CardColor) {
 
 fn write_powered_by(dst: &mut [f32], powered_by: PoweredBy) {
     debug_assert!(dst.len() >= 6);
+    let set_basic = |dst: &mut [f32], color: BasicManaColor| match color {
+        BasicManaColor::Red => dst[0] = 1.0,
+        BasicManaColor::Blue => dst[1] = 1.0,
+        BasicManaColor::Green => dst[2] = 1.0,
+        BasicManaColor::White => dst[3] = 1.0,
+    };
     match powered_by {
         PoweredBy::None => {}
-        PoweredBy::Single(BasicManaColor::Red) => dst[0] = 1.0,
-        PoweredBy::Single(BasicManaColor::Blue) => dst[1] = 1.0,
-        PoweredBy::Single(BasicManaColor::Green) => dst[2] = 1.0,
-        PoweredBy::Single(BasicManaColor::White) => dst[3] = 1.0,
+        PoweredBy::Single(color) => set_basic(dst, color),
+        // Multi-hot encoding preserves the 6-float slice and RL checkpoint compatibility.
+        PoweredBy::Either(c1, c2) => {
+            set_basic(dst, c1);
+            set_basic(dst, c2);
+        }
         PoweredBy::AnyBasic => dst[4] = 1.0,
         PoweredBy::Free => dst[5] = 1.0,
     }

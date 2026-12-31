@@ -10,7 +10,7 @@ use mk_types::pending::{CardManaPayment, EffectMode, SelectEnemyTemplate};
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_payment::can_pay_from_hand;
-use crate::card_play::{get_effective_sideways_value, is_rule_active};
+use crate::card_play::{get_effective_sideways_value_for_powered_by, is_rule_active};
 use crate::combat_resolution;
 use crate::effect_queue::{
     payment_preserves_effect_resources,
@@ -485,24 +485,8 @@ fn enumerate_powered_card(
     }
 
     match entry.card_def.powered_by {
-        PoweredBy::Single(color) => {
-            if can_pay_from_hand(
-                state,
-                player_idx,
-                entry.card_def,
-                EffectMode::Powered,
-                Some(color),
-                Some(entry.hand_index),
-            ) {
-                powered_actions.push(LegalAction::PlayCardPowered {
-                    hand_index: entry.hand_index,
-                    card_id: entry.card_id.clone(),
-                    mana_color: Some(color),
-                });
-            }
-        }
-        PoweredBy::AnyBasic => {
-            for &color in &ALL_BASIC_MANA_COLORS {
+        PoweredBy::Single(..) | PoweredBy::Either(..) | PoweredBy::AnyBasic => {
+            for color in entry.card_def.powered_by.allowed_colors() {
                 if can_pay_from_hand(
                     state,
                     player_idx,
@@ -549,12 +533,12 @@ fn effective_sideways_value_for_card(
     if is_wound && !is_rule_active(state, player_idx, RuleOverride::WoundsPlayableSideways) {
         return 0;
     }
-    get_effective_sideways_value(
+    get_effective_sideways_value_for_powered_by(
         state,
         player_idx,
         is_wound,
         card_def.card_type,
-        card_def.powered_by.primary_color(),
+        card_def.powered_by,
     )
 }
 

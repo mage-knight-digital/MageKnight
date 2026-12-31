@@ -1762,7 +1762,7 @@ fn extract_max_attack_elements(effect: &mk_types::effect::CardEffect) -> AttackE
 
 fn can_afford_card_powered(state: &GameState, card: &mk_data::cards::CardDefinition) -> bool {
     use mk_data::cards::PoweredBy;
-    use mk_types::enums::{ALL_BASIC_MANA_COLORS, DeedCardType};
+    use mk_types::enums::DeedCardType;
     use mk_types::pending::EffectMode;
 
     // Bounds must include a spell that can become affordable after a mana-generating play.
@@ -1771,8 +1771,8 @@ fn can_afford_card_powered(state: &GameState, card: &mk_data::cards::CardDefinit
     }
 
     let can_pay = |color| crate::card_payment::can_pay(state, 0, card, EffectMode::Powered, color);
-    if card.powered_by == PoweredBy::AnyBasic {
-        return ALL_BASIC_MANA_COLORS.into_iter().any(|color| can_pay(Some(color)));
+    if matches!(card.powered_by, PoweredBy::AnyBasic | PoweredBy::Either(..)) {
+        return card.powered_by.allowed_colors().any(|color| can_pay(Some(color)));
     }
     can_pay(None)
 }

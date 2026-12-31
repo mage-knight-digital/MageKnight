@@ -81,6 +81,8 @@ pub enum PoweredBy {
     None,
     /// Powered by a single specific mana color (most cards).
     Single(BasicManaColor),
+    /// Powered by either of two specific mana colors (UE dual-color advanced actions).
+    Either(BasicManaColor, BasicManaColor),
     /// Powered by any basic mana color (Crystal Joy).
     AnyBasic,
     /// Powered effect exists but costs no mana (artifact ultimates).
@@ -94,6 +96,37 @@ impl PoweredBy {
             PoweredBy::Single(c) => Some(*c),
             _ => None,
         }
+    }
+
+    /// Return whether `color` explicitly matches this card's printed powering color(s).
+    ///
+    /// Returns `false` for `AnyBasic`, `Free`, and `None`.
+    pub fn matches_color(self, color: BasicManaColor) -> bool {
+        match self {
+            PoweredBy::Single(c) => c == color,
+            PoweredBy::Either(c1, c2) => c1 == color || c2 == color,
+            PoweredBy::AnyBasic | PoweredBy::Free | PoweredBy::None => false,
+        }
+    }
+
+    /// Iterate over basic mana colors allowed to power this card (empty for `Free`/`None`).
+    pub fn allowed_colors(self) -> impl Iterator<Item = BasicManaColor> {
+        let colors = match self {
+            PoweredBy::None | PoweredBy::Free => [None, None, None, None],
+            PoweredBy::Single(c) => [Some(c), None, None, None],
+            PoweredBy::Either(c1, c2) => {
+                if c1 == c2 {
+                    [Some(c1), None, None, None]
+                } else {
+                    [Some(c1), Some(c2), None, None]
+                }
+            }
+            PoweredBy::AnyBasic => {
+                let [a, b, c, d] = mk_types::enums::ALL_BASIC_MANA_COLORS;
+                [Some(a), Some(b), Some(c), Some(d)]
+            }
+        };
+        colors.into_iter().flatten()
     }
 }
 
@@ -2084,7 +2117,7 @@ fn explosive_bolt() -> CardDefinition {
         name: "Explosive Bolt",
         color: CardColor::Red, // dual Red/White
         card_type: DeedCardType::AdvancedAction,
-        powered_by: PoweredBy::Single(BasicManaColor::Red), // or White
+        powered_by: PoweredBy::Either(BasicManaColor::White, BasicManaColor::Red),
         basic_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::TakeWound,
@@ -2802,7 +2835,7 @@ fn power_of_crystals() -> CardDefinition {
         name: "Power of Crystals",
         color: CardColor::Green,
         card_type: DeedCardType::AdvancedAction,
-        powered_by: PoweredBy::Single(BasicManaColor::Green),
+        powered_by: PoweredBy::Either(BasicManaColor::Green, BasicManaColor::Blue),
         basic_effect: CardEffect::PowerOfCrystalsBasic,
         powered_effect: CardEffect::PowerOfCrystalsPowered,
         sideways_value: 1,
@@ -2917,7 +2950,7 @@ fn rush_of_adrenaline() -> CardDefinition {
         name: "Rush of Adrenaline",
         color: CardColor::Red,
         card_type: DeedCardType::AdvancedAction,
-        powered_by: PoweredBy::Single(BasicManaColor::Red), // or White
+        powered_by: PoweredBy::Either(BasicManaColor::Red, BasicManaColor::Green),
         basic_effect: CardEffect::RushOfAdrenaline {
             mode: EffectMode::Basic,
         },
@@ -2938,7 +2971,7 @@ fn chilling_stare() -> CardDefinition {
         name: "Chilling Stare",
         color: CardColor::Blue,
         card_type: DeedCardType::AdvancedAction,
-        powered_by: PoweredBy::Single(BasicManaColor::Blue), // or White
+        powered_by: PoweredBy::Either(BasicManaColor::Blue, BasicManaColor::White),
         // Basic: Influence 3 OR select non-ice-resistant enemy → nullify all attack abilities
         basic_effect: CardEffect::Choice {
             options: vec![
@@ -7012,5 +7045,37 @@ mod tests {
             counts[idx] += 1;
         }
         assert_eq!(counts, [6, 6, 6, 6], "each color must have exactly 6 spells");
+    }
+
+    #[test]
+    fn ue_dual_color_cards_have_distinct_either_colors_and_helper_contract() {
+        let expected = [
+            (CARD_POWER_OF_CRYSTALS, BasicManaColor::Green, BasicManaColor::Blue),
+            (CARD_EXPLOSIVE_BOLT, BasicManaColor::White, BasicManaColor::Red),
+            (CARD_RUSH_OF_ADRENALINE, BasicManaColor::Red, BasicManaColor::Green),
+            (CARD_CHILLING_STARE, BasicManaColor::Blue, BasicManaColor::White),
+        ];
+        for (id, c1, c2) in expected {
+            let def = get_card(id).expect("UE card must resolve");
+            assert_eq!(def.powered_by, PoweredBy::Either(c1, c2), "{id}");
+            assert_eq!(def.powered_by.primary_color(), None, "{id}");
+            assert!(def.powered_by.matches_color(c1), "{id} matches {c1:?}");
+            assert!(def.powered_by.matches_color(c2), "{id} matches {c2:?}");
+            let allowed: Vec<_> = def.powered_by.allowed_colors().collect();
+            assert_eq!(allowed, vec![c1, c2], "{id} allowed_colors");
+            for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
+                assert_eq!(
+                    def.powered_by.matches_color(color),
+                    color == c1 || color == c2,
+                    "{id} matches_color({color:?})"
+                );
+            }
+        }
+        for id in all_card_ids() {
+            let def = get_card(id).expect("card must resolve");
+            if let PoweredBy::Either(c1, c2) = def.powered_by {
+                assert_ne!(c1, c2, "{id} must have two distinct colors");
+            }
+        }
     }
 }

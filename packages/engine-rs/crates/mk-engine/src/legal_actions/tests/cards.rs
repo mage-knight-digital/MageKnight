@@ -3524,3 +3524,312 @@ fn pending_choice_prunes_expose_against_fortified_arcane_immune_keeps_ranged() {
         vec![0, 1]
     );
 }
+
+// =========================================================================
+// Ultimate Edition dual-color Advanced Actions (PoweredBy::Either)
+// =========================================================================
+
+#[test]
+fn ue_dual_color_cards_enumerate_both_printed_colors_only() {
+    use mk_data::cards::{
+        CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS, CARD_RUSH_OF_ADRENALINE,
+    };
+    use mk_types::enums::ALL_BASIC_MANA_COLORS;
+
+    let cases: &[(&str, [BasicManaColor; 2])] = &[
+        (CARD_POWER_OF_CRYSTALS, [BasicManaColor::Green, BasicManaColor::Blue]),
+        (CARD_EXPLOSIVE_BOLT, [BasicManaColor::White, BasicManaColor::Red]),
+        (CARD_RUSH_OF_ADRENALINE, [BasicManaColor::Red, BasicManaColor::Green]),
+        (CARD_CHILLING_STARE, [BasicManaColor::Blue, BasicManaColor::White]),
+    ];
+
+    for &(card_id, [c1, c2]) in cases {
+        let powered_colors = |tokens: &[BasicManaColor]| -> Vec<BasicManaColor> {
+            let mut state = setup_game(vec![card_id]);
+            state.source.dice.clear();
+            for &color in tokens {
+                state.players[0].pure_mana.push(ManaToken {
+                    color: color.into(),
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+            if card_id == CARD_EXPLOSIVE_BOLT || card_id == CARD_CHILLING_STARE {
+                // Ensure combat/valid targets don't restrict enumeration for Explosive Bolt.
+                let (combat_state, _) = setup_card_combat(card_id, &[ENEMY_PROWLERS]);
+                state = combat_state;
+                state.source.dice.clear();
+                for &color in tokens {
+                    state.players[0].pure_mana.push(ManaToken {
+                        color: color.into(),
+                        source: ManaTokenSource::Effect,
+                        cannot_power_spells: false,
+                    });
+                }
+            }
+            let legal = enumerate_legal_actions(&state, 0);
+            legal
+                .actions
+                .iter()
+                .filter_map(|a| match a {
+                    LegalAction::PlayCardPowered {
+                        card_id: aid,
+                        mana_color: Some(color),
+                        ..
+                    } if aid.as_str() == card_id => Some(*color),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Both printed colors available -> 2 actions in exact printed order.
+        assert_eq!(
+            powered_colors(&[c1, c2]),
+            vec![c1, c2],
+            "{card_id} must enumerate both {c1:?} and {c2:?}"
+        );
+        // Each individual printed color -> 1 action.
+        assert_eq!(powered_colors(&[c1]), vec![c1], "{card_id} must accept {c1:?}");
+        assert_eq!(powered_colors(&[c2]), vec![c2], "{card_id} must accept {c2:?}");
+        // Only the other two basic colors -> 0 actions.
+        let others: Vec<BasicManaColor> = ALL_BASIC_MANA_COLORS
+            .into_iter()
+            .filter(|&c| c != c1 && c != c2)
+            .collect();
+        assert_eq!(
+            powered_colors(&others),
+            Vec::<BasicManaColor>::new(),
+            "{card_id} must reject non-printed colors {others:?}"
+        );
+    }
+}
+
+#[test]
+fn explosive_bolt_gold_die_mana_source_select_resolves() {
+    use mk_data::cards::CARD_EXPLOSIVE_BOLT;
+    use mk_types::ids::SourceDieId;
+    use mk_types::pending::ChoiceResolution;
+
+    let (mut state, mut undo) = setup_card_combat(CARD_EXPLOSIVE_BOLT, &[ENEMY_PROWLERS]);
+    state.time_of_day = TimeOfDay::Day;
+    state.source.dice.clear();
+    state.source.dice.push(SourceDie {
+        id: SourceDieId::from("gold_0"),
+        color: ManaColor::Gold,
+        is_depleted: false,
+        taken_by_player_id: None,
+    });
+    state.players[0].crystals.white = 1;
+
+    let epoch = state.action_epoch;
+    let play_white = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_EXPLOSIVE_BOLT),
+        mana_color: Some(BasicManaColor::White),
+    };
+    crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &play_white, epoch)
+        .expect("playing Explosive Bolt with White mana should succeed");
+
+    let gold_choice_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            ChoiceResolution::ManaSourceSelect { payments, .. } => {
+                assert_eq!(payments.len(), 2, "expected White crystal and Gold die options");
+                payments
+                    .iter()
+                    .position(|p| p.colored_source().color() == ManaColor::Gold)
+                    .expect("expected Gold die option in ManaSourceSelect")
+            }
+            other => panic!("expected ManaSourceSelect, got {other:?}"),
+        },
+        other => panic!("expected active choice, got {other:?}"),
+    };
+
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: gold_choice_idx,
+        },
+        epoch,
+    )
+    .expect("selecting Gold die for Either(White, Red) card must pass payment_is_available");
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].crystals.white, 1, "White crystal must remain unspent");
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+}
+
+#[test]
+fn explosive_bolt_invalid_color_forging_rejected_by_apply_checked_action() {
+    use mk_data::cards::CARD_EXPLOSIVE_BOLT;
+    use mk_types::pending::EffectMode;
+
+    let (mut state, mut undo) = setup_card_combat(CARD_EXPLOSIVE_BOLT, &[ENEMY_PROWLERS]);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let before = state.clone();
+    let epoch = state.action_epoch;
+
+    let forged = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_EXPLOSIVE_BOLT),
+        mana_color: Some(BasicManaColor::Blue),
+    };
+    let res = crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &forged, epoch);
+    assert!(res.is_err(), "forged Blue payment for Explosive Bolt must fail");
+    assert_eq!(state.players[0].hand, before.players[0].hand);
+    assert_eq!(state.players[0].pure_mana, before.players[0].pure_mana);
+    assert_eq!(state.action_epoch, before.action_epoch);
+    assert!(
+        crate::card_payment::cost(
+            &mk_data::cards::get_card(CARD_EXPLOSIVE_BOLT).unwrap(),
+            EffectMode::Powered,
+            Some(BasicManaColor::Blue),
+        )
+        .is_none()
+    );
+    assert!(
+        crate::card_payment::cost(
+            &mk_data::cards::get_card(CARD_EXPLOSIVE_BOLT).unwrap(),
+            EffectMode::Powered,
+            None,
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn universal_power_matches_both_colors_of_dual_color_cards() {
+    use mk_data::cards::{
+        CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS, CARD_RUSH_OF_ADRENALINE,
+    };
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        SidewaysCondition,
+    };
+
+    let push_universal_power = |state: &mut GameState, color: BasicManaColor| {
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("up_base"),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from("universal_power"),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::SidewaysValue {
+                new_value: 3,
+                for_wounds: false,
+                condition: None,
+                mana_color: None,
+                for_card_types: vec![],
+                activation_group: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("up_match"),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from("universal_power"),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::SidewaysValue {
+                new_value: 4,
+                for_wounds: false,
+                condition: Some(SidewaysCondition::WithManaMatchingColor),
+                mana_color: Some(color),
+                for_card_types: vec![],
+                activation_group: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+    };
+
+    let sideways_val = |mana: BasicManaColor, card_id: &str| -> u32 {
+        let mut state = setup_game(vec![card_id]);
+        push_universal_power(&mut state, mana);
+        let def = mk_data::cards::get_card(card_id).unwrap();
+        crate::card_play::get_effective_sideways_value_for_powered_by(
+            &state,
+            0,
+            false,
+            def.card_type,
+            def.powered_by,
+        )
+    };
+
+    // White matches Explosive Bolt (White/Red) and Chilling Stare (Blue/White), not others.
+    assert_eq!(sideways_val(BasicManaColor::White, CARD_EXPLOSIVE_BOLT), 4);
+    assert_eq!(sideways_val(BasicManaColor::White, CARD_CHILLING_STARE), 4);
+    assert_eq!(sideways_val(BasicManaColor::White, CARD_RUSH_OF_ADRENALINE), 3);
+    assert_eq!(sideways_val(BasicManaColor::White, CARD_POWER_OF_CRYSTALS), 3);
+
+    // Red matches Explosive Bolt (White/Red) and Rush of Adrenaline (Red/Green), not others.
+    assert_eq!(sideways_val(BasicManaColor::Red, CARD_EXPLOSIVE_BOLT), 4);
+    assert_eq!(sideways_val(BasicManaColor::Red, CARD_RUSH_OF_ADRENALINE), 4);
+    assert_eq!(sideways_val(BasicManaColor::Red, CARD_CHILLING_STARE), 3);
+    assert_eq!(sideways_val(BasicManaColor::Red, CARD_POWER_OF_CRYSTALS), 3);
+
+    // Actual sideways execution path uses full PoweredBy (not primary_color).
+    let mut state = setup_game(vec![CARD_CHILLING_STARE]);
+    push_universal_power(&mut state, BasicManaColor::White);
+    let granted = crate::card_play::play_card_sideways_with_value(
+        &mut state,
+        0,
+        0,
+        SidewaysAs::Move,
+    )
+    .unwrap();
+    assert_eq!(granted, 4, "Chilling Stare (Blue/White) must get 4 sideways with White Universal Power");
+}
+
+#[test]
+fn dual_color_card_played_event_records_chosen_mana_color() {
+    use mk_data::cards::CARD_POWER_OF_CRYSTALS;
+    use mk_types::events::GameEvent;
+
+    let mut state = setup_game(vec![CARD_POWER_OF_CRYSTALS]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let epoch = state.action_epoch;
+    let res = crate::action_pipeline::apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .expect("powering Power of Crystals with Blue should succeed");
+
+    let played_color = res.events.iter().find_map(|e| match e {
+        GameEvent::CardPlayed {
+            card_id,
+            mana_color,
+            ..
+        } if card_id.as_str() == CARD_POWER_OF_CRYSTALS => *mana_color,
+        _ => None,
+    });
+    assert_eq!(played_color, Some(BasicManaColor::Blue));
+}
