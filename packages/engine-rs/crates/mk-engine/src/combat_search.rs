@@ -5973,4 +5973,68 @@ mod tests {
         assert!(state_can_exceed_score_bound(&state));
         assert!(state_has_special_defeat_or_armor_reduction(&state));
     }
+
+    #[test]
+    fn search_combat_handles_flame_wave_per_enemy_scaling() {
+        let def = mk_data::cards::get_card(mk_data::cards::CARD_FLAME_WALL).unwrap();
+        assert!(contains_scaled_attack(
+            &def.powered_effect,
+            CombatPhase::Attack,
+            false
+        ));
+        assert!(!contains_scaled_attack(
+            &def.powered_effect,
+            CombatPhase::RangedSiege,
+            false
+        ));
+        assert!(effect_has_special_defeat_or_armor_reduction(&def.powered_effect));
+
+        let dragon = mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_SWAMP_DRAGON,
+            1,
+        );
+        let prowlers_1 = mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_PROWLERS,
+            1,
+        );
+        let prowlers_2 = mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_PROWLERS,
+            2,
+        );
+        let mut state = setup_combat_state(
+            &[dragon.as_str(), prowlers_1.as_str(), prowlers_2.as_str()],
+            vec![mk_data::cards::CARD_FLAME_WALL],
+        );
+        state.time_of_day = mk_types::enums::TimeOfDay::Night;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(mk_types::state::ManaToken {
+            color: mk_types::enums::ManaColor::Red,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].pure_mana.push(mk_types::state::ManaToken {
+            color: mk_types::enums::ManaColor::Black,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::Attack;
+        for enemy in &mut combat.enemies {
+            enemy.is_blocked = true;
+            enemy.damage_assigned = true;
+        }
+        assert!(state_has_special_defeat_or_armor_reduction(&state));
+
+        let result = search_combat(
+            &state,
+            &CombatSearchConfig {
+                node_limit: 5_000,
+                seed_rollouts: 0,
+                ..Default::default()
+            },
+        );
+        // Swamp Dragon (armor 9, fame 7) requires Flame Wave's 5 + 2*3 = 11 Fire Attack.
+        // Base 5 or hardcoded 7 can only defeat the two Prowlers (fame 4).
+        assert_eq!(result.fame_gained, 7);
+    }
 }

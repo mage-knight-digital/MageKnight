@@ -5,7 +5,8 @@ use arrayvec::ArrayVec;
 use mk_data::cards::{
     CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_PROTECTION, CARD_BURNING_SHIELD,
     CARD_CHARM, CARD_CHILL, CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_CURE,
-    CARD_DEMOLISH, CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_MAGIC_TALENT,
+    CARD_DEMOLISH, CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_FLAME_WALL,
+    CARD_MAGIC_TALENT,
     CARD_MANA_BOLT, CARD_MARCH, CARD_MIST_FORM, CARD_RAGE, CARD_RUBY_RING, CARD_SHIELD_BASH,
     CARD_TOME_OF_ALL_SPELLS, CARD_TOVAK_COLD_TOUGHNESS, CARD_TREMOR, CARD_WHIRLWIND,
     CARD_WINGS_OF_WIND,
@@ -1211,6 +1212,65 @@ fn per_enemy_union_count_modifier_persistence_and_phase_skip() {
     assert!(state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_TEST_COMBAT), "Combat mod persists into Melee");
     finish_pvp_combat(&mut state);
     assert!(!state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_TEST_COMBAT), "Combat mod expires after PvP");
+}
+
+#[test]
+fn flame_wave_scales_per_enemy_in_pvp() {
+    let (mut state, mut undo) =
+        setup_pvp(41, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    // Opponent Hero + 2 ready unwounded units -> N = 3 -> 11 Fire Attack / 13 Fire Block.
+    give_unit(&mut state, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    give_unit(&mut state, 1, U_B, UNIT_FIRE_MAGES, UnitState::Ready, false);
+    state.players[0].position = state.players[1].position;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_FLAME_WALL)];
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Black,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.pvp_combat.as_mut().unwrap().phase = PvpCombatPhase::Melee;
+    state.pvp_combat.as_mut().unwrap().sub_phase = PvpSubPhase::Attack;
+    state.pvp_combat.as_mut().unwrap().current_attacker_id = Some(PlayerId::from(P0));
+    assert_eq!(pvp_enemy_count(&state, 0), 3);
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FLAME_WALL),
+            mana_color: Some(BasicManaColor::Red),
+        },
+    );
+    match state.players[0].pending.active.as_ref() {
+        Some(mk_types::pending::ActivePending::Choice(choice)) => {
+            assert!(matches!(
+                choice.options.as_slice(),
+                [
+                    CardEffect::GainAttack {
+                        amount: 11,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    },
+                    CardEffect::GainBlock {
+                        amount: 13,
+                        element: Element::Fire,
+                    },
+                ]
+            ));
+        }
+        other => panic!("Expected scaled Flame Wave choice in PvP, got {other:?}"),
+    }
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.fire, 11);
 }
 
 // =============================================================================
