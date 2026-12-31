@@ -3,10 +3,10 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{
-    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BURNING_SHIELD, CARD_CHARM, CARD_CHILL,
-    CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_CURE, CARD_DEMOLISH,
-    CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_MAGIC_TALENT, CARD_MANA_BOLT,
-    CARD_MARCH, CARD_MIST_FORM, CARD_RAGE, CARD_RUBY_RING, CARD_SHIELD_BASH,
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_PROTECTION, CARD_BURNING_SHIELD,
+    CARD_CHARM, CARD_CHILL, CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_CURE,
+    CARD_DEMOLISH, CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_MAGIC_TALENT,
+    CARD_MANA_BOLT, CARD_MARCH, CARD_MIST_FORM, CARD_RAGE, CARD_RUBY_RING, CARD_SHIELD_BASH,
     CARD_TOME_OF_ALL_SPELLS, CARD_TOVAK_COLD_TOUGHNESS, CARD_TREMOR, CARD_WHIRLWIND,
     CARD_WINGS_OF_WIND,
 };
@@ -1803,6 +1803,98 @@ fn banner_fear_wounded_ready_unit_rejected_in_pvp() {
             .unwrap()
             .total_attack,
         attack_before
+    );
+}
+
+#[test]
+fn banner_of_protection_pvp_parity() {
+    use mk_engine::client_state::to_client_state;
+    use mk_types::enums::ResistanceElement;
+
+    let (mut state, mut undo) =
+        setup_pvp(7, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    state.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+        unit_instance_id: UnitInstanceId::from(U_A),
+        is_used_this_round: false,
+    });
+
+    // Client PvP projection reflects Armor 3 + 1 = 4 and [Fire, Ice] resistances.
+    let view = to_client_state(&state, &PlayerId::from(P0));
+    let stats = view
+        .pvp_combat
+        .as_ref()
+        .unwrap()
+        .unit_stats
+        .get(&UnitInstanceId::from(U_A))
+        .unwrap();
+    assert_eq!(stats.effective_armor, 4);
+    assert_eq!(
+        stats.effective_resistances,
+        vec![ResistanceElement::Fire, ResistanceElement::Ice]
+    );
+
+    // Damage cost doubles for Fire, Ice, and ColdFire (4 * 2 = 8), not Physical (4).
+    let fire = ElementalValues { fire: 1, ..Default::default() };
+    let ice = ElementalValues { ice: 1, ..Default::default() };
+    let cold_fire = ElementalValues { cold_fire: 1, ..Default::default() };
+    let physical = ElementalValues { physical: 1, ..Default::default() };
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &fire), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &ice), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &cold_fire), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &physical), Some(4));
+
+    // Red Demolish (blocked by Fire resistance) must not reduce armor.
+    give_mana(&mut state, 0, ManaColor::Red);
+    play_card_basic(&mut state, &mut undo, 0, CARD_DEMOLISH);
+    assert_eq!(pvp_effective_unit_armor(&state, 1, 0), Some(4));
+
+    // Blue card armor modifier (blocked by Ice resistance) must not reduce armor.
+    let p0_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_TEST_COMBAT),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::AllEnemies,
+        effect: ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: p0_id,
+    });
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(4),
+        "Blue card modifier must be blocked by Banner of Protection's Ice resistance"
+    );
+
+    // White Expose strips resistances -> both Red Demolish (-1) and Blue Chill (-1) unlock (4 -> 2).
+    give_mana(&mut state, 0, ManaColor::White);
+    play_card_basic(&mut state, &mut undo, 0, CARD_EXPOSE);
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(2),
+        "Stripping resistances via Expose must unlock Red and Blue armor modifiers"
+    );
+
+    // Removing the banner attachment (as in PvP artifact theft) immediately drops armor bonus
+    // (3 base - 1 Demolish - 1 Chill = 1).
+    state.players[1].attached_banners.clear();
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(1),
+        "Detaching Banner of Protection must drop armor by 1 (3 base - 1 Demolish - 1 Chill = 1)"
     );
 }
 

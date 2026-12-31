@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY};
+use mk_data::cards::{
+    CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY, CARD_BANNER_OF_PROTECTION,
+};
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_data::units::UnitDefinition;
 use mk_data::volkare_attack::get_volkare_attack_def;
@@ -1298,18 +1300,32 @@ pub struct UnitDamageResult {
     pub remaining_damage: u32,
 }
 
+fn attached_banner_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+    banner_id: &str,
+) -> u32 {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == banner_id)
+        .count() as u32
+}
+
 /// Count copies of basic (attached) Banner of Glory assigned to `unit_instance_id`.
 pub(crate) fn attached_banner_of_glory_count(
     player: &PlayerState,
     unit_instance_id: &UnitInstanceId,
 ) -> u32 {
-    player
-        .attached_banners
-        .iter()
-        .filter(|b| {
-            b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_GLORY
-        })
-        .count() as u32
+    attached_banner_count(player, unit_instance_id, CARD_BANNER_OF_GLORY)
+}
+
+/// Count copies of basic (attached) Banner of Protection assigned to `unit_instance_id`.
+fn attached_banner_of_protection_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> u32 {
+    attached_banner_count(player, unit_instance_id, CARD_BANNER_OF_PROTECTION)
 }
 
 /// Returns true if `banner` is an unused Banner of Fortitude attached to `unit_instance_id`.
@@ -1402,7 +1418,8 @@ pub(crate) fn evaluate_unit_damage(
 }
 
 /// Compute effective unit resistances: printed `unit_def.resistances` unioned with
-/// modifier-granted `GrantResistances` (AllUnits or OneUnit for this unit), deduplicated.
+/// attached Banner of Protection (Fire, Ice) and modifier-granted `GrantResistances`
+/// (AllUnits or OneUnit for this unit), deduplicated.
 pub(crate) fn effective_unit_resistances(
     player: &PlayerState,
     unit_idx: usize,
@@ -1413,6 +1430,15 @@ pub(crate) fn effective_unit_resistances(
     for &r in printed_resistances {
         if !resistances.contains(&r) {
             resistances.push(r);
+        }
+    }
+    if let Some(unit) = player.units.get(unit_idx) {
+        if attached_banner_of_protection_count(player, &unit.instance_id) > 0 {
+            for r in [ResistanceElement::Fire, ResistanceElement::Ice] {
+                if !resistances.contains(&r) {
+                    resistances.push(r);
+                }
+            }
         }
     }
     for m in crate::modifiers::modifiers_for(
@@ -1507,7 +1533,8 @@ pub(crate) fn pvp_effective_unit_resistances(
     resistances
 }
 
-/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
+/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached
+/// Banner of Glory / Banner of Protection.
 pub(crate) fn effective_unit_armor(
     player: &PlayerState,
     unit_idx: usize,
@@ -1526,8 +1553,10 @@ pub(crate) fn effective_unit_armor(
         _ => None,
     })
     .sum();
-    let attached_bonus =
-        attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
+    let unit_instance_id = &player.units[unit_idx].instance_id;
+    let attached_bonus = (attached_banner_of_glory_count(player, unit_instance_id)
+        + attached_banner_of_protection_count(player, unit_instance_id))
+        as i32;
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
@@ -4004,6 +4033,99 @@ mod tests {
         );
         assert_eq!(other_unit, vec![ResistanceElement::Fire]);
         assert!(!is_attack_resisted(Element::ColdFire, &other_unit));
+    }
+
+    #[test]
+    fn banner_of_protection_grants_armor_and_deduplicated_resistances() {
+        use mk_data::cards::CARD_BANNER_OF_PROTECTION;
+        use mk_data::units::{get_unit, UNIT_FIRE_MAGES, UNIT_PEASANTS};
+        use mk_types::ids::{CardId, UnitId};
+
+        const UNIT_PEASANTS_ID: &str = "unit_peasants";
+        const UNIT_FIRE_MAGES_ID: &str = "unit_fire_mages";
+
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let peasants_id = UnitInstanceId::from(UNIT_PEASANTS_ID);
+        let fire_mages_id = UnitInstanceId::from(UNIT_FIRE_MAGES_ID);
+        let peasants_def = get_unit(UNIT_PEASANTS).unwrap();
+        let fire_mages_def = get_unit(UNIT_FIRE_MAGES).unwrap();
+
+        state.players[0].units.push(PlayerUnit {
+            instance_id: peasants_id.clone(),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: peasants_def.level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].units.push(PlayerUnit {
+            instance_id: fire_mages_id.clone(),
+            unit_id: UnitId::from(UNIT_FIRE_MAGES),
+            level: fire_mages_def.level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+            unit_instance_id: peasants_id.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+            unit_instance_id: fire_mages_id.clone(),
+            is_used_this_round: false,
+        });
+
+        assert_eq!(
+            effective_unit_armor(&state.players[0], 0, peasants_def.armor, &state.active_modifiers),
+            peasants_def.armor + 1
+        );
+        let peasants_res = effective_unit_resistances(
+            &state.players[0],
+            0,
+            peasants_def.resistances,
+            &state.active_modifiers,
+        );
+        assert_eq!(
+            peasants_res,
+            vec![ResistanceElement::Fire, ResistanceElement::Ice]
+        );
+        assert!(is_attack_resisted(Element::ColdFire, &peasants_res));
+
+        // Fire Mages already have printed Fire resistance — must not duplicate Fire.
+        let fm_res = effective_unit_resistances(
+            &state.players[0],
+            1,
+            fire_mages_def.resistances,
+            &state.active_modifiers,
+        );
+        assert_eq!(
+            fm_res,
+            vec![ResistanceElement::Fire, ResistanceElement::Ice]
+        );
+
+        // Removing the attachment immediately removes both armor and resistance buffs.
+        state.players[0]
+            .attached_banners
+            .retain(|b| b.unit_instance_id != peasants_id);
+        assert_eq!(
+            effective_unit_armor(&state.players[0], 0, peasants_def.armor, &state.active_modifiers),
+            peasants_def.armor
+        );
+        assert!(effective_unit_resistances(
+            &state.players[0],
+            0,
+            peasants_def.resistances,
+            &state.active_modifiers,
+        )
+        .is_empty());
     }
 
     #[test]
