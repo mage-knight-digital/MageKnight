@@ -1,7 +1,8 @@
 use super::*;
 use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
-    CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
+    CARD_AMBUSH, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
+    CARD_BOW_OF_STARSDAWN, CARD_CHILL,
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
     CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
@@ -9609,4 +9610,165 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             format!("{err:?}"),
             "InternalError(\"AltemMagesAttackModifier: no black mana available\")"
         );
+    }
+
+    fn make_test_pvp_combat(
+        p0: PlayerId,
+        p1: PlayerId,
+        phase: PvpCombatPhase,
+        sub_phase: PvpSubPhase,
+    ) -> Box<PvpCombatState> {
+        Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1.clone(),
+            defender_idx: 1,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase,
+            sub_phase,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        })
+    }
+
+    #[test]
+    fn banner_of_fortitude_powered_heals_without_readying() {
+        let mut state = test_state();
+        let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+        unit.state = UnitState::Spent;
+        unit.apply_poison_wound();
+        let unit_iid = unit.instance_id.clone();
+        state.players[0].units.push(unit);
+
+        let def = mk_data::cards::get_artifact_card(CARD_BANNER_OF_FORTITUDE).unwrap();
+        let mut queue = EffectQueue::new();
+        queue.push(def.powered_effect, None);
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].units[0].wound_count(), 0);
+        assert!(!state.players[0].units[0].wounded);
+        assert!(!state.players[0].units[0].poisoned);
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(state.players[0].units_healed_this_turn.contains(&unit_iid));
+    }
+
+    #[test]
+    fn ready_all_units_and_heal_all_units_blocked_in_pve_and_pvp_combat() {
+        let pve_phases = [
+            CombatPhase::RangedSiege,
+            CombatPhase::Block,
+            CombatPhase::AssignDamage,
+            CombatPhase::Attack,
+        ];
+        for phase in pve_phases {
+            let mut state = test_state();
+            let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+            unit.state = UnitState::Spent;
+            unit.apply_poison_wound();
+            state.players[0].units.push(unit);
+            state.combat = Some(Box::new(CombatState {
+                phase,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::ReadyAllUnits),
+                "ReadyAllUnits must be unresolvable in PvE {phase:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::HealAllUnits),
+                "HealAllUnits must be unresolvable in PvE {phase:?}"
+            );
+
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+
+            assert!(matches!(
+                super::artifacts::apply_ready_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert!(matches!(
+                super::artifacts::apply_heal_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+        }
+
+        let pvp_phases = [
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Attack),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Block),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::AssignDamage),
+            (PvpCombatPhase::Melee, PvpSubPhase::Attack),
+            (PvpCombatPhase::Melee, PvpSubPhase::Block),
+            (PvpCombatPhase::Melee, PvpSubPhase::AssignDamage),
+        ];
+        for (phase, sub_phase) in pvp_phases {
+            let mut state = test_state();
+            let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+            unit.state = UnitState::Spent;
+            unit.apply_poison_wound();
+            state.players[0].units.push(unit);
+            let p0 = state.players[0].id.clone();
+            let p1 = PlayerId::from("player_1");
+            state.pvp_combat = Some(make_test_pvp_combat(p0, p1, phase, sub_phase));
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::ReadyAllUnits),
+                "ReadyAllUnits must be unresolvable in PvP {phase:?}/{sub_phase:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::HealAllUnits),
+                "HealAllUnits must be unresolvable in PvP {phase:?}/{sub_phase:?}"
+            );
+
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+
+            assert!(matches!(
+                super::artifacts::apply_ready_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert!(matches!(
+                super::artifacts::apply_heal_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+        }
     }

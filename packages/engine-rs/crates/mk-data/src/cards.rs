@@ -4225,12 +4225,7 @@ fn banner_of_fortitude() -> CardDefinition {
         card_type: DeedCardType::Artifact,
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::ReadyAllUnits,
-                CardEffect::HealAllUnits,
-            ],
-        },
+        powered_effect: CardEffect::HealAllUnits,
         sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Healing],
@@ -6366,16 +6361,9 @@ mod tests {
     }
 
     #[test]
-    fn banner_of_fortitude_powered_readies_and_heals() {
+    fn banner_of_fortitude_powered_heals_all_units() {
         let card = get_artifact_card(CARD_BANNER_OF_FORTITUDE).unwrap();
-        match &card.powered_effect {
-            CardEffect::Compound { effects } => {
-                assert_eq!(effects.len(), 2);
-                assert!(matches!(effects[0], CardEffect::ReadyAllUnits));
-                assert!(matches!(effects[1], CardEffect::HealAllUnits));
-            }
-            _ => panic!("Expected Compound"),
-        }
+        assert!(matches!(card.powered_effect, CardEffect::HealAllUnits));
     }
 
     #[test]

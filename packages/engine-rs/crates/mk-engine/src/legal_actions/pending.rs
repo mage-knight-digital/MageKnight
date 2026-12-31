@@ -8,7 +8,31 @@ use mk_types::state::{PlayerFlags, VolkareCoopPhase};
 
 use crate::undo::UndoStack;
 
-use super::cards::{is_pending_option_dominated, CombatPlayabilityContext};
+use super::cards::{
+    contains_combat_forbidden_effect, is_pending_option_dominated, CombatPlayabilityContext,
+};
+
+fn is_mysterious_box_option_blocked(
+    state: &mk_types::state::GameState,
+    player_idx: usize,
+    option: &mk_types::effect::CardEffect,
+    in_combat: bool,
+) -> bool {
+    let inner = match option {
+        mk_types::effect::CardEffect::Compound { effects } => effects.first().unwrap_or(option),
+        _ => option,
+    };
+    if in_combat {
+        contains_combat_forbidden_effect(inner)
+            || !crate::effect_queue::is_resolvable_excluding_hand_index(
+                state, player_idx, inner, None,
+            )
+    } else {
+        // Outside combat, keep Option 0/1 legal when the wrapped GainFame(1) is resolvable
+        // (pinned by mysterious_box_circlet_powered_resumes_fame_continuation_and_skips_when_empty).
+        !crate::effect_queue::is_resolvable_excluding_hand_index(state, player_idx, option, None)
+    }
+}
 
 pub(super) fn enumerate_pending(
     active: &ActivePending,
@@ -26,6 +50,10 @@ pub(super) fn enumerate_pending(
                 .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
             let pre_filter_len = actions.len();
 
+            let is_mysterious_box = matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::MysteriousBoxUse { .. }
+            );
             let skip_domination = matches!(
                 choice.resolution,
                 mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
@@ -33,6 +61,21 @@ pub(super) fn enumerate_pending(
             let allow_inf_explore =
                 crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
             for (i, option) in choice.options.iter().enumerate() {
+                if is_mysterious_box {
+                    // Positional contract: 0 = basic, 1 = powered, 2 = skip (never dominated).
+                    if i == 2 {
+                        actions.push(LegalAction::ResolveChoice { choice_index: i });
+                        continue;
+                    }
+                    if is_mysterious_box_option_blocked(
+                        state,
+                        player_idx,
+                        option,
+                        combat_ctx.is_some(),
+                    ) {
+                        continue;
+                    }
+                }
                 if !skip_domination
                     && is_pending_option_dominated(
                         option,

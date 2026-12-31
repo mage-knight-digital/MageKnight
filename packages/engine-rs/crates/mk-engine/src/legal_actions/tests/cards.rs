@@ -1,9 +1,11 @@
 use super::*;
 use mk_data::cards::{
-    CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_CHARM, CARD_CHILL,
+    CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BANNER_OF_COURAGE,
+    CARD_BANNER_OF_FORTITUDE, CARD_CHARM, CARD_CHILL,
     CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_DIPLOMACY,
     CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
-    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_PROMISE, CARD_RAGE,
+    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MYSTERIOUS_BOX,
+    CARD_PROMISE, CARD_RAGE,
     CARD_RESTORATION, CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS,
     CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
     CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
@@ -4024,4 +4026,195 @@ fn noop_banners_suppress_play_card_basic_across_windows() {
     crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &cmd_basic.unwrap(), epoch)
         .expect("Banner of Command PlayCardBasic must succeed");
     assert_eq!(state.players[0].influence_points, 4);
+}
+
+#[test]
+fn banner_fortitude_powered_not_enumerated_with_only_spent_unwounded_unit() {
+    let mut state = setup_game(vec![CARD_BANNER_OF_FORTITUDE]);
+    let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, false);
+    unit.state = UnitState::Spent;
+    state.players[0].units.push(unit);
+
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FORTITUDE
+        )),
+        "Banner of Fortitude powered must not be enumerated when units are only spent and unwounded"
+    );
+}
+
+#[test]
+fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
+    use mk_types::ids::PlayerId;
+
+    let make_pvp = |p0: PlayerId, phase: PvpCombatPhase, sub_phase: PvpSubPhase| {
+        Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: PlayerId::from("player_1"),
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase,
+            sub_phase,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        })
+    };
+
+    for banner_id in [CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_COURAGE] {
+        // PvE: all 4 combat phases
+        for phase in [
+            CombatPhase::RangedSiege,
+            CombatPhase::Block,
+            CombatPhase::AssignDamage,
+            CombatPhase::Attack,
+        ] {
+            // Direct hand play must never emit PlayCardPowered
+            let (mut state, mut undo) = setup_card_combat(banner_id, &[ENEMY_PROWLERS]);
+            state.combat.as_mut().unwrap().phase = phase;
+            let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, banner_id == CARD_BANNER_OF_FORTITUDE);
+            unit.state = UnitState::Spent;
+            state.players[0].units.push(unit);
+
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                !legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} powered must not be playable from hand in PvE {phase:?}"
+            );
+
+            // MysteriousBox mid-combat exploit regression
+            let mut box_state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
+            box_state.combat = state.combat.clone();
+            box_state.players[0].units = state.players[0].units.clone();
+            box_state.offers.artifacts = vec![CardId::from(banner_id)];
+            let mut queue = crate::effect_queue::EffectQueue::new();
+            queue.push(CardEffect::MysteriousBox, None);
+            let drain = queue.drain(&mut box_state, 0);
+            let crate::effect_queue::DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } = drain
+            else {
+                panic!("Expected MysteriousBox NeedsChoice, got {drain:?}");
+            };
+            box_state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: Some(CardId::from(CARD_MYSTERIOUS_BOX)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: continuation
+                        .into_iter()
+                        .map(|q| mk_types::pending::ContinuationEntry {
+                            effect: q.effect,
+                            source_card_id: q.source_card_id,
+                        })
+                        .collect(),
+                    resolution,
+                    movement_bonus_applied: false,
+                },
+            ));
+            let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &undo);
+            assert!(
+                !box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+                "MysteriousBox({banner_id}) must not expose powered option 1 in PvE {phase:?}: {:?}",
+                box_legal.actions
+            );
+            assert!(
+                box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 2 }),
+                "MysteriousBox({banner_id}) must keep Skip option 2 in PvE {phase:?}: {:?}",
+                box_legal.actions
+            );
+            let _ = &mut undo;
+        }
+
+        // PvP: all 4 effective combat phases via RangedSiege & Melee
+        for (phase, sub_phase) in [
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Attack),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Block),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::AssignDamage),
+            (PvpCombatPhase::Melee, PvpSubPhase::Attack),
+            (PvpCombatPhase::Melee, PvpSubPhase::Block),
+            (PvpCombatPhase::Melee, PvpSubPhase::AssignDamage),
+        ] {
+            let mut box_state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
+            let p0 = box_state.players[0].id.clone();
+            box_state.pvp_combat = Some(make_pvp(p0, phase, sub_phase));
+            let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, banner_id == CARD_BANNER_OF_FORTITUDE);
+            unit.state = UnitState::Spent;
+            box_state.players[0].units.push(unit);
+            box_state.offers.artifacts = vec![CardId::from(banner_id)];
+
+            let mut queue = crate::effect_queue::EffectQueue::new();
+            queue.push(CardEffect::MysteriousBox, None);
+            let drain = queue.drain(&mut box_state, 0);
+            let crate::effect_queue::DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } = drain
+            else {
+                panic!("Expected MysteriousBox NeedsChoice, got {drain:?}");
+            };
+            box_state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: Some(CardId::from(CARD_MYSTERIOUS_BOX)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: continuation
+                        .into_iter()
+                        .map(|q| mk_types::pending::ContinuationEntry {
+                            effect: q.effect,
+                            source_card_id: q.source_card_id,
+                        })
+                        .collect(),
+                    resolution,
+                    movement_bonus_applied: false,
+                },
+            ));
+            let undo = UndoStack::new();
+            let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &undo);
+            assert!(
+                !box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+                "MysteriousBox({banner_id}) must not expose powered option 1 in PvP {phase:?}/{sub_phase:?}: {:?}",
+                box_legal.actions
+            );
+            assert!(
+                box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 2 }),
+                "MysteriousBox({banner_id}) must keep Skip option 2 in PvP {phase:?}/{sub_phase:?}: {:?}",
+                box_legal.actions
+            );
+        }
+    }
 }

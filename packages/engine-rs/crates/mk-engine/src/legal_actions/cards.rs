@@ -264,8 +264,8 @@ impl CombatPlayabilityContext {
     }
 
     fn is_card_effect_dominated(&self, effect: &CardEffect) -> bool {
-        // Healing cards cannot be played face-up in any combat phase (MK rules).
-        contains_healing_effect(effect) || is_dominated_in_combat(self, effect)
+        // Healing and non-combat artifact effects cannot be played face-up in any combat phase.
+        contains_combat_forbidden_effect(effect) || is_dominated_in_combat(self, effect)
     }
 
     /// Combat sideways rules:
@@ -1258,19 +1258,23 @@ fn is_effect_combat_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
-/// Returns true if the effect tree contains `GainHealing` as a primary component.
-/// Cards with healing effects cannot be played face-up in combat (MK rules: healing icon).
+fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
+    matches!(
+        effect,
+        CardEffect::GainHealing { .. } | CardEffect::HealAllUnits | CardEffect::ReadyAllUnits
+    )
+}
+
+/// Returns true if the effect tree contains a combat-forbidden effect
+/// (`GainHealing`, `HealAllUnits`, or `ReadyAllUnits`) as a primary component.
+/// Cards/choices with these effects cannot be played face-up in combat (MK rules).
 /// Checks top-level effects and direct Choice/Compound children only — does not flag cards
-/// where healing is deeply nested in a Conditional/Scaling subtree.
-fn contains_healing_effect(effect: &CardEffect) -> bool {
+/// where the effect is deeply nested in a Conditional/Scaling subtree.
+pub(super) fn contains_combat_forbidden_effect(effect: &CardEffect) -> bool {
     match effect {
-        CardEffect::GainHealing { .. } => true,
-        CardEffect::Choice { options } => options
-            .iter()
-            .any(|o| matches!(o, CardEffect::GainHealing { .. })),
-        CardEffect::Compound { effects } => effects
-            .iter()
-            .any(|e| matches!(e, CardEffect::GainHealing { .. })),
+        e if is_combat_forbidden_leaf(e) => true,
+        CardEffect::Choice { options } => options.iter().any(is_combat_forbidden_leaf),
+        CardEffect::Compound { effects } => effects.iter().any(is_combat_forbidden_leaf),
         _ => false,
     }
 }
@@ -1379,7 +1383,7 @@ pub(crate) fn is_pending_option_dominated(
     combat_ctx: Option<&CombatPlayabilityContext>,
 ) -> bool {
     if let Some(ctx) = combat_ctx {
-        is_dominated_in_combat(ctx, option)
+        contains_combat_forbidden_effect(option) || is_dominated_in_combat(ctx, option)
     } else {
         (!is_interacting && !allow_influence_outside_interaction && is_influence_only(option))
             || (is_interacting && is_move_only(option))

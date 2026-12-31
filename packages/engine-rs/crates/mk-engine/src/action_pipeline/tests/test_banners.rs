@@ -291,6 +291,104 @@ fn banner_courage_cannot_use_twice() {
     assert!(result.is_err());
 }
 
+#[test]
+fn banner_courage_rejected_in_pve_and_pvp_combat() {
+    use mk_types::ids::{PlayerId, UnitInstanceId};
+
+    let unit_iid = UnitInstanceId::from("unit_0");
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::AssignDamage,
+        CombatPhase::Attack,
+    ] {
+        let (mut state, mut undo) = setup_game_with_banner_and_unit();
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_iid.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].units[0].state = UnitState::Spent;
+        state.players[0].hand.clear();
+        state.combat = Some(Box::new(CombatState {
+            phase,
+            ..CombatState::default()
+        }));
+
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseBannerCourage {
+                unit_instance_id: unit_iid.clone(),
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ApplyError::InternalError(_)),
+            "Expected InternalError in PvE {phase:?}, got {err:?}"
+        );
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    }
+
+    let (mut state, mut undo) = setup_game_with_banner_and_unit();
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].units[0].state = UnitState::Spent;
+    state.players[0].hand.clear();
+    let p0 = state.players[0].id.clone();
+    state.pvp_combat = Some(Box::new(PvpCombatState {
+        aggressor_id: p0.clone(),
+        aggressor_idx: 0,
+        defender_id: PlayerId::from("player_1"),
+        defender_idx: 1,
+        combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+        aggressor_origin: None,
+        is_at_fortified_site: false,
+        phase: PvpCombatPhase::Melee,
+        sub_phase: PvpSubPhase::Block,
+        current_attacker_id: Some(p0),
+        defender_attendance: Some(PvpDefenderAttendance::Full),
+        consecutive_passes: 0,
+        pre_attendance_plunder_checked: true,
+        pending_attack: None,
+        swiftness_removed: false,
+        current_attack_unit_ids: vec![],
+        current_attack_unit_pools: Default::default(),
+        current_block_unit_ids: vec![],
+        current_attack_mana_spent: 0,
+        last_block_reduced_to_zero_by: None,
+        blocked_units_by_player: Default::default(),
+        blocked_enemy_counts_by_player: Default::default(),
+        possessed_attacks: Default::default(),
+        deferred_melee_attacks: Default::default(),
+        wounds_to_hand_by_player: Default::default(),
+    }));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerCourage {
+            unit_instance_id: unit_iid,
+        },
+        epoch,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InternalError(_)),
+        "Expected InternalError in PvP combat, got {err:?}"
+    );
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+}
+
 // =========================================================================
 // Step 7: Banner of Fortitude tests
 // =========================================================================

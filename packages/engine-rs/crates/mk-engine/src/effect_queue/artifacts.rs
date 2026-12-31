@@ -21,6 +21,9 @@ use crate::undo::UndoStack;
 // =============================================================================
 
 pub(super) fn apply_ready_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
+    if crate::pvp::is_in_any_combat(state) {
+        return ResolveResult::Skipped;
+    }
     let indices = crate::unit_eligibility::allowed_unit_indices(state, player_idx, |u| {
         u.state == UnitState::Spent
     });
@@ -31,6 +34,9 @@ pub(super) fn apply_ready_all_units(state: &mut GameState, player_idx: usize) ->
 }
 
 pub(super) fn apply_heal_all_units(state: &mut GameState, player_idx: usize) -> ResolveResult {
+    if crate::pvp::is_in_any_combat(state) {
+        return ResolveResult::Skipped;
+    }
     let indices =
         crate::unit_eligibility::allowed_unit_indices(state, player_idx, |u| u.wounded);
     let player = &mut state.players[player_idx];
