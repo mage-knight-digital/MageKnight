@@ -431,8 +431,9 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
         expect(fxRoot.getChildByLabel("wound-edge-vignette")).not.toBeNull();
         expect(fxRoot.getChildByLabel("flash-damage")).toBeNull();
 
-        // Mid-shake: combat stage containers move, while HAND & PLAY_AREA stay strictly at (0, 0)
+        // Mid-shake: prime ticker at start so first elapsed delta is deterministically 35ms
         const start = performance.now();
+        app.ticker.update(start);
         app.ticker.update(start + 35);
         expect(Math.hypot(enemyCards.x, enemyCards.y)).toBeGreaterThan(0);
         expect(Math.hypot(battleground.x, battleground.y)).toBeGreaterThan(0);
@@ -538,6 +539,45 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
         }
         expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_0")).toBeNull();
         expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_1")).toBeNull();
+
+        // Preview / same-enemies regression: incrementing effectKey WITHOUT changing `enemies`
+        // MUST still fire elemental burst, shatter, +N Fame popup, and shield-clang VFX!
+        const elemSpy = spyOn(CombatVfxPool.prototype, "spawnElementalBurst");
+        const clangSpy = spyOn(CombatVfxPool.prototype, "spawnShieldClang");
+        const stableEnemies = [{ enemy: e0 }, { enemy: e1 }];
+        try {
+          await act(async () => {
+            renderTokens({ enemies: stableEnemies, effectKey: 1 });
+          });
+          elemSpy.mockClear();
+          clangSpy.mockClear();
+
+          await act(async () => {
+            renderTokens({
+              enemies: stableEnemies,
+              justDefeatedIds: ["enemy_0"],
+              defeatedFameById: { enemy_0: 2 },
+              impactElement: ELEMENT_ICE,
+              fameDelta: 2,
+              effectKey: 2,
+            });
+          });
+          expect(elemSpy).toHaveBeenCalledTimes(1);
+          expect(elemSpy.mock.calls[0]![0]).toBe(ELEMENT_ICE);
+          expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_0")).not.toBeNull();
+
+          await act(async () => {
+            renderTokens({
+              enemies: stableEnemies,
+              justBlockedIds: ["enemy_1"],
+              effectKey: 3,
+            });
+          });
+          expect(clangSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          elemSpy.mockRestore();
+          clangSpy.mockRestore();
+        }
       } finally {
         loadSpy.mockRestore();
         getSpy.mockRestore();
