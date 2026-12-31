@@ -79,6 +79,10 @@ pub struct SelectEnemyTemplate {
     pub fortified_armor_change: Option<i32>,
     pub attack_change: i32,     // 0 = no change
     pub attack_minimum: u32,
+    /// When true and `attack_change != 0`, reduce only a single chosen attack
+    /// on multi-attack enemies via `ChoiceResolution::EnemyAttackIndex`.
+    #[serde(default)]
+    pub single_attack_only: bool,
     pub nullify_fortified: bool,
     pub remove_resistances: bool,
     /// Remove only fire resistance (chill basic).
@@ -116,6 +120,7 @@ impl SelectEnemyTemplate {
             fortified_armor_change: None,
             attack_change: 0,
             attack_minimum: 0,
+            single_attack_only: false,
             nullify_fortified: false,
             remove_resistances: false,
             remove_fire_resistance: false,
@@ -259,12 +264,19 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
-/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`).
+/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`,
+/// or single-attack `SelectCombatEnemy` templates such as `Swift Reflexes`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EnemyAttackIndexTarget {
     Curse,
     NaturesVengeance { is_return: bool },
     WolfsHowl,
+    /// Single-attack `SelectCombatEnemy` reduction; `card_id` / `unit_instance_id` live on `PendingChoice`.
+    SelectEnemyAttackReduction {
+        amount: i32,
+        minimum: u32,
+        unit_index: Option<u32>,
+    },
 }
 
 /// A legal destination hex and movement cost for Goldyx's Flight skill.

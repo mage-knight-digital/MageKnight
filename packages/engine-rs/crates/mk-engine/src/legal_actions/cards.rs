@@ -825,10 +825,11 @@ enum EffectLeafClass {
     /// `PossessEnemy`: Block only in PvP, all combat phases in PvE.
     PossessEnemy,
     /// `SelectCombatEnemy`: defeat-only templates (e.g. Whirlwind powered) are Attack-phase only;
-    /// `skip_attack` templates are Block-only in PvP.
+    /// `skip_attack` templates are Block-only in PvP; attack-reduction-only templates are pruned in Attack.
     SelectCombatEnemy {
         defeat_only: bool,
         skip_attack: bool,
+        attack_reduction_only: bool,
     },
     /// `SelectCombatEnemy` / `ApplyModifier` that only strips enemy fortifications or
     /// resistances (blocked by `ArcaneImmunity`).
@@ -923,6 +924,7 @@ impl EffectLeafClass {
                 Self::SelectCombatEnemy {
                     defeat_only,
                     skip_attack,
+                    ..
                 } => !(defeat_only || (skip_attack && ctx.is_pvp)),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.move_cards_in_combat,
@@ -954,7 +956,11 @@ impl EffectLeafClass {
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
                 Self::PossessEnemy => !ctx.is_pvp,
-                Self::SelectCombatEnemy { skip_attack, .. } => !(skip_attack && ctx.is_pvp),
+                Self::SelectCombatEnemy {
+                    skip_attack,
+                    attack_reduction_only,
+                    ..
+                } => !(attack_reduction_only || (skip_attack && ctx.is_pvp)),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Influence
                 | Self::InfluenceWithUtility
@@ -1063,6 +1069,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
                 ClassifiedEffect::Leaf(EffectLeafClass::SelectCombatEnemy {
                     defeat_only: template.defeat,
                     skip_attack: template.skip_attack,
+                    attack_reduction_only: is_attack_reduction_only_template(template),
                 })
             }
         }
@@ -1289,6 +1296,23 @@ pub(super) fn contains_combat_forbidden_effect(effect: &CardEffect) -> bool {
     }
 }
 
+/// Whether a `SelectEnemyTemplate` only reduces enemy attack (no other effects).
+fn is_attack_reduction_only_template(template: &SelectEnemyTemplate) -> bool {
+    template.attack_change < 0
+        && !template.skip_attack
+        && template.armor_change == 0
+        && template.fortified_armor_change.is_none()
+        && !template.armor_per_resistance
+        && !template.nullify_fortified
+        && !template.remove_resistances
+        && !template.remove_fire_resistance
+        && !template.defeat_if_blocked
+        && !template.defeat
+        && !template.nullify_all_attack_abilities
+        && !template.damage_redirect_from_unit
+        && template.bundled_ranged_attack == 0
+}
+
 /// Whether a `SelectEnemyTemplate` only strips fortifications or resistances (no other actions).
 fn is_strip_fortification_or_resistance_template(template: &SelectEnemyTemplate) -> bool {
     (template.nullify_fortified || template.remove_resistances)
@@ -1416,15 +1440,11 @@ mod tests {
                 is_combat_only(def.basic_categories),
                 "basic combat-only mismatch for {id}"
             );
-            // Pre-existing catalog quirk: wolfhawk_swift_reflexes powered_categories includes
-            // Movement even though powered_effect is strictly Choice([Ranged 3, Block 3]).
-            if id != mk_data::cards::CARD_WOLFHAWK_SWIFT_REFLEXES {
-                assert_eq!(
-                    is_effect_combat_only(&def.powered_effect),
-                    is_combat_only(def.powered_categories),
-                    "powered combat-only mismatch for {id}"
-                );
-            }
+            assert_eq!(
+                is_effect_combat_only(&def.powered_effect),
+                is_combat_only(def.powered_categories),
+                "powered combat-only mismatch for {id}"
+            );
         }
     }
 }

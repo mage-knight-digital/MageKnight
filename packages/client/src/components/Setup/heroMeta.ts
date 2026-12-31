@@ -300,8 +300,8 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         name: "Swift Reflexes",
         manaColor: MANA_WHITE,
         replacesLabel: "Replaces Swiftness",
-        basicSummary: "Move 2",
-        poweredSummary: "Ranged Attack 3 or Block 3",
+        basicSummary: "Move 2, Ranged Attack 1, or reduce one enemy attack by 1",
+        poweredSummary: "Move 4, Ranged Attack 3, or reduce one enemy attack by 2",
       },
       {
         cardId: CARD_WOLFHAWK_TIRELESSNESS,

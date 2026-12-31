@@ -603,10 +603,11 @@ pub(super) fn resolve_select_combat_enemy(
         1 => {
             // Auto-resolve with the single eligible enemy
             let uid: Option<mk_types::ids::UnitInstanceId> = None;
-            if crate::select_enemy::apply_select_enemy_effects(
+            if crate::select_enemy::apply_select_enemy_effects_with_card(
                 state,
                 player_idx,
                 &uid,
+                source_card_id,
                 &eligible_ids[0],
                 template,
                 undo.as_deref_mut(),
@@ -615,7 +616,11 @@ pub(super) fn resolve_select_combat_enemy(
             {
                 return ResolveResult::Skipped;
             }
-            ResolveResult::Applied
+            if state.players[player_idx].pending.has_active() {
+                ResolveResult::PendingSet
+            } else {
+                ResolveResult::Applied
+            }
         }
         _ => {
             // Multiple eligible — need player to choose

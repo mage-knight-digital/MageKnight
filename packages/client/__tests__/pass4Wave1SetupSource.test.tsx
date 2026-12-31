@@ -159,8 +159,8 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         expect(swiftBtn).not.toBeNull();
         expect(swiftBtn?.textContent).toContain("Swift Reflexes");
         expect(swiftBtn?.textContent).toContain("Replaces Swiftness");
-        expect(swiftBtn?.textContent).toContain("Move 2");
-        expect(swiftBtn?.textContent).toContain("Ranged Attack 3 or Block 3");
+        expect(swiftBtn?.textContent).toContain("Move 2, Ranged Attack 1, or reduce one enemy attack by 1");
+        expect(swiftBtn?.textContent).toContain("Move 4, Ranged Attack 3, or reduce one enemy attack by 2");
 
         // Focus card button, click -> opens zoom lightbox portal and moves focus into dialog
         act(() => {
@@ -170,7 +170,7 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         const zoom = dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]');
         expect(zoom).not.toBeNull();
         expect(zoom?.textContent).toContain("Swift Reflexes");
-        expect(zoom?.textContent).toContain("Ranged Attack 3 or Block 3");
+        expect(zoom?.textContent).toContain("Move 4, Ranged Attack 3, or reduce one enemy attack by 2");
 
         // Close button receives initial focus and Tab stays contained inside dialog
         const closeBtn = dom.happyWindow.document.body.querySelector(

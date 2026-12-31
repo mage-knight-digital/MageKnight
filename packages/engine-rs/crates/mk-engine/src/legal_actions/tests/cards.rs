@@ -429,6 +429,38 @@ fn concentration_powered_available_in_ranged_siege_with_ranged_target() {
 }
 
 #[test]
+fn swift_reflexes_attack_phase_prunes_reduce_attack_option() {
+    let (mut state, mut undo) = setup_card_combat(CARD_WOLFHAWK_SWIFT_REFLEXES, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // PendingChoice has [Ranged Attack 1 (idx 0), ReduceAttack -1 (idx 1)].
+    // Attack phase must prune ReduceAttack (idx 1), leaving only idx 0.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_indices: Vec<usize> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choice_indices, vec![0]);
+}
+
+#[test]
 fn concentration_powered_available_in_attack_phase_with_melee_target() {
     // Melee attack targets should be valid in the Attack phase.
     let (mut state, _undo) = setup_card_combat(CARD_CONCENTRATION, &[ENEMY_PROWLERS]);
@@ -2459,6 +2491,29 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
     assert!(!is_dominated_in_combat(&attack_ctx, &defeat_template));
     assert!(!is_dominated_in_combat(&rs_ctx, &skip_attack_template));
     assert!(!is_dominated_in_combat(&block_ctx, &skip_attack_template));
+
+    let attack_reduction_only_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            attack_change: -1,
+            attack_minimum: 0,
+            single_attack_only: true,
+            ..Default::default()
+        },
+    };
+    let attack_and_armor_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            attack_change: -1,
+            attack_minimum: 0,
+            armor_change: -1,
+            armor_minimum: 1,
+            ..Default::default()
+        },
+    };
+    assert!(!is_dominated_in_combat(&rs_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&block_ctx, &attack_reduction_only_template));
+    assert!(is_dominated_in_combat(&attack_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&assign_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&attack_ctx, &attack_and_armor_template));
 
     assert!(is_dominated_in_combat(&rs_ctx, &peaceful_action));
     assert!(is_dominated_in_combat(&block_ctx, &peaceful_action));

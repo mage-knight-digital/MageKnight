@@ -987,6 +987,11 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         mk_types::pending::EnemyAttackIndexTarget::Curse,
         mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return: false },
         mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
+        mk_types::pending::EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+            amount: -2,
+            minimum: 0,
+            unit_index: None,
+        },
     ] {
         state.players[0].pending.active = Some(make_choice(
             vec![CardEffect::Noop, CardEffect::Noop],

@@ -9,7 +9,7 @@ use mk_types::state::*;
 
 use mk_types::modifier::ModifierEffect;
 
-use crate::select_enemy::{apply_select_enemy_effects, compute_unit_combat_bonuses};
+use crate::select_enemy::{apply_select_enemy_effects_with_card, compute_unit_combat_bonuses};
 use crate::undo::UndoStack;
 use crate::unit_abilities::{
     apply_unit_attack, apply_unit_block, consume_mana_for_unit, execute_unit_ability,
@@ -527,10 +527,11 @@ pub(super) fn apply_resolve_select_enemy(
             &template,
         )?;
     } else {
-        apply_select_enemy_effects(
+        apply_select_enemy_effects_with_card(
             state,
             player_idx,
             &unit_instance_id,
+            card_id.as_ref(),
             enemy_id,
             &template,
             Some(undo_stack),
