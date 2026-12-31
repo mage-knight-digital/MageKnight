@@ -729,13 +729,14 @@ fn bow_phase_fame_fires_before_combat_modifier_expiry() {
     // Bow phase fame awarded at transition: 2 * 1 defeat = 2
     assert_eq!(state.players[0].fame, fame_before + 2);
 
-    // Modifier still exists (it's Combat duration, persists until combat ends)
+    // Modifier must expire at phase exit so it never pays again in later phases.
     assert!(
-        state.active_modifiers.iter().any(|m|
+        !state.active_modifiers.iter().any(|m|
             matches!(&m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })
         ),
-        "BowPhaseFameTracking should persist through phase transitions (Combat duration)"
+        "BowPhaseFameTracking must expire at RangedSiege -> Block phase exit"
     );
+    assert_eq!(state.combat.as_ref().unwrap().phase_defeats, 0);
 }
 
 #[test]
@@ -793,6 +794,7 @@ fn bow_phase_fame_fires_on_ranged_siege_collapse_without_double_counting() {
 
 const TEST_ENEMY_0: &str = "enemy_0";
 const TEST_ENEMY_1: &str = "enemy_1";
+const TEST_ENEMY_2: &str = "enemy_2";
 const TEST_SUMMONER_ID: &str = "enemy_summoner";
 const TEST_MOD_DEFEAT_IF_BLOCKED: &str = "defeat_if_blocked_test";
 
@@ -840,6 +842,10 @@ fn sword_of_justice_awards_retroactive_fame_after_ranged_siege_defeat() {
         assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
 
         play_sword_of_justice(&mut state, &mut undo, mode);
+        // Basic Sword with a non-Wound card (March) now opens an optional 0..=1 SubsetSelection.
+        if matches!(state.players[0].pending.active, Some(ActivePending::SubsetSelection(_))) {
+            apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
+        }
         assert_eq!(state.players[0].fame, 3);
         assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
     }
@@ -1695,5 +1701,317 @@ fn on_skill_acquired_panics_in_debug_on_duplicate_ownership() {
     let owned = SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING);
     state.players[0].skills = vec![owned.clone()];
     on_skill_acquired(&mut state, 0, &owned, None);
+}
+
+#[test]
+fn sword_basic_multi_card_non_wound_discard_and_zero_confirm() {
+    use mk_types::modifier::ModifierEffect;
+
+    // 1. Discard 3 non-Wound cards [Spell, Artifact, BasicAction], excluding Wound.
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_BOOK_OF_WISDOM),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+        ];
+
+        let mut undo = UndoStack::new();
+        play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+
+        let ss = match &state.players[0].pending.active {
+            Some(ActivePending::SubsetSelection(ss)) => ss,
+            other => panic!("Expected SubsetSelection for Sword of Justice basic, got {other:?}"),
+        };
+        assert_eq!(ss.pool_size, 3);
+        assert_eq!(ss.min_selections, 0);
+        assert_eq!(ss.max_selections, 3);
+
+        // Select all 3 eligible cards (pool indices 0, 1, 2; Wound at hand index 3 is excluded).
+        // Selecting the 3rd auto-confirms.
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 0 }));
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 1 }));
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 2 }));
+
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 9);
+        assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 9);
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+        assert_eq!(state.players[0].discard.len(), 3);
+        assert!(state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            ModifierEffect::FamePerEnemyDefeated { fame_per_enemy: 1, .. }
+        )));
+    }
+
+    // 2. Confirm 0 cards: 0 attack, nothing discarded, FamePerEnemyDefeated still installed.
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_WOUND),
+        ];
+
+        let mut undo = UndoStack::new();
+        play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
+
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_WOUND)]);
+        assert!(state.players[0].discard.is_empty());
+        assert!(!state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            ModifierEffect::FamePerEnemyDefeated { fame_per_enemy: 1, .. }
+        )));
+    }
+
+    // 3. Single eligible card auto-confirm is reversible via Undo.
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].hand = vec![
+            CardId::from(CARD_SWORD_OF_JUSTICE),
+            CardId::from(CARD_MARCH),
+        ];
+
+        let mut undo = UndoStack::new();
+        play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 0 }));
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+        assert!(state.players[0].discard.contains(&CardId::from(CARD_MARCH)));
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SubsetSelection(_))
+        ));
+        assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+        assert!(state.players[0].hand.contains(&CardId::from(CARD_MARCH)));
+    }
+}
+
+fn play_bow_of_starsdawn(state: &mut GameState, undo: &mut UndoStack, mode: EffectMode) {
+    apply_enumerated(state, undo, |action| match mode {
+        EffectMode::Basic => matches!(
+            action,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BOW_OF_STARSDAWN
+        ),
+        EffectMode::Powered => matches!(
+            action,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BOW_OF_STARSDAWN
+        ),
+    });
+}
+
+#[test]
+fn bow_basic_in_attack_phase_awards_fame_without_double_count() {
+    use mk_types::modifier::ModifierEffect;
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].fame = 0;
+    state.players[0].hand = vec![
+        CardId::from(CARD_BOW_OF_STARSDAWN),
+        CardId::from(CARD_FIREBALL),
+        CardId::from(CARD_BOOK_OF_WISDOM),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WOUND),
+    ];
+
+    let mut undo = UndoStack::new();
+    play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Basic);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 0 }));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 1 }));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetConfirm));
+
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged_elements.physical, 4);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::BowPhaseFameTracking { fame_per_enemy: 1 }
+    )));
+
+    // Defeat both enemies in Attack phase via Melee attack pool (execute_attack declares Melee).
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 2);
+    let base_fame = state.players[0].fame;
+    assert_eq!(state.combat.as_ref().unwrap().phase_defeats, 2);
+
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+    let expected_total = base_fame + 2;
+    assert_eq!(state.players[0].fame, expected_total);
+    assert_eq!(
+        state.completed_combat.as_ref().unwrap().fame_gained,
+        expected_total as u32,
+        "completed_combat must report exact fame without double counting"
+    );
+    let combat_ended_fame = res.events.iter().find_map(|e| match e {
+        GameEvent::CombatEnded { total_fame_gained, .. } => *total_fame_gained,
+        _ => None,
+    });
+    assert_eq!(combat_ended_fame, Some(expected_total as u32));
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::BowPhaseFameTracking { .. }
+    )));
+}
+
+#[test]
+fn bow_basic_and_bow_powered_combined_attack_triggers_single_choice() {
+    use mk_types::modifier::ModifierEffect;
+
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].hand = vec![
+        CardId::from(CARD_BOW_OF_STARSDAWN),
+        CardId::from(CARD_FIREBALL),
+        CardId::from(CARD_BOOK_OF_WISDOM),
+        CardId::from(CARD_MARCH),
+    ];
+    let mut undo = UndoStack::new();
+    // Install BowAttackTransformation directly (powered Bow effect).
+    mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("bow_powered_test"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: state.players[0].id.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: state.players[0].id.clone(),
+    }
+    .tap_push(&mut state.active_modifiers);
+
+    play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Basic);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 0 }));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 1 }));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 2 }));
+
+    // ONE BowAttackTransformation Choice (Ranged 12 vs Siege 6), NOT 3 separate prompts.
+    let options = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(c)) => &c.options,
+        other => panic!("Expected single BowAttackTransformation Choice, got {other:?}"),
+    };
+    assert_eq!(options.len(), 2);
+    assert!(matches!(
+        options[0],
+        CardEffect::GainAttackBowResolved { amount: 12, combat_type: CombatType::Ranged, .. }
+    ));
+    assert!(matches!(
+        options[1],
+        CardEffect::GainAttackBowResolved { amount: 6, combat_type: CombatType::Siege, .. }
+    ));
+
+    // Choosing Ranged 12 resolves the attack AND runs BowPhaseFameTracking continuation.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 }));
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 12);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        ModifierEffect::BowPhaseFameTracking { fame_per_enemy: 1 }
+    )));
+}
+
+trait TapPush: Sized {
+    fn tap_push(self, vec: &mut Vec<Self>) {
+        vec.push(self);
+    }
+}
+impl<T> TapPush for T {}
+
+#[test]
+fn bow_basic_retroactive_same_phase_defeat_ignores_prior_phase() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY, ENEMY_DIGGERS]);
+    state.players[0].fame = 0;
+    state.players[0].hand = vec![CardId::from(CARD_BOW_OF_STARSDAWN)];
+    state.players[0].combat_accumulator.attack.ranged = 3;
+    state.players[0].combat_accumulator.attack.ranged_elements.physical = 3;
+
+    let mut undo = UndoStack::new();
+    // Defeat enemy 0 (Prowlers) in RangedSiege.
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    assert_eq!(state.combat.as_ref().unwrap().phase_defeats, 1);
+
+    // Advance RangedSiege -> Block (block Thugs & Diggers to avoid Brutal knockout) -> AssignDamage -> Attack.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    assert_eq!(state.combat.as_ref().unwrap().phase_defeats, 0);
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_1)
+    });
+    // Leftover block points from a prior DeclareBlock are not carried over.
+    state.players[0].combat_accumulator.block_elements.physical = 5;
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::DeclareBlock { enemy_instance_id, attack_index: 0 } if enemy_instance_id.as_str() == TEST_ENEMY_2)
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+
+    // Defeat enemy 1 (Thugs) in Attack BEFORE playing Bow Basic.
+    state.players[0].combat_accumulator.attack.normal = 5;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 5;
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    assert_eq!(state.combat.as_ref().unwrap().phase_defeats, 1);
+
+    // Play Bow Basic with 0 other cards left: skips SubsetSelection, installs tracker.
+    play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Basic);
+    assert!(state.players[0].pending.active.is_none());
+    let fame_before_exit = state.players[0].fame;
+
+    // Exit Attack phase: awards +1 for Thugs ONLY (not Prowlers from RangedSiege).
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    assert_eq!(state.players[0].fame, fame_before_exit + 1);
+}
+
+#[test]
+fn bow_basic_in_ranged_siege_expires_before_attack_phase() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_THUGS_GRAY]);
+    state.players[0].fame = 0;
+    state.players[0].hand = vec![
+        CardId::from(CARD_BOW_OF_STARSDAWN),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_FIREBALL),
+    ];
+
+    let mut undo = UndoStack::new();
+    play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Basic);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 0 }));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::SubsetSelect { index: 1 }));
+
+    // Defeat Prowlers (armor 3) with Bow's Ranged 4.
+    execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
+    let fame_before_rs_exit = state.players[0].fame;
+
+    // RangedSiege -> Block pays +1 and expires BowPhaseFameTracking.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    assert_eq!(state.players[0].fame, fame_before_rs_exit + 1);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
+    )));
+
+    // Block -> AssignDamage -> Attack, defeat Thugs in Attack, exit combat: NO bonus Bow fame.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    state.players[0].combat_accumulator.attack.normal = 10;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 10;
+    execute_attack(&mut state, &mut undo, CombatType::Melee, 1);
+    let fame_before_attack_exit = state.players[0].fame;
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
+    assert_eq!(state.players[0].fame, fame_before_attack_exit);
 }
 

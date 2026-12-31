@@ -103,6 +103,53 @@ pub(super) fn apply_discard_for_attack(
     )
 }
 
+/// Apply DiscardCardsForAttack effect (Sword of Justice / Bow of Starsdawn basic).
+///
+/// Opens a `SubsetSelection` over all non-Wound cards in hand (0..N selections).
+/// When no non-Wound cards remain, skips cleanly so any trailing continuation runs immediately.
+pub(super) fn apply_discard_cards_for_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    attack_per_card: u32,
+    combat_type: CombatType,
+    element: Element,
+    source_card_id: Option<&CardId>,
+) -> ResolveResult {
+    if !crate::pvp::is_in_any_combat(state) {
+        return ResolveResult::Skipped;
+    }
+
+    let eligible_hand_indices: Vec<usize> = state.players[player_idx]
+        .hand
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, card_id)| (card_id.as_str() != CARD_WOUND).then_some(idx))
+        .collect();
+
+    if eligible_hand_indices.is_empty() {
+        return ResolveResult::Skipped;
+    }
+
+    let pool_size = eligible_hand_indices.len();
+    state.players[player_idx].pending.active = Some(ActivePending::SubsetSelection(
+        mk_types::pending::SubsetSelectionState {
+            kind: mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices,
+                attack_per_card,
+                combat_type,
+                element,
+                source_card_id: source_card_id.cloned(),
+            },
+            pool_size,
+            max_selections: pool_size,
+            min_selections: 0,
+            selected: Vec::new(),
+        },
+    ));
+
+    ResolveResult::PendingSet
+}
+
 /// Basic colors Pure Magic grants an effect for right now (Blue/Red need Combat),
 /// filtered to those `is_payable` accepts.
 pub(super) fn pure_magic_payable_colors(

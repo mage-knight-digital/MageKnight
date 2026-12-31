@@ -274,7 +274,8 @@ fn is_hand_constrained_pending(pending: &ActivePending) -> bool {
         ActivePending::Training(t) => t.phase == BookOfWisdomPhase::SelectCard,
         ActivePending::TomeOfAllSpells(tome) => tome.phase == TomeOfAllSpellsPhase::SelectCard,
         ActivePending::SubsetSelection(ss) => match &ss.kind {
-            SubsetSelectionKind::RestWoundDiscard { .. } => true,
+            SubsetSelectionKind::RestWoundDiscard { .. }
+            | SubsetSelectionKind::DiscardCardsForAttack { .. } => true,
             SubsetSelectionKind::Rethink | SubsetSelectionKind::MidnightMeditation => {
                 !ss.selected.is_empty()
             }

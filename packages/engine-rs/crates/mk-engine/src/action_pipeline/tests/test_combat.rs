@@ -6955,6 +6955,11 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 if card_id.as_str() == CARD_SWORD_OF_JUSTICE
             )
         });
+        // Confirm optional DiscardCardsForAttack subset (discard March for +3 melee attack),
+        // then target the enemy.
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::SubsetSelect { index: 0 })
+        });
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(action, LegalAction::SubsetSelect { index: 0 })
         });

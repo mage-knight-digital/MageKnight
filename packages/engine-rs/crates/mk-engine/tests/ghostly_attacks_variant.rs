@@ -334,7 +334,7 @@ fn ghostly_reveal_replenish_and_no_attack_phase_no_rewards() {
             Some("enemy_0"),
         ),
     ];
-    combat.ranged_siege_defeats = 1;
+    combat.phase_defeats = 1;
     let p0_id = state.players[0].id.clone();
     state.active_modifiers.push(ActiveModifier {
         id: ModifierId::from("bow_mod"),

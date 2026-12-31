@@ -870,8 +870,9 @@ pub struct CombatState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
 
-    // Phase tracking for BowPhaseFameTracking
-    pub ranged_siege_defeats: u32,
+    /// Per-phase non-summoned enemy defeat count for `BowPhaseFameTracking`.
+    /// Cleared at every combat phase transition.
+    pub phase_defeats: u32,
 
     // City defender bonuses (based on city color; secondary set for Megapolis)
     pub city_color: Option<BasicManaColor>,
@@ -970,7 +971,7 @@ impl Default for CombatState {
             declared_attack_type: None,
             has_paralyze_damage_to_hero: false,
             wounds_to_hand_by_player: BTreeMap::new(),
-            ranged_siege_defeats: 0,
+            phase_defeats: 0,
             city_color: None,
             secondary_city_color: None,
             defeat_order: Vec::new(),

@@ -1014,7 +1014,8 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
 
         // === Combat attack / block / targeting leaves ===
         CardEffect::GainAttack { combat_type, .. }
-        | CardEffect::AttackWithDefeatBonus { combat_type, .. } => {
+        | CardEffect::AttackWithDefeatBonus { combat_type, .. }
+        | CardEffect::DiscardCardsForAttack { combat_type, .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::Attack {
                 combat_type: *combat_type,
                 bow_resolved: false,

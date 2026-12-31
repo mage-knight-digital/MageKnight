@@ -4325,21 +4325,10 @@ fn sword_of_justice() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::DiscardForAttack {
-                    attacks_by_color: vec![
-                        (BasicManaColor::Red, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Blue, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Green, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::White, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                    ],
+                CardEffect::DiscardCardsForAttack {
+                    attack_per_card: 3,
+                    combat_type: CombatType::Melee,
+                    element: Element::Physical,
                 },
                 CardEffect::FamePerEnemyDefeated {
                     amount: 1,
@@ -4421,21 +4410,10 @@ fn bow_of_starsdawn() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::DiscardForAttack {
-                    attacks_by_color: vec![
-                        (BasicManaColor::Red, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Blue, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Green, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::White, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                    ],
+                CardEffect::DiscardCardsForAttack {
+                    attack_per_card: 2,
+                    combat_type: CombatType::Ranged,
+                    element: Element::Physical,
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::BowPhaseFameTracking {

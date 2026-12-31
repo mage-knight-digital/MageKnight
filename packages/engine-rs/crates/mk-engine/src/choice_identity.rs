@@ -98,7 +98,8 @@ pub fn option_action_identity(
             SubsetSelectionKind::Rethink
             | SubsetSelectionKind::MidnightMeditation
             | SubsetSelectionKind::AttackTargets { .. }
-            | SubsetSelectionKind::RestWoundDiscard { .. } => None,
+            | SubsetSelectionKind::RestWoundDiscard { .. }
+            | SubsetSelectionKind::DiscardCardsForAttack { .. } => None,
         },
         ActivePending::TacticDecision(_)
         | ActivePending::DiscardForBonus(_)

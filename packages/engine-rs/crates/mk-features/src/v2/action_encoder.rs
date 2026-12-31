@@ -939,9 +939,13 @@ fn resolve_subset_select_pointers(
                 ActionEntityPointers::primary_only(index_map.hand_by_index.get(index).copied())
             }
             SubsetSelectionKind::RestWoundDiscard {
-                wound_hand_indices,
+                wound_hand_indices: hand_indices,
+            }
+            | SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: hand_indices,
+                ..
             } => {
-                let idx = wound_hand_indices
+                let idx = hand_indices
                     .get(index)
                     .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied());
                 ActionEntityPointers::primary_only(idx)
@@ -1015,13 +1019,17 @@ fn resolve_subset_confirm_pointers(
             ActionEntityPointers::multi(targets)
         }
         SubsetSelectionKind::RestWoundDiscard {
-            wound_hand_indices,
+            wound_hand_indices: hand_indices,
+        }
+        | SubsetSelectionKind::DiscardCardsForAttack {
+            eligible_hand_indices: hand_indices,
+            ..
         } => {
             let targets: Vec<i32> = ss
                 .selected
                 .iter()
                 .filter_map(|&sel_idx| {
-                    wound_hand_indices
+                    hand_indices
                         .get(sel_idx)
                         .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied())
                         .and_then(ptr_some)
