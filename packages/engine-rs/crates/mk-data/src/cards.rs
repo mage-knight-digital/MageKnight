@@ -3083,7 +3083,8 @@ fn fireball() -> CardDefinition {
     }
 }
 
-/// Flame Wall: Choice(Fire Attack 5, Fire Block 7) / Choice(Fire Attack 7, Fire Block 9)
+/// Flame Wall: Choice(Fire Attack 5, Fire Block 7) /
+/// Scaling(PerEnemy, +2 each, Choice(Fire Attack 5, Fire Block 7))
 fn flame_wall() -> CardDefinition {
     CardDefinition {
         id: CARD_FLAME_WALL,
@@ -3104,18 +3105,23 @@ fn flame_wall() -> CardDefinition {
                 },
             ],
         },
-        powered_effect: CardEffect::Choice {
-            options: vec![
-                CardEffect::GainAttack {
-                    amount: 7,
-                    combat_type: CombatType::Melee,
-                    element: Element::Fire,
-                },
-                CardEffect::GainBlock {
-                    amount: 9,
-                    element: Element::Fire,
-                },
-            ],
+        powered_effect: CardEffect::Scaling {
+            factor: ScalingFactor::PerEnemy,
+            base_effect: Box::new(CardEffect::Choice {
+                options: vec![
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    },
+                    CardEffect::GainBlock {
+                        amount: 7,
+                        element: Element::Fire,
+                    },
+                ],
+            }),
+            bonus_per_count: Some(2),
+            maximum: None,
         },
         sideways_value: 1,
         destroy_on_powered: false,
@@ -5078,6 +5084,66 @@ mod tests {
                 assert_eq!(*bonus_per_count, Some(3));
             }
             _ => panic!("Expected Scaling"),
+        }
+    }
+
+    #[test]
+    fn flame_wave_is_scaling_per_enemy_wrapping_choice() {
+        let card = get_card(CARD_FLAME_WALL).unwrap();
+        match &card.basic_effect {
+            CardEffect::Choice { options } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainBlock {
+                        amount: 7,
+                        element: Element::Fire,
+                    }
+                ));
+            }
+            _ => panic!("Expected basic Flame Wall Choice"),
+        }
+        match &card.powered_effect {
+            CardEffect::Scaling {
+                factor,
+                base_effect,
+                bonus_per_count,
+                maximum,
+            } => {
+                assert!(matches!(factor, ScalingFactor::PerEnemy));
+                assert_eq!(*bonus_per_count, Some(2));
+                assert_eq!(*maximum, None);
+                match base_effect.as_ref() {
+                    CardEffect::Choice { options } => {
+                        assert_eq!(options.len(), 2);
+                        assert!(matches!(
+                            options[0],
+                            CardEffect::GainAttack {
+                                amount: 5,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            }
+                        ));
+                        assert!(matches!(
+                            options[1],
+                            CardEffect::GainBlock {
+                                amount: 7,
+                                element: Element::Fire,
+                            }
+                        ));
+                    }
+                    _ => panic!("Expected Choice inside Scaling for Flame Wave"),
+                }
+            }
+            _ => panic!("Expected Scaling for powered Flame Wave"),
         }
     }
 

@@ -10341,3 +10341,263 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             assert!(state.players[0].units_healed_this_turn.is_empty());
         }
     }
+
+    #[test]
+    fn flame_wave_pve_scaling_and_phase_option_pruning() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions_with_undo;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::pending::ActivePending;
+
+        let make_state = |enemy_count: usize, phase: CombatPhase| {
+            let mut state = test_state();
+            state.time_of_day = TimeOfDay::Night;
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.source.dice.clear();
+            state.players[0].hand = vec![CardId::from(CARD_FLAME_WALL)];
+            state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
+            state.players[0].pure_mana.push(make_mana_token(ManaColor::Black));
+            let enemies = (0..enemy_count)
+                .map(|i| {
+                    let instance = format!("enemy_{i}");
+                    make_combat_enemy(&instance, ENEMY_PROWLERS, false)
+                })
+                .collect();
+            state.combat = Some(Box::new(CombatState {
+                phase,
+                enemies,
+                ..CombatState::default()
+            }));
+            state
+        };
+
+        // RangedSiege: Flame Wave is dominated (matches basic Flame Wall).
+        let rs_state = make_state(2, CombatPhase::RangedSiege);
+        let rs_undo = UndoStack::new();
+        let rs_actions = enumerate_legal_actions_with_undo(&rs_state, 0, &rs_undo);
+        assert!(
+            !rs_actions.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+            )),
+            "Flame Wave must be dominated in RangedSiege"
+        );
+
+        // PvE 1, 2, 3 live enemies -> Attack (7, 9, 11) and Block (9, 11, 13).
+        for n in 1..=3usize {
+            let expected_attack = 5 + 2 * n as u32;
+            let expected_block = 7 + 2 * n as u32;
+
+            // Attack phase: choice options show scaled values; only index 0 is legal.
+            let mut atk_state = make_state(n, CombatPhase::Attack);
+            let mut atk_undo = UndoStack::new();
+            let epoch = atk_state.action_epoch;
+            apply_legal_action(
+                &mut atk_state,
+                &mut atk_undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_FLAME_WALL),
+                    mana_color: Some(BasicManaColor::Red),
+                },
+                epoch,
+            )
+            .unwrap();
+            match atk_state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => {
+                    assert!(matches!(
+                        choice.options.as_slice(),
+                        [
+                            CardEffect::GainAttack {
+                                amount,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            },
+                            CardEffect::GainBlock {
+                                amount: blk,
+                                element: Element::Fire,
+                            },
+                        ] if *amount == expected_attack && *blk == expected_block
+                    ));
+                }
+                other => panic!("Expected scaled Choice in Attack for n={n}, got {other:?}"),
+            }
+            let atk_choices: Vec<usize> =
+                enumerate_legal_actions_with_undo(&atk_state, 0, &atk_undo)
+                    .actions
+                    .into_iter()
+                    .filter_map(|a| match a {
+                        LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                        _ => None,
+                    })
+                    .collect();
+            assert_eq!(atk_choices, vec![0], "Attack phase must offer only Fire Attack");
+            let epoch = atk_state.action_epoch;
+            apply_legal_action(
+                &mut atk_state,
+                &mut atk_undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(
+                atk_state.players[0].combat_accumulator.attack.normal_elements.fire,
+                expected_attack
+            );
+
+            // Block phase: choice options show scaled values; only index 1 is legal.
+            let mut blk_state = make_state(n, CombatPhase::Block);
+            let mut blk_undo = UndoStack::new();
+            let epoch = blk_state.action_epoch;
+            apply_legal_action(
+                &mut blk_state,
+                &mut blk_undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_FLAME_WALL),
+                    mana_color: Some(BasicManaColor::Red),
+                },
+                epoch,
+            )
+            .unwrap();
+            match blk_state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => {
+                    assert!(matches!(
+                        choice.options.as_slice(),
+                        [
+                            CardEffect::GainAttack {
+                                amount,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            },
+                            CardEffect::GainBlock {
+                                amount: blk,
+                                element: Element::Fire,
+                            },
+                        ] if *amount == expected_attack && *blk == expected_block
+                    ));
+                }
+                other => panic!("Expected scaled Choice in Block for n={n}, got {other:?}"),
+            }
+            let blk_choices: Vec<usize> =
+                enumerate_legal_actions_with_undo(&blk_state, 0, &blk_undo)
+                    .actions
+                    .into_iter()
+                    .filter_map(|a| match a {
+                        LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                        _ => None,
+                    })
+                    .collect();
+            assert_eq!(blk_choices, vec![1], "Block phase must offer only Fire Block");
+            let epoch = blk_state.action_epoch;
+            apply_legal_action(
+                &mut blk_state,
+                &mut blk_undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 1 },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(blk_state.players[0].combat_accumulator.block, expected_block);
+            assert_eq!(
+                blk_state.players[0].combat_accumulator.block_elements.fire,
+                expected_block
+            );
+        }
+    }
+
+    #[test]
+    fn flame_wave_excludes_defeated_summoned_and_unassigned_enemies() {
+        let powered = mk_data::cards::get_card(CARD_FLAME_WALL)
+            .unwrap()
+            .powered_effect;
+
+        // 4 entries: 2 live, 1 defeated, 1 summoned -> N = 2 -> Fire Attack 9 / Fire Block 11.
+        // (Also distinguishes scaling from the old hardcoded 7/9 values.)
+        let mut state = test_state();
+        let mut summoned = make_combat_enemy("enemy_3", ENEMY_PROWLERS, false);
+        summoned.summoned_by_instance_id = Some(CombatInstanceId::from(TEST_ENEMY_INSTANCE_0));
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, false),
+                make_combat_enemy("enemy_2", ENEMY_PROWLERS, true),
+                summoned,
+            ],
+            ..CombatState::default()
+        }));
+        let mut queue = EffectQueue::new();
+        queue.push(powered.clone(), Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = queue.drain(&mut state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave with defeated and summoned enemies");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 9, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 11, element: Element::Fire },
+            ]
+        ));
+
+        // 3 entries: 1 live, 1 defeated, 1 summoned -> N = 1 -> Fire Attack 7 / Fire Block 9.
+        let mut one_live_state = test_state();
+        let mut summoned_one = make_combat_enemy("enemy_2", ENEMY_PROWLERS, false);
+        summoned_one.summoned_by_instance_id = Some(CombatInstanceId::from(TEST_ENEMY_INSTANCE_0));
+        one_live_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, true),
+                summoned_one,
+            ],
+            ..CombatState::default()
+        }));
+        let mut one_live_queue = EffectQueue::new();
+        one_live_queue.push(powered.clone(), Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = one_live_queue.drain(&mut one_live_state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave with 1 live enemy");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 7, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 9, element: Element::Fire },
+            ]
+        ));
+
+        // Cooperative Assault: 3 live enemies, 2 assigned to p1 and 1 to p2 -> N = 2 -> 9 / 11.
+        let mut coop_state = test_state();
+        coop_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, false),
+                make_combat_enemy("enemy_2", ENEMY_PROWLERS, false),
+            ],
+            enemy_assignments: Some(std::collections::BTreeMap::from([
+                (
+                    "p1".to_string(),
+                    vec![TEST_ENEMY_INSTANCE_0.to_string(), TEST_ENEMY_INSTANCE_1.to_string()],
+                ),
+                ("p2".to_string(), vec!["enemy_2".to_string()]),
+            ])),
+            ..CombatState::default()
+        }));
+        let mut coop_queue = EffectQueue::new();
+        coop_queue.push(powered, Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = coop_queue.drain(&mut coop_state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave in Cooperative Assault");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 9, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 11, element: Element::Fire },
+            ]
+        ));
+    }

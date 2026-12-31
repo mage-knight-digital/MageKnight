@@ -3,7 +3,8 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::{
     CARD_BANNER_OF_FEAR, CARD_BURNING_SHIELD, CARD_CHARM, CARD_CHILLING_STARE, CARD_CURE,
-    CARD_DEMOLISH, CARD_MARCH, CARD_SHIELD_BASH, CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_DEMOLISH, CARD_FLAME_WALL, CARD_MARCH, CARD_SHIELD_BASH, CARD_WHIRLWIND,
+    CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_GRIM_LEGIONNARIES, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS, ENEMY_SHADOW,
@@ -1508,6 +1509,75 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             s_scale.players[0].combat_accumulator.block, 2,
             "ScalingFactor::PerEnemy must count only the 1 troop and exclude VolkarePersonal"
         );
+
+        // Flame Wave powered in Volkare combat: 2 troops + VolkarePersonal -> N = 2 -> 9 Fire Attack / 11 Fire Block.
+        // (Using 2 troops distinguishes PerEnemy scaling from the old hardcoded 7/9 values.)
+        let mut s_fw = setup_volkare_state(
+            26,
+            vec![
+                hex_enemy(ENEMY_PROWLERS, 1, EnemyColor::Green, true),
+                hex_enemy(ENEMY_PROWLERS, 2, EnemyColor::Green, true),
+            ],
+            volkare_coord,
+        );
+        execute_enter_volkare_combat(
+            &mut s_fw,
+            0,
+            VolkareCombatOptions {
+                troop_token_ids: vec![token_id(ENEMY_PROWLERS, 1), token_id(ENEMY_PROWLERS, 2)],
+                pre_rolled_die: Some(ManaColor::Red),
+                units_allowed: true,
+                ..VolkareCombatOptions::default()
+            },
+        )
+        .unwrap();
+        s_fw.time_of_day = TimeOfDay::Night;
+        s_fw.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        s_fw.source.dice.clear();
+        s_fw.players[0].hand = vec![CardId::from(CARD_FLAME_WALL)];
+        s_fw.players[0].pure_mana.push(mk_types::state::ManaToken {
+            color: ManaColor::Red,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        s_fw.players[0].pure_mana.push(mk_types::state::ManaToken {
+            color: ManaColor::Black,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let mut undo_fw = UndoStack::new();
+        let epoch = s_fw.action_epoch;
+        apply_legal_action(
+            &mut s_fw,
+            &mut undo_fw,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_FLAME_WALL),
+                mana_color: Some(mk_types::enums::BasicManaColor::Red),
+            },
+            epoch,
+        )
+        .unwrap();
+        match s_fw.players[0].pending.active.as_ref() {
+            Some(mk_types::pending::ActivePending::Choice(choice)) => {
+                assert!(matches!(
+                    choice.options.as_slice(),
+                    [
+                        CardEffect::GainAttack {
+                            amount: 9,
+                            combat_type: CombatType::Melee,
+                            element: Element::Fire,
+                        },
+                        CardEffect::GainBlock {
+                            amount: 11,
+                            element: Element::Fire,
+                        },
+                    ]
+                ));
+            }
+            other => panic!("Expected scaled Flame Wave choice, got {other:?}"),
+        }
     }
 }
 
