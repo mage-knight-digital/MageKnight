@@ -35,7 +35,7 @@ import { isUnhandledEscapeKey } from "../../utils/hotkeys";
 import {
   CARD_CATEGORY_WOUND,
   getCardCategory,
-  getCardManaColor,
+  getCardManaColors,
   getCardSpriteData,
   getCardSpriteStyle,
 } from "../../utils/cardAtlas";
@@ -156,10 +156,10 @@ export function getPoweredDisabledReason(
 ): string {
   if (!basicIsLegal) return getBasicDisabledReason(state, player);
   if (state && state.source.dice.length > 0) {
-    const requiredColor = cardId ? getCardManaColor(cardId) : null;
-    if (requiredColor) {
-      if (!hasUsableManaColor(state, player, requiredColor)) {
-        return `Needs ${requiredColor} mana`;
+    const requiredColors = cardId ? getCardManaColors(cardId) : [];
+    if (requiredColors.length > 0) {
+      if (!requiredColors.some((color) => hasUsableManaColor(state, player, color))) {
+        return `Needs ${requiredColors.join(" or ")} mana`;
       }
       return state.combat ? getBasicDisabledReason(state) : POWERED_NOT_PLAYABLE_NOW;
     }

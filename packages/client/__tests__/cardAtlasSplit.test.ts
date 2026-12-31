@@ -4,6 +4,8 @@ import type { CardId, UnitId } from "../src/rust/types";
 import {
   getAtlasSheetFiles,
   getBackgroundWarmSheetFiles,
+  getCardManaColor,
+  getCardManaColors,
   getCardSpriteData,
   getCardSpriteStyle,
   getInsetSpriteSourceRect,
@@ -796,6 +798,25 @@ describe("advanced actions split sprite sheet", () => {
       expect(actualSizeW).toBeCloseTo(expectedSizeW!, 8);
       expect(actualSizeH).toBeCloseTo(expectedSizeH!, 8);
       expect(Number.parseFloat(style!.width)).toBeCloseTo(Number.parseFloat(expected.width), 8);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("returns both colors for dual-color UE cards from legacy single-color atlas and optional colors array", async () => {
+    const atlas = createAtlasFixture(AA_SPLIT_PARTS);
+    Object.assign(atlas.cards.advanced_actions, {
+      [CARD_CHILLING_STARE]: { col: 3, row: 5, color: "blue" },
+      explosive_bolt: { col: 1, row: 5, color: "red", colors: ["red", "white"] },
+    });
+    const fetchSpy = stubAtlas(atlas);
+    try {
+      await loadAtlas();
+      expect(getCardManaColors(CARD_CHILLING_STARE)).toEqual(["blue", "white"]);
+      expect(getCardManaColor(CARD_CHILLING_STARE)).toBeNull();
+      expect(getCardManaColors("explosive_bolt" as CardId)).toEqual(["red", "white"]);
+      expect(getCardManaColors(CARD_FIRE_BOLT)).toEqual(["red"]);
+      expect(getCardManaColor(CARD_FIRE_BOLT)).toBe("red");
     } finally {
       fetchSpy.mockRestore();
     }

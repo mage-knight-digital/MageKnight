@@ -81,6 +81,10 @@ import { mountInDom } from "./helpers/domTestHarness";
 
 const CARD_DETERMINATION = "determination" as CardId;
 const CARD_SWIFTNESS = "swiftness" as CardId;
+const CARD_EXPLOSIVE_BOLT = "explosive_bolt" as CardId;
+const CARD_POWER_OF_CRYSTALS = "power_of_crystals" as CardId;
+const CARD_RUSH_OF_ADRENALINE = "rush_of_adrenaline" as CardId;
+const CARD_CHILLING_STARE = "chilling_stare" as CardId;
 const noop = () => {};
 
 const EMPTY_COMBAT_ACTIONS: CombatActions = {
@@ -612,6 +616,58 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
       expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_RAGE)).toBe("Needs red mana");
       expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_DETERMINATION)).toBe("Needs blue mana");
       expect(getPoweredDisabledReason(stateWithDormantBlack, player, true, CARD_MARCH)).toBe("Needs green mana");
+    });
+
+    it("names both required colors for UE dual-color advanced actions and accepts either color", () => {
+      const stateWithDormantBlack = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        source: {
+          dice: [
+            { id: "d0", color: MANA_BLACK, isDepleted: true, takenByPlayerId: null, isStolenByTactic: false },
+          ],
+        },
+      });
+      const playerOnlyBlue = createMinimalPlayer({
+        crystals: { red: 0, blue: 1, green: 0, white: 0 },
+      });
+      const playerOnlyWhite = createMinimalPlayer({
+        crystals: { red: 0, blue: 0, green: 0, white: 1 },
+      });
+      const playerOnlyRed = createMinimalPlayer({
+        crystals: { red: 1, blue: 0, green: 0, white: 0 },
+      });
+      const playerNoCrystals = createMinimalPlayer();
+      const stateInBlock = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        combat: createCombatState({ phase: COMBAT_PHASE_BLOCK }),
+        source: {
+          dice: [
+            { id: "d0", color: MANA_BLACK, isDepleted: true, takenByPlayerId: null, isStolenByTactic: false },
+          ],
+        },
+      });
+
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerOnlyBlue, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Needs white or red mana",
+      );
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerOnlyWhite, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Can't power now",
+      );
+      expect(getPoweredDisabledReason(stateInBlock, playerOnlyWhite, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Block phase only",
+      );
+      expect(getPoweredDisabledReason(stateInBlock, playerOnlyRed, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Block phase only",
+      );
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerNoCrystals, true, CARD_POWER_OF_CRYSTALS)).toBe(
+        "Needs green or blue mana",
+      );
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerNoCrystals, true, CARD_RUSH_OF_ADRENALINE)).toBe(
+        "Needs red or green mana",
+      );
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerNoCrystals, true, CARD_CHILLING_STARE)).toBe(
+        "Needs blue or white mana",
+      );
     });
 
     it("[P0] chains Undo cleanly instead of re-resolving a 1-option choice after Undo", () => {

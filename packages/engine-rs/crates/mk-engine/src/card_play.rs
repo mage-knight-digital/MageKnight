@@ -359,7 +359,7 @@ fn resolve_effective_sideways_value(
     player_idx: usize,
     is_wound: bool,
     card_type: DeedCardType,
-    card_powered_by: Option<BasicManaColor>,
+    card_powered_by: mk_data::cards::PoweredBy,
 ) -> SidewaysSelection {
     let base_value: u32 = if is_wound { 0 } else { 1 };
     let player = &state.players[player_idx];
@@ -398,7 +398,9 @@ fn resolve_effective_sideways_value(
             }
             match condition {
                 Some(SidewaysCondition::NoManaUsed) if used_mana => continue,
-                Some(SidewaysCondition::WithManaMatchingColor) if card_powered_by != mana_color => {
+                Some(SidewaysCondition::WithManaMatchingColor)
+                    if !mana_color.is_some_and(|mc| card_powered_by.matches_color(mc)) =>
+                {
                     continue;
                 }
                 Some(SidewaysCondition::NotInteracting) if is_interacting => continue,
@@ -441,6 +443,20 @@ fn resolve_effective_sideways_value(
     best
 }
 
+/// Compute the effective sideways value for a card using its full `PoweredBy` definition.
+///
+/// Preferred over [`get_effective_sideways_value`] so dual-color cards (`PoweredBy::Either`)
+/// match `SidewaysCondition::WithManaMatchingColor` for either printed color.
+pub fn get_effective_sideways_value_for_powered_by(
+    state: &GameState,
+    player_idx: usize,
+    is_wound: bool,
+    card_type: DeedCardType,
+    card_powered_by: mk_data::cards::PoweredBy,
+) -> u32 {
+    resolve_effective_sideways_value(state, player_idx, is_wound, card_type, card_powered_by).value
+}
+
 /// Compute the effective sideways value for a card, considering active modifiers.
 ///
 /// Base value: 0 for wounds, `card_def.sideways_value` for others.
@@ -452,7 +468,11 @@ pub fn get_effective_sideways_value(
     card_type: DeedCardType,
     card_powered_by: Option<BasicManaColor>,
 ) -> u32 {
-    resolve_effective_sideways_value(state, player_idx, is_wound, card_type, card_powered_by).value
+    let powered_by = card_powered_by.map_or(
+        mk_data::cards::PoweredBy::None,
+        mk_data::cards::PoweredBy::Single,
+    );
+    get_effective_sideways_value_for_powered_by(state, player_idx, is_wound, card_type, powered_by)
 }
 
 // =============================================================================
@@ -501,7 +521,7 @@ pub(crate) fn play_card_sideways_with_value(
         player_idx,
         is_wound,
         card_def.card_type,
-        card_def.powered_by.primary_color(),
+        card_def.powered_by,
     );
     let value = selection.value;
 

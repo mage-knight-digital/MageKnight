@@ -53,6 +53,7 @@ interface CardPosition {
   col: number;
   row: number;
   color: string;
+  colors?: string[];
 }
 
 interface UnitPosition {
@@ -836,29 +837,72 @@ const FALLBACK_CARD_MANA_COLORS: Readonly<Record<string, BasicManaColor>> = {
   improvisation: MANA_RED,
 };
 
+/** Static fallback dual-color powering metadata for UE advanced actions (atlas.json is gitignored). */
+const FALLBACK_DUAL_CARD_MANA_COLORS: Readonly<Record<string, readonly BasicManaColor[]>> = {
+  power_of_crystals: [MANA_GREEN, MANA_BLUE],
+  explosive_bolt: [MANA_WHITE, MANA_RED],
+  rush_of_adrenaline: [MANA_RED, MANA_GREEN],
+  chilling_stare: [MANA_BLUE, MANA_WHITE],
+};
+
+function findCardPosition(id: string, baseId: string): CardPosition | null {
+  if (!atlasLoaded || !storedAtlasData) return null;
+  const coloredCategories = ["basic_actions", "advanced_actions", "spells"] as const;
+  for (const category of coloredCategories) {
+    const cards = storedAtlasData.cards[category];
+    const position = cards?.[id] || cards?.[baseId];
+    if (position && typeof position === "object" && "color" in position) {
+      return position;
+    }
+  }
+  return null;
+}
+
 /**
- * Look up the printed mana color required to power a card (basic action, advanced action, or spell).
- * Returns null for artifacts, wounds, or unknown cards without a single basic mana color.
+ * Look up all printed basic mana colors that can power a card (1 color for standard cards,
+ * 2 colors in printed order for Ultimate Edition dual-color advanced actions).
+ * Returns an empty array for artifacts, wounds, or unknown cards.
  */
-export function getCardManaColor(cardId: CardId): BasicManaColor | null {
+export function getCardManaColors(cardId: CardId): readonly BasicManaColor[] {
   const id = cardId as string;
   const baseId = stripHeroPrefix(id);
+  const position = findCardPosition(id, baseId);
 
-  if (atlasLoaded && storedAtlasData) {
-    const coloredCategories = ["basic_actions", "advanced_actions", "spells"] as const;
-    for (const category of coloredCategories) {
-      const cards = storedAtlasData.cards[category];
-      const position = cards?.[id] || cards?.[baseId];
-      if (position && typeof position === "object" && "color" in position) {
-        const rawColor = position.color.toLowerCase();
-        if (BASIC_MANA_COLOR_SET.has(rawColor)) {
-          return rawColor as BasicManaColor;
-        }
+  if (position && Array.isArray(position.colors)) {
+    const parsed: BasicManaColor[] = [];
+    for (const raw of position.colors) {
+      const normalized = raw.toLowerCase();
+      if (BASIC_MANA_COLOR_SET.has(normalized)) {
+        const color = normalized as BasicManaColor;
+        if (!parsed.includes(color)) parsed.push(color);
       }
+    }
+    if (parsed.length > 0) return parsed;
+  }
+
+  // Prefer tracked dual-color metadata over legacy single-color atlas.json entries.
+  const dualFallback = FALLBACK_DUAL_CARD_MANA_COLORS[id] ?? FALLBACK_DUAL_CARD_MANA_COLORS[baseId];
+  if (dualFallback) return dualFallback;
+
+  if (position) {
+    const rawColor = position.color.toLowerCase();
+    if (BASIC_MANA_COLOR_SET.has(rawColor)) {
+      return [rawColor as BasicManaColor];
     }
   }
 
-  return FALLBACK_CARD_MANA_COLORS[id] ?? FALLBACK_CARD_MANA_COLORS[baseId] ?? null;
+  const singleFallback = FALLBACK_CARD_MANA_COLORS[id] ?? FALLBACK_CARD_MANA_COLORS[baseId];
+  return singleFallback ? [singleFallback] : [];
+}
+
+/**
+ * Look up the printed mana color required to power a card (basic action, advanced action, or spell).
+ * Returns null for dual-color cards, artifacts, wounds, or unknown cards without a single basic mana color.
+ */
+export function getCardManaColor(cardId: CardId): BasicManaColor | null {
+  const colors = getCardManaColors(cardId);
+  const [only] = colors;
+  return colors.length === 1 && only ? only : null;
 }
 
 /**

@@ -3,9 +3,7 @@
 use mk_data::cards::{CardDefinition, PoweredBy};
 use mk_types::effect::CardEffect;
 use mk_types::legal_action::ManaSourceInfo;
-use mk_types::enums::{
-    BasicManaColor, DeedCardType, ManaColor, ManaSourceType, ALL_BASIC_MANA_COLORS,
-};
+use mk_types::enums::{BasicManaColor, DeedCardType, ManaColor, ManaSourceType};
 use mk_types::pending::{CardManaPayment, CardManaSource, EffectMode};
 use mk_types::state::{GameState, PlayerState};
 
@@ -46,6 +44,9 @@ pub(crate) fn cost(
         (_, EffectMode::Basic, _) | (_, EffectMode::Powered, PoweredBy::Free) => Some(Free),
         (_, EffectMode::Powered, PoweredBy::Single(color)) => {
             Some(Color(selected_color.unwrap_or(color)))
+        }
+        (_, EffectMode::Powered, PoweredBy::Either(c1, c2)) => {
+            selected_color.filter(|&c| c == c1 || c == c2).map(Color)
         }
         (_, EffectMode::Powered, PoweredBy::AnyBasic) => selected_color.map(Color),
         _ => None,
@@ -236,9 +237,12 @@ pub(crate) fn payment_is_available(
     };
     if mode == EffectMode::Powered && card.card_type != DeedCardType::Spell {
         let paid_color = to_basic_mana_color(payment.colored_source().color());
-        if card.powered_by == PoweredBy::AnyBasic && paid_color.is_none() {
-            return ALL_BASIC_MANA_COLORS
-                .into_iter()
+        if matches!(card.powered_by, PoweredBy::AnyBasic | PoweredBy::Either(..))
+            && paid_color.is_none()
+        {
+            return card
+                .powered_by
+                .allowed_colors()
                 .any(|color| matches_cost(Some(color)));
         }
         return matches_cost(paid_color);

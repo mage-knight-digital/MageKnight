@@ -36,7 +36,7 @@ use mk_data::units::{
     requires_assault_influence_payment, UnitAbility, UnitDefinition, UNIT_DELPHANA_MASTERS,
 };
 use mk_types::effect::CardEffect;
-use mk_types::enums::{ManaColor, ALL_BASIC_MANA_COLORS};
+use mk_types::enums::ManaColor;
 use mk_types::ids::{CardId, UnitId, UnitInstanceId};
 use mk_types::pending::{
     ActivePending, ChoiceResolution, ContinuationEntry, EffectMode, PendingChoice,
@@ -189,8 +189,10 @@ fn can_pay_and_borrow_heroes(
             },
         ),
     };
-    if mode == EffectMode::Powered && card_def.powered_by == PoweredBy::AnyBasic {
-        ALL_BASIC_MANA_COLORS.into_iter().any(|color| {
+    if mode == EffectMode::Powered
+        && matches!(card_def.powered_by, PoweredBy::AnyBasic | PoweredBy::Either(..))
+    {
+        card_def.powered_by.allowed_colors().any(|color| {
             card_payment::cost(card_def, mode, Some(color)).is_some_and(can_afford_for_cost)
         })
     } else {
