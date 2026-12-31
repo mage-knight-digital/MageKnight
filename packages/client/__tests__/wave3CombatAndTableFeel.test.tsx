@@ -633,13 +633,31 @@ describe("Wave 3: Combat Readouts, Consequence Previews, Card Flow & Table Feel"
       const playerOnlyWhite = createMinimalPlayer({
         crystals: { red: 0, blue: 0, green: 0, white: 1 },
       });
+      const playerOnlyRed = createMinimalPlayer({
+        crystals: { red: 1, blue: 0, green: 0, white: 0 },
+      });
       const playerNoCrystals = createMinimalPlayer();
+      const stateInBlock = createMinimalState({
+        timeOfDay: TIME_OF_DAY_DAY,
+        combat: createCombatState({ phase: COMBAT_PHASE_BLOCK }),
+        source: {
+          dice: [
+            { id: "d0", color: MANA_BLACK, isDepleted: true, takenByPlayerId: null, isStolenByTactic: false },
+          ],
+        },
+      });
 
       expect(getPoweredDisabledReason(stateWithDormantBlack, playerOnlyBlue, true, CARD_EXPLOSIVE_BOLT)).toBe(
         "Needs white or red mana",
       );
-      expect(getPoweredDisabledReason(stateWithDormantBlack, playerOnlyWhite, true, CARD_EXPLOSIVE_BOLT)).not.toBe(
-        "Needs red mana",
+      expect(getPoweredDisabledReason(stateWithDormantBlack, playerOnlyWhite, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Can't power now",
+      );
+      expect(getPoweredDisabledReason(stateInBlock, playerOnlyWhite, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Block phase only",
+      );
+      expect(getPoweredDisabledReason(stateInBlock, playerOnlyRed, true, CARD_EXPLOSIVE_BOLT)).toBe(
+        "Block phase only",
       );
       expect(getPoweredDisabledReason(stateWithDormantBlack, playerNoCrystals, true, CARD_POWER_OF_CRYSTALS)).toBe(
         "Needs green or blue mana",
