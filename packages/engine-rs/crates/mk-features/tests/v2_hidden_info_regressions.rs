@@ -480,3 +480,133 @@ fn determinize_state_preserves_bit_exact_v2_state_and_step_encodings_solo_and_mu
         "Sparing Power stash Wound count should vary across seeds to exercise wound_ratio invariance"
     );
 }
+
+#[test]
+fn wound_ratio_covers_all_seven_owned_card_zones_in_v2_and_v1() {
+    use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_MYSTERIOUS_BOX};
+    use mk_features::state_encoder::encode_state;
+    use mk_types::ids::UnitInstanceId;
+    use mk_types::state::BannerAttachment;
+
+    const V2_WOUNDS_IN_HAND_IDX: usize = 85;
+    const V2_WOUND_RATIO_IDX: usize = 86;
+    const FIXTURE_UNIT_BANNER: &str = "unit_0";
+    const FIXTURE_UNIT_BOX: &str = "unit_box";
+
+    let mut state = create_solo_game(42, Hero::Arythea);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+
+    // Controlled 4-card deck with 1 wound (ratio = 0.25) so every missing zone shifts wound_ratio.
+    state.players[0].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_WOUND),
+    ];
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[0].discard.clear();
+    state.players[0].play_area.clear();
+    state.players[0].attached_banners.clear();
+    state.players[0].tactic_state.sparing_power_stored.clear();
+    state.players[0].time_bending_set_aside_cards.clear();
+
+    let (base_v2, _) = encode_state_v2(&state, 0);
+    let base_v1 = encode_state(&state, 0);
+    let v1_wound_ratio_idx = base_v1.scalars.len() - 9;
+    let base_ratio_v2 = base_v2.scalars[V2_WOUND_RATIO_IDX];
+    let base_ratio_v1 = base_v1.scalars[v1_wound_ratio_idx];
+    assert_eq!(base_ratio_v2.to_bits(), (0.25f32).to_bits());
+    assert_eq!(base_ratio_v1.to_bits(), (0.25f32).to_bits());
+    let base_wounds_in_hand = base_v2.scalars[V2_WOUNDS_IN_HAND_IDX];
+
+    // 1. Move non-wound card from hand to play_area -> wound_ratio stays bit-identical.
+    let mut s_non_wound = state.clone();
+    let moved_non_wound = s_non_wound.players[0].hand.remove(0);
+    s_non_wound.players[0].play_area.push(moved_non_wound);
+    let (v2_nw, _) = encode_state_v2(&s_non_wound, 0);
+    let v1_nw = encode_state(&s_non_wound, 0);
+    assert_eq!(
+        v2_nw.scalars[V2_WOUND_RATIO_IDX].to_bits(),
+        base_ratio_v2.to_bits(),
+        "v2 wound_ratio must not change when a non-wound card moves to play_area"
+    );
+    assert_eq!(
+        v1_nw.scalars[v1_wound_ratio_idx].to_bits(),
+        base_ratio_v1.to_bits(),
+        "v1 wound_ratio must not change when a non-wound card moves to play_area"
+    );
+
+    // 2. Move CARD_WOUND from hand to play_area (e.g. Power of Pain sideways play):
+    //    wound_ratio stays bit-identical while wounds_in_hand decrements by 1 (scaled by 1/10).
+    let mut s_wound = state.clone();
+    let moved_wound = s_wound.players[0].hand.remove(2);
+    assert_eq!(moved_wound.as_str(), CARD_WOUND);
+    s_wound.players[0].play_area.push(moved_wound);
+    let (v2_w, _) = encode_state_v2(&s_wound, 0);
+    let v1_w = encode_state(&s_wound, 0);
+    assert_eq!(
+        v2_w.scalars[V2_WOUND_RATIO_IDX].to_bits(),
+        base_ratio_v2.to_bits(),
+        "v2 wound_ratio must not change when a Wound moves to play_area"
+    );
+    assert_eq!(
+        v1_w.scalars[v1_wound_ratio_idx].to_bits(),
+        base_ratio_v1.to_bits(),
+        "v1 wound_ratio must not change when a Wound moves to play_area"
+    );
+    assert!(
+        (v2_w.scalars[V2_WOUNDS_IN_HAND_IDX] - (base_wounds_in_hand - 0.1)).abs() < 1e-6,
+        "wounds_in_hand must decrement by 1 (scaled by 1/10)"
+    );
+
+    // 3. Move non-wound to attached_banners, add temporary CARD_MYSTERIOUS_BOX banner attachment
+    //    alongside physical CARD_MYSTERIOUS_BOX in play_area, and move cards to time_bending and
+    //    sparing_power_stored. Total owned stays 4 (plus 1 physical Mysterious Box = 5) with 1 wound.
+    let mut s_all_zones = state.clone();
+    s_all_zones.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    s_all_zones.players[0].attached_banners.push(BannerAttachment {
+        unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BOX),
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        is_used_this_round: false,
+    });
+    let expected_with_box = 1.0f32 / 5.0f32;
+    let (v2_box, _) = encode_state_v2(&s_all_zones, 0);
+    let v1_box = encode_state(&s_all_zones, 0);
+    assert_eq!(
+        v2_box.scalars[V2_WOUND_RATIO_IDX].to_bits(),
+        expected_with_box.to_bits(),
+        "v2 must not double-count temporary Mysterious Box attachment"
+    );
+    assert_eq!(
+        v1_box.scalars[v1_wound_ratio_idx].to_bits(),
+        expected_with_box.to_bits(),
+        "v1 must not double-count temporary Mysterious Box attachment"
+    );
+
+    // Move remaining cards from hand across attached_banners, time_bending_set_aside_cards,
+    // and sparing_power_stored.
+    let mut s_spread = s_all_zones.clone();
+    let c0 = s_spread.players[0].hand.remove(0);
+    s_spread.players[0].attached_banners.push(BannerAttachment {
+        unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BANNER),
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        is_used_this_round: false,
+    });
+    let _ = c0; // replaced by real banner artifact in attached_banners
+    let c1 = s_spread.players[0].hand.remove(0);
+    s_spread.players[0].time_bending_set_aside_cards.push(c1);
+    let w = s_spread.players[0].hand.remove(0);
+    s_spread.players[0].tactic_state.sparing_power_stored.push(w);
+    let (v2_spread, _) = encode_state_v2(&s_spread, 0);
+    let v1_spread = encode_state(&s_spread, 0);
+    assert_eq!(
+        v2_spread.scalars[V2_WOUND_RATIO_IDX].to_bits(),
+        expected_with_box.to_bits(),
+        "v2 wound_ratio must be invariant across attached_banners, time_bending, and sparing_power_stored"
+    );
+    assert_eq!(
+        v1_spread.scalars[v1_wound_ratio_idx].to_bits(),
+        expected_with_box.to_bits(),
+        "v1 wound_ratio must be invariant across attached_banners, time_bending, and sparing_power_stored"
+    );
+}

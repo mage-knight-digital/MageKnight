@@ -1664,6 +1664,119 @@ class TurnBoundaryGaeTest(unittest.TestCase):
         np.testing.assert_allclose(adv_turn, adv_scalar, atol=1e-6)
         np.testing.assert_allclose(ret_turn, ret_scalar, atol=1e-6)
 
+    def test_mid_turn_card_play_preserves_deck_count_and_zero_wound_shaping(self) -> None:
+        import json
+
+        from mk_python import GameEngine, PyVecEnv, get_vocabularies
+        from mage_knight_sdk.sim.rl.rewards import (
+            EpisodeRewardAccumulator,
+            RewardConfig,
+            StepRewardSignals,
+        )
+
+        vocabs = get_vocabularies()
+        action_types = vocabs["action_type"]
+        cards = vocabs["card"]
+        # Vocab lists exclude <UNK> at index 0, so encoded IDs are 1-based.
+        play_sideways_id = action_types.index("PLAY_CARD_SIDEWAYS") + 1
+        end_phase_id = action_types.index("END_COMBAT_PHASE") + 1
+        wound_id = cards.index("wound") + 1
+
+        # 1. CombatDrill with a wound + non-wound cards in hand: playing non-wound cards
+        #    mid-turn into play_area must keep total_card_counts constant and yield
+        #    wound_shaping == 0.0 under gamma=1.0, wound_shaping_k=10.0.
+        drill_json = json.dumps({
+            "type": "CombatDrill",
+            "enemy_tokens": ["diggers_1"],
+            "is_fortified": False,
+            "extra_cards": ["wound"],
+            "hand_override": ["wound", "march", "rage", "swiftness", "determination"],
+        })
+        drill_env = PyVecEnv(
+            num_envs=1,
+            base_seed=42,
+            hero="arythea",
+            max_steps=50,
+            scenario=drill_json,
+        )
+        cfg = RewardConfig(fame_delta_scale=0.0, wound_shaping_k=10.0)
+        acc = EpisodeRewardAccumulator()
+
+        def find_non_wound_play_action_vec(env: PyVecEnv) -> int | None:
+            batch = env.encode_batch()
+            action_count = int(batch["action_counts"][0])
+            action_ids = batch["action_ids"]
+            for idx in range(action_count):
+                if int(action_ids[idx, 0]) == play_sideways_id and int(action_ids[idx, 2]) != wound_id:
+                    return idx
+            return None
+
+        def find_end_combat_phase_action_vec(env: PyVecEnv) -> int:
+            batch = env.encode_batch()
+            action_count = int(batch["action_counts"][0])
+            action_ids = batch["action_ids"]
+            for idx in range(action_count):
+                if int(action_ids[idx, 0]) == end_phase_id:
+                    return idx
+            raise AssertionError("Expected END_COMBAT_PHASE when no play-card action is available")
+
+        def find_play_card_action(env_actions: list[dict]) -> int:
+            for idx, action in enumerate(env_actions):
+                if "PlayCardSideways" in action or "PlayCardBasic" in action or "PlayCardPowered" in action:
+                    return idx
+            raise AssertionError(f"Expected a play-card legal action, got {env_actions}")
+
+        # Advance out of RangedSiege if no play-card action is available yet.
+        for _ in range(3):
+            if find_non_wound_play_action_vec(drill_env) is not None:
+                break
+            drill_env.step_batch([find_end_combat_phase_action_vec(drill_env)])
+
+        play_0 = find_non_wound_play_action_vec(drill_env)
+        self.assertIsNotNone(play_0, "Expected a non-wound play-card legal action in CombatDrill")
+        r0 = drill_env.step_batch([play_0])
+        total_0 = int(r0["total_card_counts"][0])
+        wounds_0 = int(r0["wound_counts"][0])
+        self.assertEqual(total_0, 17)
+        self.assertEqual(wounds_0, 1)
+        acc.record_step(
+            cfg,
+            1.0,
+            StepRewardSignals(full_deck_wound_count=wounds_0, full_deck_card_count=total_0),
+        )
+
+        # Play a second non-wound card mid-turn; shaping delta must be exactly 0.0.
+        play_1 = find_non_wound_play_action_vec(drill_env)
+        self.assertIsNotNone(play_1, "Expected a second non-wound play-card legal action in CombatDrill")
+        r1 = drill_env.step_batch([play_1])
+        total_1 = int(r1["total_card_counts"][0])
+        wounds_1 = int(r1["wound_counts"][0])
+        self.assertEqual(total_1, total_0)
+        self.assertEqual(wounds_1, wounds_0)
+        r_shape = acc.record_step(
+            cfg,
+            1.0,
+            StepRewardSignals(full_deck_wound_count=wounds_1, full_deck_card_count=total_1),
+        )
+        self.assertAlmostEqual(r_shape, 0.0, places=6)
+
+        # 2. Parity between GameEngine and PyVecEnv after playing a card into play_area.
+        engine = GameEngine(seed=42, hero="arythea")
+        engine.set_rl_mode(True)
+        vec = PyVecEnv(num_envs=1, base_seed=42, hero="arythea", max_steps=50)
+        tactic_idx = next(
+            i for i, a in enumerate(json.loads(engine.legal_actions_json())) if "SelectTactic" in a
+        )
+        engine.apply_action(tactic_idx)
+        vec.step_batch([tactic_idx])
+
+        play_idx = find_play_card_action(json.loads(engine.legal_actions_json()))
+        engine.apply_action(play_idx)
+        step_res = vec.step_batch([play_idx])
+        self.assertEqual(engine.full_deck_card_count(), 16)
+        self.assertEqual(engine.full_deck_card_count(), int(step_res["total_card_counts"][0]))
+        self.assertEqual(engine.full_deck_wound_count(), int(step_res["wound_counts"][0]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ use mk_engine::combat_resolution::{
 };
 use mk_engine::legal_actions::active_player_id;
 use mk_engine::movement::evaluate_move_step;
+use mk_engine::scoring::count_player_cards_and_wounds;
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, Element, EnemyColor, ManaColor, ResistanceElement,
     TimeOfDay,
@@ -41,17 +42,10 @@ pub fn encode_state(state: &GameState, player_idx: usize) -> StateFeatures {
     let map_hex_features = extract_map_hex_features(state, player_idx, pos);
     let mana_source = extract_mana_source(state); // 7
 
-    // Wound-to-deck ratio: wounds across all zones / total cards
-    let total_wounds = player
-        .hand
-        .iter()
-        .chain(player.deck.iter())
-        .chain(player.discard.iter())
-        .filter(|c| c.as_str() == CARD_WOUND)
-        .count() as f32;
-    let total_cards = (player.hand.len() + player.deck.len() + player.discard.len()) as f32;
-    let wound_ratio = if total_cards > 0.0 {
-        scale(total_wounds / total_cards, 1.0)
+    // Wound-to-deck ratio: wounds across all owned zones / total owned cards
+    let (total_cards, total_wounds) = count_player_cards_and_wounds(player);
+    let wound_ratio = if total_cards > 0 {
+        scale(total_wounds as f32 / total_cards as f32, 1.0)
     } else {
         0.0
     };
