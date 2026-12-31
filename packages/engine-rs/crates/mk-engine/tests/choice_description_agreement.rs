@@ -646,6 +646,8 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
 
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
+    // Mark player as interacting so selecting Charm triggers its interaction bonus choice.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].hand = vec![
         CardId::from(CARD_TOME_OF_ALL_SPELLS),
         CardId::from(CARD_WOUND),

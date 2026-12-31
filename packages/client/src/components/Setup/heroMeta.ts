@@ -275,8 +275,8 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         name: "Noble Manners",
         manaColor: MANA_WHITE,
         replacesLabel: "Replaces Promise",
-        basicSummary: "Influence 2",
-        poweredSummary: "Influence 4 and +1 Reputation",
+        basicSummary: "Influence 2 (+1 Fame in interaction)",
+        poweredSummary: "Influence 4 (+1 Fame and +1 Reputation in interaction)",
       },
       {
         cardId: CARD_NOROWAS_REJUVENATE,

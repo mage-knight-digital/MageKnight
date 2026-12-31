@@ -689,10 +689,7 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
 
         EffectCondition::IsNightOrUnderground => crate::mana::is_night_mana_rules(state, player_idx),
 
-        EffectCondition::InInteraction => {
-            // Simplified: check if player is at a site (full check needs site properties)
-            crate::movement::player_site_type(state, player_idx).is_some()
-        }
+        EffectCondition::InInteraction => player.flags.contains(PlayerFlags::IS_INTERACTING),
 
         EffectCondition::AtFortifiedSite => {
             match crate::movement::player_site_type(state, player_idx) {
