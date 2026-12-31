@@ -6,27 +6,27 @@
 import { COMBAT_PHASE_RANGED_SIEGE, type RustEvent } from "@mage-knight/shared";
 import type { ClientCombatState } from "../../rust/types";
 
-// Clamped enemy arrival constants (prevents y < 0 / PhaseTrack clipping at 1280x600).
-export const ENEMY_ARRIVAL_INITIAL_SCALE = 1.18;
-export const ENEMY_ARRIVAL_MAX_DROP_PX = 32;
-export const ENEMY_ARRIVAL_DROP_RADIUS_RATIO = 0.6;
-export const ENEMY_ARRIVAL_DURATION_MS = 280;
-export const ENEMY_ARRIVAL_BASE_DELAY_MS = 40;
-export const ENEMY_ARRIVAL_MAX_STAGGER_MS = 70;
-export const ENEMY_ARRIVAL_STAGGER_BUDGET_MS = 280;
+// Bold war-table slam constants (clamped safely on compact 1280x600 viewports).
+export const ENEMY_ARRIVAL_INITIAL_SCALE = 1.42;
+export const ENEMY_ARRIVAL_MAX_DROP_PX = 52;
+export const ENEMY_ARRIVAL_DROP_RADIUS_RATIO = 0.82;
+export const ENEMY_ARRIVAL_DURATION_MS = 340;
+export const ENEMY_ARRIVAL_BASE_DELAY_MS = 260;
+export const ENEMY_ARRIVAL_MAX_STAGGER_MS = 95;
+export const ENEMY_ARRIVAL_STAGGER_BUDGET_MS = 380;
 
-export const ENEMY_CARD_ARRIVAL_DELAY_BASE_MS = 80;
-export const ENEMY_CARD_ARRIVAL_DURATION_MS = 220;
-export const ENEMY_CARD_ARRIVAL_LIFT_PX = 10;
+export const ENEMY_CARD_ARRIVAL_DELAY_BASE_MS = 340;
+export const ENEMY_CARD_ARRIVAL_DURATION_MS = 260;
+export const ENEMY_CARD_ARRIVAL_LIFT_PX = 18;
 
 // Herald & exit timing constants (interactive block is ALWAYS 0ms).
-export const CLASH_HERALD_ENTER_MS = 190;
-export const CLASH_HERALD_HOLD_MS = 380;
-export const CLASH_HERALD_EXIT_MS = 200;
+export const CLASH_HERALD_ENTER_MS = 280;
+export const CLASH_HERALD_HOLD_MS = 680;
+export const CLASH_HERALD_EXIT_MS = 320;
 export const CLASH_HERALD_REDUCED_MS = 180;
 
-export const COMBAT_EXIT_VICTORY_MS = 420;
-export const COMBAT_EXIT_DISSOLVE_MS = 200;
+export const COMBAT_EXIT_VICTORY_MS = 1150;
+export const COMBAT_EXIT_DISSOLVE_MS = 340;
 export const COMBAT_EXIT_REDUCED_MS = 100;
 
 export const COMBAT_PHASE_BOTTOM_CSS_VAR = "--combat-phase-bottom" as const;

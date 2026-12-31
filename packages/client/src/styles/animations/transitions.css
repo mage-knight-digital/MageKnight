@@ -6,30 +6,30 @@
    ============================================================ */
 
 :root {
-  --dur-micro: 140ms;
-  --dur-context: 220ms;
-  --dur-ceremonial: 360ms;
+  --dur-micro: 160ms;
+  --dur-context: 280ms;
+  --dur-ceremonial: 420ms;
 }
 
 .wt-scrim-in {
-  animation: wt-scrim-in 180ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
+  animation: wt-scrim-in 220ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
 }
 
 .wt-modal-in {
-  animation: wt-modal-in var(--dur-context, 220ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: wt-modal-in var(--dur-context, 280ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .wt-banner-in {
-  animation: wt-banner-in 240ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+  animation: wt-banner-in 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 
 .wt-tab-fade {
-  animation: wt-tab-fade 160ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
+  animation: wt-tab-fade 220ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .wt-exit-fade {
   pointer-events: none !important;
-  animation: wt-exit-fade 160ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: wt-exit-fade 220ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 
 @keyframes wt-scrim-in {
@@ -40,7 +40,7 @@
 @keyframes wt-modal-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(22px) scale(0.94);
   }
   to {
     opacity: 1;
@@ -51,7 +51,7 @@
 @keyframes wt-banner-in {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.96);
+    transform: translateY(-14px) scale(0.92);
   }
   to {
     opacity: 1;

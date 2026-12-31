@@ -235,6 +235,10 @@
   .offer-view__tab::after {
     transition: none;
   }
+  .offer-view__row,
+  .offer-view__row > li .piece {
+    animation: none;
+  }
 }
 
 .offer-view__close {
@@ -324,20 +328,39 @@
 }
 
 /* Clicks between the cards go back to the map (normal mode).
-   Crisp 160ms opacity-only crossfade on tab switch (zero vertical bounce that could shift callouts). */
+   Card-deal cascade inside locked sockets (0.00px socket rect or RECRUIT AT callout shift). */
 .offer-view__row {
   pointer-events: none;
   align-items: stretch;
-  animation: offer-row-fade 160ms ease-out;
+  animation: offer-row-fade 220ms var(--ease-out-expo) both;
 }
-.offer-view__row > li {
-  animation: none;
+.offer-view__row > li:nth-child(1) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 0ms both;
+}
+.offer-view__row > li:nth-child(2) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 55ms both;
+}
+.offer-view__row > li:nth-child(3) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 110ms both;
+}
+.offer-view__row > li:nth-child(n+4) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 160ms both;
 }
 .offer-view__row .piece { pointer-events: auto; }
 
 @keyframes offer-row-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes offer-card-deal {
+  from {
+    opacity: 0;
+    transform: scale(0.88) rotate(-2deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
 }
 
 /* Recessed oiled-leather and mitered-brass card sockets (offer-card-socket.webp, 44px corner clasp safe 9-slice). */

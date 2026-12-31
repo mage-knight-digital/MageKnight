@@ -89,13 +89,19 @@ export function CombatClashHerald({
       aria-hidden="true"
       style={{ pointerEvents: "none" }}
       data-testid="combat-clash-herald-wrap"
+      data-herald-phase={phase}
     >
+      <div className="combat-clash-herald__bar combat-clash-herald__bar--top" />
+      <div className="combat-clash-herald__bar combat-clash-herald__bar--bottom" />
+      <div className="combat-clash-herald__flash" />
       <div
         className="combat-clash-herald"
         data-testid="combat-clash-herald"
         data-herald-phase={phase}
         style={style}
       >
+        <div className="combat-clash-herald__ring" />
+        <div className="combat-clash-herald__slash" />
         <img
           className="combat-clash-herald__crest"
           src={UI_ART.combatClashCrest}
@@ -103,6 +109,7 @@ export function CombatClashHerald({
           aria-hidden="true"
         />
         <div className="combat-clash-herald__plaque">
+          <div className="combat-clash-herald__glint" />
           <p className="combat-clash-herald__headline">{headline}</p>
         </div>
         {badge && (

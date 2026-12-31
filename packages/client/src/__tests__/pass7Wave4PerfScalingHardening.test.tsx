@@ -38,6 +38,7 @@ const PASS7_AUDIO_CUES: readonly SynthSoundEvent[] = [
   "pageTurn",
   "combatEnter",
   "combatPhaseShift",
+  "enemySlam",
   "drawerOpen",
   "drawerClose",
   "roundAdvance",
@@ -239,7 +240,7 @@ describe("Pass 7 Wave 4 — Perf, Timer/Audio Hygiene & Scaling Hardening", () =
     expect(worldSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("disconnects 100% of oscillators, sources, filters, env gains, and voice gains on all 7 Pass 7 audio cues", () => {
+  it("disconnects 100% of oscillators, sources, filters, env gains, and voice gains on all 8 Pass 7 audio cues", () => {
     const g = globalThis as unknown as { AudioContext?: unknown };
     const prevAudioContext = g.AudioContext;
     const { MockAudioContext, nodes } = createTrackingAudioContext();

@@ -14,11 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import { UI_ART } from "../../assets/ui";
 import "./LaunchCurtain.css";
 
-export const LAUNCH_CURTAIN_MIN_HOLD_MS = 220;
+export const LAUNCH_CURTAIN_MIN_HOLD_MS = 380;
 export const LAUNCH_CURTAIN_SOFT_CAP_MS = 600;
 export const LAUNCH_CURTAIN_MAX_WAIT_MS = 4000;
-export const LAUNCH_CURTAIN_EXIT_MS = 340;
-export const RETURN_CURTAIN_EXIT_MS = 220;
+export const LAUNCH_CURTAIN_EXIT_MS = 520;
+export const RETURN_CURTAIN_EXIT_MS = 340;
 export const REDUCED_MOTION_EXIT_MS = 90;
 
 export const CURTAIN_MODE_LAUNCH = "launch" as const;
@@ -134,14 +134,19 @@ export function LaunchCurtain({
       aria-live={isExiting ? undefined : "polite"}
       aria-hidden={isExiting ? true : undefined}
     >
+      <div className="launch-curtain__door launch-curtain__door--left" aria-hidden="true" />
+      <div className="launch-curtain__door launch-curtain__door--right" aria-hidden="true" />
       {!isReturn && (
         <div className="launch-curtain__inner">
-          <img
-            className="launch-curtain__compass"
-            src={UI_ART.brassCompassRose}
-            alt=""
-            aria-hidden="true"
-          />
+          <div className="launch-curtain__medallion">
+            <div className="launch-curtain__ring" aria-hidden="true" />
+            <img
+              className="launch-curtain__compass"
+              src={UI_ART.brassCompassRose}
+              alt=""
+              aria-hidden="true"
+            />
+          </div>
           <img
             className="launch-curtain__divider"
             src={UI_ART.cardTrayDivider}

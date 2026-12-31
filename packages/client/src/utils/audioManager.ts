@@ -110,6 +110,7 @@ const defaultAssignments: Record<SoundEvent, SoundAssignment> = {
   pageTurn: { soundIds: [], volume: 1.0 },
   combatEnter: { soundIds: [], volume: 1.0 },
   combatPhaseShift: { soundIds: [], volume: 1.0 },
+  enemySlam: { soundIds: [], volume: 1.0 },
   drawerOpen: { soundIds: [], volume: 1.0 },
   drawerClose: { soundIds: [], volume: 1.0 },
   roundAdvance: { soundIds: [], volume: 1.0 },

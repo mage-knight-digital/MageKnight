@@ -57,9 +57,13 @@ export function CombatExitOverlay({
       style={{ pointerEvents: "none" }}
       aria-hidden="true"
     >
+      <div className="combat-exit-overlay__shutter combat-exit-overlay__shutter--left" />
+      <div className="combat-exit-overlay__shutter combat-exit-overlay__shutter--right" />
       <div className="combat-exit-overlay__veil" />
       {isVictory && (
         <div className="combat-exit-overlay__center" data-testid="combat-victory-crest">
+          <div className="combat-exit-overlay__rays" />
+          <div className="combat-exit-overlay__ring" />
           <img
             className="combat-exit-overlay__crest"
             src={UI_ART.victoryCrestEmblem}
@@ -67,6 +71,7 @@ export function CombatExitOverlay({
             aria-hidden="true"
           />
           <div className="combat-exit-overlay__plaque">
+            <div className="combat-exit-overlay__glint" />
             <p className="combat-exit-overlay__label">Victory</p>
           </div>
         </div>

@@ -389,7 +389,9 @@ describe("Pass 7 Wave 1 — Menu, Setup Wizard & Launch Bridge Transitions", () 
       expect(launchCss).not.toMatch(/backdrop-filter/i);
       expect(launchCss).not.toMatch(/transition\s*:\s*all\b/i);
       expect(launchCss).not.toMatch(/launch-curtain-in\b/);
-      expect(launchCss).toMatch(/launch-curtain-inner-part\s+160ms/);
+      expect(launchCss).toMatch(/launch-curtain-inner-part\s+210ms/);
+      expect(launchCss).toMatch(/launch-door-left-part\s+520ms/);
+      expect(launchCss).toMatch(/launch-door-right-part\s+520ms/);
       expect(setupCss).not.toMatch(/backdrop-filter/i);
       expect(setupCss).not.toMatch(/transition\s*:\s*all\b/i);
       const swAnimBlock = setupCss.match(

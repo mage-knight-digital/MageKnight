@@ -32,6 +32,7 @@ export const SOUND_EVENT_LABELS: Record<SoundEvent, string> = {
   pageTurn: "Page Turn",
   combatEnter: "Combat Enter",
   combatPhaseShift: "Combat Phase Shift",
+  enemySlam: "Enemy Slam",
   drawerOpen: "Drawer Open",
   drawerClose: "Drawer Close",
   roundAdvance: "Round Advance",

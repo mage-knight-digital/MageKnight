@@ -11,9 +11,9 @@ import { UI_ART } from "../../assets/ui";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import "./RoundHerald.css";
 
-export const ROUND_HERALD_ENTER_MS = 220;
-export const ROUND_HERALD_HOLD_MS = 850;
-export const ROUND_HERALD_EXIT_MS = 240;
+export const ROUND_HERALD_ENTER_MS = 280;
+export const ROUND_HERALD_HOLD_MS = 960;
+export const ROUND_HERALD_EXIT_MS = 320;
 export const ROUND_HERALD_REDUCED_MS = 320;
 
 export type RoundHeraldPhase = "entering" | "holding" | "exiting";
@@ -117,17 +117,20 @@ export function RoundHerald({
 
   return (
     <div
-      className="round-herald-wrap"
+      className={`round-herald-wrap${isNight ? " round-herald-wrap--night" : " round-herald-wrap--day"}`}
       data-testid="round-herald-wrap"
+      data-herald-phase={phase}
       aria-hidden="true"
       style={{ pointerEvents: "none" }}
     >
+      <div className="round-herald__sky-wash" />
       <div
         className={`round-herald${isNight ? " round-herald--night" : ""}`}
         data-testid="round-herald"
         data-herald-phase={phase}
         style={style}
       >
+        <div className="round-herald__glint" />
         <img
           className="round-herald__crest"
           src={isNight ? UI_ART.crestMoonNight : UI_ART.crestSunDay}

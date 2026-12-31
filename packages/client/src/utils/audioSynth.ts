@@ -48,6 +48,7 @@ export type SynthSoundEvent =
   | "pageTurn"
   | "combatEnter"
   | "combatPhaseShift"
+  | "enemySlam"
   | "drawerOpen"
   | "drawerClose"
   | "roundAdvance";
@@ -1060,34 +1061,44 @@ export function triggerSynthSound(
       break;
 
     case "marchLaunch":
-      // Warm low brass fifth (D3 + A3) paired with a parchment map unfurl noise sweep (~360ms).
+      // Deep resonant brass horn fifth (D3 + A3 + D4 shimmer) paired with a crisp map unfurl (~480ms).
       scheduleOsc(graph, voiceGain, t0, jitter, {
         type: "triangle",
         startFreq: 146.83,
-        attackSec: 0.025,
-        decaySec: 0.335,
-        gain: 0.18,
+        attackSec: 0.03,
+        decaySec: 0.45,
+        gain: 0.24,
         filterType: "lowpass",
-        filterFreq: 900,
+        filterFreq: 1150,
       });
       scheduleOsc(graph, voiceGain, t0, jitter, {
-        delaySec: 0.02,
+        delaySec: 0.025,
         type: "sawtooth",
         startFreq: 220.0,
-        attackSec: 0.03,
-        decaySec: 0.31,
+        attackSec: 0.035,
+        decaySec: 0.42,
+        gain: 0.12,
+        filterType: "lowpass",
+        filterFreq: 1150,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.05,
+        type: "triangle",
+        startFreq: 293.66,
+        attackSec: 0.04,
+        decaySec: 0.38,
         gain: 0.08,
         filterType: "lowpass",
-        filterFreq: 900,
+        filterFreq: 1500,
       });
       scheduleNoise(graph, voiceGain, t0, jitter, {
         filterType: "bandpass",
-        startFreq: 620,
-        endFreq: 1450,
+        startFreq: 680,
+        endFreq: 1750,
         q: 1.0,
         attackSec: 0.015,
-        decaySec: 0.24,
-        gain: 0.12,
+        decaySec: 0.28,
+        gain: 0.16,
       });
       break;
 
@@ -1105,34 +1116,74 @@ export function triggerSynthSound(
       break;
 
     case "combatEnter":
-      // Twin-blade unsheathe sweep (2800 -> 1100Hz) + deep leather war-drum thump (115 -> 48Hz, ~260ms).
+      // Layered metallic sword-clash ring + deep war-horn fifth + heavy sub war-drum thud (~420ms).
       scheduleNoise(graph, voiceGain, t0, jitter, {
         filterType: "bandpass",
-        startFreq: 2800,
-        endFreq: 1100,
-        q: 2.4,
-        attackSec: 0.006,
-        decaySec: 0.19,
-        gain: 0.19,
+        startFreq: 3400,
+        endFreq: 1200,
+        q: 2.8,
+        attackSec: 0.004,
+        decaySec: 0.22,
+        gain: 0.25,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.008,
+        type: "sine",
+        startFreq: 2180,
+        endFreq: 1740,
+        attackSec: 0.002,
+        decaySec: 0.26,
+        gain: 0.06,
       });
       scheduleOsc(graph, voiceGain, t0, jitter, {
         type: "sine",
-        startFreq: 115,
-        endFreq: 48,
-        attackSec: 0.005,
-        decaySec: 0.255,
-        gain: 0.32,
+        startFreq: 118,
+        endFreq: 42,
+        attackSec: 0.004,
+        decaySec: 0.36,
+        gain: 0.38,
       });
       scheduleOsc(graph, voiceGain, t0, jitter, {
-        delaySec: 0.015,
+        delaySec: 0.02,
+        type: "sawtooth",
+        startFreq: 146.83,
+        endFreq: 142,
+        attackSec: 0.02,
+        decaySec: 0.38,
+        gain: 0.11,
+        filterType: "lowpass",
+        filterFreq: 720,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.035,
         type: "triangle",
         startFreq: 220,
-        endFreq: 110,
-        attackSec: 0.004,
-        decaySec: 0.14,
-        gain: 0.09,
+        endFreq: 212,
+        attackSec: 0.025,
+        decaySec: 0.36,
+        gain: 0.1,
         filterType: "lowpass",
-        filterFreq: 680,
+        filterFreq: 860,
+      });
+      break;
+
+    case "enemySlam":
+      // Heavy muted oak-and-iron war-piece slam thud (~115ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 140,
+        endFreq: 52,
+        attackSec: 0.002,
+        decaySec: 0.11,
+        gain: 0.22,
+      });
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 680,
+        q: 1.6,
+        attackSec: 0.002,
+        decaySec: 0.045,
+        gain: 0.09,
       });
       break;
 

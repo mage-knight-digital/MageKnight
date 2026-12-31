@@ -46,9 +46,10 @@ const SHADE_STOPS: readonly (readonly [at: number, alpha: number])[] = [
   [1, 0.92],
 ];
 
-const FADE_IN_MS = 280;
-const FADE_IN_SW_MS = 160;
-const UNFURL_INITIAL_SCALE = 1.04;
+const FADE_IN_MS = 360;
+const FADE_IN_DELAY_MS = 140;
+const FADE_IN_SW_MS = 200;
+const UNFURL_INITIAL_SCALE = 1.14;
 
 function createSolidBackdrop(viewport: Viewport, shade: string): Texture {
   const canvas = document.createElement("canvas");
@@ -151,6 +152,7 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
   const viewport = useViewport();
   const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
   const hasRevealedRef = useRef(false);
+  const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBuiltKeyRef = useRef<string | null>(null);
   const activeTexturesRef = useRef<Texture[]>([]);
 
@@ -158,6 +160,10 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
     const root = rootContainerRef.current;
     const animationManager = animManagerRef.current;
     return () => {
+      if (revealDelayTimerRef.current !== null) {
+        clearTimeout(revealDelayTimerRef.current);
+        revealDelayTimerRef.current = null;
+      }
       lastBuiltKeyRef.current = null;
       animationManager?.cancel("battleground-fade-in");
       if (root && !root.destroyed) {
@@ -253,14 +259,19 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
         -(viewport.width * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
         -(viewport.height * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
       );
-      animationManager.animate("battleground-fade-in", root, {
-        endAlpha: 1,
-        endScale: 1,
-        endX: 0,
-        endY: 0,
-        duration: FADE_IN_MS,
-        easing: Easing.easeOutQuad,
-      });
+      // Wait briefly so the live hex-map plunge + clash flare register before battleground sweeps in.
+      revealDelayTimerRef.current = setTimeout(() => {
+        revealDelayTimerRef.current = null;
+        if (isDestroyedRef.current || root.destroyed) return;
+        animationManager.animate("battleground-fade-in", root, {
+          endAlpha: 1,
+          endScale: 1,
+          endX: 0,
+          endY: 0,
+          duration: FADE_IN_MS,
+          easing: Easing.easeOutCubic,
+        });
+      }, FADE_IN_DELAY_MS);
     };
 
     const draw = async () => {

@@ -1,7 +1,8 @@
 /* ============================================================
-   Launch Bridge Curtain & Return-to-Menu Slate Veil (Pass 7 W1)
-   Opaque full-viewport wrapper with overflow: hidden so scale
-   animations never flash scrollbars on body/#root.
+   Launch Bridge Split-Curtain & Return-to-Menu Veil (Pass 7 W5)
+   Physical left/right war-table doors with antique-brass inner
+   seams slide outward on parting (`pointer-events: none` frame 0).
+   Opaque frame 0 ensures underlying loading text never bleeds through.
    ============================================================ */
 
 .launch-curtain {
@@ -11,15 +12,36 @@
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: var(--table-backdrop, #263042);
   color: var(--text-primary, #f6f1db);
   pointer-events: auto;
   will-change: opacity, transform;
 }
 
-.launch-curtain--return {
+.launch-curtain__door {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.5%;
+  background: var(--table-backdrop, #263042);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.launch-curtain__door--left {
+  left: 0;
+  border-right: 2px solid transparent;
+  box-shadow: inset -18px 0 38px rgb(6 9 16 / 0.42);
+}
+
+.launch-curtain__door--right {
+  right: 0;
+  border-left: 2px solid transparent;
+  box-shadow: inset 18px 0 38px rgb(6 9 16 / 0.42);
+}
+
+.launch-curtain--return .launch-curtain__door {
   background:
-    radial-gradient(ellipse 90% 90% at 50% 50%, rgb(24 30 44 / 0.88) 0%, rgb(12 16 26 / 0.96) 100%);
+    radial-gradient(ellipse 90% 90% at 50% 50%, rgb(24 30 44 / 0.92) 0%, rgb(10 14 24 / 0.98) 100%);
 }
 
 /* Frame 0 MUST be fully opaque so underlying connecting/loading text never bleeds through. */
@@ -38,15 +60,29 @@
 
 .launch-curtain[data-curtain-phase="exiting"] {
   pointer-events: none;
-  animation: launch-curtain-part 340ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
-.launch-curtain--return[data-curtain-phase="exiting"] {
-  pointer-events: none;
-  animation: launch-curtain-return-fade 220ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
+.launch-curtain[data-curtain-phase="exiting"] .launch-curtain__door--left {
+  border-right-color: rgb(255 224 128 / 0.85);
+  animation: launch-door-left-part 520ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.launch-curtain[data-curtain-phase="exiting"] .launch-curtain__door--right {
+  border-left-color: rgb(255 224 128 / 0.85);
+  animation: launch-door-right-part 520ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.launch-curtain--return[data-curtain-phase="exiting"] .launch-curtain__door--left {
+  animation-duration: 340ms;
+}
+
+.launch-curtain--return[data-curtain-phase="exiting"] .launch-curtain__door--right {
+  animation-duration: 340ms;
 }
 
 .launch-curtain__inner {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -57,34 +93,53 @@
   transform: scale(1);
 }
 
-/* Fade the compass & label ahead of the slate backdrop (160ms vs 340ms) so they never ghost over incoming board art. */
+/* Fade & pop the compass ahead of the parting doors so it never ghosts over the board. */
 .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__inner {
-  animation: launch-curtain-inner-part 160ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: launch-curtain-inner-part 210ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.launch-curtain__medallion {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.launch-curtain__ring {
+  position: absolute;
+  width: clamp(5rem, 12vw, 7.6rem);
+  height: clamp(5rem, 12vw, 7.6rem);
+  border-radius: 50%;
+  border: 2px solid rgb(239 195 55 / 0.72);
+  box-shadow: 0 0 22px rgb(239 195 55 / 0.38);
+  pointer-events: none;
+  animation: launch-compass-ring 680ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .launch-curtain__compass {
-  width: clamp(4.5rem, 11vw, 7rem);
-  height: clamp(4.5rem, 11vw, 7rem);
+  position: relative;
+  width: clamp(5rem, 12vw, 7.5rem);
+  height: clamp(5rem, 12vw, 7.5rem);
   object-fit: contain;
-  filter: drop-shadow(0 6px 18px rgb(6 9 16 / 0.65));
-  animation: launch-curtain-compass-settle 540ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  filter: drop-shadow(0 8px 22px rgb(6 9 16 / 0.75));
+  animation: launch-curtain-compass-stamp 560ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 
 .launch-curtain__divider {
-  width: min(16rem, 62vw);
+  width: min(17.5rem, 66vw);
   height: auto;
-  opacity: 0.92;
-  filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.58));
+  opacity: 0.96;
+  filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.62));
+  animation: launch-divider-draw 380ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 60ms both;
 }
 
 .launch-curtain__label {
   margin: 0;
   font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
-  font-size: clamp(1.35rem, 2.6vw, 2rem);
+  font-size: clamp(1.45rem, 2.9vw, 2.2rem);
   font-weight: 400;
-  letter-spacing: 0.03em;
-  color: var(--text-primary, #f6f1db);
-  text-shadow: 0 2px 0 rgb(8 11 18 / 0.78);
+  letter-spacing: 0.06em;
+  color: #fff4d2;
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.85), 0 0 18px rgb(239 195 55 / 0.28);
 }
 
 .launch-curtain__sublabel {
@@ -94,30 +149,48 @@
   color: var(--text-muted, #b8c1cf);
 }
 
-@keyframes launch-curtain-part {
-  from { opacity: 1; }
-  to { opacity: 0; }
+@keyframes launch-door-left-part {
+  from { transform: translateX(0); }
+  to { transform: translateX(-103%); }
 }
 
-@keyframes launch-curtain-return-fade {
-  from { opacity: 0.92; }
-  to { opacity: 0; }
+@keyframes launch-door-right-part {
+  from { transform: translateX(0); }
+  to { transform: translateX(103%); }
 }
 
 @keyframes launch-curtain-inner-part {
   from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(1.03); }
+  to { opacity: 0; transform: scale(1.16); }
 }
 
-@keyframes launch-curtain-compass-settle {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(30deg); }
+@keyframes launch-compass-ring {
+  0% { opacity: 0; transform: scale(0.7); }
+  35% { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(1.9); }
+}
+
+@keyframes launch-curtain-compass-stamp {
+  0% { opacity: 0; transform: scale(0.68) rotate(-45deg); }
+  62% { opacity: 1; transform: scale(1.04) rotate(8deg); }
+  100% { opacity: 1; transform: scale(1) rotate(30deg); }
+}
+
+@keyframes launch-divider-draw {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 0.96; transform: scaleX(1); }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .launch-curtain__ring {
+    display: none;
+  }
   .launch-curtain[data-curtain-phase="holding"],
   .launch-curtain__compass,
-  .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__inner {
+  .launch-curtain__divider,
+  .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__inner,
+  .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__door--left,
+  .launch-curtain[data-curtain-phase="exiting"] .launch-curtain__door--right {
     animation: none;
   }
   .launch-curtain__compass {
@@ -137,4 +210,8 @@
 :root[data-software-webgl="true"] .launch-curtain__compass,
 :root[data-software-webgl="true"] .launch-curtain__divider {
   filter: none;
+}
+
+:root[data-software-webgl="true"] .launch-curtain__ring {
+  box-shadow: none;
 }

@@ -28,6 +28,7 @@ import {
 } from "./combatTransitions";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
+import { playSound } from "../../utils/audioManager";
 
 /** Pixel-measured geometry of `combat-enemy-ring.webp` (384x384, hollow center d=278px, outer rim d=379px). */
 export const ENEMY_RING_INNER_HOLE_RATIO = 278 / 384;
@@ -707,6 +708,13 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
             endAlpha: 1,
             duration: ENEMY_ARRIVAL_DURATION_MS,
             easing: Easing.easeOutBack,
+            onComplete: () => {
+              if (isDestroyedRef.current || tokenContainer.destroyed) return;
+              vfxPoolRef.current?.spawnLandingImpact(pos.x, pos.y, radius);
+              if (index < 4) {
+                playSound("enemySlam");
+              }
+            },
           });
         }, ENEMY_ARRIVAL_BASE_DELAY_MS + index * staggerMs);
       } else {

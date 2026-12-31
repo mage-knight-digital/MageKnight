@@ -672,11 +672,16 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 
-  // Board <-> Combat camera focus push (1.12x toward hero) & restore, cancelled on manual input/resize.
+  // Board <-> Combat camera plunge (1.48x toward hero + clash burst) & restore, cancelled on manual input/resize.
+  const hideBoardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const wasInCombat = prevInCombatRef.current;
     prevInCombatRef.current = inCombat;
     if (!isInitialized || !cameraReadyRef.current || wasInCombat === inCombat) return;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
     if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
       preCombatCameraRef.current = null;
       return;
@@ -689,12 +694,18 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         centerY: camera.center.y,
         zoom: camera.zoom,
       };
-      const targetZoom = Math.min(CAMERA_MAX_ZOOM, camera.zoom * 1.12);
+      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.48, 1.32));
       camera.targetZoom = targetZoom;
       if (playerPosition) {
         const heroPx = hexToPixel(playerPosition);
         camera.targetCenter.x = heroPx.x;
         camera.targetCenter.y = heroPx.y;
+        const particleManager = particleManagerRef.current;
+        const layers = layersRef.current;
+        if (particleManager && layers) {
+          particleManager.conquestBurst(layers.particles, heroPx);
+          particleManager.magicSparkles(layers.particles, heroPx);
+        }
       }
       clampCameraCenter(camera);
     } else if (preCombatCameraRef.current) {
@@ -711,16 +722,40 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     if (!isInitialized) return;
     const world = worldRef.current;
     const background = backgroundRef.current;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
 
-    if (world) {
-      // Only toggle if intro is complete (world starts hidden during intro)
-      if (isIntroComplete) {
-        world.visible = !inCombat;
+    if (!inCombat) {
+      if (world && isIntroComplete) {
+        world.visible = true;
       }
+      if (background) {
+        background.getContainer().visible = true;
+      }
+      return;
     }
-    if (background) {
-      background.getContainer().visible = !inCombat;
+
+    // Keep the live map visible during the initial plunge so players actually see the zoom-in.
+    if (prefersReducedMotion() || isSoftwareWebGLRenderer() || !isIntroComplete) {
+      if (world && isIntroComplete) world.visible = false;
+      if (background) background.getContainer().visible = false;
+      return;
     }
+
+    hideBoardTimerRef.current = setTimeout(() => {
+      hideBoardTimerRef.current = null;
+      if (worldRef.current) worldRef.current.visible = false;
+      if (backgroundRef.current) backgroundRef.current.getContainer().visible = false;
+    }, 360);
+
+    return () => {
+      if (hideBoardTimerRef.current !== null) {
+        clearTimeout(hideBoardTimerRef.current);
+        hideBoardTimerRef.current = null;
+      }
+    };
   }, [isInitialized, inCombat, isIntroComplete]);
 
   /**

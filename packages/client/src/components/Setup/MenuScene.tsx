@@ -37,7 +37,9 @@ export function MenuScene({
       className={`setup-screen${isFullScreen ? " setup-screen--lobby-takeover" : ""}`}
       data-view-dir={viewDir}
     >
-      <main className={`setup-menu${isFullScreen ? " setup-menu--fullscreen" : ""}`}>
+      <main
+        className={`setup-menu${isFullScreen ? " setup-menu--fullscreen" : ""}${panelKey === "join" ? " setup-menu--join" : ""}`}
+      >
         <div
           className="setup-menu__scene"
           aria-hidden="true"

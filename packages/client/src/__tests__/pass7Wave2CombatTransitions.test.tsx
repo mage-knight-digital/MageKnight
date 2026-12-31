@@ -156,14 +156,14 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       });
     });
 
-    it("clamps enemy arrival drop/scale/stagger within 1280x600 safe bounds (<= 560ms for 6 enemies)", () => {
-      expect(ENEMY_ARRIVAL_INITIAL_SCALE).toBeLessThanOrEqual(1.18);
+    it("keeps bold enemy arrival drop/scale/stagger within safe 1280x600 bounds", () => {
+      expect(ENEMY_ARRIVAL_INITIAL_SCALE).toBeLessThanOrEqual(1.45);
       expect(computeEnemyArrivalDropPx(80)).toBe(ENEMY_ARRIVAL_MAX_DROP_PX);
-      expect(computeEnemyArrivalDropPx(40)).toBe(24);
+      expect(computeEnemyArrivalDropPx(40)).toBeCloseTo(32.8, 1);
       const stagger6 = computeEnemyArrivalStaggerMs(6);
-      expect(stagger6).toBeLessThanOrEqual(70);
+      expect(stagger6).toBeLessThanOrEqual(95);
       const lastLandingMs = ENEMY_ARRIVAL_BASE_DELAY_MS + 5 * stagger6 + ENEMY_ARRIVAL_DURATION_MS;
-      expect(lastLandingMs).toBeLessThanOrEqual(560);
+      expect(lastLandingMs).toBeLessThanOrEqual(1000);
     });
 
     it("keeps combatSessionKey stable across mid-combat state updates and blocks/defeats", () => {
