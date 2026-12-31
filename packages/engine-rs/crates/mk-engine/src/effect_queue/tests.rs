@@ -10389,9 +10389,17 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             let expected_attack = 5 + 2 * n as u32;
             let expected_block = 7 + 2 * n as u32;
 
-            // Attack phase: choice options show scaled values; only index 0 is legal.
+            // Attack phase: PlayCardPowered is enumerated; choice options show scaled values; only index 0 is legal.
             let mut atk_state = make_state(n, CombatPhase::Attack);
             let mut atk_undo = UndoStack::new();
+            let atk_play_actions = enumerate_legal_actions_with_undo(&atk_state, 0, &atk_undo);
+            assert!(
+                atk_play_actions.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+                )),
+                "Flame Wave PlayCardPowered must be legal in Attack phase for n={n}"
+            );
             let epoch = atk_state.action_epoch;
             apply_legal_action(
                 &mut atk_state,
@@ -10448,9 +10456,17 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 expected_attack
             );
 
-            // Block phase: choice options show scaled values; only index 1 is legal.
+            // Block phase: PlayCardPowered is enumerated; choice options show scaled values; only index 1 is legal.
             let mut blk_state = make_state(n, CombatPhase::Block);
             let mut blk_undo = UndoStack::new();
+            let blk_play_actions = enumerate_legal_actions_with_undo(&blk_state, 0, &blk_undo);
+            assert!(
+                blk_play_actions.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+                )),
+                "Flame Wave PlayCardPowered must be legal in Block phase for n={n}"
+            );
             let epoch = blk_state.action_epoch;
             apply_legal_action(
                 &mut blk_state,
