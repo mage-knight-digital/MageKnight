@@ -1006,6 +1006,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
 
         // === Movement leaves ===
         CardEffect::GainMove { .. }
+        | CardEffect::DruidicStaffMove
         | CardEffect::SongOfWindPowered
         | CardEffect::SelectHexForCostReduction { .. }
         | CardEffect::SelectTerrainForCostReduction { .. } => {

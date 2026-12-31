@@ -1,7 +1,7 @@
 //! Resolvability checks and condition/scaling evaluators.
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_DRUIDIC_STAFF, CARD_WOUND};
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::legal_action::ManaSourceInfo;
@@ -403,13 +403,16 @@ pub(crate) fn is_resolvable_with_context(
         }
         CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
         CardEffect::DruidicStaffBasic => {
-            // Need non-wound card in hand to discard
             !eligible_hand_card_indices(&player.hand, |card_id| {
-                card_id.as_str() != CARD_WOUND && card_id.as_str() != CARD_DRUIDIC_STAFF
+                super::artifacts::is_druidic_staff_basic_card_eligible(state, player_idx, card_id)
             })
             .is_empty()
         }
-        CardEffect::DruidicStaffPowered => true, // Always has 6 choices
+        CardEffect::DruidicStaffMove => {
+            super::artifacts::is_druidic_staff_move_allowed(state, player_idx)
+                && player.position.is_some()
+        }
+        CardEffect::DruidicStaffPowered => true, // Always has at least Blue + Red
         CardEffect::GainAttackBowResolved { .. } => crate::pvp::is_in_any_combat(state),
 
         // Unknown: default resolvable

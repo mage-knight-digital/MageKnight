@@ -927,16 +927,19 @@ fn is_valid_flight_destination(
         && !crate::movement::is_hex_prohibited_by_modifiers(state, player_idx, coord)
 }
 
-/// Compute all legal destination options for Goldyx's Flight, sorted deterministically
+/// Compute legal safe-space move destinations up to distance 2, sorted deterministically
 /// by `(move_cost, coord.q, coord.r)`.
 ///
+/// - Distance 0 (`include_stay == true`): current position with `move_cost: 0`.
 /// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space` and not terrain-prohibited.
-/// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): `move_cost: 2` only when
-///   `player.move_points >= 2`, destination is a valid flight space, and at least one common
-///   neighbor exists in `state.map.hexes` (revealed intermediate hex).
-pub(crate) fn flight_destinations(
+/// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): included only when
+///   `dist2_move_cost` is `Some(cost)`, destination is a valid safe space, and at least one
+///   common neighbor exists in `state.map.hexes` (revealed intermediate hex).
+pub(crate) fn safe_space_move_destinations(
     state: &GameState,
     player_idx: usize,
+    dist2_move_cost: Option<u32>,
+    include_stay: bool,
 ) -> Vec<mk_types::pending::FlightOption> {
     use mk_types::pending::FlightOption;
 
@@ -946,6 +949,13 @@ pub(crate) fn flight_destinations(
     };
 
     let mut options = Vec::new();
+    if include_stay {
+        options.push(FlightOption {
+            coord: pos,
+            move_cost: 0,
+        });
+    }
+
     let pos_neighbors = pos.neighbors();
 
     for coord in pos_neighbors {
@@ -957,7 +967,7 @@ pub(crate) fn flight_destinations(
         }
     }
 
-    if player.move_points >= 2 {
+    if let Some(cost) = dist2_move_cost {
         for coord in pos.hexes_within_distance_2() {
             if pos.distance(coord) != 2 {
                 continue;
@@ -972,7 +982,7 @@ pub(crate) fn flight_destinations(
             if has_revealed_bridge {
                 options.push(FlightOption {
                     coord,
-                    move_cost: 2,
+                    move_cost: cost,
                 });
             }
         }
@@ -980,6 +990,21 @@ pub(crate) fn flight_destinations(
 
     options.sort_by_key(|opt| (opt.move_cost, opt.coord.q, opt.coord.r));
     options
+}
+
+/// Compute all legal destination options for Goldyx's Flight, sorted deterministically
+/// by `(move_cost, coord.q, coord.r)`.
+///
+/// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space` and not terrain-prohibited.
+/// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): `move_cost: 2` only when
+///   `player.move_points >= 2`, destination is a valid flight space, and at least one common
+///   neighbor exists in `state.map.hexes` (revealed intermediate hex).
+pub(crate) fn flight_destinations(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::pending::FlightOption> {
+    let dist2_move_cost = (state.players[player_idx].move_points >= 2).then_some(2);
+    safe_space_move_destinations(state, player_idx, dist2_move_cost, false)
 }
 
 pub(crate) fn apply_flight(
@@ -1028,6 +1053,9 @@ pub(crate) fn execute_flight_destination(
         .ok_or_else(|| "Flight: player has no position".to_string())?;
     if state.players[player_idx].move_points < option.move_cost {
         return Err("Flight: insufficient move points".to_string());
+    }
+    if option.coord == from {
+        return Ok(());
     }
     if !is_valid_flight_destination(state, player_idx, option.coord) {
         return Err("Flight: destination is not a safe space".to_string());

@@ -96,6 +96,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::ReadyUnitsBudget { .. }
         | CardEffect::RollForCrystals { .. }
+        | CardEffect::DruidicStaffMove
         | CardEffect::SelectHexForCostReduction { .. }
         | CardEffect::SelectTerrainForCostReduction { .. } => effect.describe(),
         CardEffect::SelectCombatEnemy { .. } => Some("Target enemy".to_string()),

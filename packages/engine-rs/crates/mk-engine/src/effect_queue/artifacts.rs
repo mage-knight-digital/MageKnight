@@ -292,54 +292,123 @@ pub(super) fn apply_mysterious_box(
     )
 }
 
+const DRUIDIC_STAFF_POWERED_PAIRS: [(BasicManaColor, BasicManaColor); 6] = [
+    (BasicManaColor::White, BasicManaColor::Blue),
+    (BasicManaColor::White, BasicManaColor::Red),
+    (BasicManaColor::White, BasicManaColor::Green),
+    (BasicManaColor::Blue, BasicManaColor::Red),
+    (BasicManaColor::Blue, BasicManaColor::Green),
+    (BasicManaColor::Red, BasicManaColor::Green),
+];
+
+pub(super) fn is_druidic_staff_move_allowed(state: &GameState, player_idx: usize) -> bool {
+    if crate::pvp::is_in_any_combat(state) {
+        return false;
+    }
+    let player = &state.players[player_idx];
+    !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::IS_INTERACTING)
+        && !player.flags.contains(PlayerFlags::IS_RESTING)
+        && !player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN)
+}
+
+fn is_druidic_staff_color_allowed(
+    state: &GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+) -> bool {
+    let in_combat = crate::pvp::is_in_any_combat(state);
+    match color {
+        BasicManaColor::White => !in_combat && is_druidic_staff_move_allowed(state, player_idx),
+        BasicManaColor::Green => !in_combat,
+        BasicManaColor::Blue | BasicManaColor::Red => true,
+    }
+}
+
+pub(super) fn is_druidic_staff_basic_card_eligible(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+) -> bool {
+    if card_id.as_str() == CARD_WOUND || card_id.as_str() == CARD_DRUIDIC_STAFF {
+        return false;
+    }
+    match mk_data::cards::get_card_color(card_id.as_str()) {
+        Some(color) => is_druidic_staff_color_allowed(state, player_idx, color),
+        None => !crate::pvp::is_in_any_combat(state),
+    }
+}
+
+fn druidic_staff_color_effect(color: BasicManaColor) -> CardEffect {
+    match color {
+        BasicManaColor::White => CardEffect::DruidicStaffMove,
+        BasicManaColor::Blue => CardEffect::Choice {
+            options: [
+                BasicManaColor::Red,
+                BasicManaColor::Blue,
+                BasicManaColor::Green,
+                BasicManaColor::White,
+            ]
+            .into_iter()
+            .map(|c| CardEffect::Compound {
+                effects: vec![
+                    CardEffect::GainCrystal { color: Some(c) },
+                    CardEffect::GainCrystal { color: Some(c) },
+                ],
+            })
+            .collect(),
+        },
+        BasicManaColor::Red => CardEffect::ReadyUnit { max_level: 3 },
+        BasicManaColor::Green => CardEffect::GainHealing { amount: 3 },
+    }
+}
+
+pub(super) fn apply_druidic_staff_move(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: Option<&mut UndoStack>,
+) -> ResolveResult {
+    if !is_druidic_staff_move_allowed(state, player_idx) {
+        return ResolveResult::Skipped;
+    }
+    let options = crate::skills::skills_complex::safe_space_move_destinations(
+        state,
+        player_idx,
+        Some(0),
+        true,
+    );
+    if options.is_empty() {
+        return ResolveResult::Skipped;
+    }
+    if options.len() == 1 {
+        return match crate::skills::skills_complex::execute_flight_destination(
+            state,
+            player_idx,
+            &options[0],
+            undo,
+        ) {
+            Ok(()) => ResolveResult::Applied,
+            Err(_) => ResolveResult::Skipped,
+        };
+    }
+    let placeholders = vec![CardEffect::Noop; options.len()];
+    ResolveResult::NeedsChoiceWith(
+        placeholders,
+        ChoiceResolution::FlightDestination { options },
+    )
+}
+
 pub(super) fn apply_druidic_staff_basic(
     state: &mut GameState,
     player_idx: usize,
 ) -> ResolveResult {
-    // Discard a non-wound card from hand → effect based on card color.
-    // White → Move 2 + all terrain replace_cost=1, Blue → 2 crystals (any color),
-    // Red → ReadyUnit, Green → Heal 3.
+    // Discard an eligible card from hand → effect based on card color.
     let (eligible_indices, options) = hand_card_effect_choices(
         &state.players[player_idx].hand,
-        |card_id| {
-            card_id.as_str() != CARD_WOUND && card_id.as_str() != CARD_DRUIDIC_STAFF
-        },
-        |card_id| {
-            let color = mk_data::cards::get_card_color(card_id.as_str());
-            match color {
-                Some(BasicManaColor::White) => CardEffect::Compound {
-                    effects: vec![
-                        CardEffect::GainMove { amount: 2 },
-                        CardEffect::ApplyModifier {
-                            effect: ModifierEffect::TerrainCost {
-                                terrain: TerrainOrAll::All,
-                                amount: 0,
-                                minimum: 0,
-                                replace_cost: Some(1),
-                                coordinate: None,
-                            },
-                            duration: ModifierDuration::Turn,
-                            scope: ModifierScope::SelfScope,
-                        },
-                        CardEffect::ApplyModifier {
-                            effect: ModifierEffect::RuleOverride {
-                                rule: RuleOverride::IgnoreWallCost,
-                            },
-                            duration: ModifierDuration::Turn,
-                            scope: ModifierScope::SelfScope,
-                        },
-                    ],
-                },
-                Some(BasicManaColor::Blue) => CardEffect::Compound {
-                    effects: vec![
-                        CardEffect::GainCrystal { color: None },
-                        CardEffect::GainCrystal { color: None },
-                    ],
-                },
-                Some(BasicManaColor::Red) => CardEffect::ReadyUnit { max_level: 255 },
-                Some(BasicManaColor::Green) => CardEffect::GainHealing { amount: 3 },
-                None => CardEffect::Noop,
-            }
+        |card_id| is_druidic_staff_basic_card_eligible(state, player_idx, card_id),
+        |card_id| match mk_data::cards::get_card_color(card_id.as_str()) {
+            Some(color) => druidic_staff_color_effect(color),
+            None => CardEffect::Noop,
         },
     );
 
@@ -356,114 +425,29 @@ pub(super) fn apply_druidic_staff_basic(
 }
 
 pub(super) fn apply_druidic_staff_powered(
-    _state: &mut GameState,
-    _player_idx: usize,
+    state: &mut GameState,
+    player_idx: usize,
 ) -> ResolveResult {
-    // Choice of 6 dual-color combinations:
-    // White+Blue: Move 4 + crystals, White+Red: Move 4 + ReadyUnit,
-    // White+Green: Move 4 + Heal 3, Blue+Red: 2 crystals + ReadyUnit,
-    // Blue+Green: 2 crystals + Heal 3, Red+Green: ReadyUnit + Heal 3
-    ResolveResult::NeedsChoice(vec![
-        // White+Blue
-        CardEffect::Compound {
+    // Dual-color combinations filtered by combat / move-state gating.
+    let options: Vec<CardEffect> = DRUIDIC_STAFF_POWERED_PAIRS
+        .into_iter()
+        .filter(|&(c1, c2)| {
+            is_druidic_staff_color_allowed(state, player_idx, c1)
+                && is_druidic_staff_color_allowed(state, player_idx, c2)
+        })
+        .map(|(c1, c2)| CardEffect::Compound {
             effects: vec![
-                CardEffect::GainMove { amount: 4 },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::TerrainCost {
-                        terrain: TerrainOrAll::All,
-                        amount: -1,
-                        minimum: 1,
-                        replace_cost: None,
-                        coordinate: None,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::IgnoreWallCost,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::GainCrystal { color: None },
-                CardEffect::GainCrystal { color: None },
+                druidic_staff_color_effect(c1),
+                druidic_staff_color_effect(c2),
             ],
-        },
-        // White+Red
-        CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 4 },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::TerrainCost {
-                        terrain: TerrainOrAll::All,
-                        amount: -1,
-                        minimum: 1,
-                        replace_cost: None,
-                        coordinate: None,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::IgnoreWallCost,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::ReadyUnit { max_level: 255 },
-            ],
-        },
-        // White+Green
-        CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 4 },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::TerrainCost {
-                        terrain: TerrainOrAll::All,
-                        amount: -1,
-                        minimum: 1,
-                        replace_cost: None,
-                        coordinate: None,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::IgnoreWallCost,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-                CardEffect::GainHealing { amount: 3 },
-            ],
-        },
-        // Blue+Red
-        CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainCrystal { color: None },
-                CardEffect::GainCrystal { color: None },
-                CardEffect::ReadyUnit { max_level: 255 },
-            ],
-        },
-        // Blue+Green
-        CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainCrystal { color: None },
-                CardEffect::GainCrystal { color: None },
-                CardEffect::GainHealing { amount: 3 },
-            ],
-        },
-        // Red+Green
-        CardEffect::Compound {
-            effects: vec![
-                CardEffect::ReadyUnit { max_level: 255 },
-                CardEffect::GainHealing { amount: 3 },
-            ],
-        },
-    ])
+        })
+        .collect();
+
+    match options.len() {
+        0 => ResolveResult::Skipped,
+        1 => ResolveResult::Decomposed(options),
+        _ => ResolveResult::NeedsChoice(options),
+    }
 }
 
 // =============================================================================

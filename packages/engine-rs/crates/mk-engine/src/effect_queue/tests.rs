@@ -17,13 +17,14 @@ use mk_data::enemies::{
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
 use mk_data::units::{
-    UNIT_ALTEM_MAGES, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS,
+    UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_AMOTEP_FREEZERS, UNIT_MAGIC_FAMILIARS,
+    UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS,
 };
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::ids::{
-    CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId, UnitInstanceId,
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SourceDieId, UnitId, UnitInstanceId,
 };
 use mk_types::modifier::*;
 use mk_types::pending::{
@@ -7687,6 +7688,43 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert_eq!(wounds_in_hand, rolled_wounds - 2);
     }
 
+    fn is_same_color_crystal_choice(effect: &CardEffect) -> bool {
+        let CardEffect::Choice { options } = effect else {
+            return false;
+        };
+        let expected_colors = [
+            BasicManaColor::Red,
+            BasicManaColor::Blue,
+            BasicManaColor::Green,
+            BasicManaColor::White,
+        ];
+        options.len() == 4
+            && options.iter().zip(expected_colors).all(|(opt, color)| {
+                matches!(
+                    opt,
+                    CardEffect::Compound { effects }
+                        if effects.len() == 2
+                            && effects.iter().all(|e| matches!(
+                                e,
+                                CardEffect::GainCrystal { color: Some(c) } if *c == color
+                            ))
+                )
+            })
+    }
+
+    fn make_hex(coord: HexCoord, terrain: Terrain) -> HexState {
+        HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        }
+    }
+
     #[test]
     fn druidic_staff_powered_offers_six_choices() {
         let mut state = test_state();
@@ -7696,10 +7734,26 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         match result {
             DrainResult::NeedsChoice { options, .. } => {
                 assert_eq!(options.len(), 6);
-                // All should be Compound effects
                 for opt in &options {
-                    assert!(matches!(opt, CardEffect::Compound { .. }));
+                    assert!(matches!(opt, CardEffect::Compound { effects } if effects.len() == 2));
                 }
+                let CardEffect::Compound { effects: wb } = &options[0] else {
+                    unreachable!()
+                };
+                assert!(matches!(wb[0], CardEffect::DruidicStaffMove));
+                assert!(is_same_color_crystal_choice(&wb[1]));
+
+                let CardEffect::Compound { effects: wr } = &options[1] else {
+                    unreachable!()
+                };
+                assert!(matches!(wr[0], CardEffect::DruidicStaffMove));
+                assert!(matches!(wr[1], CardEffect::ReadyUnit { max_level: 3 }));
+
+                let CardEffect::Compound { effects: rg } = &options[5] else {
+                    unreachable!()
+                };
+                assert!(matches!(rg[0], CardEffect::ReadyUnit { max_level: 3 }));
+                assert!(matches!(rg[1], CardEffect::GainHealing { amount: 3 }));
             }
             _ => panic!("Expected NeedsChoice with 6 options"),
         }
@@ -7742,24 +7796,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     options[0],
                     CardEffect::GainHealing { amount: 3 }
                 ));
-                assert!(matches!(
-                    options[1],
-                    CardEffect::Compound { ref effects }
-                        if effects.len() == 2
-                            && effects.iter().all(|effect| matches!(
-                                effect,
-                                CardEffect::GainCrystal { color: None }
-                            ))
-                ));
-                assert!(matches!(
-                    options[2],
-                    CardEffect::Compound { ref effects }
-                        if matches!(effects[0], CardEffect::GainMove { amount: 2 })
-                            && matches!(effects[1], CardEffect::ApplyModifier { .. })
-                ));
+                assert!(is_same_color_crystal_choice(&options[1]));
+                assert!(matches!(options[2], CardEffect::DruidicStaffMove));
                 assert!(matches!(
                     options[3],
-                    CardEffect::ReadyUnit { max_level: 255 }
+                    CardEffect::ReadyUnit { max_level: 3 }
                 ));
                 assert!(matches!(options[4], CardEffect::Noop));
                 assert!(matches!(
@@ -7774,6 +7815,382 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             }
             other => panic!("Expected pending choice with DiscardThenContinue, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn druidic_staff_red_caps_at_level_3_and_powered_description_fixed() {
+        assert_eq!(
+            CardEffect::DruidicStaffPowered.describe(),
+            Some("Druidic Staff (choose two)".to_string())
+        );
+
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from("u_l4"),
+            unit_id: UnitId::from(UNIT_ALTEM_GUARDIANS), // Level 4
+            level: 4,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(
+            state.players[0].units[0].state,
+            UnitState::Spent,
+            "Druidic Staff Red must not ready a Level IV unit"
+        );
+
+        // Now add a spent Level III unit; Red must ready only the Level III unit.
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from("u_l3"),
+            unit_id: UnitId::from(UNIT_AMOTEP_FREEZERS), // Level 3
+            level: 3,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    }
+
+    #[test]
+    fn druidic_staff_blue_grants_two_same_color_crystals_with_overflow() {
+        // Case 1: start at 2 Blue crystals -> 1 fills to 3, 2nd overflows to 1 Blue mana token.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_STAMINA)]; // Blue card
+        state.players[0].crystals.blue = 2;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap(); // discard Blue card
+
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 4);
+                assert!(matches!(choice.resolution, ChoiceResolution::Standard));
+            }
+            other => panic!("Expected 4-color crystal choice, got {other:?}"),
+        }
+
+        // Option 1 = Blue.
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 3);
+        assert_eq!(
+            state.players[0].pure_mana.iter().filter(|m| m.color == ManaColor::Blue).count(),
+            1
+        );
+
+        // Case 2: start at 3 Red crystals -> both overflow to Red mana tokens.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_STAMINA)];
+        state.players[0].crystals.red = 3;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        // Option 0 = Red.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.red, 3);
+        assert_eq!(
+            state.players[0].pure_mana.iter().filter(|m| m.color == ManaColor::Red).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn druidic_staff_white_safe_space_move_0_1_2_and_reveal() {
+        let origin = HexCoord::new(0, 0);
+        let east = HexCoord::new(1, 0);
+        let far_east = HexCoord::new(2, 0);
+        let north_east = HexCoord::new(1, -1);
+        let far_north = HexCoord::new(0, -2);
+        let keep_hex = HexCoord::new(3, 0);
+
+        let setup_map = || {
+            let mut state = test_state();
+            state.players[0].position = Some(origin);
+            state.players[0].move_points = 0;
+            state.players[0].units_recruited_this_interaction.push(UnitId::from(UNIT_PEASANTS));
+            state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
+            // Bridge hex is an unsafe Mountain with a rampager AND a wall — still bridges distance 2!
+            let mut bridge = make_hex(east, Terrain::Mountain);
+            bridge.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            state.map.hexes.insert(east.key(), bridge);
+            state.map.walls.insert(mk_types::hex::HexEdge::new(origin, east));
+            state.map.walls.insert(mk_types::hex::HexEdge::new(east, far_east));
+            state.map.hexes.insert(far_east.key(), make_hex(far_east, Terrain::Plains));
+            state.map.hexes.insert(north_east.key(), make_hex(north_east, Terrain::Plains));
+            // Distance 2 hex with NO revealed bridge must be excluded.
+            state.map.hexes.insert(far_north.key(), make_hex(far_north, Terrain::Plains));
+            // Keep adjacent to far_east (not adjacent to origin) with unrevealed garrison.
+            let mut keep = make_hex(keep_hex, Terrain::Plains);
+            keep.site = Some(Site {
+                site_type: SiteType::Keep,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            });
+            keep.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 0)),
+                color: EnemyColor::Gray,
+                is_revealed: false,
+            });
+            state.map.hexes.insert(keep_hex.key(), keep);
+            state
+        };
+
+        // 0-space stay: no HAS_MOVED_THIS_TURN, keeps units_recruited_this_interaction, undo remains available.
+        {
+            let mut state = setup_map();
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let coords: Vec<HexCoord> = options.iter().map(|o| o.coord).collect();
+            assert!(coords.contains(&origin), "Must include 0-space stay");
+            assert!(coords.contains(&north_east), "Must include dist-1 safe hex");
+            assert!(coords.contains(&far_east), "Must include dist-2 safe hex across mountain/wall/rampager");
+            assert!(!coords.contains(&east), "Must exclude unsafe rampager mountain");
+            assert!(!coords.contains(&far_north), "Must exclude dist-2 hex without revealed bridge");
+            assert!(options.iter().all(|o| o.move_cost == 0), "All Druidic Staff White moves cost 0");
+
+            let stay_idx = options.iter().position(|o| o.coord == origin).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, stay_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(origin));
+            assert!(!state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+            assert_eq!(state.players[0].units_recruited_this_interaction.len(), 1);
+            assert!(undo.can_undo(), "0-space stay must remain reversible");
+        }
+
+        // Distance-1 safe move with no reveal: moves, sets HAS_MOVED_THIS_TURN, stays undoable.
+        {
+            let mut state = setup_map();
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let ne_idx = options.iter().position(|o| o.coord == north_east).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, ne_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(north_east));
+            assert_eq!(state.players[0].move_points, 0);
+            assert!(state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+            assert!(state.players[0].units_recruited_this_interaction.is_empty());
+            assert!(undo.can_undo(), "Safe move without reveal must remain undoable");
+        }
+
+        // Distance-2 move adjacent to Keep reveals garrison and ruins, and checkpoints undo.
+        {
+            let mut state = setup_map();
+            state.map.hexes.get_mut(&far_east.key()).unwrap().ruins_token = Some(RuinsToken {
+                token_id: mk_types::ids::RuinsTokenId::from("ruins_test_0"),
+                is_revealed: false,
+            });
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let fe_idx = options.iter().position(|o| o.coord == far_east).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, fe_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(far_east));
+            assert_eq!(state.players[0].move_points, 0);
+            assert!(
+                state.map.hexes[&keep_hex.key()].enemies[0].is_revealed,
+                "Keep garrison should be revealed"
+            );
+            assert!(
+                state.map.hexes[&far_east.key()]
+                    .ruins_token
+                    .as_ref()
+                    .unwrap()
+                    .is_revealed,
+                "Ruins token should be revealed"
+            );
+            assert!(!undo.can_undo(), "Reveal must checkpoint undo");
+        }
+    }
+
+    #[test]
+    fn druidic_staff_white_gated_when_interacting_or_after_action() {
+        for flag in [
+            PlayerFlags::IS_INTERACTING,
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+            PlayerFlags::IS_RESTING,
+            PlayerFlags::HAS_RESTED_THIS_TURN,
+        ] {
+            let mut state = test_state();
+            state.players[0].flags.insert(flag);
+            state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)]; // White only
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic),
+                "White-only Basic must not be resolvable with {flag:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::DruidicStaffMove),
+                "DruidicStaffMove must not be resolvable with {flag:?}"
+            );
+
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffPowered, None);
+            match queue.drain(&mut state, 0) {
+                DrainResult::NeedsChoice { options, .. } => {
+                    assert_eq!(options.len(), 3, "Powered must exclude White pairs with {flag:?}");
+                    assert!(options.iter().all(|opt| {
+                        matches!(
+                            opt,
+                            CardEffect::Compound { effects }
+                                if !effects.iter().any(|e| matches!(e, CardEffect::DruidicStaffMove))
+                        )
+                    }));
+                }
+                other => panic!("Expected 3 powered options with {flag:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn druidic_staff_combat_gating() {
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            ..Default::default()
+        }));
+
+        // Only White, Green, Wound, Druidic Staff, Colorless -> Basic NOT resolvable.
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_DRUIDIC_STAFF),
+            CardId::from(CARD_SWIFTNESS), // White
+            CardId::from(CARD_MARCH),     // Green
+            CardId::from(CARD_RUBY_RING), // Colorless
+        ];
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+
+        // Add Blue and Red -> Basic ONLY offers Blue and Red.
+        state.players[0].hand.push(CardId::from(CARD_STAMINA)); // Blue (idx 5)
+        state.players[0].hand.push(CardId::from(CARD_RAGE));    // Red  (idx 6)
+        assert!(is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(
+                    &choice.resolution,
+                    ChoiceResolution::DiscardThenContinue { eligible_indices }
+                        if eligible_indices.as_slice() == [5, 6]
+                ));
+                assert!(is_same_color_crystal_choice(&choice.options[0]));
+                assert!(matches!(choice.options[1], CardEffect::ReadyUnit { max_level: 3 }));
+            }
+            other => panic!("Expected Blue/Red-only DiscardThenContinue in combat, got {other:?}"),
+        }
+
+        // Powered in combat auto-decomposes directly to Blue + Red (pauses on Blue 4-color choice, with ReadyUnit continuation).
+        state.players[0].pending.active = None;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffPowered, None);
+        match queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } => {
+                assert!(matches!(resolution, ChoiceResolution::Standard));
+                assert_eq!(options.len(), 4, "Should jump directly into 4-color Blue crystal choice");
+                assert!(continuation.iter().any(|e| matches!(e.effect, CardEffect::ReadyUnit { max_level: 3 })));
+            }
+            other => panic!("Expected auto-decomposed Blue choice + ReadyUnit continuation in combat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn druidic_staff_powered_white_blue_continuation_order() {
+        let origin = HexCoord::new(0, 0);
+        let east = HexCoord::new(1, 0);
+        let mut state = test_state();
+        state.players[0].position = Some(origin);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
+        state.map.hexes.insert(east.key(), make_hex(east, Terrain::Plains));
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffPowered, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+
+        // Step 1: Choose White + Blue (index 0).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
+        // Step 2: Must pause on FlightDestination first.
+        let dest_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::FlightDestination { options } => {
+                    assert_eq!(choice.continuation.len(), 1);
+                    assert!(is_same_color_crystal_choice(&choice.continuation[0].effect));
+                    options.iter().position(|o| o.coord == east).unwrap()
+                }
+                other => panic!("Expected FlightDestination, got {other:?}"),
+            },
+            other => panic!("Expected FlightDestination pending, got {other:?}"),
+        };
+
+        // Pick east -> moves to east and resumes into 4-color Blue crystal choice.
+        resolve_pending_choice(&mut state, 0, dest_idx).unwrap();
+        assert_eq!(state.players[0].position, Some(east));
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::Standard));
+                assert_eq!(choice.options.len(), 4);
+            }
+            other => panic!("Expected Blue 4-color crystal choice after FlightDestination, got {other:?}"),
+        }
+
+        // Pick Green (index 2) -> gains 2 Green crystals.
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert_eq!(state.players[0].crystals.green, 2);
+        assert!(state.players[0].pending.active.is_none());
     }
 
     #[test]
@@ -7803,8 +8220,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     /// Helper: drain queue and convert NeedsChoice to pending (like card_play does).
     fn drain_and_set_pending(queue: &mut EffectQueue, state: &mut GameState, player_idx: usize) {
+        drain_and_set_pending_with_undo(queue, state, player_idx, None);
+    }
+
+    fn drain_and_set_pending_with_undo(
+        queue: &mut EffectQueue,
+        state: &mut GameState,
+        player_idx: usize,
+        undo: Option<&mut crate::undo::UndoStack>,
+    ) {
         use mk_types::pending::{ActivePending, PendingChoice, ContinuationEntry};
-        let result = queue.drain(state, player_idx);
+        let result = queue.drain_with_undo(state, player_idx, undo);
         if let DrainResult::NeedsChoice { options, continuation, resolution } = result {
             state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
                 card_id: None,
