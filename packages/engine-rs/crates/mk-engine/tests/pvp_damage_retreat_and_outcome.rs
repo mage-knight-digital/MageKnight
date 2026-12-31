@@ -790,7 +790,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
     let lake = HexCoord::new(1, -1); // impassable
     let plains_ramp_adj = HexCoord::new(0, 1); // safe, adjacent to rampaging
     let ramp_hex = HexCoord::new(-1, 1);
-    let walled_plains = HexCoord::new(2, -1); // Plains Night cost = 3 + 1 wall = 4
+    let walled_plains = HexCoord::new(2, -1); // Plains Night cost = 2 + 1 wall = 3
     let portal_hex = HexCoord::new(1, 1); // occupied by p2, open portal -> safe!
 
     state.map.hexes.insert(swamp.key(), make_hex(swamp, Terrain::Swamp, None));
@@ -848,9 +848,9 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
 
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, swamp), Some(5));
     assert_eq!(validate_retreat_destination(&state, 1, combat_hex, lake), None);
-    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, walled_plains), Some(4));
-    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, plains_ramp_adj), Some(3));
-    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, portal_hex), Some(3));
+    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, walled_plains), Some(3));
+    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, plains_ramp_adj), Some(2));
+    assert_eq!(validate_retreat_destination(&state, 1, combat_hex, portal_hex), Some(2));
 
     // Destroyed city over impassable Lake has fixed unmodified move cost 2.
     state.scenario_config.destroyed_cities = true;
@@ -926,7 +926,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
         0,
         &LegalAction::ForcePvpRetreat {
             destination: plains_ramp_adj,
-            cost: 3,
+            cost: 2,
         },
         epoch,
     )
@@ -942,7 +942,7 @@ fn forced_retreat_unmodified_costs_walls_and_safe_space_rules() {
     )));
     assert!(res.events.iter().any(|e| matches!(
         e,
-        GameEvent::PvpForcedRetreat { damage_spent: 3, .. }
+        GameEvent::PvpForcedRetreat { damage_spent: 2, .. }
     )));
     assert!(res.events.iter().any(|e| matches!(
         e,

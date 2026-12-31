@@ -1,26 +1,29 @@
 //! Integration tests for #464 Scenario: Dungeon Lords.
 
 use arrayvec::ArrayVec;
+use mk_data::cards::{CARD_MARCH, CARD_WOUND};
 use mk_data::scenarios::{
     dungeon_lords_2p, dungeon_lords_3p, dungeon_lords_4p, solo_conquest,
     SCENARIO_DUNGEON_LORDS_2P, SCENARIO_DUNGEON_LORDS_3P, SCENARIO_DUNGEON_LORDS_4P,
 };
 use mk_data::tiles::{get_tile_hexes, is_city_tile};
-use mk_engine::action_pipeline::apply_legal_action;
+use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action};
 use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::end_turn;
-use mk_engine::legal_actions::{enumerate_legal_actions, interactive_player_id};
+use mk_engine::legal_actions::{
+    enumerate_legal_actions, enumerate_legal_actions_with_undo, interactive_player_id,
+};
 use mk_engine::movement::execute_explore;
 use mk_engine::scoring::calculate_final_scores;
 use mk_engine::setup::{create_multiplayer_game, create_solo_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::*;
 use mk_types::hex::{HexCoord, HexDirection};
-use mk_types::ids::{EnemyTokenId, PlayerId};
+use mk_types::ids::{CardId, EnemyTokenId, PlayerId};
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, PendingSecretSiteChoice};
 use mk_types::scoring::AchievementCategory;
-use mk_types::state::{GameState, HexEnemy, HexState, Site};
+use mk_types::state::{GameState, HexEnemy, HexState, PlayerFlags, Site};
 
 fn make_site(site_type: SiteType, is_conquered: bool, is_secret: bool) -> Site {
     Site {
@@ -549,6 +552,72 @@ fn underground_travel_bfs_cost_impassable_barriers_and_no_provocation() {
         !undo.can_undo(),
         "revealing a Keep garrison on Underground Travel must set an undo checkpoint"
     );
+}
+
+#[test]
+fn underground_travel_after_last_non_wound_card_and_parity_guards() {
+    let mut state = create_dl_2p(12);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let d1 = HexCoord::new(0, 0);
+    let d2 = HexCoord::new(0, 1);
+    set_hex(&mut state, d1, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    set_hex(&mut state, d2, Terrain::Hills, Some(make_site(SiteType::Dungeon, true, false)));
+    state.players[0].position = Some(d1);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].deck.clear();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 1,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let ut = LegalAction::UndergroundTravel { target: d2, cost: 2 };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&ut),
+        "UndergroundTravel must remain legal after playing last non-wound card with empty deck; got {:?}",
+        legal.actions
+    );
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &ut, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(d2));
+    assert_eq!(state.players[0].move_points, 0);
+
+    // Parity guard 1: all-wounds hand before turn requirement is met blocks both enumeration
+    // and direct execution even when deck is non-empty and move_points >= 2.
+    let mut blocked_wounds = create_dl_2p(13);
+    blocked_wounds.round_phase = RoundPhase::PlayerTurns;
+    set_hex(&mut blocked_wounds, d1, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    set_hex(&mut blocked_wounds, d2, Terrain::Hills, Some(make_site(SiteType::Dungeon, true, false)));
+    blocked_wounds.players[0].position = Some(d1);
+    blocked_wounds.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    blocked_wounds.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    blocked_wounds.players[0].move_points = 4;
+    assert!(!enumerate_legal_actions(&blocked_wounds, 0).actions.contains(&ut));
+    let epoch = blocked_wounds.action_epoch;
+    assert!(apply_legal_action(&mut blocked_wounds, &mut UndoStack::new(), 0, &ut, epoch).is_err());
+
+    // Parity guard 2: MOVEMENT_ENDED_THIS_TURN blocks both enumeration and direct execution.
+    let mut ended = create_dl_2p(14);
+    ended.round_phase = RoundPhase::PlayerTurns;
+    set_hex(&mut ended, d1, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    set_hex(&mut ended, d2, Terrain::Hills, Some(make_site(SiteType::Dungeon, true, false)));
+    ended.players[0].position = Some(d1);
+    ended.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    ended.players[0].move_points = 4;
+    ended.players[0].flags.insert(PlayerFlags::MOVEMENT_ENDED_THIS_TURN);
+    assert!(!enumerate_legal_actions(&ended, 0).actions.contains(&ut));
+    let epoch = ended.action_epoch;
+    assert!(apply_legal_action(&mut ended, &mut UndoStack::new(), 0, &ut, epoch).is_err());
 }
 
 #[test]

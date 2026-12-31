@@ -14,7 +14,7 @@ use crate::scoring::calculate_final_scores;
 use crate::setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles};
 use mk_data::cards::{
     CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_IMPROVISATION, CARD_MARCH, CARD_PROMISE,
-    CARD_THREATEN,
+    CARD_THREATEN, CARD_WOUND,
 };
 use mk_data::enemies::{get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_PROWLERS};
 use mk_data::enemy_piles::enemy_id_from_token;
@@ -425,6 +425,59 @@ fn influence_only_playable_outside_interaction_only_in_hidden_valley() {
     blocked.map.tile_deck.countryside.clear();
     blocked.map.tile_deck.core.clear();
     assert!(!crate::faction_scenarios::can_use_influence_for_explore(&blocked, 0));
+
+    // All-wounds hand before meeting the minimum turn requirement blocks influence-for-explore
+    // even when deck is non-empty.
+    let mut wounds_blocked = new_solo_hv();
+    wounds_blocked.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    wounds_blocked.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    assert!(!crate::faction_scenarios::can_use_influence_for_explore(&wounds_blocked, 0));
+
+    // Playing the last non-wound Influence card with an empty deck leaves only wounds in hand,
+    // yet influence-for-explore and Explore itself must stay available (HV explore cost is 6).
+    let mut after_last_card = new_solo_hv();
+    let target_slot = place_at_explorable_edge(&mut after_last_card, 0);
+    after_last_card.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_PROMISE)];
+    after_last_card.players[0].deck.clear();
+    after_last_card.players[0].influence_points = 4;
+    let mut hv_undo = UndoStack::new();
+    let epoch = after_last_card.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut after_last_card,
+        &mut hv_undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 1,
+            card_id: CardId::from(CARD_PROMISE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(after_last_card.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+    assert!(after_last_card.players[0].deck.is_empty());
+    assert_eq!(after_last_card.players[0].influence_points, 6);
+    assert!(crate::faction_scenarios::can_use_influence_for_explore(&after_last_card, 0));
+    let explore_action = LegalAction::Explore {
+        target_center: target_slot,
+    };
+    assert!(
+        enumerate_legal_actions_with_undo(&after_last_card, 0, &hv_undo)
+            .actions
+            .contains(&explore_action),
+        "Hidden Valley Explore with Influence must remain legal after playing the last non-wound card"
+    );
+    let tiles_before = after_last_card.map.tiles.len();
+    let epoch = after_last_card.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut after_last_card,
+        &mut hv_undo,
+        0,
+        &explore_action,
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(after_last_card.map.tiles.len(), tiles_before + 1);
+    assert_eq!(after_last_card.players[0].influence_points, 0);
 }
 
 #[test]

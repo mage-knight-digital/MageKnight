@@ -1,5 +1,5 @@
 use super::*;
-use mk_data::cards::CARD_MARCH;
+use mk_data::cards::{CARD_MARCH, CARD_WOUND};
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
 
@@ -180,4 +180,114 @@ fn challenge_rampaging_only_adjacent_not_distance_2() {
         })
         .collect();
     assert_eq!(challenges_both, vec![HexCoord::new(1, 0)]);
+}
+
+#[test]
+fn move_allowed_after_playing_last_non_wound_card_with_empty_deck() {
+    let mut state = setup_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0].deck.clear();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 1,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+    assert!(state.players[0].deck.is_empty());
+    assert_eq!(state.players[0].move_points, 2);
+
+    let target = HexCoord::new(1, 0);
+    let move_action = LegalAction::Move { target, cost: 2 };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.contains(&move_action),
+        "Move must remain legal after playing the last non-wound card when only wounds remain in hand and deck is empty; got {:?}",
+        legal.actions
+    );
+
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &move_action, epoch)
+        .unwrap();
+    assert_eq!(state.players[0].position, Some(target));
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn explore_allowed_after_playing_last_non_wound_card_with_empty_deck() {
+    let mut state = setup_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0].deck.clear();
+    state.players[0].position = Some(HexCoord::new(1, 0));
+    state.map.tile_deck.countryside = vec![TileId::Countryside1];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 1,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_WOUND)]);
+    assert!(state.players[0].deck.is_empty());
+    assert_eq!(state.players[0].move_points, 2);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let explore_action = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Explore { .. }))
+        .cloned()
+        .unwrap_or_else(|| {
+            panic!(
+                "Explore must remain legal after playing the last non-wound card when only wounds remain in hand and deck is empty; got {:?}",
+                legal.actions
+            )
+        });
+
+    let tiles_before = state.map.tiles.len();
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &explore_action, epoch)
+        .unwrap();
+    assert_eq!(state.map.tiles.len(), tiles_before + 1);
+    assert_eq!(state.players[0].move_points, 0);
+}
+
+#[test]
+fn move_and_explore_blocked_when_all_wounds_before_turn_requirement_met() {
+    for empty_deck in [true, false] {
+        let mut state = setup_game(vec![CARD_WOUND]);
+        if empty_deck {
+            state.players[0].deck.clear();
+        } else {
+            state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+        }
+        state.players[0].position = Some(HexCoord::new(1, 0));
+        state.players[0].move_points = 4;
+        state.map.tile_deck.countryside = vec![TileId::Countryside1];
+
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { .. } | LegalAction::Explore { .. })),
+            "Move and Explore must stay blocked before turn requirement is met (empty_deck={empty_deck}); got {:?}",
+            legal.actions
+        );
+    }
 }

@@ -6,7 +6,7 @@ use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
 
-use super::utils::must_slow_recover;
+use super::utils::all_wounds_blocks_turn;
 
 pub(super) fn enumerate_explores(
     state: &GameState,
@@ -35,7 +35,7 @@ pub(super) fn enumerate_explores(
             .flags
             .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
         || crate::movement::available_explore_points(state, player_idx) < explore_cost
-        || must_slow_recover(player)
+        || all_wounds_blocks_turn(state, player)
     {
         return;
     }

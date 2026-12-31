@@ -1186,16 +1186,16 @@ fn terrain_based_block_and_sacrifice_execute_in_pvp_combat() {
     )
     .unwrap();
     // Without wounds in combat, Move and Heal are filtered out -> TerrainBasedBlock auto-resolves.
-    // Plains at Night has move cost 3 and yields Ice Block.
+    // Plains at Night has move cost 2 and yields Ice Block.
     assert!(state.players[1].pending.active.is_none());
     assert_eq!(
         state.players[1].combat_accumulator.block,
-        3,
-        "TerrainBasedBlock on Plains at Night must add Ice Block 3"
+        2,
+        "TerrainBasedBlock on Plains at Night must add Ice Block 2"
     );
     assert_eq!(
         state.players[1].combat_accumulator.block_elements.ice,
-        3,
+        2,
         "TerrainBasedBlock at Night must produce Ice Block"
     );
 }

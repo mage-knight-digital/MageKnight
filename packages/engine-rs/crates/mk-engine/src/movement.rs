@@ -3104,6 +3104,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn terrain_cost_day_and_night_match_day_night_board() {
+        let expected = [
+            (Terrain::Plains, Some(2), Some(2)),
+            (Terrain::Hills, Some(3), Some(3)),
+            (Terrain::Forest, Some(3), Some(5)),
+            (Terrain::Wasteland, Some(4), Some(4)),
+            (Terrain::Desert, Some(5), Some(3)),
+            (Terrain::Swamp, Some(5), Some(5)),
+            (Terrain::Lake, None, None),
+            (Terrain::Mountain, None, None),
+            (Terrain::Ocean, None, None),
+        ];
+        for (terrain, day, night) in expected {
+            assert_eq!(get_terrain_cost(terrain, TimeOfDay::Day), day, "{terrain:?} day cost");
+            assert_eq!(get_terrain_cost(terrain, TimeOfDay::Night), night, "{terrain:?} night cost");
+        }
+    }
+
+    #[test]
     fn terrain_cost_desert_day_vs_night() {
         // Desert is unusual: more expensive during day (5) than night (3)
         assert_eq!(get_terrain_cost(Terrain::Desert, TimeOfDay::Day), Some(5));
@@ -3273,13 +3292,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn night_movement_costs_more_for_plains() {
+    fn night_movement_costs_for_plains_and_forest() {
         let mut state = setup_game_with_move_points(10);
         state.time_of_day = TimeOfDay::Night;
-        // Plains at night costs 3 instead of 2
-        let result = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
-        assert_eq!(result.cost, 3);
-        assert_eq!(state.players[0].move_points, 7);
+        // Plains costs 2 at night (unchanged from day).
+        let plains_res = execute_move(&mut state, 0, HexCoord::new(1, 0)).unwrap();
+        assert_eq!(plains_res.cost, 2);
+        assert_eq!(state.players[0].move_points, 8);
+
+        // Forest costs 5 at night (up from 3 during day).
+        let forest_res = execute_move(&mut state, 0, HexCoord::new(1, -1)).unwrap();
+        assert_eq!(forest_res.cost, 5);
+        assert_eq!(state.players[0].move_points, 3);
     }
 
     // ---- Provocation tests ----
@@ -6350,10 +6374,10 @@ pub(crate) mod tests {
         assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(3));
         assert_eq!(evaluate_move_entry(&state, 0, forest_coord).cost, Some(3));
 
-        // Night: Forest = 5, Hills = 4.
+        // Night: Forest = 5, Hills = 3.
         state.time_of_day = TimeOfDay::Night;
         assert_eq!(get_effective_hex_move_cost(&state, 0, forest_coord), Some(5));
-        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), Some(4));
+        assert_eq!(get_effective_hex_move_cost(&state, 0, hills_coord), Some(3));
 
         // Specific Forest discount applies to Graveyard on Forest.
         push_player_modifier(
