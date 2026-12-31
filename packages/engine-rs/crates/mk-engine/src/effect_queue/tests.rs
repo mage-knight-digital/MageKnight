@@ -4,7 +4,8 @@ use mk_data::cards::{
     CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
-    CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
+    CARD_MIND_READ, CARD_MIST_FORM,
     CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RITUAL_ATTACK,
     CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
     CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
@@ -7212,24 +7213,224 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert_eq!(crystal_gain as i32 + fame_gain, 2);
     }
 
+    fn count_roll_wounds(rng: &RngState, die_count: u32) -> usize {
+        let mut sim = rng.clone();
+        (0..die_count)
+            .filter(|_| matches!(ManaColor::roll(&mut sim), ManaColor::Black | ManaColor::Red))
+            .count()
+    }
+
     #[test]
-    fn choose_bonus_with_risk_first_call_must_roll() {
-        let mut state = test_state();
-        state.combat = Some(Box::new(CombatState::default()));
-        let mut queue = EffectQueue::new();
-        queue.push(
-            CardEffect::ChooseBonusWithRisk {
-                bonus_per_roll: 5,
-                combat_type: CombatType::Siege,
-                element: Element::Physical,
-                accumulated: 0,
-                rolled: false,
+    fn horn_of_wrath_powered_all_six_options_grant_siege_and_roll_exact_dice() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let zero_wound_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) == 0)
+            .expect("must find seed producing 0 wounds on 5 rolls");
+        let multi_wound_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 2)
+            .expect("must find seed producing >=2 wounds on 5 rolls");
+
+        for seed in [zero_wound_seed, multi_wound_seed] {
+            for extra in 0u32..=5 {
+                let mut state = combat_state();
+                state.rng = RngState::new(seed);
+                let expected_wounds = count_roll_wounds(&state.rng, extra);
+
+                let mut queue = EffectQueue::new();
+                queue.push(horn_powered.clone(), Some(CardId::from(CARD_HORN_OF_WRATH)));
+                drain_and_set_pending(&mut queue, &mut state, 0);
+
+                match &state.players[0].pending.active {
+                    Some(ActivePending::Choice(choice)) => {
+                        assert_eq!(choice.options.len(), 6);
+                    }
+                    other => panic!("Expected 6-option Choice, got {other:?}"),
+                }
+
+                let mut undo = crate::undo::UndoStack::new();
+                let epoch = state.action_epoch;
+                crate::action_pipeline::apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &mk_types::legal_action::LegalAction::ResolveChoice {
+                        choice_index: extra as usize,
+                    },
+                    epoch,
+                )
+                .unwrap();
+
+                assert!(!state.players[0].pending.has_active());
+                let atk = &state.players[0].combat_accumulator.attack;
+                assert_eq!(atk.siege, 5 + extra, "seed={seed} extra={extra}");
+                assert_eq!(atk.siege_elements.physical, 5 + extra, "seed={seed} extra={extra}");
+                let wounds_in_hand = state.players[0]
+                    .hand
+                    .iter()
+                    .filter(|c| c.as_str() == CARD_WOUND)
+                    .count();
+                assert_eq!(wounds_in_hand, expected_wounds, "seed={seed} extra={extra}");
+                assert_eq!(
+                    state.players[0].wounds_received_this_turn.hand,
+                    expected_wounds as u32,
+                    "seed={seed} extra={extra}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_with_bow_of_starsdawn_preserves_wound_dice_continuation() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let roll_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 3) >= 1)
+            .expect("must find seed producing >=1 wound on 3 rolls");
+
+        for (bow_idx, expected_siege, expected_ranged) in [(0usize, 16u32, 0u32), (1usize, 0u32, 8u32)]
+        {
+            let mut state = combat_state_with_bow();
+            state.rng = RngState::new(roll_seed);
+            let expected_wounds = count_roll_wounds(&state.rng, 3);
+
+            let mut queue = EffectQueue::new();
+            queue.push(horn_powered.clone(), Some(CardId::from(CARD_HORN_OF_WRATH)));
+            drain_and_set_pending(&mut queue, &mut state, 0);
+
+            let mut undo = crate::undo::UndoStack::new();
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 3 },
+                epoch,
+            )
+            .unwrap();
+
+            // Single Bow choice for the combined Siege 8 attack with RollDieForWound(3) preserved.
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(choice.options.len(), 2);
+                    assert!(matches!(
+                        choice.options[0],
+                        CardEffect::GainAttackBowResolved {
+                            amount: 16,
+                            combat_type: CombatType::Siege,
+                            element: Element::Physical,
+                        }
+                    ));
+                    assert!(matches!(
+                        choice.options[1],
+                        CardEffect::GainAttackBowResolved {
+                            amount: 8,
+                            combat_type: CombatType::Ranged,
+                            element: Element::Physical,
+                        }
+                    ));
+                    assert!(
+                        choice
+                            .continuation
+                            .iter()
+                            .any(|entry| matches!(
+                                entry.effect,
+                                CardEffect::RollDieForWound { die_count: 3 }
+                            )),
+                        "RollDieForWound(3) must remain in continuation while Bow choice is pending"
+                    );
+                }
+                other => panic!("Expected Bow choice, got {other:?}"),
+            }
+
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &mk_types::legal_action::LegalAction::ResolveChoice {
+                    choice_index: bow_idx,
+                },
+                epoch,
+            )
+            .unwrap();
+
+            assert!(!state.players[0].pending.has_active());
+            let atk = &state.players[0].combat_accumulator.attack;
+            assert_eq!(atk.siege, expected_siege);
+            assert_eq!(atk.ranged, expected_ranged);
+            let wounds_in_hand = state.players[0]
+                .hand
+                .iter()
+                .filter(|c| c.as_str() == CARD_WOUND)
+                .count();
+            assert_eq!(wounds_in_hand, expected_wounds);
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_wound_immunity_and_ignore_next_wound_mitigate_rolled_wounds() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let roll_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 2)
+            .expect("must find seed producing >=2 wounds on 5 rolls");
+
+        let mut state = combat_state();
+        state.rng = RngState::new(roll_seed);
+        let rolled_wounds = count_roll_wounds(&state.rng, 5);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        let pid = state.players[0].id.clone();
+        let cloak_id = crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            "cloak_horn_test",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid,
             },
-            None,
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::IgnoreNextWound,
         );
-        let result = queue.drain(&mut state, 0);
-        // First call with accumulated=0: must roll (decomposed into rolled=true)
-        assert!(matches!(result, DrainResult::Complete | DrainResult::NeedsChoice { .. }));
+
+        let mut queue = EffectQueue::new();
+        queue.push(horn_powered, Some(CardId::from(CARD_HORN_OF_WRATH)));
+        drain_and_set_pending(&mut queue, &mut state, 0);
+
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 5 },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.players[0].combat_accumulator.attack.siege, 10);
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must be consumed on first rolled wound"
+        );
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id == cloak_id),
+            "IgnoreNextWound must be consumed on second rolled wound"
+        );
+        let wounds_in_hand = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+        assert_eq!(wounds_in_hand, rolled_wounds - 2);
     }
 
     #[test]

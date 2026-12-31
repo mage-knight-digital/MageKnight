@@ -936,7 +936,7 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
     .unwrap();
     assert_undo_blocked(&state, &undo, "Endless Gem Pouch RollForCrystals");
 
-    // 5. Horn of Wrath (RollDieForWound & ChooseBonusWithRisk) in combat rolls mana dice
+    // 5. Horn of Wrath (RollDieForWound) in combat rolls mana dice
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
     execute_enter_combat(
@@ -1286,20 +1286,25 @@ fn mana_search_autoconfirm_blocks_undo_and_rest_wound_confirm_allows_undo() {
 
 #[test]
 fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries() {
-    // 1. Horn of Wrath powered (ChooseBonusWithRisk) initial roll blocks undo;
-    //    if roll succeeded (choice offered), choosing "stop" is reversible while "roll again" blocks undo
-    let mut state = base_playing_state(Hero::Arythea);
-    state.rng = mk_types::rng::RngState::new(1);
-    state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
-    execute_enter_combat(
-        &mut state,
-        0,
-        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
-        false,
-        None,
-        Default::default(),
-    )
-    .unwrap();
+    // 1. Horn of Wrath powered opens a 6-option choice without rolling RNG (undo allowed);
+    //    option 0 (+0) rolls 0 dice (undo allowed); option 3 (+3) rolls 3 dice (undo blocked).
+    let make_horn_combat_state = || {
+        let mut state = base_playing_state(Hero::Arythea);
+        state.rng = mk_types::rng::RngState::new(1);
+        state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state
+    };
+
+    let mut state = make_horn_combat_state();
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1314,7 +1319,46 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
         epoch,
     )
     .unwrap();
-    assert_undo_blocked(&state, &undo, "Horn of Wrath powered ChooseBonusWithRisk initial roll");
+    assert_undo_allowed(&state, &undo, "Horn of Wrath powered PlayCardPowered choice");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 5);
+    assert_undo_allowed(&state, &undo, "Horn of Wrath powered ResolveChoice(0) no roll");
+
+    let mut state = make_horn_combat_state();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 3 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 8);
+    assert_undo_blocked(&state, &undo, "Horn of Wrath powered ResolveChoice(3) rolls 3 dice");
 
     // 2. Cure with empty deck heals wound without drawing -> remains reversible
     let mut state = base_playing_state(Hero::Arythea);

@@ -1862,6 +1862,17 @@ fn enrich_choice_effect_scalars(scalars: &mut [f32], effect: &CardEffect) {
         } => {
             set_mana_color_one_hot(scalars, ManaColor::from(*basic_color));
         }
+        CardEffect::Compound { effects } => {
+            // Unpack inner effects so compound choice options (e.g., Horn of Wrath powered)
+            // expose their attack/block/mana scalars while preserving the first non-zero amount.
+            for sub in effects {
+                let prev_amount = scalars[SLOT_AMOUNT];
+                enrich_choice_effect_scalars(scalars, sub);
+                if prev_amount != 0.0 {
+                    scalars[SLOT_AMOUNT] = prev_amount;
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -4441,6 +4452,30 @@ mod tests {
                 LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, .. },
             ) => u1 == u2 && c1 == c2 && b1 == b2,
             _ => false,
+        }
+    }
+
+    #[test]
+    fn enrich_choice_effect_scalars_unpacks_horn_of_wrath_powered_compounds() {
+        let CardEffect::Choice { options } =
+            mk_data::cards::get_card(mk_data::cards::CARD_HORN_OF_WRATH)
+                .unwrap()
+                .powered_effect
+        else {
+            panic!("expected Choice for Horn of Wrath powered");
+        };
+        assert_eq!(options.len(), 6);
+        for (extra, option) in options.iter().enumerate() {
+            let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+            enrich_choice_effect_scalars(&mut scalars, option);
+            assert!(
+                (scalars[SLOT_AMOUNT] - scale((5 + extra) as f32, 10.0)).abs() < 1e-6,
+                "option {extra}: expected amount {}, got {}",
+                5 + extra,
+                scalars[SLOT_AMOUNT]
+            );
+            assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+            assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
         }
     }
 

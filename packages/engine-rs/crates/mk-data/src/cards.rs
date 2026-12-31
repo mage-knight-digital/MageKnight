@@ -4390,21 +4390,26 @@ fn horn_of_wrath() -> CardDefinition {
                 CardEffect::RollDieForWound { die_count: 1 },
             ],
         },
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainAttack {
-                    amount: 5,
-                    combat_type: CombatType::Siege,
-                    element: Element::Physical,
-                },
-                CardEffect::ChooseBonusWithRisk {
-                    bonus_per_roll: 5,
-                    combat_type: CombatType::Siege,
-                    element: Element::Physical,
-                    accumulated: 0,
-                    rolled: false,
-                },
-            ],
+        powered_effect: CardEffect::Choice {
+            options: (0u32..=5)
+                .map(|extra| {
+                    let attack = CardEffect::GainAttack {
+                        amount: 5 + extra,
+                        combat_type: CombatType::Siege,
+                        element: Element::Physical,
+                    };
+                    if extra == 0 {
+                        attack
+                    } else {
+                        CardEffect::Compound {
+                            effects: vec![
+                                attack,
+                                CardEffect::RollDieForWound { die_count: extra },
+                            ],
+                        }
+                    }
+                })
+                .collect(),
         },
         sideways_value: 1,
         destroy_on_powered: true,
@@ -6418,6 +6423,45 @@ mod tests {
                 assert!(matches!(effects[1], CardEffect::RollDieForWound { die_count: 1 }));
             }
             _ => panic!("Expected Compound"),
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_six_option_siege_choice() {
+        let card = get_artifact_card(CARD_HORN_OF_WRATH).unwrap();
+        match &card.powered_effect {
+            CardEffect::Choice { options } => {
+                assert_eq!(options.len(), 6);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Siege,
+                        element: Element::Physical,
+                    }
+                ));
+                for extra in 1u32..=5 {
+                    match &options[extra as usize] {
+                        CardEffect::Compound { effects } => {
+                            assert_eq!(effects.len(), 2);
+                            assert!(matches!(
+                                effects[0],
+                                CardEffect::GainAttack {
+                                    amount,
+                                    combat_type: CombatType::Siege,
+                                    element: Element::Physical,
+                                } if amount == 5 + extra
+                            ));
+                            assert!(matches!(
+                                effects[1],
+                                CardEffect::RollDieForWound { die_count } if die_count == extra
+                            ));
+                        }
+                        other => panic!("Expected Compound for +{extra}, got {other:?}"),
+                    }
+                }
+            }
+            other => panic!("Expected 6-option Choice, got {other:?}"),
         }
     }
 

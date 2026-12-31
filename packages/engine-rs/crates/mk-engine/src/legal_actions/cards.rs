@@ -1097,6 +1097,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::EnergyFlow { .. }
         | CardEffect::ReadyUnitsBudget { .. }
         | CardEffect::SelectUnitForModifier { .. }
+        | CardEffect::RollDieForWound { .. }
         | CardEffect::Cure { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Neutral),
 
         // === Complex / multi-purpose special leaves ===
@@ -1126,8 +1127,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::CallToArms
         | CardEffect::FreeRecruit
         | CardEffect::Meditation { .. }
-        | CardEffect::RollDieForWound { .. }
-        | CardEffect::ChooseBonusWithRisk { .. }
         | CardEffect::RollForCrystals { .. }
         | CardEffect::BookOfWisdom { .. }
         | CardEffect::TomeOfAllSpells { .. }

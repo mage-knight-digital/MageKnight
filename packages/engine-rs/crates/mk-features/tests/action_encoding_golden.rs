@@ -953,13 +953,13 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         .collect();
     assert_eq!(box_resolve_actions.len(), 3);
     let encoded = encode_actions(&box_state, 0, &box_resolve_actions);
-    // Option 0: Basic
+    // Option 0: Basic (Compound unpacking exposes Ruby Ring's inner Red mana/crystal)
     assert_eq!(encoded[0].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_BASIC], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_POWERED], 0.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
-    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 0.0);
+    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
     // Option 1: Powered
     assert_eq!(encoded[1].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);

@@ -188,8 +188,6 @@ pub enum EffectType {
 
     // === Horn of Wrath ===
     RollDieForWound,
-    ChooseBonusWithRisk,
-    ResolveBonusChoice,
 
     // === Endless Gem Pouch ===
     RollForCrystals,
@@ -593,18 +591,9 @@ pub enum CardEffect {
         /// If true, summoned enemies don't count.
         exclude_summoned: bool,
     },
-    /// Roll N dice; for each black/red result, take a wound (Horn of Wrath basic).
+    /// Roll N dice; for each black/red result, take a wound (Horn of Wrath basic & powered).
     RollDieForWound {
         die_count: u32,
-    },
-    /// Iterative risk/reward: roll die, +bonus siege attack per safe roll, wound on black/red.
-    /// Player can stop anytime after first roll (Horn of Wrath powered).
-    ChooseBonusWithRisk {
-        bonus_per_roll: u32,
-        combat_type: CombatType,
-        element: Element,
-        accumulated: u32,
-        rolled: bool,
     },
     /// Roll N dice; gain crystal matching each die color (Endless Gem Pouch basic).
     /// Black → fame +1 instead of crystal.
@@ -875,9 +864,6 @@ impl CardEffect {
             CardEffect::RollDieForWound { die_count } => {
                 let die_word = if *die_count == 1 { "die" } else { "dice" };
                 Some(format!("Roll {die_count} {die_word} for wounds"))
-            }
-            CardEffect::ChooseBonusWithRisk { bonus_per_roll, .. } => {
-                Some(format!("+{bonus_per_roll} attack per safe roll"))
             }
             CardEffect::CircletOfProficiencyBasic => Some("Use offer skill".to_string()),
             CardEffect::ResolveCircletBasicSkill { skill_id } => {
