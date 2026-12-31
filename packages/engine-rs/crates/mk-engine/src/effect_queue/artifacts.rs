@@ -474,11 +474,13 @@ pub(super) fn apply_druidic_staff_powered(
 // Terrain-based block (Braevalar One With The Land powered)
 // =============================================================================
 
-/// Block equal to the unmodified move cost of the player's current hex.
-/// Fire Block by day, Ice Block by night.
+/// Block equal to the unmodified move cost of the player's current hex
+/// (5 on Mountain, 2 on Lake; Fire Block by day, Ice Block by night), plus any `CardBoost` bonus.
 pub(super) fn apply_terrain_based_block(
     state: &mut GameState,
     player_idx: usize,
+    bonus: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
     if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
@@ -494,9 +496,13 @@ pub(super) fn apply_terrain_based_block(
         return ResolveResult::Skipped;
     };
 
-    let cost = match state.time_of_day {
-        TimeOfDay::Day => terrain.day_cost(),
-        TimeOfDay::Night => terrain.night_cost(),
+    let cost = match terrain {
+        Terrain::Mountain => Some(5),
+        Terrain::Lake => Some(2),
+        _ => match state.time_of_day {
+            TimeOfDay::Day => terrain.day_cost(),
+            TimeOfDay::Night => terrain.night_cost(),
+        },
     };
 
     let Some(cost) = cost else {
@@ -508,7 +514,7 @@ pub(super) fn apply_terrain_based_block(
         TimeOfDay::Night => Element::Ice,
     };
 
-    apply_gain_block(state, player_idx, cost as u32, element, None)
+    apply_gain_block(state, player_idx, cost as u32 + bonus, element, source_card_id)
 }
 
 // =============================================================================

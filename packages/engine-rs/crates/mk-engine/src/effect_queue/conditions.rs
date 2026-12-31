@@ -75,7 +75,7 @@ pub(crate) fn is_resolvable_with_context(
             ..
         }
         | CardEffect::AttackWithDefeatBonus { .. }
-        | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
+        | CardEffect::TerrainBasedBlock { .. } => {
             crate::pvp::is_in_any_combat(state)
         }
         CardEffect::ScheduleEndTurn { .. } => true,

@@ -322,8 +322,8 @@ pub(super) fn resolve_one(
         ),
 
         // === Terrain-based block (Braevalar One With The Land) ===
-        CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
-            apply_terrain_based_block(state, player_idx)
+        CardEffect::TerrainBasedBlock { bonus } => {
+            apply_terrain_based_block(state, player_idx, *bonus, source_card_id)
         }
 
         // === Terrain cost reduction (Druidic Paths) ===

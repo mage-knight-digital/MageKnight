@@ -280,6 +280,9 @@ pub(super) fn scale_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             amount: amount + bonus,
             element: *element,
         },
+        CardEffect::TerrainBasedBlock { bonus: existing } => CardEffect::TerrainBasedBlock {
+            bonus: existing + bonus,
+        },
         CardEffect::GainHealing { amount } => CardEffect::GainHealing {
             amount: amount + bonus,
         },
@@ -373,6 +376,9 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
         CardEffect::GainBlock { amount, element } => CardEffect::GainBlock {
             amount: amount + bonus,
             element: *element,
+        },
+        CardEffect::TerrainBasedBlock { bonus: existing } => CardEffect::TerrainBasedBlock {
+            bonus: existing + bonus,
         },
         CardEffect::AttackWithDefeatBonus {
             amount,

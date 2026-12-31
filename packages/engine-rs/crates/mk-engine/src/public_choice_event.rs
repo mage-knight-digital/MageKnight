@@ -3,7 +3,7 @@
 //! Do not fall back to owner-facing labels or debug formatting here. A new
 //! choice resolution must be explicitly classified before it can compile.
 
-use mk_types::effect::{CardEffect, EffectType};
+use mk_types::effect::CardEffect;
 use mk_types::enums::{HandCardDestination, ManaColor};
 use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::{ModifierEffect, RuleOverride};
@@ -175,9 +175,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         }
         CardEffect::Conditional { then_effect, .. } => public_effect_description(then_effect),
         CardEffect::Scaling { base_effect, .. } => public_effect_description(base_effect),
-        CardEffect::Other {
-            effect_type: EffectType::TerrainBasedBlock,
-        } => effect.describe(),
+        CardEffect::TerrainBasedBlock { .. } => effect.describe(),
         _ => None,
     }
 }

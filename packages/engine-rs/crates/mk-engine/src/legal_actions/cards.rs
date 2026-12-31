@@ -263,9 +263,18 @@ impl CombatPlayabilityContext {
         }
     }
 
-    fn is_card_effect_dominated(&self, effect: &CardEffect) -> bool {
-        // Healing and non-combat artifact effects cannot be played face-up in any combat phase.
-        contains_combat_forbidden_effect(effect) || is_dominated_in_combat(self, effect)
+    fn is_card_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+        // Healing and non-combat artifact effects cannot be played face-up in any combat phase,
+        // except Choice cards carrying CardCategory::Combat (e.g. One With The Land), whose
+        // GainHealing option is filtered out during choice resolution.
+        let forbidden = if matches!(effect, CardEffect::Choice { .. })
+            && categories.contains(&CardCategory::Combat)
+        {
+            contains_primary_leaf(effect, is_non_combat_unit_leaf)
+        } else {
+            contains_combat_forbidden_effect(effect)
+        };
+        forbidden || is_dominated_in_combat(self, effect)
     }
 
     /// Combat sideways rules:
@@ -319,7 +328,7 @@ impl CardEnumerationMode {
     ) -> bool {
         match self {
             Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories, transformed),
-            Self::Combat(ctx) => ctx.is_card_effect_dominated(effect),
+            Self::Combat(ctx) => ctx.is_card_effect_dominated(effect, categories),
         }
     }
 
@@ -599,7 +608,7 @@ pub(crate) fn is_combat_effect_dominated(
     effect: &CardEffect,
 ) -> bool {
     CombatPlayabilityContext::from_state(state, player_idx, combat_phase)
-        .is_card_effect_dominated(effect)
+        .is_card_effect_dominated(effect, &[])
 }
 
 /// Whether `player.hand` contains any other Basic/Advanced Action card that could
@@ -1048,6 +1057,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::RangedOrMeleeSpellAttack)
         }
         CardEffect::GainBlock { .. }
+        | CardEffect::TerrainBasedBlock { .. }
         | CardEffect::ApplyModifier {
             effect: ModifierEffect::ColdToughnessBlock { .. },
             ..
@@ -1275,11 +1285,24 @@ fn is_effect_combat_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
-fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
+fn is_non_combat_unit_leaf(effect: &CardEffect) -> bool {
     matches!(
         effect,
-        CardEffect::GainHealing { .. } | CardEffect::HealAllUnits | CardEffect::ReadyAllUnits
+        CardEffect::HealAllUnits | CardEffect::ReadyAllUnits
     )
+}
+
+fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
+    matches!(effect, CardEffect::GainHealing { .. }) || is_non_combat_unit_leaf(effect)
+}
+
+fn contains_primary_leaf(effect: &CardEffect, predicate: fn(&CardEffect) -> bool) -> bool {
+    match effect {
+        e if predicate(e) => true,
+        CardEffect::Choice { options } => options.iter().any(predicate),
+        CardEffect::Compound { effects } => effects.iter().any(predicate),
+        _ => false,
+    }
 }
 
 /// Returns true if the effect tree contains a combat-forbidden effect
@@ -1288,12 +1311,7 @@ fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
 /// Checks top-level effects and direct Choice/Compound children only — does not flag cards
 /// where the effect is deeply nested in a Conditional/Scaling subtree.
 pub(super) fn contains_combat_forbidden_effect(effect: &CardEffect) -> bool {
-    match effect {
-        e if is_combat_forbidden_leaf(e) => true,
-        CardEffect::Choice { options } => options.iter().any(is_combat_forbidden_leaf),
-        CardEffect::Compound { effects } => effects.iter().any(is_combat_forbidden_leaf),
-        _ => false,
-    }
+    contains_primary_leaf(effect, is_combat_forbidden_leaf)
 }
 
 /// Whether a `SelectEnemyTemplate` only reduces enemy attack (no other effects).
@@ -1446,5 +1464,55 @@ mod tests {
                 "powered combat-only mismatch for {id}"
             );
         }
+    }
+
+    #[test]
+    fn combat_category_only_relaxes_gain_healing_in_choices() {
+        let state = crate::setup::create_solo_game(1, mk_types::enums::Hero::Braevalar);
+        let ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
+        let combat_cats = [CardCategory::Combat, CardCategory::Healing];
+        let attack = CardEffect::GainAttack {
+            amount: 2,
+            combat_type: CombatType::Melee,
+            element: Element::Physical,
+        };
+        let heal = CardEffect::GainHealing { amount: 1 };
+
+        // Choice with HealAllUnits / ReadyAllUnits stays rejected even with CardCategory::Combat.
+        for unit_effect in [CardEffect::HealAllUnits, CardEffect::ReadyAllUnits] {
+            let effect = CardEffect::Choice {
+                options: vec![attack.clone(), unit_effect],
+            };
+            assert!(
+                ctx.is_card_effect_dominated(&effect, &combat_cats),
+                "Choice containing HealAllUnits/ReadyAllUnits must stay forbidden in combat"
+            );
+        }
+
+        // Compound with GainHealing stays rejected even with CardCategory::Combat.
+        let compound = CardEffect::Compound {
+            effects: vec![attack.clone(), heal.clone()],
+        };
+        assert!(
+            ctx.is_card_effect_dominated(&compound, &combat_cats),
+            "Compound containing GainHealing must stay forbidden in combat"
+        );
+
+        // Top-level GainHealing stays rejected even with CardCategory::Combat.
+        assert!(
+            ctx.is_card_effect_dominated(&heal, &combat_cats),
+            "Top-level GainHealing must stay forbidden in combat"
+        );
+
+        // Choice with GainHealing and Block IS allowed when CardCategory::Combat is present.
+        let owtl = CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 4 },
+                heal,
+                CardEffect::TerrainBasedBlock { bonus: 0 },
+            ],
+        };
+        assert!(!ctx.is_card_effect_dominated(&owtl, &combat_cats));
+        assert!(ctx.is_card_effect_dominated(&owtl, &[CardCategory::Healing]));
     }
 }

@@ -2,12 +2,12 @@ use super::*;
 use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
-    CARD_BOW_OF_STARSDAWN, CARD_CHARM, CARD_CHILL,
+    CARD_BOW_OF_STARSDAWN, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CHILL,
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DIAMOND_RING, CARD_DRUIDIC_STAFF,
     CARD_EMERALD_RING, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
-    CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
-    CARD_MAXIMAL_EFFECT, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_GOLDYX_WILL_FOCUS, CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MIND_READ, CARD_MIST_FORM,
     CARD_PEACEFUL_MOMENT, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
     CARD_RESTORATION, CARD_RITUAL_ATTACK,
     CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
@@ -11577,4 +11577,295 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         resolve_pending_choice(&mut non_art_state, 0, 1).unwrap();
         assert_eq!(non_art_state.players[0].crystals.green, 1);
         assert!(non_art_state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn terrain_based_block_mountain_lake_ocean_and_scaling() {
+        let cases = [
+            (Terrain::Mountain, TimeOfDay::Day, 0, Some((5, Element::Fire))),
+            (Terrain::Mountain, TimeOfDay::Night, 0, Some((5, Element::Ice))),
+            (Terrain::Lake, TimeOfDay::Day, 0, Some((2, Element::Fire))),
+            (Terrain::Lake, TimeOfDay::Night, 0, Some((2, Element::Ice))),
+            (Terrain::Plains, TimeOfDay::Day, 0, Some((2, Element::Fire))),
+            (Terrain::Plains, TimeOfDay::Night, 0, Some((2, Element::Ice))),
+            (Terrain::Ocean, TimeOfDay::Day, 0, None),
+            (Terrain::Ocean, TimeOfDay::Night, 0, None),
+            (Terrain::Mountain, TimeOfDay::Day, 2, Some((7, Element::Fire))),
+            (Terrain::Lake, TimeOfDay::Night, 3, Some((5, Element::Ice))),
+        ];
+
+        for (terrain, time_of_day, bonus, expected) in cases {
+            let mut state = test_state();
+            state.time_of_day = time_of_day;
+            let pos = HexCoord::new(0, 0);
+            state.players[0].position = Some(pos);
+            state.map.hexes.insert(pos.key(), make_hex(pos, terrain));
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::Block,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+
+            let mut queue = EffectQueue::new();
+            queue.push(
+                CardEffect::TerrainBasedBlock { bonus },
+                Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+            );
+            let result = queue.drain(&mut state, 0);
+            assert!(matches!(result, DrainResult::Complete));
+            match expected {
+                Some((amount, Element::Fire)) => {
+                    assert_eq!(state.players[0].combat_accumulator.block, amount);
+                    assert_eq!(state.players[0].combat_accumulator.block_elements.fire, amount);
+                }
+                Some((amount, Element::Ice)) => {
+                    assert_eq!(state.players[0].combat_accumulator.block, amount);
+                    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, amount);
+                }
+                None => {
+                    assert_eq!(
+                        state.players[0].combat_accumulator.block, 0,
+                        "Ocean must skip TerrainBasedBlock"
+                    );
+                }
+                Some((_, other)) => panic!("unexpected element {other:?}"),
+            }
+        }
+
+        // Both boost_card_effect and scale_effect increment TerrainBasedBlock.bonus.
+        let base = CardEffect::TerrainBasedBlock { bonus: 1 };
+        assert!(matches!(
+            boost_card_effect(&base, 2),
+            CardEffect::TerrainBasedBlock { bonus: 3 }
+        ));
+        assert!(matches!(
+            scale_effect(&base, 3),
+            CardEffect::TerrainBasedBlock { bonus: 4 }
+        ));
+    }
+
+    #[test]
+    fn one_with_the_land_boost_element_tokens_and_wound_auto_resolve() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD};
+        use mk_types::ids::FactionTokenId;
+        use mk_types::legal_action::LegalAction;
+
+        let setup_owtl = |terrain: Terrain, time_of_day: TimeOfDay| -> (GameState, UndoStack) {
+            let mut state = test_state();
+            state.time_of_day = time_of_day;
+            state
+                .scenario_config
+                .enabled_expansions
+                .push(mk_types::scoring::ExpansionId::ShadesOfTezla);
+            let pos = HexCoord::new(0, 0);
+            state.players[0].position = Some(pos);
+            state.map.hexes.insert(pos.key(), make_hex(pos, terrain));
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::Block,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+            (state, UndoStack::new())
+        };
+
+        // 1. Concentration powered (+2) targeting One With The Land on Mountain at Day -> Fire Block 7.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![
+                CardId::from(CARD_CONCENTRATION),
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_CONCENTRATION),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(state.players[0].pending.active.is_none());
+            assert_eq!(state.players[0].combat_accumulator.block, 7);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 7);
+        }
+
+        // 2. Will Focus powered (+3) targeting One With The Land on Lake at Night -> Ice Block 5.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Lake, TimeOfDay::Night);
+            state.players[0].hand = vec![
+                CardId::from(CARD_GOLDYX_WILL_FOCUS),
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_GOLDYX_WILL_FOCUS),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(state.players[0].pending.active.is_none());
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 5);
+        }
+
+        // 3. Fire Gem + One With The Land powered at Night on Plains -> ColdFire Block 2 & consumed.
+        //    (Plains night_cost() is 2; see mk-types/src/enums.rs:195.)
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Plains, TimeOfDay::Night);
+            state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            state.players[0].faction_tokens.push(OwnedFactionToken {
+                token_id: FactionTokenId::from(FIRE_GEM),
+                acquired_this_turn: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseFactionToken {
+                    token_id: FactionTokenId::from(FIRE_GEM),
+                },
+                epoch,
+            )
+            .unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].combat_accumulator.block, 2);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 2);
+            assert!(
+                !state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })),
+                "Fire Gem SingleCardElement must be consumed"
+            );
+        }
+
+        // 4. Ice Shard + One With The Land powered at Day on Mountain -> ColdFire Block 5 & consumed.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            state.players[0].faction_tokens.push(OwnedFactionToken {
+                token_id: FactionTokenId::from(ICE_SHARD),
+                acquired_this_turn: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseFactionToken {
+                    token_id: FactionTokenId::from(ICE_SHARD),
+                },
+                epoch,
+            )
+            .unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 5);
+            assert!(
+                !state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })),
+                "Ice Shard SingleCardElement must be consumed"
+            );
+        }
+
+        // 5. With a Wound in hand during Block, GainHealing is filtered out and Block auto-resolves.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                CardId::from(CARD_WOUND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(
+                state.players[0].pending.active.is_none(),
+                "Healing option must be filtered out in combat so TerrainBasedBlock auto-resolves"
+            );
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 5);
+            assert_eq!(
+                state.players[0]
+                    .hand
+                    .iter()
+                    .filter(|c| c.as_str() == CARD_WOUND)
+                    .count(),
+                1,
+                "Wound in hand must not be healed"
+            );
+        }
     }
