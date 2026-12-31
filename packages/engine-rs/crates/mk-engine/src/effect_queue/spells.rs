@@ -832,10 +832,16 @@ pub(super) fn resolve_mind_read_rival_discard_choice(
         state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
         return Err(ResolveChoiceError::InvalidChoiceIndex);
     };
-    if hand_idx >= state.players[rival_idx].hand.len() {
+    let Some(card) = state.players[rival_idx].hand.get(hand_idx) else {
         state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
         return Err(ResolveChoiceError::InternalError(
             "MindReadRivalDiscard hand index out of bounds".into(),
+        ));
+    };
+    if !super::card_queries::is_spell_or_action_of_color(card, color) {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "MindReadRivalDiscard hand index no longer matches required color".into(),
         ));
     }
 

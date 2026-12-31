@@ -606,3 +606,40 @@ fn rival_discard_redacts_options_for_caster_and_stays_fixed_under_determinizatio
     let det = determinize_state(&state, 0, &mut rng);
     assert_eq!(det.players[1].hand, original_p1_hand);
 }
+
+#[test]
+fn mind_read_rival_discard_rejects_stale_non_matching_hand_index_without_mutating() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[1].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_MIND_READ)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 2],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::MindReadRivalDiscard {
+            caster_idx: 0,
+            color: BasicManaColor::Red,
+            powered: false,
+            eligible_hand_indices: vec![0, 1],
+            remaining_rival_indices: Vec::new(),
+            discarded_action_cards: Vec::new(),
+            caster_source_card_id: Some(CardId::from(CARD_MIND_READ)),
+            caster_continuation: Vec::new(),
+        },
+    }));
+
+    let err = resolve_pending_choice(&mut state, 1, 0).expect_err("stale non-red index must fail");
+    assert!(matches!(
+        err,
+        mk_engine::effect_queue::ResolveChoiceError::InternalError(_)
+    ));
+    assert_eq!(
+        state.players[1].hand,
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)]
+    );
+    assert!(state.players[1].discard.is_empty());
+    assert!(state.players[1].pending.has_active());
+}
