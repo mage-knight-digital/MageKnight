@@ -4942,11 +4942,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
         queue.push(CardEffect::TakeWound, None);
         queue.drain(&mut state, 0);
+        assert!(
+            !state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must be consumed before testing IgnoreNextWound"
+        );
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
         assert_eq!(state.players[0].deck.len(), 2);
 
         // Cloak of Shielding (IgnoreNextWound) blocks TakeWound without triggering Rush
-        crate::modifiers::push_modifier(
+        let cloak_id = crate::modifiers::push_modifier(
             &mut state,
             0,
             "cloak_test",
@@ -4960,6 +4964,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         );
         queue.push(CardEffect::TakeWound, None);
         queue.drain(&mut state, 0);
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id == cloak_id),
+            "IgnoreNextWound modifier must be consumed by TakeWound"
+        );
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
         assert_eq!(state.players[0].deck.len(), 2);
 
@@ -4992,16 +5000,17 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::TakeWound, None);
         queue.drain(&mut state, 0);
         assert_eq!(state.players[0].deck.len(), 1);
-        for m in state
+        let basic_mods: Vec<_> = state
             .active_modifiers
             .iter()
-            .filter(|m| matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. }))
-        {
-            assert!(matches!(
-                &m.effect,
-                ModifierEffect::RushOfAdrenalineActive { remaining_draws: 2, .. }
-            ));
-        }
+            .filter_map(|m| match &m.effect {
+                ModifierEffect::RushOfAdrenalineActive {
+                    remaining_draws, ..
+                } => Some(*remaining_draws),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(basic_mods, vec![2, 2, 2], "all 3 Basic Rush modifiers must remain active");
 
         // Powered x2 with only 1 wound in hand: first throws + draws (rem 3, thrown true),
         // second finds no wound card left and draws via remaining_draws (rem 2, thrown false) without panicking.

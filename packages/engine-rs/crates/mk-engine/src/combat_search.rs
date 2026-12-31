@@ -5898,7 +5898,11 @@ mod tests {
             &rush_def.powered_effect
         ));
 
-        let mut state = setup_combat_state(&["prowlers_1"], vec![CARD_RUSH_OF_ADRENALINE]);
+        let prowlers = mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_PROWLERS,
+            1,
+        );
+        let mut state = setup_combat_state(&[prowlers.as_str()], vec![CARD_RUSH_OF_ADRENALINE]);
         assert!(state_can_exceed_score_bound(&state));
         assert!(state_has_special_defeat_or_armor_reduction(&state));
 
