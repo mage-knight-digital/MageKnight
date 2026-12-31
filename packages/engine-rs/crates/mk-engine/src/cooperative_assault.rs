@@ -784,13 +784,18 @@ pub fn active_cooperative_participant_idx(state: &GameState) -> Option<usize> {
 }
 
 /// True when `player_idx` is inside an encounter-wide window (Volkare attack,
-/// sequential cooperative assault Pre-Move/Combat, or cooperative Step 8) that
-/// keeps their deferred turn-start tactic pending stashed until control returns.
+/// PvP defender combat, sequential cooperative assault Pre-Move/Combat, or
+/// cooperative Step 8) that keeps their deferred turn-start tactic pending
+/// stashed until control returns.
 pub(crate) fn is_turn_start_pending_deferred(state: &GameState, player_idx: usize) -> bool {
     state
         .pending_volkare_attack
         .as_ref()
         .is_some_and(|a| a.target_player_idx == player_idx)
+        || state
+            .pvp_combat
+            .as_ref()
+            .is_some_and(|pvp| pvp.defender_idx == player_idx)
         || crate::volkare_coop::volkare_coop_active_player_idx(state) == Some(player_idx)
         || cooperative_end_turn_participant(state) == Some(player_idx)
         || active_cooperative_participant_idx(state) == Some(player_idx)

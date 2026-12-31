@@ -3855,7 +3855,9 @@ fn call_to_arms() -> CardDefinition {
     }
 }
 
-/// Mind Read: Solo = gain crystal of chosen color.
+/// Mind Read / Mind Steal: choose color and gain crystal (or overflow mana token);
+/// each other player discards a matching-color Spell/Action or reveals their hand.
+/// Powered (Mind Steal): caster may permanently steal one discarded Action card into hand.
 fn mind_read() -> CardDefinition {
     CardDefinition {
         id: CARD_MIND_READ,

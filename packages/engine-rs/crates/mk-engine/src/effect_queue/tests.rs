@@ -730,7 +730,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn mind_read_choice_maps_to_eligible_crystal_color() {
+    fn mind_read_offers_all_four_colors_and_maps_index_to_basic_color() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         state.players[0].crystals.white = 3;
@@ -739,9 +739,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         let result = queue.drain(&mut state, 0);
         let DrainResult::NeedsChoice { options, resolution, .. } = result else {
-            panic!("Expected a choice between the available blue and green crystals");
+            panic!("Expected a choice across all 4 basic mana colors");
         };
-        assert_eq!(options.len(), 2);
+        assert_eq!(options.len(), 4);
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -752,14 +752,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution,
         }));
 
-        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        // ALL_BASIC_MANA_COLORS order: [Red, Blue, Green, White]; index 2 is Green.
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
 
         assert_eq!(state.players[0].crystals.blue, 0);
         assert_eq!(state.players[0].crystals.green, 1);
     }
 
     #[test]
-    fn mind_read_skips_when_all_crystal_colors_are_full() {
+    fn mind_read_overflows_to_mana_token_when_all_crystal_colors_are_full() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         state.players[0].crystals.blue = 3;
@@ -769,8 +770,22 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::MindRead { powered: false }, None);
 
         let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
+            panic!("Mind Read must offer all 4 colors even when all crystals are maxed");
+        };
+        assert_eq!(options.len(), 4);
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
         assert_eq!(
             state.players[0].crystals,
             Crystals {
@@ -780,10 +795,12 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 white: 3,
             }
         );
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
     }
 
     #[test]
-    fn mind_read_auto_gains_the_only_available_crystal_color() {
+    fn mind_read_still_offers_all_four_colors_when_only_one_is_below_max() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         state.players[0].crystals.blue = 3;
@@ -792,17 +809,31 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MindRead { powered: true }, None);
 
-        let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = queue.drain(&mut state, 0) else {
+            panic!("Mind Read must offer all 4 colors even when only one is below max");
+        };
+        assert_eq!(options.len(), 4);
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+
         assert_eq!(state.players[0].crystals.green, 1);
         assert_eq!(state.players[0].crystals.red, 3);
         assert_eq!(state.players[0].crystals.blue, 3);
         assert_eq!(state.players[0].crystals.white, 3);
+        assert!(state.players[0].pure_mana.is_empty());
     }
 
     #[test]
-    fn mind_read_choice_uses_eligible_color_order() {
+    fn mind_read_choice_uses_all_basic_color_order_and_overflows_maxed_red() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         let mut queue = EffectQueue::new();
@@ -810,6 +841,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Mind Read should offer a choice");
         };
+        assert_eq!(options.len(), 4);
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -823,7 +855,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution,
         }));
         resolve_pending_choice(&mut state, 0, 0).unwrap();
-        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.red, 3);
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
     }
 
     #[test]
@@ -836,6 +870,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Mind Read should offer a choice");
         };
+        assert_eq!(options.len(), 4);
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -848,7 +883,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             movement_bonus_applied: false,
             resolution,
         }));
-        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        resolve_pending_choice(&mut state, 0, 3).unwrap();
         assert_eq!(state.players[0].crystals.white, 1);
         assert_eq!(state.players[0].move_points, 2);
         assert!(state.players[0].pure_mana.is_empty());

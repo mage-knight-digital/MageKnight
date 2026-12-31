@@ -26,7 +26,7 @@ pub enum ResolveChoiceError {
     InternalError(String),
 }
 
-fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
+pub(super) fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
     // Encounter-wide stashes (Volkare attack, sequential coop assault, and coop Step 8)
     // keep their own stash across multiple actions and restore only when control returns.
     if !crate::cooperative_assault::is_turn_start_pending_deferred(state, player_idx) {
@@ -541,12 +541,40 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Ok(());
             }
         }
-        ChoiceResolution::MindReadColorSelect { eligible_colors } => {
-            if let Some(&color) = eligible_colors.get(choice_index) {
-                apply_gain_crystal_color(state, player_idx, color);
-                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                return Ok(());
-            }
+        ChoiceResolution::MindReadColorSelect {
+            eligible_colors,
+            powered,
+        } => {
+            return super::spells::resolve_mind_read_color_choice(
+                state,
+                player_idx,
+                choice_index,
+                eligible_colors,
+                *powered,
+                choice,
+                undo,
+            );
+        }
+        ChoiceResolution::MindReadRivalDiscard { .. } => {
+            return super::spells::resolve_mind_read_rival_discard_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo,
+            );
+        }
+        ChoiceResolution::MindStealSelect {
+            discarded_action_cards,
+        } => {
+            return super::spells::resolve_mind_steal_select_choice(
+                state,
+                player_idx,
+                choice_index,
+                discarded_action_cards,
+                choice,
+                undo,
+            );
         }
         ChoiceResolution::CallToArmsUnitSelect { .. }
         | ChoiceResolution::CallToArmsAbilitySelect { .. } => {

@@ -93,7 +93,7 @@ effect_description?: string, } | { "type": "unitWounded", player_id: PlayerId, u
 /**
  * Unit that absorbed the damage, or None if assigned to the hero.
  */
-target_unit_id?: UnitId, wounds: number, unit_destroyed?: boolean, poison?: boolean, paralyze?: boolean, } | { "type": "siteConquered", player_id: PlayerId, site_type: SiteType, } | { "type": "rewardSelected", player_id: PlayerId, card_id: CardId, } | { "type": "cardGained", player_id: PlayerId, card_id: CardId, } | { "type": "rested", player_id: PlayerId, } | { "type": "restCompleted", player_id: PlayerId, } | { "type": "skillUsed", player_id: PlayerId, skill_id: SkillId, 
+target_unit_id?: UnitId, wounds: number, unit_destroyed?: boolean, poison?: boolean, paralyze?: boolean, } | { "type": "siteConquered", player_id: PlayerId, site_type: SiteType, } | { "type": "rewardSelected", player_id: PlayerId, card_id: CardId, } | { "type": "cardGained", player_id: PlayerId, card_id: CardId, } | { "type": "handRevealed", player_id: PlayerId, cards: Array<CardId>, } | { "type": "rested", player_id: PlayerId, } | { "type": "restCompleted", player_id: PlayerId, } | { "type": "skillUsed", player_id: PlayerId, skill_id: SkillId, 
 /**
  * Human-readable description of the skill's effect.
  */

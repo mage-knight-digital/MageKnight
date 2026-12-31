@@ -1157,6 +1157,10 @@ fn resolve_choice_resolution_pointers(
         }
         | ChoiceResolution::MagicTalentDiscardSelect {
             eligible_hand_indices: eligible_indices,
+        }
+        | ChoiceResolution::MindReadRivalDiscard {
+            eligible_hand_indices: eligible_indices,
+            ..
         } => {
             let idx = eligible_indices
                 .get(choice_index)
@@ -1508,6 +1512,7 @@ fn resolve_choice_resolution_pointers(
         | ChoiceResolution::BloodPoweredWoundSelect
         | ChoiceResolution::ManaMeltdownColorSelect { .. }
         | ChoiceResolution::MindReadColorSelect { .. }
+        | ChoiceResolution::MindStealSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }
         | ChoiceResolution::OrbOfTwilightColor { .. } => ActionEntityPointers::none(),
     }

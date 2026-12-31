@@ -65,6 +65,8 @@ pub enum ChoiceCardTargetKind {
     MysteriousBox {
         mode: MysteriousBoxOptionMode,
     },
+    MindReadDiscard,
+    MindSteal,
 }
 
 /// Typed mana/crystal color selection kind for a choice option.
@@ -370,6 +372,13 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             ChoiceResolution::DiscardThenContinue { .. }
             | ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                 Cow::Borrowed("Choose a card to discard")
+            }
+            ChoiceResolution::MindReadRivalDiscard { color, .. } => Cow::Owned(format!(
+                "Mind Read: Discard a {:?} Spell or Action card",
+                color
+            )),
+            ChoiceResolution::MindStealSelect { .. } => {
+                Cow::Borrowed("Mind Steal: Steal a discarded Action card")
             }
             ChoiceResolution::OrbOfTwilightColor { .. } => {
                 Cow::Borrowed("Orb of Twilight: Choose a die to flip")
@@ -767,7 +776,7 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
     }
 }
 
-fn card_display_name(card_id: &CardId) -> String {
+pub(crate) fn card_display_name(card_id: &CardId) -> String {
     mk_data::cards::get_card(card_id.as_str())
         .map(|def| def.name.to_string())
         .unwrap_or_else(|| card_id.to_string())
@@ -1059,7 +1068,9 @@ pub fn describe_choice_resolution_semantics(
             }),
         ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
         | ChoiceResolution::CrystalMasteryGainColor { eligible_colors }
-        | ChoiceResolution::MindReadColorSelect { eligible_colors } => eligible_colors
+        | ChoiceResolution::MindReadColorSelect {
+            eligible_colors, ..
+        } => eligible_colors
             .get(choice_index)
             .map(|&color| Sem::ManaColorOption {
                 color: ManaColor::from(color),
@@ -1265,6 +1276,30 @@ pub fn describe_choice_resolution_semantics(
                 card_id: card_id.clone(),
                 kind: ChoiceCardTargetKind::DiscardThenContinue,
             }),
+        ChoiceResolution::MindReadRivalDiscard {
+            eligible_hand_indices,
+            ..
+        } => eligible_hand_indices
+            .get(choice_index)
+            .and_then(|&hand_idx| player.hand.get(hand_idx).cloned())
+            .map(|card_id| Sem::CardTarget {
+                card_id,
+                kind: ChoiceCardTargetKind::MindReadDiscard,
+            }),
+        ChoiceResolution::MindStealSelect {
+            discarded_action_cards,
+        } => {
+            if choice_index == 0 {
+                Some(Sem::Skip)
+            } else {
+                discarded_action_cards
+                    .get(choice_index - 1)
+                    .map(|(_, card_id)| Sem::CardTarget {
+                        card_id: card_id.clone(),
+                        kind: ChoiceCardTargetKind::MindSteal,
+                    })
+            }
+        }
         ChoiceResolution::ShapeshiftCardSelect { options } => {
             options.get(choice_index).map(|opt| Sem::CardTarget {
                 card_id: opt.card_id.clone(),
@@ -1695,6 +1730,12 @@ pub(crate) fn describe_choice_resolution(
                 MysteriousBoxOptionMode::Powered => format!("Use {} (powered)", card_id),
                 MysteriousBoxOptionMode::Skip => format!("Skip {}", card_id),
             }),
+            ChoiceCardTargetKind::MindReadDiscard => {
+                Some(format!("Discard {}", card_display_name(&card_id)))
+            }
+            ChoiceCardTargetKind::MindSteal => {
+                Some(format!("Steal {}", card_display_name(&card_id)))
+            }
         },
         Sem::ManaColorOption { color, kind } => Some(match kind {
             ChoiceManaColorKind::GainCrystal => format!("Gain {:?} crystal", color),

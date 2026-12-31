@@ -645,6 +645,17 @@ export function narrateRustEvent(
       return msg(`${name} gained ${cardLabel}`, EVENT_CATEGORY.CARDS, pid);
     }
 
+    case "handRevealed": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const rawCards = event["cards"];
+      const cards = Array.isArray(rawCards)
+        ? rawCards.filter((card): card is string => typeof card === "string")
+        : [];
+      const handSummary =
+        cards.length > 0 ? cards.map(formatEntityName).join(", ") : "empty hand";
+      return msg(`${name} revealed hand: ${handSummary}`, EVENT_CATEGORY.CARDS, pid);
+    }
+
     // ---- Movement ----
 
     case "playerMoved": {
