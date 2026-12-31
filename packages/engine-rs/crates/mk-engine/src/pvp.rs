@@ -2653,7 +2653,9 @@ pub fn apply_assign_pvp_damage_to_hero(
         let was_knocked_out = blocker.flags.contains(PlayerFlags::KNOCKED_OUT);
         if triggered {
             blocker.flags.insert(PlayerFlags::KNOCKED_OUT);
-            crate::action_pipeline::discard_non_wounds_from_hand(blocker);
+            if !was_knocked_out {
+                crate::action_pipeline::discard_non_wounds_from_hand(blocker);
+            }
         }
         (triggered, was_knocked_out)
     };
@@ -2667,6 +2669,13 @@ pub fn apply_assign_pvp_damage_to_hero(
         // via StealPvpArtifact), so the aggressor must not undo past this reveal.
         undo_stack.set_checkpoint();
     }
+
+    crate::effect_queue::process_rush_of_adrenaline_on_wound(
+        state,
+        blocker_idx,
+        1,
+        Some(undo_stack),
+    );
 
     Ok(ApplyResult {
         needs_reenumeration: true,

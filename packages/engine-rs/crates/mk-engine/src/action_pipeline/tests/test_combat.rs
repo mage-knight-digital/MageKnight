@@ -6126,7 +6126,7 @@ fn auto_damage_honors_taunt_redirect_and_multi_attack_fallback() {
             .insert(ENEMY_INST.to_string(), INST_SHOCKTROOPS.to_string());
     }
 
-    let events = super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+    let events = super::combat_actions::apply_auto_damage(&mut state, 0, None).unwrap();
     assert_eq!(events.len(), 3);
     assert!(matches!(
         &events[0],
@@ -6196,7 +6196,7 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
         }
 
         if use_auto {
-            super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+            super::combat_actions::apply_auto_damage(&mut state, 0, None).unwrap();
         } else {
             let mut undo = UndoStack::new();
             let epoch = state.action_epoch;
@@ -6225,7 +6225,7 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
         state.combat.as_mut().unwrap().enemies[0].damage_assigned = false;
         if use_auto {
             state.combat.as_mut().unwrap().phase = CombatPhase::Block;
-            super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+            super::combat_actions::apply_auto_damage(&mut state, 0, None).unwrap();
         } else {
             let mut undo = UndoStack::new();
             let epoch = state.action_epoch;
@@ -6415,7 +6415,7 @@ fn combat_actions_without_active_combat_return_err() {
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
 
-    assert!(super::combat_actions::apply_auto_damage(&mut state, 0).is_err());
+    assert!(super::combat_actions::apply_auto_damage(&mut state, 0, None).is_err());
     assert!(super::combat_actions::apply_end_combat_phase(&mut state, 0, &mut undo).is_err());
     assert!(super::combat_actions::apply_resolve_attack(&mut state, 0, &mut undo).is_err());
     assert!(super::combat_actions::apply_declare_block(
@@ -8090,4 +8090,489 @@ fn rampage_simultaneous_defeat_grants_combined_rep_and_non_rampaging_hex_is_igno
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert_eq!(state.players[0].reputation, rep_before_keep);
     assert!(!state.map.defeated_rampaging_hexes.contains_key(&keep_hex.key()));
+}
+
+#[test]
+fn rush_of_adrenaline_basic_deferred_assign_damage_draws_and_blocks_undo() {
+    use mk_data::cards::CARD_RUSH_OF_ADRENALINE;
+    use mk_types::modifier::{ModifierEffect, RushOfAdrenalineMode};
+
+    let mut state = setup_playing_game(vec![CARD_RUSH_OF_ADRENALINE]);
+    state.players[0].armor = 2; // Prowlers (4 dmg) deals 2 wounds
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].deck.len(), 1, "should draw 2 cards for 2 hand wounds");
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count(),
+        2
+    );
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != CARD_WOUND)
+            .count(),
+        2
+    );
+    let mod_entry = state
+        .active_modifiers
+        .iter()
+        .find(|m| matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. }))
+        .expect("RushOfAdrenalineActive should remain with 1 draw left");
+    assert!(matches!(
+        &mod_entry.effect,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode: RushOfAdrenalineMode::Basic,
+            remaining_draws: 1,
+            thrown_first_wound: false,
+        }
+    ));
+    assert!(
+        !undo.can_undo(),
+        "Undo must be blocked after deferred Rush draw reveals hidden deck cards"
+    );
+}
+
+fn push_rush_modifier(
+    state: &mut GameState,
+    player_idx: usize,
+    mode: mk_types::modifier::RushOfAdrenalineMode,
+    remaining_draws: u32,
+) {
+    use mk_data::cards::CARD_RUSH_OF_ADRENALINE;
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+
+    let pid = state.players[player_idx].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        CARD_RUSH_OF_ADRENALINE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            player_id: pid,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode,
+            remaining_draws,
+            thrown_first_wound: false,
+        },
+    );
+}
+
+#[test]
+fn rush_knockout_multi_enemy_does_not_rediscard_drawn_cards() {
+    use mk_types::modifier::RushOfAdrenalineMode;
+
+    // Arythea's printed hand limit is 5. Seed 3 prior hand wounds in this combat so
+    // Enemy 1 (Prowlers, 4 dmg vs armor 2 = 2 wounds, non-Paralyze) triggers Knockout (3+2 = 5).
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].armor = 2;
+    state.players[0].deck = vec![
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_STAMINA),
+    ];
+    push_rush_modifier(&mut state, 0, RushOfAdrenalineMode::Basic, 3);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2)),
+        ],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let pid = state.players[0].id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::AssignDamage;
+        combat.wounds_to_hand_by_player.insert(pid, 3);
+    }
+
+    let mut undo = UndoStack::new();
+    // Enemy 1: KO discards CARD_MARCH BEFORE Rush draws 2 cards (SWIFTNESS, RAGE)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_MARCH)]);
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != CARD_WOUND)
+            .count(),
+        2
+    );
+
+    // Enemy 2: must NOT re-discard the 2 cards drawn after Enemy 1's KO, and draws 1 more (3 total)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].discard, vec![CardId::from(CARD_MARCH)]);
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != CARD_WOUND)
+            .count(),
+        3
+    );
+    assert!(state.players[0].deck.is_empty());
+}
+
+#[test]
+fn rush_paralyze_auto_and_interactive_discard_before_rush_draws() {
+    use mk_types::modifier::RushOfAdrenalineMode;
+
+    for use_auto in [true, false] {
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+        state.players[0].armor = 3; // Medusa (6 dmg) -> 2 wounds (< hand limit 5, no KO)
+        state.players[0].hand_limit = 5;
+        state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_STAMINA)];
+        push_rush_modifier(&mut state, 0, RushOfAdrenalineMode::Basic, 3);
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        let mut undo = UndoStack::new();
+        if use_auto {
+            state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
+        } else {
+            state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::AssignDamageToHero {
+                    enemy_index: 0,
+                    attack_index: 0,
+                },
+                epoch,
+            )
+            .unwrap();
+        }
+        assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+        assert_eq!(
+            state.players[0].discard,
+            vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)],
+            "pre-existing non-wounds must be discarded before Rush draws (auto={use_auto})"
+        );
+        let non_wounds_in_hand: Vec<_> = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != CARD_WOUND)
+            .cloned()
+            .collect();
+        assert_eq!(
+            non_wounds_in_hand,
+            vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_STAMINA)],
+            "Rush-drawn cards must survive Paralyze (auto={use_auto})"
+        );
+
+        // Transitioning AssignDamage -> Attack must NOT wipe out Rush-drawn cards.
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+        assert_eq!(
+            state.players[0]
+                .hand
+                .iter()
+                .filter(|c| c.as_str() != CARD_WOUND)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn rush_poison_does_not_trigger_on_discard_wound_and_cloak_reduces_trigger() {
+    use mk_types::modifier::{
+        ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RushOfAdrenalineMode,
+    };
+
+    // Cursed Hags (Poison, 3 dmg) vs armor 3 -> 1 hand wound + 1 Poison discard wound.
+    // Basic Rush must draw only 1 card (for the hand wound), not 2.
+    let mut state = setup_playing_game(vec![]);
+    state.players[0].armor = 3;
+    state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    push_rush_modifier(&mut state, 0, RushOfAdrenalineMode::Basic, 3);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].discard.len(), 1, "poison wound in discard");
+    assert_eq!(state.players[0].deck.len(), 1, "only hand wound triggers Rush");
+
+    // Multi-wound attack (Prowlers 4 dmg vs armor 2 = 2 wounds) with Cloak of Shielding
+    // leaves 1 hand wound -> draws only 1 card.
+    let mut state = setup_playing_game(vec![]);
+    state.players[0].armor = 2;
+    state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    push_rush_modifier(&mut state, 0, RushOfAdrenalineMode::Basic, 3);
+    let pid = state.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut state,
+        0,
+        "cloak_combat",
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::IgnoreNextWound,
+    );
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].deck.len(), 1, "Cloak negated 1 of 2 wounds");
+}
+
+#[test]
+fn rush_paralyze_coop_invitee_discards_before_rush_draws() {
+    use mk_types::modifier::RushOfAdrenalineMode;
+
+    let mut state = crate::setup::create_two_player_game(1, Hero::Arythea, Hero::Tovak);
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    for p in &mut state.players {
+        p.pending = Default::default();
+    }
+    state.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[1].armor = 3; // Medusa (6 dmg) -> 2 wounds (< hand limit 5)
+    state.players[1].hand_limit = 5;
+    state.players[1].deck = vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_STAMINA)];
+    push_rush_modifier(&mut state, 1, RushOfAdrenalineMode::Basic, 3);
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1))],
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let p1_id = state.players[1].id.clone();
+    {
+        let combat = state.combat.as_mut().unwrap();
+        combat.phase = CombatPhase::AssignDamage;
+        let medusa_iid = combat.enemies[0].instance_id.as_str().to_string();
+        let mut assignments = std::collections::BTreeMap::new();
+        assignments.insert(p1_id.as_str().to_string(), vec![medusa_iid]);
+        combat.enemy_assignments = Some(assignments);
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[1].discard,
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)]
+    );
+    let non_wounds: Vec<_> = state.players[1]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .cloned()
+        .collect();
+    assert_eq!(
+        non_wounds,
+        vec![CardId::from(CARD_SWIFTNESS), CardId::from(CARD_STAMINA)]
+    );
+    assert!(!state.combat.as_ref().unwrap().has_paralyze_damage_to_hero);
+}
+
+#[test]
+fn rush_forced_withdrawal_triggers_during_end_turn() {
+    use arrayvec::ArrayVec;
+    use mk_types::hex::HexCoord;
+    use mk_types::modifier::RushOfAdrenalineMode;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let safe = HexCoord::new(0, 0);
+    let unsafe_hex = HexCoord::new(1, 0);
+    if let Some(h) = state.map.hexes.get_mut(&safe.key()) {
+        h.site = Some(Site {
+            site_type: SiteType::Portal,
+            owner: None,
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.map.hexes.insert(
+        unsafe_hex.key(),
+        HexState {
+            coord: unsafe_hex,
+            terrain: Terrain::Hills,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::Keep,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            enemies: ArrayVec::new(),
+            rampaging_enemies: ArrayVec::new(),
+            shield_tokens: Vec::new(),
+            ruins_token: None,
+        },
+    );
+    state.players[0].position = Some(unsafe_hex);
+    state.players[0].turn_move_history = vec![safe, unsafe_hex];
+    state.players[0].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    state.players[0].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    // Keep hand at 1 and deck at 1 so Powered Rush throws the Forced Withdrawal wound and draws 1
+    state.players[0].deck = vec![CardId::from(CARD_SWIFTNESS)];
+    push_rush_modifier(&mut state, 0, RushOfAdrenalineMode::Powered, 3);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.players[0].position, Some(safe));
+    assert_eq!(
+        state.players[0].removed_cards,
+        vec![CardId::from(CARD_WOUND)],
+        "Forced Withdrawal wound must trigger Powered Rush before turn modifiers expire"
+    );
+    assert!(
+        state.players[0].discard.contains(&CardId::from(CARD_SWIFTNESS))
+            || state.players[0].hand.contains(&CardId::from(CARD_SWIFTNESS)),
+        "Swiftness drawn by Forced Withdrawal Rush trigger must be drawn out of deck"
+    );
 }

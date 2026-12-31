@@ -525,6 +525,7 @@ pub(super) fn apply_mana_meltdown(
     state: &mut GameState,
     player_idx: usize,
     powered: bool,
+    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     if !powered {
         // Basic (Mana Meltdown): steal 1 crystal of each color from each active opponent
@@ -578,7 +579,7 @@ pub(super) fn apply_mana_meltdown(
     resolve_eligible_noop_choice(
         available_colors,
         |color| {
-            resolve_mana_radiance(state, player_idx, color);
+            resolve_mana_radiance(state, player_idx, color, undo.as_deref_mut());
             ResolveResult::Applied
         },
         |available_colors| ChoiceResolution::ManaMeltdownColorSelect { available_colors },
@@ -586,17 +587,25 @@ pub(super) fn apply_mana_meltdown(
 }
 
 /// Execute Mana Radiance: take wounds = crystals of chosen color, gain 2 crystals of that color.
-pub(super) fn resolve_mana_radiance(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
-    let player = &mut state.players[player_idx];
-    let count = crystal_count(&player.crystals, color);
-    for _ in 0..count {
-        player.hand.push(CardId::from(CARD_WOUND));
-    }
-    for _ in 0..2 {
-        if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-            increment_crystal(&mut player.crystals, color);
+pub(super) fn resolve_mana_radiance(
+    state: &mut GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+    undo: Option<&mut UndoStack>,
+) {
+    let count = {
+        let player = &mut state.players[player_idx];
+        let count = u32::from(crystal_count(&player.crystals, color));
+        super::add_wounds_to_hand(player, count);
+        player.wounds_received_this_turn.hand += count;
+        for _ in 0..2 {
+            if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
+                increment_crystal(&mut player.crystals, color);
+            }
         }
-    }
+        count
+    };
+    super::advanced_actions::process_rush_of_adrenaline_on_wound(state, player_idx, count, undo);
 }
 
 /// Mind Read basic/powered: choose color → gain crystal.

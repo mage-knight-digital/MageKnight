@@ -536,7 +536,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => {
             if choice_index < available_colors.len() {
                 let color = available_colors[choice_index];
-                resolve_mana_radiance(state, player_idx, color);
+                resolve_mana_radiance(state, player_idx, color, undo.as_deref_mut());
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
                 return Ok(());
             }

@@ -1750,6 +1750,7 @@ fn grant_forced_withdrawal_wounds(state: &mut GameState, player_idx: usize, step
     if let Some(ref mut pile) = state.wound_pile_count {
         *pile = pile.saturating_sub(count);
     }
+    crate::effect_queue::process_rush_of_adrenaline_on_wound(state, player_idx, count, None);
 }
 
 /// Rulebook "End of the Turn" step 2 (Forced Withdrawal):

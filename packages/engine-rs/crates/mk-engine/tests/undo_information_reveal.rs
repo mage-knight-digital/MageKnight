@@ -1,11 +1,11 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
 use mk_data::cards::{
-    CARD_BANNER_OF_COMMAND, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD,
-    CARD_CALL_TO_ARMS, CARD_CHILL,
-    CARD_CURE, CARD_ENDLESS_GEM_POUCH, CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_MANA_STORM,
-    CARD_MARCH, CARD_MEDITATION, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_REFRESHING_WALK,
-    CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_SWIFTNESS,
+    CARD_BANNER_OF_COMMAND, CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
+    CARD_BURNING_SHIELD, CARD_CALL_TO_ARMS, CARD_CHILL, CARD_CURE, CARD_ENDLESS_GEM_POUCH,
+    CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_MANA_MELTDOWN, CARD_MANA_STORM, CARD_MARCH,
+    CARD_MEDITATION, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_REFRESHING_WALK, CARD_RUBY_RING,
+    CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_SWIFTNESS,
     CARD_SWORD_OF_JUSTICE, CARD_TRAINING, CARD_TRANQUILITY, CARD_WOUND,
 };
 use mk_data::enemies::{
@@ -2198,7 +2198,13 @@ fn combat_side_effectful_triggers_restore_exact_state_on_undo() {
     .unwrap();
     assert!(state.combat.as_ref().unwrap().has_paralyze_damage_to_hero);
     assert!(!state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
-    assert!(state.players[0].hand.contains(&CardId::from(CARD_MARCH)));
+    // Per official FAQ (#1643), Paralyze hand wounds immediately discard non-wounds.
+    assert!(state
+        .players[0]
+        .hand
+        .iter()
+        .all(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(state.players[0].discard.len(), 2);
 
     let before_assign_end = state.clone();
     let epoch = state.action_epoch;
@@ -2603,4 +2609,293 @@ fn combat_completion_sets_checkpoint_on_victory_and_retreat() {
     assert_eq!(state.players[0].fame, 0);
     assert!(undo.is_checkpoint_active());
     assert_undo_blocked(&state, &undo, "EndCombatPhase(Attack) retreat with 0 defeats");
+}
+
+fn push_rush_active(
+    state: &mut mk_types::state::GameState,
+    player_idx: usize,
+    remaining_draws: u32,
+) {
+    let pid = state.players[player_idx].id.clone();
+    mk_engine::modifiers::push_modifier(
+        state,
+        player_idx,
+        CARD_RUSH_OF_ADRENALINE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            player_id: pid,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode: mk_types::modifier::RushOfAdrenalineMode::Basic,
+            remaining_draws,
+            thrown_first_wound: false,
+        },
+    );
+}
+
+fn remaining_rush_draws(state: &mk_types::state::GameState) -> u32 {
+    state
+        .active_modifiers
+        .iter()
+        .find_map(|m| match &m.effect {
+            ModifierEffect::RushOfAdrenalineActive {
+                remaining_draws, ..
+            } => Some(*remaining_draws),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn rush_deferred_undo_boundaries_nonempty_blocks_and_empty_allows() {
+    use mk_types::enums::{PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase};
+    use mk_types::state::{PvpCombatState, PvpPendingAttack};
+
+    for has_deck in [true, false] {
+        let deck = if has_deck {
+            vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)]
+        } else {
+            vec![]
+        };
+        let label = if has_deck { "non-empty deck" } else { "empty deck" };
+
+        // 1. AssignDamageToHero
+        let mut state = base_playing_state(Hero::Arythea);
+        state.players[0].armor = 4; // Prowlers (4 dmg) -> 1 wound
+        state.players[0].deck = deck.clone();
+        push_rush_active(&mut state, 0, 3);
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("AssignDamageToHero ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("AssignDamageToHero ({label})"));
+        }
+
+        // 2. EndCombatPhase (auto-damage)
+        let mut state = base_playing_state(Hero::Arythea);
+        state.players[0].armor = 4;
+        state.players[0].deck = deck.clone();
+        push_rush_active(&mut state, 0, 3);
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("EndCombatPhase auto-damage ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("EndCombatPhase auto-damage ({label})"));
+        }
+
+        // 3. AssignPvpDamageToHero (no KO)
+        let mut state = create_two_player_game(1, Hero::Arythea, Hero::Tovak);
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        for p in &mut state.players {
+            p.pending = Default::default();
+        }
+        state.players[1].armor = 3;
+        state.players[1].hand_limit = 5;
+        state.players[1].deck = deck.clone();
+        push_rush_active(&mut state, 1, 3);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: p0_id.clone(),
+            aggressor_idx: 0,
+            defender_id: p1_id,
+            defender_idx: 1,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::AssignDamage,
+            current_attacker_id: Some(p0_id),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: false,
+            pending_attack: Some(PvpPendingAttack {
+                elements: Default::default(),
+                total_attack: 3,
+                remaining_damage: 3,
+                block_applied: 0,
+                is_melee: true,
+                attacking_unit_ids: Vec::new(),
+                contributions: Vec::new(),
+                hero_contributed: true,
+                taunt_redirect_unit_id: None,
+                mana_spent: 0,
+            }),
+            swiftness_removed: false,
+            current_attack_unit_ids: Vec::new(),
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: Vec::new(),
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        }));
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignPvpDamageToHero,
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("AssignPvpDamageToHero ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("AssignPvpDamageToHero ({label})"));
+        }
+
+        // 4. PlayCardBasic(Blood Rage -> wound option -> TakeWound)
+        let mut state = base_playing_state(Hero::Arythea);
+        state.players[0].hand = vec![CardId::from(CARD_BLOOD_RAGE)];
+        state.players[0].deck = deck.clone();
+        push_rush_active(&mut state, 0, 3);
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BLOOD_RAGE),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("Blood Rage TakeWound ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("Blood Rage TakeWound ({label})"));
+        }
+
+        // 5. PlayCardBasic(Blood of Ancients)
+        let mut state = base_playing_state(Hero::Arythea);
+        state.players[0].hand = vec![CardId::from(CARD_BLOOD_OF_ANCIENTS)];
+        state.players[0].deck = deck.clone();
+        state.offers.advanced_actions.clear();
+        push_rush_active(&mut state, 0, 3);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("Blood of Ancients ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("Blood of Ancients ({label})"));
+        }
+
+        // 6. PlayCardPowered(Mana Meltdown -> Mana Radiance)
+        let mut state = base_playing_state(Hero::Arythea);
+        state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+        state.players[0].crystals.red = 1;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.time_of_day = TimeOfDay::Night;
+        state.players[0].deck = deck;
+        push_rush_active(&mut state, 0, 3);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MANA_MELTDOWN),
+                mana_color: Some(BasicManaColor::Red),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(remaining_rush_draws(&state), 2);
+        if has_deck {
+            assert_undo_blocked(&state, &undo, &format!("Mana Meltdown powered ({label})"));
+        } else {
+            assert_undo_allowed(&state, &undo, &format!("Mana Meltdown powered ({label})"));
+        }
+    }
 }

@@ -2910,7 +2910,10 @@ fn dodge_and_weave() -> CardDefinition {
     }
 }
 
-/// Rush of Adrenaline: Dual Red card. Compound(TakeWound, GainMove 4, Attack cards gain +2).
+/// Rush of Adrenaline (UE267/377): Red/Green dual-color card.
+/// Basic: For each of the first three Wounds you take to your hand this turn, draw a card.
+/// Powered: After taking the first Wound to your hand this turn, throw it away and draw a card.
+/// For each of the next three Wounds you take, draw a card.
 fn rush_of_adrenaline() -> CardDefinition {
     CardDefinition {
         id: CARD_RUSH_OF_ADRENALINE,

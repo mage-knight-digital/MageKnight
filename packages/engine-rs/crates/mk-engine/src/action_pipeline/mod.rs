@@ -573,6 +573,7 @@ fn dispatch_action(
             player_idx,
             *enemy_index,
             *attack_index,
+            Some(undo_stack),
         ),
         LegalAction::AssignDamageToUnit {
             enemy_index,

@@ -1226,7 +1226,7 @@ pub(super) fn apply_end_combat_phase(
                 });
             } else {
                 // Auto-assign all damage (no unit choices remain)
-                let auto_damage_events = apply_auto_damage(state, player_idx)?;
+                let auto_damage_events = apply_auto_damage(state, player_idx, Some(undo_stack))?;
                 combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::AssignDamage;
                 let summary = if auto_damage_events.is_empty() {
                     Some("No unblocked damage".to_string())
@@ -1261,11 +1261,9 @@ pub(super) fn apply_end_combat_phase(
                 combat.declared_attack_targets = None;
                 combat.declared_attack_type = None;
             }
-            // Apply paralyze effect: if any unblocked Paralyze attack dealt wounds to hero,
-            // discard all non-wound cards from hand
-            if combat_ref(state, "EndCombatPhase")?.has_paralyze_damage_to_hero {
-                discard_non_wounds_from_hand(&mut state.players[player_idx]);
-            }
+            // Paralyze non-wound hand discard already executes immediately inside
+            // `apply_assign_damage_to_hero` (official FAQ / #1643) so cards drawn by
+            // Rush of Adrenaline afterward are not wiped out on phase transition.
 
             // Early combat collapse: skip empty Attack phase once combat is won (after
             // applying any Paralyze hand discard above). Ghostly Attacks also end directly
@@ -1534,6 +1532,7 @@ pub(super) fn prune_defeated_attack_targets(combat: &mut CombatState) {
 pub(crate) fn apply_auto_damage(
     state: &mut GameState,
     player_idx: usize,
+    mut undo: Option<&mut UndoStack>,
 ) -> Result<Vec<GameEvent>, ApplyError> {
     if state.combat.is_none() {
         return Err(ApplyError::InternalError(
@@ -1571,13 +1570,21 @@ pub(crate) fn apply_auto_damage(
         let result = if let Some(unit_id) = forced_unit_id {
             apply_assign_damage_to_unit(state, player_idx, enemy_idx, attack_index, &unit_id)?
         } else {
-            apply_assign_damage_to_hero(state, player_idx, enemy_idx, attack_index)?
+            apply_assign_damage_to_hero(
+                state,
+                player_idx,
+                enemy_idx,
+                attack_index,
+                undo.as_deref_mut(),
+            )?
         };
         damage_events.extend(result.events);
     }
 
+    // Paralyze non-wound discard already executed immediately inside
+    // `apply_assign_damage_to_hero` (before any Rush of Adrenaline draws);
+    // clear the flag so auto-damage matches prior post-phase state.
     if combat_ref(state, "AutoDamage")?.has_paralyze_damage_to_hero {
-        discard_non_wounds_from_hand(&mut state.players[player_idx]);
         combat_mut(state, "AutoDamage")?.has_paralyze_damage_to_hero = false;
     }
 
@@ -1675,6 +1682,7 @@ pub(super) fn apply_assign_damage_to_hero(
     player_idx: usize,
     enemy_index: usize,
     attack_index: usize,
+    undo: Option<&mut UndoStack>,
 ) -> Result<ApplyResult, ApplyError> {
     let (enemy_id, attack) = {
         let (_combat, enemy, attack, options) = validate_damage_assignment_target(
@@ -1728,8 +1736,16 @@ pub(super) fn apply_assign_damage_to_hero(
 
     player.wounds_received_this_turn.hand += resolution.hand_wounds;
     player.wounds_received_this_turn.discard += resolution.discard_wounds;
+    let was_knocked_out = player.flags.contains(PlayerFlags::KNOCKED_OUT);
+    let newly_knocked_out = resolution.knocked_out && !was_knocked_out;
     if resolution.knocked_out {
         player.flags.insert(PlayerFlags::KNOCKED_OUT);
+    }
+    let paralyze_triggered = is_paralyze && resolution.hand_wounds > 0;
+    // Per Mage Knight FAQ (#1643), both newly-triggered Knockout and Paralyze hand wounds
+    // discard non-wounds immediately — before Rush of Adrenaline draws cards. Subsequent
+    // attacks while already knocked out must NOT re-discard cards drawn after Knockout.
+    if newly_knocked_out || paralyze_triggered {
         discard_non_wounds_from_hand(player);
     }
 
@@ -1755,14 +1771,17 @@ pub(super) fn apply_assign_damage_to_hero(
     combat.enemies[enemy_index].attacks_damage_assigned[attack_index] = true;
     recompute_enemy_damage_assigned(&mut combat.enemies[enemy_index]);
 
-    let paralyze_triggered = is_paralyze && resolution.hand_wounds > 0;
-    if paralyze_triggered {
-        if is_turn_player || combat.enemy_assignments.is_none() {
-            combat.has_paralyze_damage_to_hero = true;
-        } else {
-            // Invitees finish their own damage assignment without ending the proposer's phase.
-            discard_non_wounds_from_hand(&mut state.players[player_idx]);
-        }
+    if paralyze_triggered && (is_turn_player || combat.enemy_assignments.is_none()) {
+        combat.has_paralyze_damage_to_hero = true;
+    }
+
+    if resolution.hand_wounds > 0 {
+        crate::effect_queue::process_rush_of_adrenaline_on_wound(
+            state,
+            player_idx,
+            resolution.hand_wounds,
+            undo,
+        );
     }
 
     Ok(ApplyResult {
