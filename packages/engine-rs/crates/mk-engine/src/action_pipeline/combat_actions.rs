@@ -1192,6 +1192,7 @@ pub(super) fn apply_end_combat_phase(
                         player,
                         &combat.enemies[enemy_idx],
                         &attack,
+                        &state.active_modifiers,
                     )
                     .eligible_unit_ids
                     .is_empty()
@@ -1538,6 +1539,7 @@ pub(crate) fn apply_auto_damage(
                     player,
                     &combat.enemies[enemy_idx],
                     &attack,
+                    &state.active_modifiers,
                 );
                 (enemy_idx, attack_index, options.forced_unit_id)
             })
@@ -1638,7 +1640,13 @@ fn validate_damage_assignment_target<'a>(
             "{action_name}: enemy attack has no remaining damage"
         )));
     }
-    let options = combat_resolution::damage_assignment_options(combat, player, enemy, &attack);
+    let options = combat_resolution::damage_assignment_options(
+        combat,
+        player,
+        enemy,
+        &attack,
+        &state.active_modifiers,
+    );
     Ok((combat, enemy, attack, options))
 }
 
@@ -1797,6 +1805,11 @@ pub(super) fn apply_assign_damage_to_unit(
             });
             let message = if options.forced_unit_id.is_some() {
                 "AssignDamageToUnit: damage is redirected to another unit"
+            } else if combat_resolution::units_cannot_absorb_damage(
+                &state.active_modifiers,
+                &player.id,
+            ) {
+                "AssignDamageToUnit: units cannot absorb damage"
             } else if !combat_resolution::is_unit_allowed_in_combat(
                 combat,
                 player,

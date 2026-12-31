@@ -486,6 +486,7 @@ impl ModifierEffect {
                     }
                     RO::CannotRecruit => "Cannot recruit units for Influence".to_string(),
                     RO::IgnoreWallCost => "Ignore wall move cost".to_string(),
+                    RO::UnitsCannotAbsorbDamage => "Units cannot absorb damage".to_string(),
                     _ => format!("{rule:?}"),
                 })
             }

@@ -2099,12 +2099,30 @@ pub fn is_unit_allowed_in_combat(
             .is_some_and(|id| id.as_str() == unit_instance_id)
 }
 
+/// Returns true when `RuleOverride::UnitsCannotAbsorbDamage` applies to `player_id`.
+pub(crate) fn units_cannot_absorb_damage(
+    modifiers: &[ActiveModifier],
+    player_id: &PlayerId,
+) -> bool {
+    crate::modifiers::modifiers_for(modifiers, crate::modifiers::ModifierTarget::Player(player_id))
+        .any(|m| {
+            matches!(
+                m.effect,
+                ModifierEffect::RuleOverride {
+                    rule: mk_types::modifier::RuleOverride::UnitsCannotAbsorbDamage,
+                }
+            )
+        })
+}
+
 fn unit_can_absorb_damage(
     combat: &CombatState,
     player: &PlayerState,
     unit: &PlayerUnit,
+    modifiers: &[ActiveModifier],
 ) -> bool {
-    is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str())
+    !units_cannot_absorb_damage(modifiers, &player.id)
+        && is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str())
         && unit_is_healthy_for_damage(unit)
         && (!mk_data::units::requires_damage_influence_payment(unit.unit_id.as_str())
             || combat.has_paid_thugs_damage_influence(&player.id, &unit.instance_id))
@@ -2197,6 +2215,9 @@ fn thugs_unit_can_absorb_pending_attack(
     player: &PlayerState,
     unit: &PlayerUnit,
 ) -> Result<(), &'static str> {
+    if units_cannot_absorb_damage(&state.active_modifiers, &player.id) {
+        return Err("PayThugsDamageInfluence: units cannot absorb damage");
+    }
     if !is_unit_allowed_in_combat(combat, player, unit.instance_id.as_str()) {
         return Err("PayThugsDamageInfluence: units are not allowed in this combat");
     }
@@ -2224,7 +2245,12 @@ fn thugs_unit_can_absorb_pending_attack(
                                 .iter()
                                 .find(|other| other.instance_id.as_str() == redirected_id.as_str())
                                 .is_some_and(|other| {
-                                    unit_can_absorb_damage(combat, player, other)
+                                    unit_can_absorb_damage(
+                                        combat,
+                                        player,
+                                        other,
+                                        &state.active_modifiers,
+                                    )
                                 })
                     });
                 !redirected_elsewhere
@@ -2302,6 +2328,7 @@ pub(crate) fn damage_assignment_options(
     player: &PlayerState,
     enemy: &CombatEnemy,
     attack: &EffectiveEnemyAttack,
+    modifiers: &[ActiveModifier],
 ) -> DamageAssignmentOptions {
     if !enemy.is_volkare() {
         if let Some(redirected_unit) = combat
@@ -2313,7 +2340,7 @@ pub(crate) fn damage_assignment_options(
                     .iter()
                     .find(|unit| unit.instance_id.as_str() == redirected_id.as_str())
             })
-            .filter(|unit| unit_can_absorb_damage(combat, player, unit))
+            .filter(|unit| unit_can_absorb_damage(combat, player, unit, modifiers))
         {
             return DamageAssignmentOptions {
                 hero_allowed: false,
@@ -2327,7 +2354,7 @@ pub(crate) fn damage_assignment_options(
         .units
         .iter()
         .filter(|unit| {
-            unit_can_absorb_damage(combat, player, unit)
+            unit_can_absorb_damage(combat, player, unit, modifiers)
                 && attack.allows_unit_assignment(combat, enemy, &unit.instance_id)
         })
         .map(|unit| unit.instance_id.clone())

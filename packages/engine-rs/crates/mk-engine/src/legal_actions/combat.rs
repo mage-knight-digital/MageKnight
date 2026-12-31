@@ -345,6 +345,7 @@ pub(super) fn enumerate_damage_assignments(
         player,
         &combat.enemies[enemy_index],
         &attack,
+        &state.active_modifiers,
     );
     if options.hero_allowed {
         actions.push(LegalAction::AssignDamageToHero {

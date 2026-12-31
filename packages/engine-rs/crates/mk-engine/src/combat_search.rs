@@ -1293,6 +1293,7 @@ fn projected_incoming_damage_skipping(
             &simulated_player,
             &combat.enemies[enemy_idx],
             &attack,
+            &remaining_modifiers,
         )
         .forced_unit_id
         {
@@ -5246,6 +5247,70 @@ mod tests {
         assert!(!redirect_end.players[0].units[0].wounded, "Peasants should remain unwounded");
         assert!(redirect_end.players[0].units[1].wounded, "Shocktroops should absorb the Taunted Prowlers");
         assert_eq!(redirect_res.wounds_taken, 0);
+    }
+
+    #[test]
+    fn projected_incoming_damage_falls_back_to_hero_when_units_cannot_absorb_damage() {
+        use mk_data::cards::CARD_INTO_THE_HEAT;
+        use mk_data::units::UNIT_SHOCKTROOPS;
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{ModifierId, UnitId, UnitInstanceId};
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            RuleOverride,
+        };
+        use mk_types::state::PlayerUnit;
+
+        const UNIT_SHOCK: &str = "unit_shocktroops";
+        const ENEMY_INST_0: &str = "enemy_0";
+        const MOD_NO_ABSORB: &str = "mod_into_the_heat_search";
+
+        let mut state =
+            setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::AssignDamage;
+            combat
+                .damage_redirects
+                .insert(ENEMY_INST_0.to_string(), UNIT_SHOCK.to_string());
+        }
+        state.players[0].armor = 2;
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(UNIT_SHOCK),
+            unit_id: UnitId::from(UNIT_SHOCKTROOPS),
+            level: 2,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_NO_ABSORB),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_INTO_THE_HEAT),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::UnitsCannotAbsorbDamage,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+
+        let projected = projected_incoming_damage_skipping(&state, None);
+        assert_eq!(
+            projected.forced_unit_wounds, 0,
+            "Taunt redirect must not project unit wounds when UnitsCannotAbsorbDamage is active"
+        );
+        assert!(
+            projected.hero_wounds > 0,
+            "unblocked damage must fall back to projected hero wounds"
+        );
     }
 
     #[test]

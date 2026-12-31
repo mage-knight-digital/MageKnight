@@ -1434,7 +1434,7 @@ fn into_the_heat() -> CardDefinition {
                     effect: ModifierEffect::RuleOverride {
                         rule: RuleOverride::UnitsCannotAbsorbDamage,
                     },
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
             ],
@@ -1453,7 +1453,7 @@ fn into_the_heat() -> CardDefinition {
                     effect: ModifierEffect::RuleOverride {
                         rule: RuleOverride::UnitsCannotAbsorbDamage,
                     },
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
             ],
@@ -5178,15 +5178,62 @@ mod tests {
                     }
                     _ => panic!("Expected ApplyModifier"),
                 }
-                // Second: RuleOverride UnitsCannotAbsorbDamage
+                // Second: RuleOverride UnitsCannotAbsorbDamage for the rest of the turn
                 match &effects[1] {
-                    CardEffect::ApplyModifier { effect, .. } => {
+                    CardEffect::ApplyModifier {
+                        effect,
+                        duration,
+                        scope,
+                    } => {
                         assert!(matches!(
                             effect,
                             ModifierEffect::RuleOverride {
                                 rule: RuleOverride::UnitsCannotAbsorbDamage
                             }
                         ));
+                        assert_eq!(*duration, ModifierDuration::Turn);
+                        assert!(matches!(scope, ModifierScope::SelfScope));
+                    }
+                    _ => panic!("Expected ApplyModifier"),
+                }
+            }
+            _ => panic!("Expected Compound"),
+        }
+        match &card.powered_effect {
+            CardEffect::Compound { effects } => {
+                assert_eq!(effects.len(), 2);
+                match &effects[0] {
+                    CardEffect::ApplyModifier {
+                        effect,
+                        duration,
+                        scope,
+                    } => {
+                        assert!(matches!(
+                            effect,
+                            ModifierEffect::UnitCombatBonus {
+                                attack_bonus: 3,
+                                block_bonus: 3
+                            }
+                        ));
+                        assert_eq!(*duration, ModifierDuration::Combat);
+                        assert!(matches!(scope, ModifierScope::AllUnits));
+                    }
+                    _ => panic!("Expected ApplyModifier"),
+                }
+                match &effects[1] {
+                    CardEffect::ApplyModifier {
+                        effect,
+                        duration,
+                        scope,
+                    } => {
+                        assert!(matches!(
+                            effect,
+                            ModifierEffect::RuleOverride {
+                                rule: RuleOverride::UnitsCannotAbsorbDamage
+                            }
+                        ));
+                        assert_eq!(*duration, ModifierDuration::Turn);
+                        assert!(matches!(scope, ModifierScope::SelfScope));
                     }
                     _ => panic!("Expected ApplyModifier"),
                 }
