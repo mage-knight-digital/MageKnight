@@ -677,6 +677,9 @@ pub(super) fn execute_free_recruit(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    // FreeRecruit triggers RecruitmentBonus (e.g. Heroic Tale) without setting
+    // HAS_RECRUITED_UNIT_THIS_TURN so On Her Own ("recruit no Unit for Influence") stays intact.
+    crate::action_pipeline::apply_recruitment_bonuses(state, player_idx);
 }
 
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`

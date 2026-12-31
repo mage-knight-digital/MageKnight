@@ -141,6 +141,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::TransformAttacksColdFire
             | ModifierEffect::ColdToughnessBlock { .. }
             | ModifierEffect::RecruitDiscount { .. }
+            | ModifierEffect::RecruitmentBonus { .. }
             | ModifierEffect::UnitCombatBonus { .. }
             | ModifierEffect::UnitArmorBonus { .. }
             | ModifierEffect::BannerGloryFameTracking { .. } => effect.describe(),
@@ -550,6 +551,36 @@ mod tests {
         assert_eq!(
             public_choice_description(&unknown_unit, &state.players[0], &state, 0, 0),
             None
+        );
+    }
+
+    #[test]
+    fn recruitment_bonus_has_public_effect_description() {
+        use mk_types::modifier::{ModifierDuration, ModifierScope};
+
+        let basic = CardEffect::ApplyModifier {
+            effect: ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 0,
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+        };
+        let powered = CardEffect::ApplyModifier {
+            effect: ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 1,
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+        };
+        assert_eq!(
+            public_effect_description(&basic).as_deref(),
+            Some("+1 Rep per recruit")
+        );
+        assert_eq!(
+            public_effect_description(&powered).as_deref(),
+            Some("+1 Rep, +1 Fame per recruit")
         );
     }
 }

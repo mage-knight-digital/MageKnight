@@ -96,11 +96,45 @@ pub(super) fn apply_recruit_unit(
         }
     }
 
+    apply_recruitment_bonuses(state, player_idx);
+
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
         events: Vec::new(),
     })
+}
+
+/// Apply all active `RecruitmentBonus` modifiers for `player_idx` after recruiting a unit.
+///
+/// Modifiers are NOT consumed ("for each Unit you recruit this turn") and stack additively
+/// across all active modifiers applicable to the player. Reputation is clamped via
+/// `change_reputation` and Fame respects Magical Seals via `award_fame`.
+pub(crate) fn apply_recruitment_bonuses(state: &mut GameState, player_idx: usize) {
+    let (total_rep, total_fame) = {
+        let player_id = &state.players[player_idx].id;
+        crate::modifiers::modifiers_for_in_state(
+            state,
+            crate::modifiers::ModifierTarget::Player(player_id),
+        )
+        .fold((0i32, 0u32), |(rep, fame), m| match &m.effect {
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit,
+                fame_per_recruit,
+            } => (
+                rep.saturating_add(*reputation_per_recruit),
+                fame.saturating_add(*fame_per_recruit),
+            ),
+            _ => (rep, fame),
+        })
+    };
+
+    if total_rep != 0 {
+        crate::effect_queue::change_reputation(&mut state.players[player_idx], total_rep);
+    }
+    if total_fame > 0 {
+        crate::fame::award_fame(state, player_idx, total_fame);
+    }
 }
 
 pub(super) fn apply_activate_unit(

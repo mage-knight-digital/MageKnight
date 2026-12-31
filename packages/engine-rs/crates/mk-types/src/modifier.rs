@@ -563,6 +563,19 @@ impl ModifierEffect {
             ModifierEffect::RecruitDiscount { discount, .. } => {
                 Some(format!("Recruit discount -{discount}"))
             }
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit,
+                fame_per_recruit,
+            } => {
+                let mut parts = Vec::new();
+                if *reputation_per_recruit != 0 {
+                    parts.push(format!("{reputation_per_recruit:+} Rep"));
+                }
+                if *fame_per_recruit != 0 {
+                    parts.push(format!("+{fame_per_recruit} Fame"));
+                }
+                (!parts.is_empty()).then(|| format!("{} per recruit", parts.join(", ")))
+            }
             ModifierEffect::UnitCombatBonus {
                 attack_bonus,
                 block_bonus,
@@ -890,5 +903,47 @@ mod tests {
                 element: Element::Ice,
             }
         );
+        assert_eq!(
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 0,
+            }
+            .describe()
+            .as_deref(),
+            Some("+1 Rep per recruit")
+        );
+        assert_eq!(
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 1,
+            }
+            .describe()
+            .as_deref(),
+            Some("+1 Rep, +1 Fame per recruit")
+        );
+        assert_eq!(
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 0,
+                fame_per_recruit: 2,
+            }
+            .describe()
+            .as_deref(),
+            Some("+2 Fame per recruit")
+        );
+        assert_eq!(
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: -1,
+                fame_per_recruit: 0,
+            }
+            .describe()
+            .as_deref(),
+            Some("-1 Rep per recruit")
+        );
+        assert!(ModifierEffect::RecruitmentBonus {
+            reputation_per_recruit: 0,
+            fame_per_recruit: 0,
+        }
+        .describe()
+        .is_none());
     }
 }

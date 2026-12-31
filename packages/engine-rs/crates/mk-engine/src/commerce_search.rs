@@ -526,19 +526,29 @@ fn commerce_state_hash(state: &GameState) -> u64 {
     flipped.sort_unstable();
     flipped.hash(&mut h);
 
-    // Active modifiers (include RecruitDiscount entries in order so states with
-    // equal modifier counts but different/consumed discounts cannot collide).
+    // Active modifiers (include RecruitDiscount and RecruitmentBonus entries in order
+    // so states with equal modifier counts but different bonuses cannot collide).
     state.active_modifiers.len().hash(&mut h);
     for m in crate::modifiers::modifiers_for_in_state(
         state,
         crate::modifiers::ModifierTarget::Player(&p.id),
     ) {
-        if let ModifierEffect::RecruitDiscount {
-            discount,
-            reputation_change,
-        } = m.effect
-        {
-            (discount, reputation_change).hash(&mut h);
+        match m.effect {
+            ModifierEffect::RecruitDiscount {
+                discount,
+                reputation_change,
+            } => {
+                0u8.hash(&mut h);
+                (discount, reputation_change).hash(&mut h);
+            }
+            ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit,
+                fame_per_recruit,
+            } => {
+                1u8.hash(&mut h);
+                (reputation_per_recruit, fame_per_recruit).hash(&mut h);
+            }
+            _ => {}
         }
     }
 
@@ -1503,6 +1513,35 @@ mod tests {
             commerce_state_hash(&state_discount),
             commerce_state_hash(&state_discount_2),
             "commerce_state_hash must distinguish different RecruitDiscount values"
+        );
+
+        let mut state_bonus = state_discount.clone();
+        state_bonus.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 3,
+                fame_per_recruit: 0,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_other),
+            commerce_state_hash(&state_bonus),
+            "commerce_state_hash must distinguish RecruitmentBonus from unrelated modifiers of equal count"
+        );
+        assert_ne!(
+            commerce_state_hash(&state_discount),
+            commerce_state_hash(&state_bonus),
+            "commerce_state_hash must distinguish RecruitmentBonus from RecruitDiscount with equal numeric fields"
+        );
+
+        let mut state_bonus_powered = state_bonus.clone();
+        state_bonus_powered.active_modifiers[0].effect =
+            mk_types::modifier::ModifierEffect::RecruitmentBonus {
+                reputation_per_recruit: 1,
+                fame_per_recruit: 1,
+            };
+        assert_ne!(
+            commerce_state_hash(&state_bonus),
+            commerce_state_hash(&state_bonus_powered),
+            "commerce_state_hash must distinguish different RecruitmentBonus values"
         );
     }
 }

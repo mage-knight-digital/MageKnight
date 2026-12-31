@@ -48,6 +48,7 @@ pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::{
     assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
 };
+pub(crate) use units::apply_recruitment_bonuses;
 pub(crate) use turn_flow::{
     declare_rest_violation, end_turn_result_to_apply, validate_declare_rest,
 };
