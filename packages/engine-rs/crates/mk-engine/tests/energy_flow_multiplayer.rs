@@ -679,3 +679,94 @@ fn energy_flow_cast_via_magic_talent_in_multiplayer_spends_rival_unit() {
     assert_eq!(state.players[1].units[0].state, UnitState::Spent);
     assert!(state.players[0].pending.active.is_none());
 }
+
+#[test]
+fn energy_flow_single_spent_unit_preserves_continuation_across_multiple_rivals() {
+    let scenario = mk_data::scenarios::get_scenario(mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P)
+        .expect("scenario");
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+        scenario,
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+    state.players[0]
+        .units
+        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+    state.players[1]
+        .units
+        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+    state.players[2]
+        .units
+        .push(make_unit("p2_u0", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
+
+    // Run EnergyFlow (single spent caster unit → NeedsChoiceWith) followed by a source-attributed
+    // GainMove(2) through the production continuation installer (`apply_legal_action` -> `continuation::run_effect`).
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_ENERGY_FLOW)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::EnergyFlow { heal: false }],
+        continuation: vec![ContinuationEntry {
+            effect: CardEffect::GainMove { amount: 2 },
+            source_card_id: Some(CardId::from(CARD_ENERGY_FLOW)),
+        }],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::Standard,
+    }));
+    let mut undo = UndoStack::new();
+    resolve_choice_action(&mut state, &mut undo, 0, 0);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(state.players[0].move_points, 0);
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(PendingChoice {
+            card_id,
+            continuation,
+            resolution:
+                ChoiceResolution::EnergyFlowSpendRivalUnit {
+                    rival_player_id, ..
+                },
+            ..
+        })) => {
+            assert_eq!(card_id.as_ref().map(CardId::as_str), Some(CARD_ENERGY_FLOW));
+            assert_eq!(rival_player_id, &state.players[1].id);
+            assert_eq!(continuation.len(), 1);
+            assert!(matches!(
+                continuation[0].effect,
+                CardEffect::GainMove { amount: 2 }
+            ));
+            assert_eq!(
+                continuation[0].source_card_id,
+                Some(CardId::from(CARD_ENERGY_FLOW))
+            );
+        }
+        _ => panic!("expected NeedsChoice with EnergyFlowSpendRivalUnit and preserved continuation"),
+    }
+    // Intermediate rival choice (P1): move_points must remain 0 while P2 prompt is installed.
+    resolve_choice_action(&mut state, &mut undo, 0, 1);
+    assert_eq!(state.players[1].units[0].state, UnitState::Spent);
+    assert_eq!(state.players[0].move_points, 0);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(ref cid),
+            resolution: ChoiceResolution::EnergyFlowSpendRivalUnit {
+                ref rival_player_id,
+                ..
+            },
+            ref continuation,
+            ..
+        })) if cid.as_str() == CARD_ENERGY_FLOW
+            && rival_player_id == &state.players[2].id
+            && continuation.len() == 1
+    ));
+
+    // Final rival choice (P2): continuation executes exactly once.
+    resolve_choice_action(&mut state, &mut undo, 0, 0);
+    assert_eq!(state.players[2].units[0].state, UnitState::Ready);
+    assert_eq!(state.players[0].move_points, 2);
+    assert!(state.players[0].pending.active.is_none());
+}
