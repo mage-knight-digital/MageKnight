@@ -4840,6 +4840,211 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(state.players[0].hand.is_empty());
     }
 
+    #[test]
+    fn rush_powered_deferred_full_flow_throws_first_draws_four_and_clears() {
+        let mut state = test_state();
+        state.wound_pile_count = Some(5);
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_CONCENTRATION),
+        ];
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
+        queue.drain(&mut state, 0);
+
+        // Wound 1 via TakeWound (Blood Rage cost path)
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.players[0].removed_cards.len(), 1);
+        assert_eq!(state.players[0].removed_cards[0].as_str(), CARD_WOUND);
+        assert_eq!(state.wound_pile_count, Some(6), "thrown wound returns to wound pile");
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+        assert_eq!(state.players[0].deck.len(), 4);
+        let m = state
+            .active_modifiers
+            .iter()
+            .find(|m| matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. }))
+            .expect("modifier should stay active");
+        assert!(matches!(
+            &m.effect,
+            ModifierEffect::RushOfAdrenalineActive {
+                mode: mk_types::modifier::RushOfAdrenalineMode::Powered,
+                remaining_draws: 3,
+                thrown_first_wound: true,
+            }
+        ));
+
+        // Wounds 2, 3, 4 draw 3 more cards and remove the modifier
+        for _ in 0..3 {
+            queue.push(CardEffect::TakeWound, None);
+            queue.drain(&mut state, 0);
+        }
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 4);
+        assert_eq!(state.players[0].deck.len(), 1, "4 cards drawn total");
+        assert_eq!(state.players[0].removed_cards.len(), 1, "only first wound thrown");
+        assert!(!state.active_modifiers.iter().any(|m| {
+            matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. })
+        }));
+
+        // Wound 5 draws 0
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].deck.len(), 1);
+    }
+
+    #[test]
+    fn rush_retroactive_parity_for_take_wound_and_mana_meltdown() {
+        // TakeWound increments wounds_received_this_turn.hand so retroactive Basic Rush draws
+        let mut state = test_state();
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].deck.len(), 1);
+
+        // Mana Meltdown powered (2 crystals -> 2 wounds) increments counter & retroactive Powered Rush throws 1 + draws 2
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+        ];
+        super::spells::resolve_mana_radiance(&mut state, 0, BasicManaColor::Red, None);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 2);
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].removed_cards.len(), 1);
+        assert_eq!(state.players[0].deck.len(), 1, "1 throw-draw + 1 retroactive draw");
+    }
+
+    #[test]
+    fn rush_negated_take_wound_does_not_trigger_or_consume_charges() {
+        let mut state = test_state();
+        let pid = state.players[0].id.clone();
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
+        queue.drain(&mut state, 0);
+
+        // Mist Form immunity blocks TakeWound without triggering Rush
+        state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert!(
+            !state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must be consumed before testing IgnoreNextWound"
+        );
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+        assert_eq!(state.players[0].deck.len(), 2);
+
+        // Cloak of Shielding (IgnoreNextWound) blocks TakeWound without triggering Rush
+        let cloak_id = crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            "cloak_test",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::IgnoreNextWound,
+        );
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id == cloak_id),
+            "IgnoreNextWound modifier must be consumed by TakeWound"
+        );
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+        assert_eq!(state.players[0].deck.len(), 2);
+
+        let m = state
+            .active_modifiers
+            .iter()
+            .find(|m| matches!(&m.effect, ModifierEffect::RushOfAdrenalineActive { .. }))
+            .unwrap();
+        assert!(matches!(
+            &m.effect,
+            ModifierEffect::RushOfAdrenalineActive { remaining_draws: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn rush_stacked_modifiers_basic_x3_and_powered_x2_single_wound_safe() {
+        // Basic x3: single wound draws 3 cards and decrements each modifier by 1
+        let mut state = test_state();
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+        ];
+        let mut queue = EffectQueue::new();
+        for _ in 0..3 {
+            queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
+        }
+        queue.drain(&mut state, 0);
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+        assert_eq!(state.players[0].deck.len(), 1);
+        let basic_mods: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.effect {
+                ModifierEffect::RushOfAdrenalineActive {
+                    remaining_draws, ..
+                } => Some(*remaining_draws),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(basic_mods, vec![2, 2, 2], "all 3 Basic Rush modifiers must remain active");
+
+        // Powered x2 with only 1 wound in hand: first throws + draws (rem 3, thrown true),
+        // second finds no wound card left and draws via remaining_draws (rem 2, thrown false) without panicking.
+        let mut state = test_state();
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_RAGE),
+        ];
+        let mut queue = EffectQueue::new();
+        for _ in 0..2 {
+            queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Powered }, None);
+        }
+        queue.drain(&mut state, 0);
+        queue.push(CardEffect::TakeWound, None);
+        queue.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].removed_cards.len(), 1);
+        assert_eq!(state.players[0].deck.len(), 1);
+        let mods: Vec<_> = state
+            .active_modifiers
+            .iter()
+            .filter_map(|m| match &m.effect {
+                ModifierEffect::RushOfAdrenalineActive {
+                    remaining_draws,
+                    thrown_first_wound,
+                    ..
+                } => Some((*remaining_draws, *thrown_first_wound)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(mods, vec![(3, true), (2, false)]);
+    }
+
     // ---- Power of Crystals ----
 
     #[test]

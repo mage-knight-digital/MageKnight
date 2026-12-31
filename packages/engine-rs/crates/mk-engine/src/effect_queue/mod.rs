@@ -46,6 +46,7 @@ pub(crate) use atomic::{
     add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, change_reputation,
     consume_golden_grail_fame, remove_wounds_from_hand,
 };
+pub(crate) use advanced_actions::process_rush_of_adrenaline_on_wound;
 pub(crate) mod continuation;
 mod decompose;
 mod discard_for_bonus;

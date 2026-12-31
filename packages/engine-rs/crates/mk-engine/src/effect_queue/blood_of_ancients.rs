@@ -100,10 +100,14 @@ pub(super) fn apply_blood_of_ancients_basic(
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Take wound to hand
-    state.players[player_idx]
-        .hand
-        .push(CardId::from(CARD_WOUND));
+    super::add_wounds_to_hand(&mut state.players[player_idx], 1);
     state.players[player_idx].wounds_received_this_turn.hand += 1;
+    super::advanced_actions::process_rush_of_adrenaline_on_wound(
+        state,
+        player_idx,
+        1,
+        undo.as_deref_mut(),
+    );
 
     let advanced_action_entries = colored_card_offer_entries(
         &state.offers.advanced_actions,
@@ -273,11 +277,17 @@ pub(super) fn resolve_choice(
         }
         ChoiceResolution::BloodPoweredWoundSelect => {
             // Choice 0 = wound to hand, choice 1 = wound to discard
-            let player = &mut state.players[player_idx];
             if choice_index == 0 {
-                player.hand.push(CardId::from(CARD_WOUND));
-                player.wounds_received_this_turn.hand += 1;
+                super::add_wounds_to_hand(&mut state.players[player_idx], 1);
+                state.players[player_idx].wounds_received_this_turn.hand += 1;
+                super::advanced_actions::process_rush_of_adrenaline_on_wound(
+                    state,
+                    player_idx,
+                    1,
+                    undo.as_deref_mut(),
+                );
             } else {
+                let player = &mut state.players[player_idx];
                 player.discard.push(CardId::from(CARD_WOUND));
                 player.wounds_received_this_turn.discard += 1;
             }

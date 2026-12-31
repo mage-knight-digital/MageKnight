@@ -569,7 +569,11 @@ pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
     );
 }
 
-pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> ResolveResult {
+pub(super) fn apply_take_wound(
+    state: &mut GameState,
+    player_idx: usize,
+    undo: &mut Option<&mut UndoStack>,
+) -> ResolveResult {
     // Check for wound immunity (Mist Form powered)
     if state.players[player_idx]
         .flags
@@ -589,6 +593,13 @@ pub(super) fn apply_take_wound(state: &mut GameState, player_idx: usize) -> Reso
         return ResolveResult::Applied;
     }
     add_wounds_to_hand(&mut state.players[player_idx], 1);
+    state.players[player_idx].wounds_received_this_turn.hand += 1;
+    super::advanced_actions::process_rush_of_adrenaline_on_wound(
+        state,
+        player_idx,
+        1,
+        undo.as_deref_mut(),
+    );
     ResolveResult::Applied
 }
 

@@ -72,7 +72,7 @@ pub(super) fn resolve_one(
             ResolveResult::Applied
         }
         CardEffect::GainCrystal { color } => apply_gain_crystal(state, player_idx, *color),
-        CardEffect::TakeWound => apply_take_wound(state, player_idx),
+        CardEffect::TakeWound => apply_take_wound(state, player_idx, undo),
         CardEffect::ThrowAwayWoundFromDiscard => {
             apply_throw_away_wound_from_discard(state, player_idx)
         }
@@ -232,7 +232,9 @@ pub(super) fn resolve_one(
         }
 
         // === Spell effects (new) ===
-        CardEffect::ManaMeltdown { powered } => apply_mana_meltdown(state, player_idx, *powered),
+        CardEffect::ManaMeltdown { powered } => {
+            apply_mana_meltdown(state, player_idx, *powered, undo)
+        }
         CardEffect::MindRead { powered } => apply_mind_read(state, player_idx, *powered),
         CardEffect::CallToArms => apply_call_to_arms(state, player_idx),
         CardEffect::FreeRecruit => apply_free_recruit(state, player_idx),

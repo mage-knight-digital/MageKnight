@@ -2033,6 +2033,7 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         | CardEffect::TomeOfAllSpells { .. }
         | CardEffect::BloodOfAncientsPowered
         | CardEffect::MagicTalentBasic
+        | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::Other { .. } => true,
         _ => false,
     }
@@ -2096,6 +2097,7 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
                     | ModifierEffect::PossessPendingAttack { .. }
                     | ModifierEffect::RuleOverride { .. }
                     | ModifierEffect::IgnoreNextWound
+                    | ModifierEffect::RushOfAdrenalineActive { .. }
             )
         })
     {
@@ -2243,6 +2245,7 @@ fn effect_can_exceed_score_bound(effect: &mk_types::effect::CardEffect) -> bool 
         | CardEffect::MagicTalentBasic
         | CardEffect::MaximalEffect { .. }
         | CardEffect::Meditation { .. }
+        | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::Other { .. } => true,
         _ => false,
     }
@@ -5876,5 +5879,53 @@ mod tests {
             .deferred
             .push(DeferredPending::AttackDefeatFame(fame_trackers));
         assert!(state_can_exceed_score_bound(&fame_state));
+    }
+
+    #[test]
+    fn rush_of_adrenaline_prevents_unsound_bound_pruning() {
+        use mk_data::cards::CARD_RUSH_OF_ADRENALINE;
+        use mk_types::modifier::{
+            ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RushOfAdrenalineMode,
+        };
+
+        let rush_def = mk_data::cards::get_card(CARD_RUSH_OF_ADRENALINE).unwrap();
+        assert!(effect_can_exceed_score_bound(&rush_def.basic_effect));
+        assert!(effect_can_exceed_score_bound(&rush_def.powered_effect));
+        assert!(effect_has_special_defeat_or_armor_reduction(
+            &rush_def.basic_effect
+        ));
+        assert!(effect_has_special_defeat_or_armor_reduction(
+            &rush_def.powered_effect
+        ));
+
+        let prowlers = mk_data::enemy_piles::format_enemy_token_id(
+            mk_data::enemies::ENEMY_PROWLERS,
+            1,
+        );
+        let mut state = setup_combat_state(&[prowlers.as_str()], vec![CARD_RUSH_OF_ADRENALINE]);
+        assert!(state_can_exceed_score_bound(&state));
+        assert!(state_has_special_defeat_or_armor_reduction(&state));
+
+        // Also when card is no longer in hand and only the active modifier remains
+        state.players[0].hand.clear();
+        let pid = state.players[0].id.clone();
+        crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            CARD_RUSH_OF_ADRENALINE,
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+                player_id: pid,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::RushOfAdrenalineActive {
+                mode: RushOfAdrenalineMode::Basic,
+                remaining_draws: 3,
+                thrown_first_wound: false,
+            },
+        );
+        assert!(state_can_exceed_score_bound(&state));
+        assert!(state_has_special_defeat_or_armor_reduction(&state));
     }
 }

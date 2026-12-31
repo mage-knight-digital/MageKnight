@@ -214,7 +214,7 @@ fn into_the_heat_overrides_shocktroops_taunt_without_deadlock() {
     );
     assert!(options.eligible_unit_ids.is_empty());
 
-    let events = super::combat_actions::apply_auto_damage(&mut state, 0).unwrap();
+    let events = super::combat_actions::apply_auto_damage(&mut state, 0, None).unwrap();
     assert!(!events.is_empty());
     assert!(state.combat.as_ref().unwrap().enemies[0].damage_assigned);
     assert!(!state.players[0].units[0].wounded);
