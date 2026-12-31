@@ -7303,6 +7303,12 @@ mod tests {
             "Disease must only apply to P0's blocked enemy"
         );
 
+        // Reset blocked flags so skip-attack / Possess checks target unblocked enemies.
+        for e in &mut state.combat.as_mut().unwrap().enemies {
+            e.is_blocked = false;
+            e.attacks_blocked.clear();
+        }
+
         let won_ids = crate::effect_queue::skip_enemy_attack_eligible_enemies_pub(&state, 0);
         assert_eq!(won_ids, vec![p0_enemy_id.clone()]);
 

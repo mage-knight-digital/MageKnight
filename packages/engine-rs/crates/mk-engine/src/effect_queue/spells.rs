@@ -1145,14 +1145,14 @@ const BANNER_OF_FEAR_CONFIG: SkipEnemyAttackConfig = SkipEnemyAttackConfig {
     scale_move_cost: false,
 };
 
-/// Return true if every attack of `enemy` is already cancelled via `attacks_cancelled`.
-fn enemy_all_attacks_cancelled(enemy: &CombatEnemy) -> bool {
+/// Return true if every attack of `enemy` is already prevented (blocked or cancelled).
+fn enemy_all_attacks_prevented(enemy: &CombatEnemy) -> bool {
     let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
         return false;
     };
     let count = mk_data::enemies::attack_count(def);
     count == 0
-        || (0..count).all(|idx| enemy.attacks_cancelled.get(idx).copied().unwrap_or(false))
+        || (0..count).all(|idx| crate::combat_resolution::attack_is_prevented(enemy, idx))
 }
 
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
@@ -1181,7 +1181,7 @@ pub(crate) fn skip_enemy_attack_eligible_enemies(
                     player_id,
                     &state.active_modifiers,
                 )
-                && !enemy_all_attacks_cancelled(e)
+                && !enemy_all_attacks_prevented(e)
         })
         .map(|e| e.instance_id.to_string())
         .collect()

@@ -4539,16 +4539,24 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn skip_enemy_attack_excludes_other_skip_modifier_and_cancelled_attacks() {
+    fn skip_enemy_attack_excludes_other_skip_modifier_and_cancelled_or_blocked_attacks() {
         const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
+        const MULTI_ATTACK_ENEMY: &str = mk_data::enemies::ENEMY_HYDRA;
         let mut state = test_state();
         let mut cancelled_enemy = make_combat_enemy(TEST_ENEMY_INSTANCE_1, TARGETABLE_ENEMY, false);
         cancelled_enemy.attacks_cancelled = vec![true];
+        let mut blocked_enemy = make_combat_enemy("enemy_2", TARGETABLE_ENEMY, false);
+        blocked_enemy.attacks_blocked = vec![true];
+        let mut mixed_enemy = make_combat_enemy("enemy_3", MULTI_ATTACK_ENEMY, false);
+        mixed_enemy.attacks_cancelled = vec![true, false, true];
+        mixed_enemy.attacks_blocked = vec![false, true, false];
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::Block,
             enemies: vec![
                 make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false),
                 cancelled_enemy,
+                blocked_enemy,
+                mixed_enemy,
             ],
             ..CombatState::default()
         }));
@@ -4572,11 +4580,18 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
         assert!(!is_resolvable(&state, 0, &CardEffect::BannerOfFearPowered));
 
-        // Enemy 1 uncancelled becomes eligible; enemy 0 stays excluded.
+        // Unblock 1 attack on the mixed multi-attack enemy -> becomes the sole eligible target.
+        state.combat.as_mut().unwrap().enemies[3].attacks_blocked[1] = false;
+        assert_eq!(
+            super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
+            vec!["enemy_3".to_string()]
+        );
+
+        // Enemy 1 uncancelled becomes eligible alongside enemy_3; enemy 0 and enemy 2 stay excluded.
         state.combat.as_mut().unwrap().enemies[1].attacks_cancelled = vec![false];
         assert_eq!(
             super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
-            vec![TEST_ENEMY_INSTANCE_1.to_string()]
+            vec![TEST_ENEMY_INSTANCE_1.to_string(), "enemy_3".to_string()]
         );
     }
 
