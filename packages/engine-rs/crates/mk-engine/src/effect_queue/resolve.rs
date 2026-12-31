@@ -235,7 +235,7 @@ pub(super) fn resolve_one(
         CardEffect::ManaMeltdown { powered } => apply_mana_meltdown(state, player_idx, *powered),
         CardEffect::MindRead { powered } => apply_mind_read(state, player_idx, *powered),
         CardEffect::CallToArms => apply_call_to_arms(state, player_idx),
-        CardEffect::FreeRecruit => apply_free_recruit(state, player_idx, undo),
+        CardEffect::FreeRecruit => apply_free_recruit(state, player_idx),
         CardEffect::WingsOfNight => apply_wings_of_night(state, player_idx),
         CardEffect::PossessEnemy => apply_possess_enemy(state, player_idx),
         CardEffect::Meditation { powered } => apply_meditation(state, player_idx, *powered, undo),

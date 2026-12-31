@@ -555,7 +555,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
                 let offer_idx = eligible_unit_indices[choice_index];
-                execute_free_recruit(state, player_idx, offer_idx, undo.as_deref_mut());
+                execute_free_recruit(state, player_idx, offer_idx);
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
                 return Ok(());
             }

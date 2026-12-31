@@ -1,7 +1,8 @@
 //! Undo checkpoint tests for hidden-information reveals and RNG outcomes (#803).
 
 use mk_data::cards::{
-    CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD, CARD_CALL_TO_ARMS, CARD_CHILL,
+    CARD_BANNER_OF_COMMAND, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BURNING_SHIELD,
+    CARD_CALL_TO_ARMS, CARD_CHILL,
     CARD_CURE, CARD_ENDLESS_GEM_POUCH, CARD_FIREBALL, CARD_HORN_OF_WRATH, CARD_MANA_STORM,
     CARD_MARCH, CARD_MEDITATION, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_REFRESHING_WALK,
     CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SOUL_HARVESTER, CARD_SWIFTNESS,
@@ -16,18 +17,22 @@ use mk_data::skills::{
     SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_REGENERATE, SKILL_TOVAK_I_FEEL_NO_PAIN,
     SKILL_TOVAK_MOTIVATION, SKILL_WOLFHAWK_DUELING,
 };
-use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS, UNIT_SCOUTS};
+use mk_data::scenarios::{apply_volkare_difficulty, get_scenario, SCENARIO_VOLKARES_RETURN_2P};
+use mk_data::unit_offers::{refresh_unit_offer, unit_offer_size};
+use mk_data::units::{
+    UNIT_FORESTERS, UNIT_HERBALIST, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_SCOUTS,
+};
 use mk_engine::{
     action_pipeline::apply_legal_action,
     combat::{build_combat_enemy, execute_enter_combat},
     legal_actions::enumerate_legal_actions_with_undo,
-    setup::{create_solo_game, create_two_player_game, place_initial_tiles},
+    setup::{create_multiplayer_game, create_solo_game, create_two_player_game, place_initial_tiles},
     undo::UndoStack,
 };
 use mk_types::{
     enums::{
         BasicManaColor, CombatContext, CombatPhase, CombatType, EnemyColor, Hero, ManaColor,
-        RoundPhase, SiteType, Terrain, TimeOfDay, UnitState,
+        RoundPhase, SiteType, Terrain, TimeOfDay, UnitState, VolkareCombatLevel, VolkareRaceLevel,
     },
     hex::HexCoord,
     ids::{
@@ -41,7 +46,8 @@ use mk_types::{
     },
     state::{
         CombatEnemyOrigin, CombatState, GameState, HexEnemy, HexState, ManaToken, ManaTokenSource,
-        PlayerFlags, PlayerUnit, RuinsToken, Site, SourceDie, MAX_HEX_ENEMIES,
+        PlayerFlags, PlayerUnit, RuinsToken, Site, SourceDie, VolkareDifficultyConfig,
+        MAX_HEX_ENEMIES,
     },
 };
 
@@ -480,7 +486,7 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
     .unwrap();
     assert_undo_blocked(&state, &undo, "Book of Wisdom AA offer deck replenish");
 
-    // 4. Call to Arms powered (FreeRecruit) replenishing unit offer from non-empty unit deck
+    // 4. Call to Arms powered (FreeRecruit) does not replenish unit offer mid-round, so undo remains allowed
     let mut state = base_playing_state(Hero::Arythea);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
@@ -513,20 +519,21 @@ fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
         epoch,
     )
     .unwrap();
-    assert_undo_blocked(&state, &undo, "Call to Arms powered unit deck replenish");
+    assert_undo_legal(
+        &state,
+        &undo,
+        "Call to Arms powered does not draw from unit_deck",
+    );
 }
 
-#[test]
-fn call_to_arms_free_recruit_replenishes_from_front_of_unit_deck() {
+fn call_to_glory_state(offer: &[&str], deck: &[&str]) -> GameState {
     let mut state = base_playing_state(Hero::Arythea);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
     state.players[0].command_tokens = 2;
-    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
-    state.decks.unit_deck = vec![
-        UnitId::from(UNIT_FORESTERS),
-        UnitId::from(UNIT_PEASANTS),
-    ];
+    state.offers.units = offer.iter().map(|id| UnitId::from(*id)).collect();
+    state.decks.unit_deck = deck.iter().map(|id| UnitId::from(*id)).collect();
+    state.decks.elite_unit_deck.clear();
     state.players[0].pure_mana = vec![
         ManaToken {
             color: ManaColor::White,
@@ -539,23 +546,288 @@ fn call_to_arms_free_recruit_replenishes_from_front_of_unit_deck() {
             cannot_power_spells: false,
         },
     ];
-    let mut undo = UndoStack::new();
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_CALL_TO_ARMS),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
+    state
+}
 
-    assert_eq!(state.offers.units, vec![UnitId::from(UNIT_FORESTERS)]);
-    assert_eq!(state.decks.unit_deck, vec![UnitId::from(UNIT_PEASANTS)]);
+fn assert_undo_legal(state: &GameState, undo: &UndoStack, context: &str) {
+    assert!(
+        undo.can_undo(),
+        "{context}: undo stack should remain undoable"
+    );
+    let legal = enumerate_legal_actions_with_undo(state, 0, undo);
+    assert!(
+        legal
+            .actions
+            .iter()
+            .any(|action| matches!(action, LegalAction::Undo)),
+        "{context}: LegalAction::Undo must be offered"
+    );
+}
+
+#[test]
+fn free_recruit_call_to_glory_single_unit_no_replenish_and_undoable() {
+    let mut state = call_to_glory_state(&[UNIT_PEASANTS], &[UNIT_FORESTERS, UNIT_HERBALIST]);
+    let pre_cast = state.clone();
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_CALL_TO_ARMS),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(legal.actions.contains(&action));
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].unit_id, UnitId::from(UNIT_PEASANTS));
+    assert!(
+        state.offers.units.is_empty(),
+        "Call to Glory must not replenish unit offer mid-round"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![UnitId::from(UNIT_FORESTERS), UnitId::from(UNIT_HERBALIST)],
+        "unit_deck must remain untouched"
+    );
+    assert!(state.decks.elite_unit_deck.is_empty());
+    assert_undo_legal(&state, &undo, "Call to Glory single-unit auto-select");
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    assert_eq!(state.offers.units, pre_cast.offers.units);
+    assert_eq!(state.decks.unit_deck, pre_cast.decks.unit_deck);
+    assert_eq!(state.players[0].units.len(), pre_cast.players[0].units.len());
+    assert_eq!(state.players[0].hand, pre_cast.players[0].hand);
+    assert_eq!(state.players[0].pure_mana, pre_cast.players[0].pure_mana);
+}
+
+#[test]
+fn free_recruit_call_to_glory_multiple_units_no_replenish_and_undoable() {
+    let mut state = call_to_glory_state(
+        &[UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_FORESTERS],
+        &[UNIT_HERBALIST, UNIT_SCOUTS],
+    );
+    let pre_cast = state.clone();
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cast = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_CALL_TO_ARMS),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(legal.actions.contains(&cast));
+    apply_legal_action(&mut state, &mut undo, 0, &cast, legal.epoch).unwrap();
+
+    // UNIT_MAGIC_FAMILIARS is restricted_from_free_recruit, so choice_index 1 is UNIT_FORESTERS.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let pick = LegalAction::ResolveChoice { choice_index: 1 };
+    assert!(legal.actions.contains(&pick));
+    apply_legal_action(&mut state, &mut undo, 0, &pick, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(
+        state.players[0].units[0].unit_id,
+        UnitId::from(UNIT_FORESTERS)
+    );
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UNIT_MAGIC_FAMILIARS), UnitId::from(UNIT_PEASANTS)],
+        "Call to Glory choice must remove only chosen slot without replenishing"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![UnitId::from(UNIT_HERBALIST), UnitId::from(UNIT_SCOUTS)],
+        "unit_deck must remain untouched"
+    );
+    assert_undo_legal(&state, &undo, "Call to Glory multi-unit ResolveChoice");
+
+    // Undo ResolveChoice
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    assert_eq!(state.offers.units, pre_cast.offers.units);
+    assert!(state.players[0].units.is_empty());
+    assert_undo_legal(&state, &undo, "Call to Glory back to pre-cast");
+
+    // Undo PlayCardPowered
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    assert_eq!(state.offers.units, pre_cast.offers.units);
+    assert_eq!(state.decks.unit_deck, pre_cast.decks.unit_deck);
+    assert_eq!(state.players[0].hand, pre_cast.players[0].hand);
+    assert_eq!(state.players[0].pure_mana, pre_cast.players[0].pure_mana);
+}
+
+#[test]
+fn free_recruit_banner_of_command_powered_no_replenish_and_undoable() {
+    let mut state = base_playing_state(Hero::Arythea);
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+    state.players[0].command_tokens = 2;
+    state.players[0].fame = 0;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS), UnitId::from(UNIT_SCOUTS)];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_FORESTERS), UnitId::from(UNIT_HERBALIST)];
+    let pre_cast = state.clone();
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        mana_color: None,
+    };
+    assert!(legal.actions.contains(&action));
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+    // Pick UNIT_PEASANTS (choice_index 0)
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let pick = LegalAction::ResolveChoice { choice_index: 0 };
+    assert!(legal.actions.contains(&pick));
+    apply_legal_action(&mut state, &mut undo, 0, &pick, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert_eq!(state.players[0].units[0].unit_id, UnitId::from(UNIT_PEASANTS));
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UNIT_SCOUTS)],
+        "Banner of Command powered must not replenish unit offer mid-round"
+    );
+    assert_eq!(
+        state.decks.unit_deck,
+        vec![UnitId::from(UNIT_FORESTERS), UnitId::from(UNIT_HERBALIST)],
+        "unit_deck must remain untouched"
+    );
+    assert_undo_legal(&state, &undo, "Banner of Command powered");
+
+    // Undo ResolveChoice and PlayCardPowered
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    assert_eq!(state.players[0].fame, pre_cast.players[0].fame);
+    assert_eq!(state.offers.units, pre_cast.offers.units);
+    assert_eq!(state.decks.unit_deck, pre_cast.decks.unit_deck);
+    assert!(state.players[0].units.is_empty());
+    assert_eq!(state.players[0].hand, pre_cast.players[0].hand);
+}
+
+#[test]
+fn free_recruit_volkare_indecisive_unit_marks_stay_aligned_without_appending_none() {
+    let mut cfg = get_scenario(SCENARIO_VOLKARES_RETURN_2P).expect("volkare scenario must exist");
+    apply_volkare_difficulty(
+        &mut cfg,
+        2,
+        VolkareDifficultyConfig {
+            combat_level: VolkareCombatLevel::Heroic,
+            race_level: VolkareRaceLevel::Tight,
+        },
+    );
+    let mut state = create_multiplayer_game(17, &[Hero::Arythea, Hero::Tovak], cfg, SCENARIO_VOLKARES_RETURN_2P);
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_CALL_TO_ARMS)];
+    state.players[0].command_tokens = 2;
+    state.players[0].pure_mana = vec![
+        ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+        ManaToken {
+            color: ManaColor::Black,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        },
+    ];
+    state.offers.units = vec![
+        UnitId::from(UNIT_PEASANTS),
+        UnitId::from(UNIT_FORESTERS),
+        UnitId::from(UNIT_HERBALIST),
+    ];
+    state.decks.unit_deck = vec![UnitId::from(UNIT_SCOUTS)];
+    let marks_before = vec![
+        Some(ManaColor::Red),
+        Some(ManaColor::Blue),
+        Some(ManaColor::Green),
+    ];
+    state.volkare.as_mut().unwrap().indecisive_unit_marks = marks_before;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cast = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_CALL_TO_ARMS),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(legal.actions.contains(&cast));
+    apply_legal_action(&mut state, &mut undo, 0, &cast, legal.epoch).unwrap();
+
+    // Pick slot 0 (UNIT_PEASANTS)
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let pick = LegalAction::ResolveChoice { choice_index: 0 };
+    assert!(legal.actions.contains(&pick));
+    apply_legal_action(&mut state, &mut undo, 0, &pick, legal.epoch).unwrap();
+
+    assert_eq!(
+        state.offers.units,
+        vec![UnitId::from(UNIT_FORESTERS), UnitId::from(UNIT_HERBALIST)]
+    );
+    assert_eq!(
+        state.volkare.as_ref().unwrap().indecisive_unit_marks,
+        vec![Some(ManaColor::Blue), Some(ManaColor::Green)],
+        "FreeRecruit must remove only the chosen mark and never append a trailing None mark"
+    );
+    assert_eq!(state.decks.unit_deck, vec![UnitId::from(UNIT_SCOUTS)]);
+    assert_undo_legal(&state, &undo, "Volkare FreeRecruit");
+}
+
+#[test]
+fn free_recruit_empty_offer_repopulates_on_round_end_refresh() {
+    let mut state = call_to_glory_state(
+        &[UNIT_PEASANTS],
+        &[UNIT_FORESTERS, UNIT_HERBALIST, UNIT_SCOUTS],
+    );
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let action = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_CALL_TO_ARMS),
+        mana_color: Some(BasicManaColor::White),
+    };
+    assert!(legal.actions.contains(&action));
+    apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
+
+    assert!(
+        state.offers.units.is_empty(),
+        "offer must be empty mid-round after taking the last unit via FreeRecruit"
+    );
+
+    let expected_size = unit_offer_size(
+        state.players.len(),
+        state.scenario_config.extra_unit_offer_slots,
+    );
+    refresh_unit_offer(
+        &mut state.offers.units,
+        &mut state.decks.unit_deck,
+        &mut state.decks.elite_unit_deck,
+        expected_size,
+        false,
+        false,
+    );
+    assert_eq!(state.offers.units.len(), expected_size);
+    assert_eq!(
+        state.offers.units,
+        vec![
+            UnitId::from(UNIT_FORESTERS),
+            UnitId::from(UNIT_HERBALIST),
+            UnitId::from(UNIT_SCOUTS),
+        ]
+    );
+    assert!(state.decks.unit_deck.is_empty());
 }
 
 #[test]
