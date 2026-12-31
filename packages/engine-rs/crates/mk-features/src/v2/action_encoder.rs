@@ -373,7 +373,8 @@ pub fn resolve_action_entity_pointers(
                 .get(&(OfferKind::MonasteryAdvancedAction, *offer_index))
                 .copied(),
         ),
-        LegalAction::BuyCityAdvancedAction { offer_index, .. } => {
+        LegalAction::BuyCityAdvancedAction { offer_index, .. }
+        | LegalAction::BuyLearningAdvancedAction { offer_index, .. } => {
             ActionEntityPointers::primary_only(
                 index_map
                     .offer_by_kind_and_index

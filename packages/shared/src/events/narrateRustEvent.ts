@@ -245,6 +245,8 @@ function describeAction(actionType: string): string | null {
       return "hunted Volkare's stragglers!";
     case "BuyCityAdvancedActionFromDeck":
       return "drew an advanced action";
+    case "BuyLearningAdvancedAction":
+      return "learned an advanced action";
     case "PayHeroesAssaultInfluence":
       return "paid influence for Heroes";
     case "MeditationDoneSelecting":

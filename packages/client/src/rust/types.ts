@@ -91,6 +91,7 @@ export type {
   HttpErrorResponse,
   InteractiveCombatRevealStatus,
   JoinGameRequest,
+  LearningDestination,
   LegalAction,
   LobbySlot,
   LobbyState,

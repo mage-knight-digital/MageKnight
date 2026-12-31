@@ -398,6 +398,12 @@ pub enum LegalAction {
     },
     /// Blind draw from AA deck at a conquered green city (6 influence).
     BuyCityAdvancedActionFromDeck,
+    /// Gain an Advanced Action from the main AA offer using an active `LearningDiscount` modifier.
+    BuyLearningAdvancedAction {
+        card_id: CardId,
+        offer_index: usize,
+        destination: crate::modifier::LearningDestination,
+    },
     /// Pay 2 Influence to add an elite unit from the unit deck to the offer (white city).
     AddEliteToOffer,
     /// Pay 1 Influence to add a regular (silver) unit from the unit deck to the offer

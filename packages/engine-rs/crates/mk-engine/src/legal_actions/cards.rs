@@ -1,3 +1,4 @@
+use arrayvec::ArrayVec;
 use mk_data::cards::{
     get_card, CardCategory, CardDefinition, PoweredBy, CARD_SPACE_BENDING, CARD_WOUND,
 };
@@ -86,6 +87,7 @@ struct NormalPlayabilityContext {
     has_rested: bool,
     is_interacting: bool,
     can_use_influence_for_explore: bool,
+    has_learning_discount: bool,
     has_taken_action: bool,
     has_combatted: bool,
     pursuit_resolved: bool,
@@ -98,6 +100,7 @@ impl NormalPlayabilityContext {
         let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
         let has_rested = player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN);
         let is_interacting = crate::card_play::is_player_interacting(player);
+        let in_maze_entry = player.maze_entry.is_some();
         Self {
             is_resting,
             has_rested,
@@ -106,12 +109,14 @@ impl NormalPlayabilityContext {
                 state,
                 player_idx,
             ),
+            has_learning_discount: !in_maze_entry
+                && crate::commerce::has_active_learning_discount(state, player_idx),
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
             pursuit_resolved: player
                 .flags
                 .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
-            in_maze_entry: player.maze_entry.is_some(),
+            in_maze_entry,
         }
     }
 
@@ -128,6 +133,7 @@ impl NormalPlayabilityContext {
         };
         (!self.is_interacting
             && !self.can_use_influence_for_explore
+            && !self.has_learning_discount
             && is_influence_only(effect))
             || (!self.in_maze_entry
                 && (self.is_interacting
@@ -142,18 +148,24 @@ impl NormalPlayabilityContext {
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - After combat or Pursuit movement end (outside Maze entry): skip sideways Move.
-    /// - Otherwise: Move only (no influence outside site interaction).
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    /// - Otherwise: Move (unless after combat or Pursuit movement end outside Maze entry)
+    ///   plus Influence when an active `LearningDiscount` modifier is present outside Maze entry.
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
+        let mut allowed = ArrayVec::new();
         if self.is_resting || self.has_rested {
-            None
-        } else if self.is_interacting {
-            Some(SidewaysAs::Influence)
-        } else if self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry) {
-            None
-        } else {
-            Some(SidewaysAs::Move)
+            return allowed;
         }
+        if self.is_interacting {
+            allowed.push(SidewaysAs::Influence);
+            return allowed;
+        }
+        if !(self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry)) {
+            allowed.push(SidewaysAs::Move);
+        }
+        if self.has_learning_discount {
+            allowed.push(SidewaysAs::Influence);
+        }
+        allowed
     }
 }
 
@@ -273,16 +285,20 @@ impl CombatPlayabilityContext {
     /// - RangedSiege phase: Attack only when modifiers convert melee → ColdFire or Siege.
     /// - Block phase: Block.
     /// - AssignDamage phase: none.
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
+        let mut allowed = ArrayVec::new();
         if !self.allow_sideways {
-            return None;
+            return allowed;
         }
         match self.phase {
-            CombatPhase::Attack => Some(SidewaysAs::Attack),
-            CombatPhase::RangedSiege if self.has_attack_conversion => Some(SidewaysAs::Attack),
-            CombatPhase::Block => Some(SidewaysAs::Block),
-            CombatPhase::RangedSiege | CombatPhase::AssignDamage => None,
+            CombatPhase::Attack => allowed.push(SidewaysAs::Attack),
+            CombatPhase::RangedSiege if self.has_attack_conversion => {
+                allowed.push(SidewaysAs::Attack)
+            }
+            CombatPhase::Block => allowed.push(SidewaysAs::Block),
+            CombatPhase::RangedSiege | CombatPhase::AssignDamage => {}
         }
+        allowed
     }
 }
 
@@ -323,7 +339,7 @@ impl CardEnumerationMode {
         }
     }
 
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
         match self {
             Self::Normal(ctx) => ctx.allowed_sideways(),
             Self::Combat(ctx) => ctx.allowed_sideways(),
@@ -431,8 +447,10 @@ fn enumerate_hand_cards(
         }
 
         // Category 4: PlayCardSideways.
-        if let Some(sideways_as) = allowed_sideways {
-            if effective_sideways_value_for_card(state, player_idx, &card_def, is_wound) > 0 {
+        if !allowed_sideways.is_empty()
+            && effective_sideways_value_for_card(state, player_idx, &card_def, is_wound) > 0
+        {
+            for &sideways_as in &allowed_sideways {
                 sideways_actions.push(LegalAction::PlayCardSideways {
                     hand_index,
                     card_id: card_id.clone(),
@@ -1016,9 +1034,11 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
 
         // === Influence leaves ===
         CardEffect::GainInfluence { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
-        CardEffect::PeacefulMomentAction { .. } => {
-            ClassifiedEffect::Leaf(EffectLeafClass::InfluenceWithUtility)
-        }
+        CardEffect::PeacefulMomentAction { .. }
+        | CardEffect::ApplyModifier {
+            effect: ModifierEffect::LearningDiscount { .. },
+            ..
+        } => ClassifiedEffect::Leaf(EffectLeafClass::InfluenceWithUtility),
 
         // === Movement leaves ===
         CardEffect::GainMove { .. }

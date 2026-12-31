@@ -438,6 +438,33 @@ pub(crate) fn consume_possess_attack_restrictions(
     });
 }
 
+/// Find the lowest-cost active `LearningDiscount` modifier applying to `player_idx`
+/// for `destination`, optionally capped by `max_cost`.
+pub fn find_learning_discount_modifier(
+    state: &GameState,
+    player_idx: usize,
+    destination: mk_types::modifier::LearningDestination,
+    max_cost: Option<u32>,
+) -> Option<(ModifierId, u32)> {
+    let player_id = &state.players[player_idx].id;
+    state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match m.effect {
+            ModifierEffect::LearningDiscount {
+                cost,
+                destination: mod_dest,
+            } if mod_dest == destination
+                && modifier_applies_to_player(m, player_id)
+                && max_cost.is_none_or(|cap| cost <= cap) =>
+            {
+                Some((m.id.clone(), cost))
+            }
+            _ => None,
+        })
+        .min_by_key(|(_, cost)| *cost)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

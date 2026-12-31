@@ -382,7 +382,8 @@ fn assert_step_v2_valid(
                         [&(OfferKind::MonasteryAdvancedAction, *offer_index)]
                 );
             }
-            LegalAction::BuyCityAdvancedAction { offer_index, .. } => {
+            LegalAction::BuyCityAdvancedAction { offer_index, .. }
+            | LegalAction::BuyLearningAdvancedAction { offer_index, .. } => {
                 assert_primary_type(EntityType::Offer);
                 assert_eq!(
                     p as usize,

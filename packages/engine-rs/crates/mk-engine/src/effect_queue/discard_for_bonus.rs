@@ -134,7 +134,8 @@ pub(crate) fn enumerate_discard_for_bonus_choices(
     let pre_filter_len = actions.len();
 
     let allow_inf_explore =
-        crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
+        crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+            || crate::commerce::has_active_learning_discount(state, player_idx);
     // Enumerate: for each resolvable choice option × each discard count (0..=actual_max)
     for (ci, opt) in dfb.choice_options.iter().enumerate() {
         if !is_resolvable(state, player_idx, opt) {

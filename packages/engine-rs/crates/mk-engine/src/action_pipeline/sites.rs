@@ -1404,6 +1404,48 @@ pub(super) fn apply_buy_city_advanced_action(
     })
 }
 
+pub(super) fn apply_buy_learning_advanced_action(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+    destination: mk_types::modifier::LearningDestination,
+) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_buy_learning_advanced_action(
+        state,
+        player_idx,
+        card_id,
+        offer_index,
+        destination,
+    )
+    .map_err(ApplyError::InternalError)?;
+
+    // Learning is a card effect, not a site interaction: never apply reputation
+    // bonuses/penalties and never set HAS_TAKEN_ACTION_THIS_TURN or MOVEMENT_ENDED_THIS_TURN.
+    let player = &mut state.players[player_idx];
+    player.influence_points -= plan.influence_cost;
+    match plan.destination {
+        mk_types::modifier::LearningDestination::Discard => player.discard.push(card_id.clone()),
+        mk_types::modifier::LearningDestination::Hand => player.hand.push(card_id.clone()),
+    }
+
+    take_from_offer_at(
+        &mut state.offers.advanced_actions,
+        &mut state.decks.advanced_action_deck,
+        plan.offer_index,
+    );
+
+    state
+        .active_modifiers
+        .retain(|m| m.id != plan.modifier_id);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![],
+    })
+}
+
 
 pub(super) fn apply_buy_city_aa_from_deck(
     state: &mut GameState,

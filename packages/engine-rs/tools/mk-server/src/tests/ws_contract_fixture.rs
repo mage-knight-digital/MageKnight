@@ -147,6 +147,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::BuyArtifact => "BuyArtifact",
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction",
         LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck",
+        LegalAction::BuyLearningAdvancedAction { .. } => "BuyLearningAdvancedAction",
         LegalAction::AddEliteToOffer => "AddEliteToOffer",
         LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer",
         LegalAction::PursueStragglers { .. } => "PursueStragglers",
@@ -496,10 +497,20 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::BuyArtifact,
         LegalAction::BuyCityAdvancedAction {
-            card_id,
+            card_id: card_id.clone(),
             offer_index: 0,
         },
         LegalAction::BuyCityAdvancedActionFromDeck,
+        LegalAction::BuyLearningAdvancedAction {
+            card_id: card_id.clone(),
+            offer_index: 0,
+            destination: mk_types::modifier::LearningDestination::Discard,
+        },
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            offer_index: 0,
+            destination: mk_types::modifier::LearningDestination::Hand,
+        },
         LegalAction::AddEliteToOffer,
         LegalAction::AddRegularUnitToOffer,
         LegalAction::PursueStragglers {
@@ -576,7 +587,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 117);
+    assert_eq!(unique_tags.len(), 118);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

@@ -1353,6 +1353,17 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             format!("Buy city AA: {}", card_name(card_id.as_str()))
         }
         LegalAction::BuyCityAdvancedActionFromDeck => "Buy AA blind from deck (green city)".into(),
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            destination,
+            ..
+        } => {
+            let dest = match destination {
+                mk_types::modifier::LearningDestination::Discard => "discard",
+                mk_types::modifier::LearningDestination::Hand => "hand",
+            };
+            format!("Learn AA via Learning ({dest}): {}", card_name(card_id.as_str()))
+        }
         LegalAction::AddEliteToOffer => "Add elite unit to offer (white city)".into(),
         LegalAction::AddRegularUnitToOffer => {
             "Add regular unit to offer (Volkare's Camp, 1 Influence)".into()

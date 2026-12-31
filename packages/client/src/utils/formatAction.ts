@@ -194,6 +194,10 @@ export function formatAction(action: LegalAction): string {
   if ("LearnAdvancedAction" in action) {
     return `Learn AA: ${formatEntityName(action.LearnAdvancedAction.card_id)}`;
   }
+  if ("BuyLearningAdvancedAction" in action) {
+    const dest = action.BuyLearningAdvancedAction.destination === "hand" ? "Hand" : "Discard";
+    return `Learn AA (${dest}): ${formatEntityName(action.BuyLearningAdvancedAction.card_id)}`;
+  }
   if ("ChooseLevelUpSkill" in action) {
     const { skill_index, from_common_pool } = action.ChooseLevelUpSkill;
     return `Level skill #${skill_index}${from_common_pool ? " (common)" : ""}`;

@@ -104,6 +104,7 @@ export type { InteractiveCombatRevealStatus } from "./InteractiveCombatRevealSta
 export type { JoinGameRequest } from "./JoinGameRequest";
 export type { KeptEnemyToken } from "./KeptEnemyToken";
 export type { LaunchMode } from "./LaunchMode";
+export type { LearningDestination } from "./LearningDestination";
 export type { LegalAction } from "./LegalAction";
 export type { LobbySlot } from "./LobbySlot";
 export type { LobbyState } from "./LobbyState";
