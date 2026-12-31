@@ -56,7 +56,7 @@ use crate::vocab::{
 // =============================================================================
 //
 // Preserves the 34-slot v2 wire layout while bumping encoding semantics
-// to v5 (`FEATURE_ENCODING_VERSION = 5`).
+// to v6 (`FEATURE_ENCODING_VERSION = 6`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - Spatial hex/terrain actions (`Move`, `ForcePvpRetreat`, `ResolveHexCostReduction`,
@@ -4477,6 +4477,24 @@ mod tests {
             assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
             assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
         }
+
+        // Verify trailing unequal amount writes (e.g. Mysterious Box GainFame(1)) do not
+        // overwrite an earlier primary non-zero amount.
+        let compound_with_trailing_fame = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainAttack {
+                    amount: 5,
+                    combat_type: CombatType::Siege,
+                    element: Element::Physical,
+                },
+                CardEffect::GainFame { amount: 1 },
+            ],
+        };
+        let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+        enrich_choice_effect_scalars(&mut scalars, &compound_with_trailing_fame);
+        assert!((scalars[SLOT_AMOUNT] - scale(5.0, 10.0)).abs() < 1e-6);
+        assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+        assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
     }
 
     #[test]

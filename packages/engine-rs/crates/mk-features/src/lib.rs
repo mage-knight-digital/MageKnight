@@ -51,10 +51,16 @@ pub use vocab::{
 ///   exclude defeated/hidden enemies from combat totals, rescale Fame `/ 100.0`,
 ///   deduplicate rampaging map enemies, and eliminate action-encoding collisions
 ///   across combat/unit/explore/subset/commerce/catch-all variants (#1671)
-pub const FEATURE_ENCODING_VERSION: u32 = 5;
+/// - v6: unpack `CardEffect::Compound` in `enrich_choice_effect_scalars` while preserving
+///   the first non-zero `SLOT_AMOUNT` so Horn of Wrath powered options and Mysterious Box
+///   choices expose inner attack/block/mana scalars (#1771)
+pub const FEATURE_ENCODING_VERSION: u32 = 6;
 
 /// Encoding version for the additive v2 observation representation (#1673).
-pub const FEATURE_ENCODING_VERSION_V2: u32 = 6;
+///
+/// - v6: initial v2 encoder layout (#1673, #1674)
+/// - v7: unpack `CardEffect::Compound` in shared choice action scalar enrichment (#1771)
+pub const FEATURE_ENCODING_VERSION_V2: u32 = 7;
 
 use mk_types::legal_action::LegalActionSet;
 use mk_types::state::GameState;

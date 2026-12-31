@@ -7236,6 +7236,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             for extra in 0u32..=5 {
                 let mut state = combat_state();
                 state.rng = RngState::new(seed);
+                let rng_counter_before = state.rng.counter;
                 let expected_wounds = count_roll_wounds(&state.rng, extra);
 
                 let mut queue = EffectQueue::new();
@@ -7272,6 +7273,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     .filter(|c| c.as_str() == CARD_WOUND)
                     .count();
                 assert_eq!(wounds_in_hand, expected_wounds, "seed={seed} extra={extra}");
+                assert_eq!(
+                    state.rng.counter,
+                    rng_counter_before + extra,
+                    "seed={seed} extra={extra}"
+                );
                 assert_eq!(
                     state.players[0].wounds_received_this_turn.hand,
                     expected_wounds as u32,
@@ -7376,8 +7382,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             .unwrap()
             .powered_effect;
         let roll_seed = (1u32..1000)
-            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 2)
-            .expect("must find seed producing >=2 wounds on 5 rolls");
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 3)
+            .expect("must find seed producing >=3 wounds on 5 rolls");
 
         let mut state = combat_state();
         state.rng = RngState::new(roll_seed);

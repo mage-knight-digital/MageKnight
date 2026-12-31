@@ -859,8 +859,8 @@ fn proof3_multi_participant_interactive_player_id_perspective() {
 
 #[test]
 fn edge_cases_degenerate_and_large_4p_no_truncation_and_version_pins() {
-    assert_eq!(FEATURE_ENCODING_VERSION, 5);
-    assert_eq!(FEATURE_ENCODING_VERSION_V2, 6);
+    assert_eq!(FEATURE_ENCODING_VERSION, 6);
+    assert_eq!(FEATURE_ENCODING_VERSION_V2, 7);
     assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
     assert_eq!(STATE_SCALAR_DIM_V2, 188);
     assert_eq!(ENTITY_SCALAR_DIM_V2, 64);
