@@ -1040,6 +1040,11 @@ pub(super) fn apply_use_banner_courage(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_in_any_combat(state) {
+        return Err(ApplyError::InternalError(
+            "UseBannerCourage: cannot be used during combat".into(),
+        ));
+    }
     if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
         state,
         player_idx,

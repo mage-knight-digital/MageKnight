@@ -372,8 +372,12 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::GrantWoundImmunity => true,
 
         // === Artifact effects ===
-        CardEffect::ReadyAllUnits => has_allowed_spent_unit(state, player_idx),
-        CardEffect::HealAllUnits => has_allowed_wounded_unit(state, player_idx),
+        CardEffect::ReadyAllUnits => {
+            !crate::pvp::is_in_any_combat(state) && has_allowed_spent_unit(state, player_idx)
+        }
+        CardEffect::HealAllUnits => {
+            !crate::pvp::is_in_any_combat(state) && has_allowed_wounded_unit(state, player_idx)
+        }
         CardEffect::ActivateBannerProtection => true,
         CardEffect::FamePerEnemyDefeated { .. } => state.combat.is_some(),
         CardEffect::RollDieForWound { .. } => true,
