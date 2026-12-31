@@ -487,4 +487,75 @@ mod tests {
         assert_ne!(key_a, key_b, "differing RNG must not alias in intra-turn transposition table");
         assert_ne!(key_a, key_c, "differing remaining deck order must not alias");
     }
+
+    #[test]
+    fn backup_path_updates_only_traversed_dag_edges() {
+        let state = create_solo_game(42, Hero::Arythea);
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(legal.actions.len() >= 2);
+        let reward_cfg = SearchRewardConfig::official_score();
+        let snap = RewardSnapshot::capture(&state, &reward_cfg, false);
+
+        let mut tree = WorldTree::new(state.clone(), legal.actions.clone(), false, &reward_cfg);
+        // Build a diamond DAG: Root(0) --0--> ParentA(1) --0--> SharedLeaf(3)
+        //                      Root(0) --1--> ParentB(2) --0--> SharedLeaf(3)
+        tree.nodes
+            .push(TreeNode::new_pending(state.clone(), vec![legal.actions[0].clone()], snap));
+        tree.nodes
+            .push(TreeNode::new_pending(state.clone(), vec![legal.actions[0].clone()], snap));
+        tree.nodes.push(TreeNode::new_terminal(state, snap));
+
+        tree.nodes[0].edges[0].child = Some(1);
+        tree.nodes[0].edges[0].reward = 2.0;
+        tree.nodes[0].edges[0].is_turn_boundary = false;
+
+        tree.nodes[0].edges[1].child = Some(2);
+        tree.nodes[0].edges[1].reward = 99.0;
+        tree.nodes[0].edges[1].is_turn_boundary = false;
+
+        tree.nodes[1].edges[0].child = Some(3);
+        tree.nodes[1].edges[0].reward = 3.0;
+        tree.nodes[1].edges[0].is_turn_boundary = true;
+        tree.nodes[1].edges[0].virtual_visits = 1;
+
+        tree.nodes[2].edges[0].child = Some(3);
+        tree.nodes[2].edges[0].reward = -50.0;
+        tree.nodes[2].edges[0].is_turn_boundary = false;
+
+        let search_cfg = GumbelSearchConfig {
+            gamma_turn: 0.5,
+            gamma_intra: 0.9,
+            ..GumbelSearchConfig::default()
+        };
+        let path = [
+            PathStep {
+                node_id: 0,
+                action_idx: 0,
+                had_virtual_visit: false,
+            },
+            PathStep {
+                node_id: 1,
+                action_idx: 0,
+                had_virtual_visit: true,
+            },
+        ];
+
+        // Leaf value 10.0 -> edge(1,0) gets 3.0 + 0.5 * 10.0 = 8.0
+        //                 -> edge(0,0) gets 2.0 + 0.9 * 8.0 = 9.2
+        let root_return = tree.backup_path(&path, 10.0, &search_cfg);
+        assert!((root_return - 9.2).abs() < 1e-6);
+
+        assert_eq!(tree.nodes[1].edges[0].visit_count, 1);
+        assert!((tree.nodes[1].edges[0].value_sum - 8.0).abs() < 1e-6);
+        assert_eq!(tree.nodes[1].edges[0].virtual_visits, 0);
+
+        assert_eq!(tree.nodes[0].edges[0].visit_count, 1);
+        assert!((tree.nodes[0].edges[0].value_sum - 9.2).abs() < 1e-6);
+
+        // Untraversed sibling parent (ParentB) sharing SharedLeaf must remain untouched.
+        assert_eq!(tree.nodes[0].edges[1].visit_count, 0);
+        assert_eq!(tree.nodes[0].edges[1].value_sum, 0.0);
+        assert_eq!(tree.nodes[2].edges[0].visit_count, 0);
+        assert_eq!(tree.nodes[2].edges[0].value_sum, 0.0);
+    }
 }

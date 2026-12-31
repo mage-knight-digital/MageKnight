@@ -194,18 +194,24 @@ mod tests {
 
     #[test]
     fn official_score_reward_tracks_fame_and_wounds_without_double_counting() {
-        let mut before_state = create_solo_game(42, Hero::Arythea);
+        let mut state = create_solo_game(42, Hero::Arythea);
         let cfg = SearchRewardConfig::official_score();
-        let before = RewardSnapshot::capture(&before_state, &cfg, false);
+        let score_before = calculate_solo_live_score(&state).total_score;
+        let before = RewardSnapshot::capture(&state, &cfg, false);
 
         // Gain +5 fame and 1 wound (-2 in official solo scoring)
-        before_state.players[0].fame += 5;
-        before_state.players[0].hand.push(CardId::from(CARD_WOUND));
-        let after = RewardSnapshot::capture(&before_state, &cfg, false);
+        state.players[0].fame += 5;
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        let score_after = calculate_solo_live_score(&state).total_score;
+        let after = RewardSnapshot::capture(&state, &cfg, false);
 
-        let tr = compute_edge_transition(&before, &after, &before_state, &cfg, 0.99, 1.0);
+        let tr = compute_edge_transition(&before, &after, &state, &cfg, 0.99, 1.0);
         assert!(!tr.is_turn_boundary);
-        let expected_delta = (after.live_score.total_score - before.live_score.total_score) as f32;
+        let expected_delta = (score_after - score_before) as f32;
+        assert_ne!(
+            expected_delta, 0.0,
+            "independent official score delta must be nonzero"
+        );
         assert!((tr.reward - expected_delta).abs() < 1e-6);
     }
 

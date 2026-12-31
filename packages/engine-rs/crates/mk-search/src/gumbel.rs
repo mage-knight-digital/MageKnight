@@ -573,6 +573,34 @@ mod tests {
             "expected pi_improved[1] near 1.0, got {}",
             out_all_visited.pi_improved[1]
         );
+
+        // Independent nonuniform-prior oracle:
+        // logits = [ln(3), 0, -1] => visited prior ratio 3:1 (0.75 vs 0.25)
+        // visits = [2, 1, 0], sums = [20, 20, 0] => Q = [10, 20], weighted mean = 12.5
+        // v_pi = 4 => v_mix = (4 + 3 * 12.5) / 4 = 10.375
+        // completed_q = [10, 20, 10.375], span = 10, scale = (50 + 2) * 1 = 52
+        // sigma = [0.0, 52.0, 1.95]
+        let out_nonuniform = qtransform_completed_by_mix_value(
+            &[3.0_f32.ln(), 0.0, -1.0],
+            &[2, 1, 0],
+            &[20.0, 20.0, 0.0],
+            4.0,
+            50.0,
+            1.0,
+            0.0,
+        );
+        assert!(
+            (out_nonuniform.v_mix - 10.375).abs() < 1e-5,
+            "expected v_mix == 10.375, got {}",
+            out_nonuniform.v_mix
+        );
+        assert!(out_nonuniform.sigma[0].abs() < 1e-5);
+        assert!((out_nonuniform.sigma[1] - 52.0).abs() < 1e-4);
+        assert!(
+            (out_nonuniform.sigma[2] - 1.95).abs() < 1e-4,
+            "expected sigma[2] == 1.95, got {}",
+            out_nonuniform.sigma[2]
+        );
     }
 
     #[test]
