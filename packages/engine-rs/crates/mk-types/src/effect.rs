@@ -525,7 +525,7 @@ pub enum CardEffect {
     RushOfAdrenaline {
         mode: crate::pending::EffectMode,
     },
-    /// Power of Crystals basic: gain crystal of a color below max.
+    /// Power of Crystals basic: gain crystal of a color you do not own yet.
     PowerOfCrystalsBasic,
     /// Power of Crystals powered: choice of Move/Heal/Draw scaled by complete crystal sets.
     PowerOfCrystalsPowered,

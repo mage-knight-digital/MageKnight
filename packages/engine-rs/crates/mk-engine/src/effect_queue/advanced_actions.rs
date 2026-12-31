@@ -352,7 +352,7 @@ pub(super) fn apply_rush_of_adrenaline(
 pub(super) fn apply_power_of_crystals_basic(state: &mut GameState, player_idx: usize) -> ResolveResult {
     let eligible = eligible_crystal_gain_colors(
         &state.players[player_idx].crystals,
-        CrystalGainEligibility::AnyBelowMaximum,
+        CrystalGainEligibility::NotOwned,
     );
     resolve_eligible_noop_choice(
         eligible,

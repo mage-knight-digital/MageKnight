@@ -3864,6 +3864,45 @@ fn dual_color_card_played_event_records_chosen_mana_color() {
 }
 
 #[test]
+fn power_of_crystals_basic_omitted_when_all_colors_owned() {
+    use mk_data::cards::CARD_POWER_OF_CRYSTALS;
+
+    let mut state = setup_game(vec![CARD_POWER_OF_CRYSTALS]);
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.blue = 1;
+    state.players[0].crystals.green = 1;
+    state.players[0].crystals.white = 1;
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+
+    assert!(
+        !legal.actions.contains(&LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+        }),
+        "Power of Crystals basic must not be enumerated when all 4 crystal colors are owned"
+    );
+    assert!(
+        legal.actions.contains(&LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            sideways_as: SidewaysAs::Move,
+        }),
+        "Power of Crystals sideways play must remain enumerated when all 4 crystal colors are owned"
+    );
+
+    state.players[0].crystals.white = 0;
+    let legal_unowned = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal_unowned.actions.contains(&LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+        }),
+        "Power of Crystals basic must be enumerated when at least one crystal color is unowned"
+    );
+}
+
+#[test]
 fn noop_banners_suppress_play_card_basic_across_windows() {
     use mk_data::cards::{
         CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,

@@ -485,7 +485,7 @@ pub enum ChoiceResolution {
     SelectUnitModifier {
         eligible_unit_indices: Vec<usize>,
     },
-    /// Power of Crystals basic: gain crystal of chosen missing/below-cap color.
+    /// Power of Crystals basic: gain crystal of chosen unowned color.
     PowerOfCrystalsGainColor {
         eligible_colors: Vec<BasicManaColor>,
     },

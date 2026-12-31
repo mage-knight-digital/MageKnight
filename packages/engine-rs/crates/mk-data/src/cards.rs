@@ -2826,8 +2826,8 @@ fn training() -> CardDefinition {
     }
 }
 
-/// Power of Crystals: Basic: spend crystal → gain 3 of that effect.
-/// Powered: spend crystal → gain 5 of that effect.
+/// Power of Crystals: Basic: gain a crystal of a color you do not have yet.
+/// Powered: outside combat, choose Move 4 (+2/set), Heal 2 (+1/set), or Draw 2 (+1/set) for each complete set of all 4 crystal colors.
 fn power_of_crystals() -> CardDefinition {
     CardDefinition {
         id: CARD_POWER_OF_CRYSTALS,
