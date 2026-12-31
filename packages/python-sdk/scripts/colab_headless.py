@@ -122,9 +122,18 @@ def local_run_dir(run_name: str, *, sdk_dir: Path | None = None) -> Path:
     return base / "training" / "runs" / run_name
 
 
+def _safe_suite_dir_name(suite: str) -> str:
+    raw = suite.strip()
+    candidate = Path(raw).stem if ("/" in raw or "\\" in raw or raw.endswith(".json")) else raw
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", candidate).strip("._-")
+    if not cleaned or cleaned in (".", ".."):
+        raise ValueError(f"Invalid --suite {suite!r}: unable to derive safe directory name")
+    return cleaned
+
+
 def local_eval_suite_dir(suite_id: str, *, sdk_dir: Path | None = None) -> Path:
     base = sdk_dir if sdk_dir is not None else default_sdk_dir()
-    return base / "evaluation" / "results" / suite_id
+    return base / "evaluation" / "results" / _safe_suite_dir_name(suite_id)
 
 
 def validate_run_name(run_name: str) -> str:
@@ -816,6 +825,7 @@ with open(lock_path, "a+", encoding="utf-8") as lock_fh:
                 print(prefix + json.dumps(info), flush=True)
             else:
                 os.close(r_fd)
+                lock_fh.close()
                 os.setsid()
                 second_pid = os.fork()
                 if second_pid > 0:
@@ -1059,8 +1069,11 @@ if device == "auto":
     except Exception:
         device = "cpu"
 
-suite_root = output_root / suite
-before_dirs = {p.name for p in suite_root.iterdir() if p.is_dir()} if suite_root.is_dir() else set()
+before_dirs = (
+    {p.relative_to(output_root) for p in output_root.glob("*/*") if p.is_dir()}
+    if output_root.is_dir()
+    else set()
+)
 
 eval_bin = shutil.which("mage-knight-evaluate")
 cmd = [eval_bin] if eval_bin else [sys.executable, "-m", "mage_knight_sdk.cli.evaluate"]
@@ -1093,12 +1106,16 @@ result_dir = None
 if m:
     result_dir = Path(m.group(1).strip())
 else:
-    after_dirs = {p.name for p in suite_root.iterdir() if p.is_dir()} if suite_root.is_dir() else set()
+    after_dirs = (
+        {p.relative_to(output_root) for p in output_root.glob("*/*") if p.is_dir()}
+        if output_root.is_dir()
+        else set()
+    )
     created = sorted(after_dirs - before_dirs)
     if len(created) == 1:
-        result_dir = suite_root / created[0]
+        result_dir = output_root / created[0]
     elif created:
-        result_dir = max((suite_root / d for d in created), key=lambda p: p.stat().st_mtime_ns)
+        result_dir = max((output_root / d for d in created), key=lambda p: p.stat().st_mtime_ns)
 
 if result_dir is None or not result_dir.is_dir():
     raise RuntimeError(f"Could not determine evaluation result directory under {output_root}")
@@ -1375,6 +1392,24 @@ def _pull_drive_to_mac(
         client.close()
         ephemeral_tok["access_token"] = ""
         ephemeral_tok.clear()
+
+
+def _interruptible_sleep(
+    seconds: float,
+    should_stop: Callable[[], bool],
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Sleep in <=1s increments when using real `time.sleep` so Ctrl-C wakes immediately."""
+    if sleep_fn is not time.sleep:
+        if not should_stop():
+            sleep_fn(seconds)
+        return
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while not should_stop():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            break
+        sleep_fn(min(1.0, remaining))
 
 
 def _teardown_session(
@@ -1896,7 +1931,11 @@ def cmd_train(
                             exit_code = 1
                             break
 
-            sleep_fn(float(args.poll_interval_secs))
+            _interruptible_sleep(
+                float(args.poll_interval_secs),
+                lambda: mac_stop_requested,
+                sleep_fn=sleep_fn,
+            )
 
         # Drain any trailing log output after loop exit.
         with contextlib.suppress(Exception):
@@ -2011,6 +2050,10 @@ def cmd_train(
             exit_code = train_rc
 
         return exit_code
+    except BaseException as exc:
+        exit_code = 1
+        stop_reason = f"exception:{type(exc).__name__}"
+        raise
     finally:
         signal.signal(signal.SIGINT, prev_sigint)
         signal.signal(signal.SIGTERM, prev_sigterm)
@@ -2105,6 +2148,8 @@ def cmd_eval(
         source_desc = f"drive:{args.checkpoint_drive}"
         default_sess_base = f"eval-{Path(ckpt_drive_spec[1]).stem}"
     elif args.run_name:
+        if args.no_drive:
+            raise ValueError("--run-name requires Google Drive (omit --no-drive or pass --checkpoint-local)")
         run_name_clean = validate_run_name(args.run_name)
         if args.checkpoint_name:
             sub = drive_sync.validate_subpath(
@@ -2144,6 +2189,10 @@ def cmd_eval(
         preflight_tok["access_token"] = ""
         preflight_tok.clear()
 
+    tier_min_rate = TIER_MIN_RATE_CU_HR.get(args.gpu, TIER_MIN_RATE_CU_HR["L4"])
+    cu_cap_wall_secs = (float(args.cu_cap) / tier_min_rate) * 3600.0
+    effective_eval_timeout = min(EVAL_EXEC_TIMEOUT, float(args.max_wall_hours) * 3600.0, cu_cap_wall_secs)
+
     if args.dry_run:
         plan = {
             "mode": "eval",
@@ -2161,6 +2210,7 @@ def cmd_eval(
             "cu_cap": args.cu_cap,
             "balance_floor": args.balance_floor,
             "max_wall_hours": args.max_wall_hours,
+            "effective_timeout_secs": round(effective_eval_timeout, 2),
         }
         print(json.dumps(plan, indent=2, sort_keys=True), flush=True)
         return 0
@@ -2178,6 +2228,8 @@ def cmd_eval(
     session_may_exist = False
     wall_start_mono = time.monotonic()
     start_balance = float(start_usage["balance"])
+    eval_exit_code = 0
+    eval_stop_reason = "completed"
 
     try:
         write_json_atomic(
@@ -2281,7 +2333,7 @@ def cmd_eval(
                 "device": "cpu" if args.gpu.lower() == "none" else "auto",
                 "prefix": EVAL_JSON_PREFIX,
             },
-            timeout=min(EVAL_EXEC_TIMEOUT, float(args.max_wall_hours) * 3600.0),
+            timeout=effective_eval_timeout,
             max_retries=1,
         )
         eval_info = extract_prefixed_json(eval_out, EVAL_JSON_PREFIX)
@@ -2328,6 +2380,10 @@ def cmd_eval(
             flush=True,
         )
         return 0
+    except BaseException as exc:
+        eval_exit_code = 1
+        eval_stop_reason = f"exception:{type(exc).__name__}"
+        raise
     finally:
         teardown = _teardown_session(
             colab,
@@ -2353,6 +2409,8 @@ def cmd_eval(
                 "session_name": session_name,
                 "suite": args.suite,
                 "gpu": args.gpu,
+                "stop_reason": eval_stop_reason,
+                "exit_code": eval_exit_code,
                 "balance": final_usage["balance"],
                 **final_cu,
             },

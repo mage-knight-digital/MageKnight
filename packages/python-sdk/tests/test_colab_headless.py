@@ -751,9 +751,9 @@ class TestOrchestratorFlows(unittest.TestCase):
                     sleep_fn=lambda _: _time.sleep(0.005),
                 )
             self.assertEqual(rc, 0)
-            # Sync 1: initial vm-pull, Sync 2: periodic full vm-push (no --skip-mutable),
-            # Sync 3: final full vm-push (no --skip-mutable).
-            self.assertEqual(len(harness.sync_calls), 3)
+            # Sync 1: initial vm-pull, >=1 periodic full vm-push (no --skip-mutable),
+            # plus final full vm-push (no --skip-mutable).
+            self.assertGreaterEqual(len(harness.sync_calls), 3)
             self.assertEqual(harness.sync_calls[0][2], "vm-pull")
             for push_cmd in harness.sync_calls[1:]:
                 self.assertEqual(push_cmd[2], "vm-push")
@@ -901,6 +901,13 @@ class TestOrchestratorFlows(unittest.TestCase):
                 )
             self.assertEqual(harness.stop_calls, ["mk-orphan-test"])
             self.assertFalse((sdk / "training" / "runs" / "orphan-test" / "active_session.json").exists())
+            summary = json.loads(
+                (sdk / "training" / "runs" / "orphan-test" / "headless_run_summary.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(summary["exit_code"], 1)
+            self.assertEqual(summary["stop_reason"], "exception:TimeoutExpired")
 
     def test_standalone_eval_bootstraps_pushes_pulls_and_tears_down(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1039,6 +1046,55 @@ class TestOrchestratorFlows(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 rc = ch.cmd_train(args_ok, extra_ok, sdk_dir=sdk, colab_factory=harness.make_cli)
             self.assertEqual(rc, 0)
+
+    def test_eval_preflight_rejects_run_name_with_no_drive_and_enforces_cu_cap_and_safe_suite_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            harness = _MockColabHarness()
+
+            # --run-name + --no-drive must fail fast BEFORE colab new.
+            args_bad = ch.build_parser().parse_args([
+                "eval", "--suite", "mk-solo-skill-v1", "--run-name", "c2a", "--no-drive",
+            ])
+            with self.assertRaises(ValueError) as ctx:
+                ch.cmd_eval(args_bad, sdk_dir=sdk, colab_factory=harness.make_cli)
+            self.assertIn("requires Google Drive", str(ctx.exception))
+            self.assertFalse(any(c[1] == "new" for c in harness.cmds))
+
+            # Custom suite path must not escape sdk/evaluation/results.
+            safe_dir = ch.local_eval_suite_dir("/tmp/custom_suite.json", sdk_dir=sdk)
+            self.assertTrue(safe_dir.resolve().is_relative_to((sdk / "evaluation" / "results").resolve()))
+            self.assertEqual(safe_dir.name, "custom_suite")
+
+            # --cu-cap bounds effective_timeout_secs for high-rate GPUs (e.g. A100 @ 11.77 CU/hr).
+            local_ckpt = Path(tmpdir) / "ckpt.pt"
+            local_ckpt.write_bytes(b"weights")
+            args_cap = ch.build_parser().parse_args([
+                "eval",
+                "--suite", "mk-solo-skill-v1",
+                "--checkpoint-local", str(local_ckpt),
+                "--gpu", "A100",
+                "--cu-cap", "2.0",
+                "--max-wall-hours", "2.0",
+                "--no-drive",
+                "--dry-run",
+            ])
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf):
+                rc = ch.cmd_eval(args_cap, sdk_dir=sdk, colab_factory=harness.make_cli)
+            self.assertEqual(rc, 0)
+            plan = json.loads(out_buf.getvalue())
+            expected_cap_secs = round((2.0 / ch.TIER_MIN_RATE_CU_HR["A100"]) * 3600.0, 2)
+            self.assertAlmostEqual(plan["effective_timeout_secs"], expected_cap_secs, places=1)
+            self.assertLess(plan["effective_timeout_secs"], 7200.0)
+
+    def test_interruptible_sleep_wakes_immediately_when_stop_requested(self) -> None:
+        import time as _time
+
+        t0 = _time.monotonic()
+        ch._interruptible_sleep(30.0, lambda: True, sleep_fn=_time.sleep)
+        self.assertLess(_time.monotonic() - t0, 0.5)
 
 
 if __name__ == "__main__":

@@ -830,6 +830,10 @@ class DriveV3Client:
                     context_label=f"{cur_pref}/{name}" if cur_pref else name,
                 )
                 assert chosen is not None
+                if not name or name in (".", "..") or "/" in name or "\\" in name:
+                    raise RuntimeError(
+                        f"Refusing unsafe remote Drive filename {name!r} under {cur_pref or '<root>'}"
+                    )
                 rel = f"{cur_pref}/{name}" if cur_pref else name
                 if chosen.get("mimeType") == FOLDER_MIME:
                     queue.append((str(chosen["id"]), rel))
@@ -1283,7 +1287,7 @@ class DriveV3Client:
         existing_id: str | None = None
         if existing is not None and existing.get("mimeType") != FOLDER_MIME:
             rem_size = int(existing["size"]) if existing.get("size") is not None else -1
-            rem_sha = str(existing.get("sha256Checksum") or "").lower()
+            rem_sha = str(existing.get("sha256Checksum") or existing.get("sha256") or "").lower()
             is_identical = (
                 (source.size == 0 and rem_size == 0 and (not rem_sha or rem_sha == EMPTY_SHA256))
                 or (source.size > 0 and rem_size == source.size and rem_sha == source.sha256)
@@ -1427,36 +1431,21 @@ def sync_push(
     local_files = collect_local_sync_files(src_dir, skip_mutable=skip_mutable)
 
     # Sequentially pre-create artifact root + all required parent folders and pre-list
-    # their existing children BEFORE starting parallel uploads.
+    # the existing remote tree ONCE BEFORE starting parallel uploads.
     artifact_id = client.ensure_folder_path(root_parts)
     existing_remote_tree = client.list_tree_files(artifact_id)
     existing_manifest_item = existing_remote_tree.pop(MANIFEST_FILENAME, None)
 
     needed_dirs = sorted({tuple()} | {_split_rel_path(rel)[0] for _, rel in local_files})
     dir_ids: dict[tuple[str, ...], str] = {tuple(): artifact_id}
-    existing_by_dir: dict[tuple[str, ...], dict[str, dict[str, Any]]] = {}
-
     for rel_dir in needed_dirs:
-        fid = artifact_id if not rel_dir else client.ensure_folder_path(root_parts + list(rel_dir))
-        dir_ids[rel_dir] = fid
-        children = client.list_children(fid)
-        by_name: dict[str, list[dict[str, Any]]] = {}
-        for child in children:
-            if child.get("mimeType") != FOLDER_MIME:
-                by_name.setdefault(str(child["name"]), []).append(child)
-        existing_by_dir[rel_dir] = {}
-        for name, siblings in by_name.items():
-            chosen = client._pick_latest(
-                siblings,
-                context_label="/".join((*rel_dir, name)) if rel_dir else name,
-            )
-            if chosen is not None:
-                existing_by_dir[rel_dir][name] = chosen
+        if rel_dir:
+            dir_ids[rel_dir] = client.ensure_folder_path(root_parts + list(rel_dir))
 
     def _upload_one(local_path: Path, rel: str) -> dict[str, Any]:
         rel_dir, fname = _split_rel_path(rel)
         parent_id = dir_ids[rel_dir]
-        existing = existing_by_dir[rel_dir].get(fname)
+        existing = existing_remote_tree.get(rel)
         with snapshot_upload_source(
             local_path,
             rel,
@@ -1493,15 +1482,12 @@ def sync_push(
         inventory[rec["rel_path"]] = (int(rec["size"]), str(rec["sha256"]).lower())
 
     manifest_bytes = _build_manifest_bytes(clean_artifact, inventory)
-    manifest_existing = existing_by_dir[tuple()].get(MANIFEST_FILENAME)
-    if manifest_existing is None and existing_manifest_item is not None:
-        manifest_existing = existing_manifest_item
     manifest_rec = client.upload_bytes(
         manifest_bytes,
         parent_id=artifact_id,
         remote_name=MANIFEST_FILENAME,
         rel_label=MANIFEST_FILENAME,
-        existing_item=manifest_existing,
+        existing_item=existing_manifest_item,
         existing_checked=True,
     )
     manifest_rec["rel_path"] = MANIFEST_FILENAME
@@ -1621,7 +1607,17 @@ def sync_pull(
                     f"expected={exp_single_sha} remote={rem_sha}"
                 )
             target_sha = exp_single_sha or rem_sha
-            dst_file = (dest / str(sub_item["name"])) if dest.is_dir() else dest
+            if dest.is_dir():
+                remote_fname = str(sub_item["name"])
+                _validate_clean_posix_segments(
+                    remote_fname,
+                    label="remote Drive filename",
+                    min_segments=1,
+                    max_segments=1,
+                )
+                dst_file = dest / remote_fname
+            else:
+                dst_file = dest
             written, actual_sha, skipped = client.download_file(
                 str(sub_item["id"]),
                 dst_file,
@@ -1717,9 +1713,14 @@ def sync_pull(
             print(f"[drive_sync] WARNING: {msg}", file=sys.stderr, flush=True)
 
     dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
     jobs: list[tuple[str, str, Path, int, str]] = []
     for rel, rm in sorted(remote_files.items()):
-        jobs.append((rel, rm["id"], dest / rel, int(rm["size"]), str(rm["sha256"]).lower()))
+        clean_rel = validate_subpath(rel)
+        dst_fp = (dest_resolved / clean_rel).resolve()
+        if not dst_fp.is_relative_to(dest_resolved):
+            raise RuntimeError(f"Refusing path traversal outside destination for remote path {rel!r}")
+        jobs.append((clean_rel, rm["id"], dest / clean_rel, int(rm["size"]), str(rm["sha256"]).lower()))
 
     downloaded_files = 0
     skipped_files = 0

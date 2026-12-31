@@ -1015,6 +1015,30 @@ class TestDriveV3PushPullVerify(unittest.TestCase):
             finally:
                 client.close()
 
+    def test_pull_rejects_malicious_remote_path_traversal_filename(self) -> None:
+        state = _MockDriveState()
+        root_id = state.seed_folder("root", "mage-knight-rl")
+        runs_id = state.seed_folder(root_id, "runs")
+        evil_id = state.seed_folder(runs_id, "evil")
+        state.seed_file(evil_id, "../escape.txt", b"pwned")
+
+        with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            dst = td / "nested" / "dst"
+            client = _make_client(srv)
+            try:
+                with self.assertRaises(RuntimeError) as ctx:
+                    drive_sync.sync_pull(
+                        client,
+                        remote_prefix="mage-knight-rl",
+                        artifact="runs/evil",
+                        dest=dst,
+                    )
+                self.assertIn("unsafe remote drive filename", str(ctx.exception).lower())
+                self.assertFalse((td / "nested" / "escape.txt").exists())
+            finally:
+                client.close()
+
     def test_http_401_exits_42_and_errors_never_leak_token(self) -> None:
         state = _MockDriveState(expected_token=VALID_TOKEN)
         with _MockDriveServer(state) as srv, tempfile.TemporaryDirectory() as tmpdir:
