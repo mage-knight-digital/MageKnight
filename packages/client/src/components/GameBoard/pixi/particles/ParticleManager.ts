@@ -13,6 +13,7 @@ import { DropShadow } from "./shadows";
 import {
   ConquestStampEffect,
   DustBurstEffect,
+  LevelUpEffect,
   MiniDustBurstEffect,
   type MiniDustBurstOptions,
 } from "./dustEffects";
@@ -30,6 +31,7 @@ export class ParticleManager {
   private dustEffects: Set<DustBurstEffect> = new Set();
   private miniDustEffects: Set<MiniDustBurstEffect> = new Set();
   private conquestEffects: Set<ConquestStampEffect> = new Set();
+  private levelUpEffects: Set<LevelUpEffect> = new Set();
   private portalEffects: Set<PortalEffect> = new Set();
   private shadows: Map<string, DropShadow> = new Map();
   private ticker: Ticker | null = null;
@@ -67,6 +69,7 @@ export class ParticleManager {
       this.dustEffects.size === 0 &&
       this.miniDustEffects.size === 0 &&
       this.conquestEffects.size === 0 &&
+      this.levelUpEffects.size === 0 &&
       this.portalEffects.size === 0
     ) {
       return;
@@ -107,6 +110,13 @@ export class ParticleManager {
       }
     }
 
+    // Update level-up pillar & shockwave effects
+    for (const levelUp of this.levelUpEffects) {
+      if (!levelUp.update(deltaMs, nowMs)) {
+        this.levelUpEffects.delete(levelUp);
+      }
+    }
+
     // Update portal effects
     for (const portal of this.portalEffects) {
       if (!portal.update(deltaMs, nowMs)) {
@@ -123,6 +133,7 @@ export class ParticleManager {
     for (const d of this.dustEffects) total += d.getParticleCount();
     for (const d of this.miniDustEffects) total += d.getParticleCount();
     for (const c of this.conquestEffects) total += c.getParticleCount();
+    for (const l of this.levelUpEffects) total += l.getParticleCount();
     for (const p of this.portalEffects) total += p.getParticleCount();
     return total;
   }
@@ -135,6 +146,7 @@ export class ParticleManager {
       this.dustEffects.size +
       this.miniDustEffects.size +
       this.conquestEffects.size +
+      this.levelUpEffects.size +
       this.portalEffects.size
     );
   }
@@ -296,6 +308,22 @@ export class ParticleManager {
   }
 
   /**
+   * Create a Diablo 3-style golden Level Up celebration (light pillar + sweeping halo + shockwave)
+   */
+  levelUpBurst(
+    container: Container,
+    origin: PixelPosition,
+    onComplete?: () => void
+  ): LevelUpEffect {
+    const levelUp = new LevelUpEffect(container, origin, onComplete);
+    if (levelUp.isAlive()) {
+      this.levelUpEffects.add(levelUp);
+      this.enforceWorldParticleCap(levelUp);
+    }
+    return levelUp;
+  }
+
+  /**
    * Create magic sparkles effect
    */
   magicSparkles(
@@ -359,6 +387,11 @@ export class ParticleManager {
       conquest.destroy();
     }
     this.conquestEffects.clear();
+
+    for (const levelUp of this.levelUpEffects) {
+      levelUp.destroy();
+    }
+    this.levelUpEffects.clear();
 
     for (const portal of this.portalEffects) {
       portal.destroy();

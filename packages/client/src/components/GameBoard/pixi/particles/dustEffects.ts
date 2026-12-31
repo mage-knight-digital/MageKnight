@@ -98,12 +98,12 @@ export class MiniDustBurstEffect {
     const minLife2 = Math.min(maxLife2, Math.round(maxLife2 * 0.55));
 
     // Layer 1: Mid-ground dust puffs kicking cleanly outward around token rim
-    const baseOutward1 = warmOchre ? 42 : 8;
-    const randOutward1 = warmOchre ? 48 : 15;
-    const vyFactor1 = warmOchre ? 0.78 : 0.25;
-    const startSz1 = warmOchre ? 6 : 3;
-    const endSz1 = warmOchre ? 14 : 8;
-    const startAlpha1 = warmOchre ? 0.72 : 0.35;
+    const baseOutward1 = warmOchre ? 56 : 8;
+    const randOutward1 = warmOchre ? 58 : 15;
+    const vyFactor1 = warmOchre ? 0.85 : 0.25;
+    const startSz1 = warmOchre ? 9 : 3;
+    const endSz1 = warmOchre ? 22 : 8;
+    const startAlpha1 = warmOchre ? 0.8 : 0.35;
 
     for (let i = 0; i < layer1Count; i++) {
       const angle = (i / Math.max(1, layer1Count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
@@ -119,7 +119,7 @@ export class MiniDustBurstEffect {
         vy: Math.sin(angle) * outwardSpeed * vyFactor1,
         life,
         maxLife: maxLife1,
-        size: startSz1 + Math.random() * 2.5,
+        size: startSz1 + Math.random() * 3,
         startSize: startSz1,
         endSize: endSz1,
         color: layer1Palette[Math.floor(Math.random() * layer1Palette.length)] ?? layer1Palette[0],
@@ -137,12 +137,12 @@ export class MiniDustBurstEffect {
     }
 
     // Layer 2: Brighter foreground rim puffs
-    const baseOutward2 = warmOchre ? 52 : 12;
-    const randOutward2 = warmOchre ? 56 : 18;
-    const vyFactor2 = warmOchre ? 0.82 : 0.3;
-    const startSz2 = warmOchre ? 4.5 : 2;
-    const endSz2 = warmOchre ? 11 : 5;
-    const startAlpha2 = warmOchre ? 0.62 : 0.45;
+    const baseOutward2 = warmOchre ? 68 : 12;
+    const randOutward2 = warmOchre ? 64 : 18;
+    const vyFactor2 = warmOchre ? 0.88 : 0.3;
+    const startSz2 = warmOchre ? 7 : 2;
+    const endSz2 = warmOchre ? 17 : 5;
+    const startAlpha2 = warmOchre ? 0.72 : 0.45;
 
     for (let i = 0; i < layer2Count; i++) {
       const angle = (i / Math.max(1, layer2Count)) * Math.PI * 2 + 0.45 + (Math.random() - 0.5) * 0.5;
@@ -688,6 +688,288 @@ export class ConquestStampEffect {
       this.graphics
         .circle(s.x, s.y, s.size)
         .fill({ color: s.color, alpha });
+    }
+  }
+
+  destroy(): void {
+    if (!this.isActive) return;
+    this.isActive = false;
+    if (!this.container.destroyed && !this.graphics.destroyed) {
+      this.container.removeChild(this.graphics);
+    }
+    if (!this.graphics.destroyed) {
+      this.graphics.destroy();
+    }
+    if (this.onComplete) {
+      this.onComplete();
+    }
+  }
+}
+
+interface LevelUpMote {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: number;
+  life: number;
+  maxLife: number;
+  isDiamond: boolean;
+}
+
+const LEVEL_UP_SWEEP_MS = 240;
+const LEVEL_UP_SHOCKWAVE_MS = 500;
+const LEVEL_UP_TOTAL_MS = 780;
+const LEVEL_UP_REDUCED_MS = 220;
+const LEVEL_UP_MOTE_COLORS = [0xfffbe0, 0xffe680, 0xffcf40, 0xe8a825] as const;
+
+/**
+ * Diablo 3-inspired Level Up celebration rendered above the hero token (`layers.ui`):
+ * 1. Golden pillar of light slams down onto the hero.
+ * 2. Radiant elliptical halo ring sweeps top-to-bottom across the hero token (`0-240ms`).
+ * 3. On foot impact (`240ms`), dual golden shockwave rings explode outward across the hexes
+ *    with rising golden light motes and diamond sparks (`240-780ms`).
+ */
+export class LevelUpEffect {
+  private graphics: Graphics;
+  private isActive = true;
+  private readonly createdAt = performance.now();
+  private hasTicked = false;
+  private elapsedMs = 0;
+  private readonly reducedMotion: boolean;
+  private readonly durationMs: number;
+  private shockwaveSpawned = false;
+  private motes: LevelUpMote[] = [];
+  private onComplete?: () => void;
+
+  constructor(
+    private container: Container,
+    private center: PixelPosition,
+    onComplete?: () => void,
+  ) {
+    this.reducedMotion = prefersReducedMotion();
+    this.durationMs = this.reducedMotion ? LEVEL_UP_REDUCED_MS : LEVEL_UP_TOTAL_MS;
+    this.graphics = new Graphics();
+    this.graphics.label = "level-up-effect";
+    this.graphics.eventMode = "none";
+    this.container.addChild(this.graphics);
+    this.onComplete = onComplete;
+    this.render();
+  }
+
+  getParticleCount(): number {
+    return this.motes.length;
+  }
+
+  isAlive(): boolean {
+    return this.isActive;
+  }
+
+  private spawnShockwaveMotes(): void {
+    const count = scaleParticleCount(24, 6);
+    for (let i = 0; i < count; i++) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const startR = 54 + Math.random() * 14;
+      const radialSpeed = 120 + Math.random() * 150;
+      const maxLife = 360 + Math.random() * 180;
+      this.motes.push({
+        x: this.center.x + Math.cos(angle) * startR,
+        y: this.center.y + Math.sin(angle) * startR * 0.85,
+        vx: Math.cos(angle) * radialSpeed,
+        vy: Math.sin(angle) * radialSpeed * 0.78 - 35 - Math.random() * 45,
+        size: 3.0 + Math.random() * 3.0,
+        color: LEVEL_UP_MOTE_COLORS[i % LEVEL_UP_MOTE_COLORS.length]!,
+        life: maxLife,
+        maxLife,
+        isDiamond: i % 2 === 0,
+      });
+    }
+  }
+
+  update(deltaMs: number, nowMs?: number): boolean {
+    if (!this.isActive) return false;
+
+    let stepMs: number;
+    if (nowMs !== undefined) {
+      if (!this.hasTicked) {
+        this.hasTicked = true;
+        stepMs = Math.max(0, Math.min(deltaMs, nowMs - this.createdAt));
+      } else {
+        stepMs = Math.max(0, deltaMs);
+      }
+    } else {
+      stepMs = deltaMs;
+    }
+
+    this.elapsedMs += Math.max(0, stepMs);
+    const dt = Math.min(Math.max(0, stepMs), 100) / 1000;
+
+    if (!this.reducedMotion && !this.shockwaveSpawned && this.elapsedMs >= LEVEL_UP_SWEEP_MS) {
+      this.shockwaveSpawned = true;
+      this.spawnShockwaveMotes();
+    }
+
+    for (let i = this.motes.length - 1; i >= 0; i--) {
+      const m = this.motes[i];
+      if (!m) continue;
+      m.life -= stepMs;
+      if (m.life <= 0) {
+        const last = this.motes.length - 1;
+        if (i !== last) {
+          this.motes[i] = this.motes[last]!;
+        }
+        this.motes.pop();
+        continue;
+      }
+      m.vx *= 0.93;
+      m.vy = m.vy * 0.94 - 55 * dt;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+    }
+
+    if (this.elapsedMs >= this.durationMs && this.motes.length === 0) {
+      this.destroy();
+      return false;
+    }
+
+    this.render();
+    return true;
+  }
+
+  private render(): void {
+    const g = this.graphics;
+    g.clear();
+    const { x, y } = this.center;
+    const totalProgress = Math.min(1, this.elapsedMs / this.durationMs);
+
+    if (this.reducedMotion) {
+      const alpha = 0.72 * (1 - totalProgress);
+      if (alpha > 0.01) {
+        g.circle(x, y, 66).stroke({ color: 0xffd966, width: 5, alpha });
+        g.circle(x, y, 60).fill({ color: 0xfff6c2, alpha: alpha * 0.28 });
+      }
+      return;
+    }
+
+    const useGlow = shouldUseGlowHalos();
+
+    // 1. Vertical Golden Pillar of Light slamming down & dissolving skyward
+    const pillarAlpha =
+      totalProgress < 0.16
+        ? totalProgress / 0.16
+        : totalProgress < 0.45
+          ? 1
+          : Math.max(0, 1 - (totalProgress - 0.45) / 0.55);
+    if (pillarAlpha > 0.01) {
+      const beamHeight = 290;
+      const baseHalfW = 58 * (0.85 + Math.sin(Math.min(1, totalProgress * 2.2) * Math.PI) * 0.22);
+      const topHalfW = baseHalfW * 0.36;
+      const footY = y + 52;
+      const skyY = y - beamHeight;
+
+      if (useGlow) {
+        g.moveTo(x - baseHalfW * 1.45, footY)
+          .lineTo(x - topHalfW * 1.5, skyY)
+          .lineTo(x + topHalfW * 1.5, skyY)
+          .lineTo(x + baseHalfW * 1.45, footY)
+          .closePath();
+        g.fill({ color: 0xffc93c, alpha: pillarAlpha * 0.16 });
+      }
+      g.moveTo(x - baseHalfW, footY)
+        .lineTo(x - topHalfW, skyY)
+        .lineTo(x + topHalfW, skyY)
+        .lineTo(x + baseHalfW, footY)
+        .closePath();
+      g.fill({ color: 0xffd966, alpha: pillarAlpha * 0.34 });
+
+      g.moveTo(x - baseHalfW * 0.38, footY)
+        .lineTo(x - topHalfW * 0.3, skyY)
+        .lineTo(x + topHalfW * 0.3, skyY)
+        .lineTo(x + baseHalfW * 0.38, footY)
+        .closePath();
+      g.fill({ color: 0xfffbe0, alpha: pillarAlpha * 0.55 });
+    }
+
+    // 2. Top-to-Bottom Sweeping Golden Halo Ring (0 -> 240ms)
+    if (this.elapsedMs <= LEVEL_UP_SWEEP_MS + 40) {
+      const sweepT = Math.min(1, this.elapsedMs / LEVEL_UP_SWEEP_MS);
+      const sweepY = y - 78 + (78 + 54) * (sweepT * sweepT);
+      const sweepFade =
+        this.elapsedMs <= LEVEL_UP_SWEEP_MS
+          ? 0.96
+          : Math.max(0, 1 - (this.elapsedMs - LEVEL_UP_SWEEP_MS) / 40);
+      const rx = 68 + sweepT * 10;
+      const ry = 24 + sweepT * 6;
+      if (useGlow) {
+        g.ellipse(x, sweepY, rx, ry).stroke({
+          color: 0xffc93c,
+          width: 9,
+          alpha: sweepFade * 0.35,
+        });
+      }
+      g.ellipse(x, sweepY, rx, ry).stroke({
+        color: 0xfffbe0,
+        width: 3.8,
+        alpha: sweepFade,
+      });
+    }
+
+    // 3. Dual Golden Ground Shockwaves exploding outward on foot impact (240ms+)
+    const shockElapsed = this.elapsedMs - LEVEL_UP_SWEEP_MS;
+    if (shockElapsed >= 0 && shockElapsed < LEVEL_UP_SHOCKWAVE_MS) {
+      const t = shockElapsed / LEVEL_UP_SHOCKWAVE_MS;
+      const eased = 1 - Math.pow(1 - t, 3);
+      const r1 = 56 + (212 - 56) * eased;
+      const alpha1 = (1 - t) * 0.95;
+      const width1 = Math.max(1.4, 7 * (1 - t * 0.72));
+
+      if (useGlow) {
+        g.circle(x, y, r1).stroke({ color: 0xffc93c, width: width1 + 6, alpha: alpha1 * 0.28 });
+        if (t < 0.4) {
+          g.circle(x, y, r1 * 0.85).fill({
+            color: 0xffd966,
+            alpha: (1 - t / 0.4) * 0.22,
+          });
+        }
+      }
+      g.circle(x, y, r1).stroke({ color: 0xffcf40, width: width1, alpha: alpha1 });
+      g.circle(x, y, Math.max(4, r1 - 2.5)).stroke({
+        color: 0xfffbe0,
+        width: Math.max(1, width1 * 0.42),
+        alpha: alpha1 * 0.9,
+      });
+    }
+
+    const shock2Elapsed = shockElapsed - 65;
+    if (shock2Elapsed >= 0 && shock2Elapsed < LEVEL_UP_SHOCKWAVE_MS - 65) {
+      const t2 = shock2Elapsed / (LEVEL_UP_SHOCKWAVE_MS - 65);
+      const eased2 = 1 - Math.pow(1 - t2, 3);
+      const r2 = 46 + (175 - 46) * eased2;
+      const alpha2 = (1 - t2) * 0.82;
+      const width2 = Math.max(1, 4.2 * (1 - t2 * 0.7));
+      g.circle(x, y, r2).stroke({ color: 0xffe896, width: width2, alpha: alpha2 });
+    }
+
+    // 4. Radial Golden Motes & Diamond Sparks
+    for (let i = 0; i < this.motes.length; i++) {
+      const m = this.motes[i];
+      if (!m) continue;
+      const alpha = Math.max(0, m.life / m.maxLife);
+      const sz = m.size * (0.45 + alpha * 0.55);
+      if (m.isDiamond) {
+        g.moveTo(m.x, m.y - sz * 1.45)
+          .lineTo(m.x + sz * 0.85, m.y)
+          .lineTo(m.x, m.y + sz * 1.45)
+          .lineTo(m.x - sz * 0.85, m.y)
+          .closePath();
+        g.fill({ color: m.color, alpha });
+      } else {
+        if (useGlow) {
+          g.circle(m.x, m.y, sz * 1.8).fill({ color: m.color, alpha: alpha * 0.25 });
+        }
+        g.circle(m.x, m.y, sz).fill({ color: m.color, alpha });
+      }
     }
   }
 

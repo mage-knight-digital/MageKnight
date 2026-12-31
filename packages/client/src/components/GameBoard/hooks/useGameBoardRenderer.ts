@@ -27,6 +27,7 @@ import type {
 import type { CinematicSequence } from "../../../contexts/CinematicContext";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
 import type { PixelPosition, CameraState } from "../pixi/types";
+import { HEX_SIZE } from "../pixi/types";
 import {
   AnimationManager,
   Easing,
@@ -41,6 +42,7 @@ import {
   DEV_WORLD_VFX_CONQUEST_STAMP,
   DEV_WORLD_VFX_DAY_TO_NIGHT,
   DEV_WORLD_VFX_HERO_STEP,
+  DEV_WORLD_VFX_LEVEL_UP,
   DEV_WORLD_VFX_NIGHT_TO_DAY,
   DEV_WORLD_VFX_TILE_REVEAL,
   subscribeDevWorldVfxPreview,
@@ -357,20 +359,32 @@ export function useGameBoardRenderer({
             onComplete: () => {
               restoreScale();
               if (particleManager && !layers.particles.destroyed) {
-                particleManager.miniDustBurst(layers.particles, heroPixel, 30, undefined, {
-                  warmOchre: true,
-                  maxLifeMs: 380,
-                  baseCount: 10,
-                });
+                particleManager.miniDustBurst(
+                  layers.particles,
+                  heroPixel,
+                  Math.round(HEX_SIZE * 0.72),
+                  undefined,
+                  {
+                    warmOchre: true,
+                    maxLifeMs: 400,
+                    baseCount: 10,
+                  },
+                );
               }
             },
           });
         } else if (particleManager && !layers.particles.destroyed) {
-          particleManager.miniDustBurst(layers.particles, heroPixel, 30, undefined, {
-            warmOchre: true,
-            maxLifeMs: 380,
-            baseCount: 10,
-          });
+          particleManager.miniDustBurst(
+            layers.particles,
+            heroPixel,
+            Math.round(HEX_SIZE * 0.72),
+            undefined,
+            {
+              warmOchre: true,
+              maxLifeMs: 400,
+              baseCount: 10,
+            },
+          );
         }
       } else if (kind === DEV_WORLD_VFX_TILE_REVEAL && layers && world) {
         playSound("tileReveal");
@@ -378,6 +392,10 @@ export function useGameBoardRenderer({
           particleManager.dustBurst(layers.particles, heroPixel);
         }
         applyScreenShake(world, 6, 200);
+      } else if (kind === DEV_WORLD_VFX_LEVEL_UP && layers) {
+        if (particleManager && !layers.ui.destroyed) {
+          particleManager.levelUpBurst(layers.ui, heroPixel);
+        }
       }
     });
   }, [
@@ -389,6 +407,28 @@ export function useGameBoardRenderer({
     particleManagerRef,
     heroContainersRef,
   ]);
+
+  // Trigger Diablo 3-style golden Level Up pillar + shockwave on the hero token when the local player levels up.
+  const prevHeroLevelRef = useRef<{ readonly playerId: string; readonly level: number } | null>(null);
+  useEffect(() => {
+    if (!isInitialized) return;
+    const activePlayer =
+      (players ?? []).find((p) => p.id === myPlayerId) ?? (players ?? [])[0] ?? null;
+    if (!activePlayer) {
+      prevHeroLevelRef.current = null;
+      return;
+    }
+    const prev = prevHeroLevelRef.current;
+    prevHeroLevelRef.current = { playerId: activePlayer.id, level: activePlayer.level };
+    if (!prev || prev.playerId !== activePlayer.id || activePlayer.level <= prev.level) {
+      return;
+    }
+    const layers = layersRef.current;
+    const particleManager = particleManagerRef.current;
+    if (layers && !layers.ui.destroyed && particleManager && activePlayer.position) {
+      particleManager.levelUpBurst(layers.ui, hexToPixel(activePlayer.position));
+    }
+  }, [isInitialized, players, myPlayerId, layersRef, particleManagerRef]);
 
   // Map render effect: only re-runs when map structure, tiles, slots, enemies, or shields actually change
   useEffect(() => {
