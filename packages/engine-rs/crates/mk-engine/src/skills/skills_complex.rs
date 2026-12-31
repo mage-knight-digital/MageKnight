@@ -930,7 +930,7 @@ fn is_valid_flight_destination(
 /// Compute legal safe-space move destinations up to distance 2, sorted deterministically
 /// by `(move_cost, coord.q, coord.r)`.
 ///
-/// - Distance 0 (`include_stay == true`): current position with `move_cost: 0`.
+/// - Distance 0 (`include_stay == true`): current position with `move_cost: 0` if `is_safe_space`.
 /// - Distance 1 (`neighbors`): `move_cost: 0` if `is_safe_space` and not terrain-prohibited.
 /// - Distance 2 (`hexes_within_distance_2` minus distance <= 1): included only when
 ///   `dist2_move_cost` is `Some(cost)`, destination is a valid safe space, and at least one
@@ -949,7 +949,7 @@ pub(crate) fn safe_space_move_destinations(
     };
 
     let mut options = Vec::new();
-    if include_stay {
+    if include_stay && crate::movement::is_safe_space(state, player_idx, pos) {
         options.push(FlightOption {
             coord: pos,
             move_cost: 0,
@@ -1055,6 +1055,9 @@ pub(crate) fn execute_flight_destination(
         return Err("Flight: insufficient move points".to_string());
     }
     if option.coord == from {
+        if !crate::movement::is_safe_space(state, player_idx, option.coord) {
+            return Err("Flight: starting space is not a safe space".to_string());
+        }
         return Ok(());
     }
     if !is_valid_flight_destination(state, player_idx, option.coord) {

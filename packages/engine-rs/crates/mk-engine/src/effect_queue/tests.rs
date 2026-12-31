@@ -8053,6 +8053,53 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn druidic_staff_white_excludes_unsafe_starting_hex() {
+        let mountain = HexCoord::new(0, 0);
+        let safe_east = HexCoord::new(1, 0);
+        let mut state = test_state();
+        state.players[0].position = Some(mountain);
+        state.map.hexes.insert(mountain.key(), make_hex(mountain, Terrain::Mountain));
+        state.map.hexes.insert(safe_east.key(), make_hex(safe_east, Terrain::Plains));
+
+        // Direct 0-space execution on unsafe terrain must be rejected.
+        let stay_opt = mk_types::pending::FlightOption {
+            coord: mountain,
+            move_cost: 0,
+        };
+        assert!(
+            crate::skills::skills_complex::execute_flight_destination(
+                &mut state,
+                0,
+                &stay_opt,
+                None,
+            )
+            .is_err(),
+            "Must reject 0-space stay on unsafe Mountain"
+        );
+
+        // Only the adjacent safe Plains hex should be offered (single option auto-moves).
+        let options = crate::skills::skills_complex::safe_space_move_destinations(
+            &state,
+            0,
+            Some(0),
+            true,
+        );
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].coord, safe_east);
+        assert_eq!(options[0].move_cost, 0);
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffMove, None);
+        assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+        assert_eq!(state.players[0].position, Some(safe_east));
+
+        // Trapped on unsafe Mountain with no safe hexes within distance 2 -> unresolvable.
+        state.players[0].position = Some(mountain);
+        state.map.hexes.remove(&safe_east.key());
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffMove));
+    }
+
+    #[test]
     fn druidic_staff_white_gated_when_interacting_or_after_action() {
         for flag in [
             PlayerFlags::IS_INTERACTING,

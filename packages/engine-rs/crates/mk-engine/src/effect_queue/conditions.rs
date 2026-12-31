@@ -410,7 +410,13 @@ pub(crate) fn is_resolvable_with_context(
         }
         CardEffect::DruidicStaffMove => {
             super::artifacts::is_druidic_staff_move_allowed(state, player_idx)
-                && player.position.is_some()
+                && !crate::skills::skills_complex::safe_space_move_destinations(
+                    state,
+                    player_idx,
+                    Some(0),
+                    true,
+                )
+                .is_empty()
         }
         CardEffect::DruidicStaffPowered => true, // Always has at least Blue + Red
         CardEffect::GainAttackBowResolved { .. } => crate::pvp::is_in_any_combat(state),
