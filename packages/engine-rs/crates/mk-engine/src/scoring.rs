@@ -160,7 +160,7 @@ fn is_adventure_site(site_type: SiteType) -> bool {
 /// and tactic/spell holding zones (`sparing_power_stored`, `time_bending_set_aside_cards`).
 /// Temporary Mysterious Box banner attachments are excluded because the physical
 /// `mysterious_box` card already lives in `play_area`.
-pub(crate) fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &mk_types::ids::CardId> {
+pub fn owned_player_cards(player: &PlayerState) -> impl Iterator<Item = &mk_types::ids::CardId> {
     player
         .hand
         .iter()
@@ -209,11 +209,25 @@ pub fn count_player_deed_card_types(player: &PlayerState) -> (i32, i32, i32) {
     (spells, advanced_actions, artifacts)
 }
 
-/// Count wound cards owned by a player across all deck zones.
-pub(crate) fn count_player_wounds(player: &PlayerState) -> usize {
+/// Count wound cards owned by a player across all owned card zones.
+pub fn count_player_wounds(player: &PlayerState) -> usize {
     owned_player_cards(player)
         .filter(|c| c.as_str() == CARD_WOUND)
         .count()
+}
+
+/// Count `(total_cards, wounds)` owned by a player across all owned card zones
+/// in a single zero-allocation pass.
+pub fn count_player_cards_and_wounds(player: &PlayerState) -> (usize, usize) {
+    let mut total_cards = 0usize;
+    let mut wounds = 0usize;
+    for card_id in owned_player_cards(player) {
+        total_cards += 1;
+        if card_id.as_str() == CARD_WOUND {
+            wounds += 1;
+        }
+    }
+    (total_cards, wounds)
 }
 
 // =============================================================================
@@ -3072,5 +3086,51 @@ mod tests {
             .push(CardId::from(CARD_SNOWSTORM)); // spell
 
         assert_eq!(count_player_deed_card_types(player), (2, 1, 3));
+    }
+
+    #[test]
+    fn count_player_cards_and_wounds_covers_all_seven_zones_and_excludes_non_owned() {
+        use mk_data::cards::{
+            CARD_BANNER_OF_COURAGE, CARD_FIREBALL, CARD_INTIMIDATE, CARD_MARCH,
+            CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_SNOWSTORM, CARD_SWIFTNESS, CARD_WOUND,
+        };
+        use mk_types::ids::{CardId, UnitInstanceId};
+        use mk_types::state::BannerAttachment;
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player = &mut state.players[0];
+        player.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+        player.deck = vec![CardId::from(CARD_RAGE)];
+        player.discard = vec![CardId::from(CARD_SWIFTNESS)];
+        player.play_area = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_MYSTERIOUS_BOX),
+        ];
+        player.attached_banners.clear();
+        player.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_0"),
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            is_used_this_round: false,
+        });
+        // Temporary Mysterious Box copy must not double-count.
+        player.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_1"),
+            banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+            is_used_this_round: false,
+        });
+        player.tactic_state.sparing_power_stored =
+            vec![CardId::from(CARD_FIREBALL), CardId::from(CARD_WOUND)];
+        player.time_bending_set_aside_cards =
+            vec![CardId::from(CARD_SNOWSTORM), CardId::from(CARD_WOUND)];
+        // Excluded non-active zones.
+        player.removed_cards = vec![CardId::from(CARD_WOUND), CardId::from(CARD_INTIMIDATE)];
+        player.drafted_aa_cards = vec![CardId::from(CARD_INTIMIDATE)];
+
+        // 7 zones: hand(2) + deck(1) + discard(1) + play_area(2) + banners(1)
+        //        + sparing_power_stored(2) + time_bending_set_aside_cards(2) = 11 cards, 4 wounds.
+        let (total_cards, wounds) = count_player_cards_and_wounds(player);
+        assert_eq!(total_cards, 11);
+        assert_eq!(wounds, 4);
+        assert_eq!(wounds, count_player_wounds(player));
     }
 }

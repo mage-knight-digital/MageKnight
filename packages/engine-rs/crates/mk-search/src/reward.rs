@@ -5,7 +5,9 @@
 //! terminal scores.
 
 use mk_data::cards::CARD_WOUND;
-use mk_engine::scoring::{calculate_solo_live_score, SoloLiveScore};
+use mk_engine::scoring::{
+    calculate_solo_live_score, count_player_cards_and_wounds, SoloLiveScore,
+};
 use mk_types::state::GameState;
 
 use crate::config::SearchRewardConfig;
@@ -161,25 +163,11 @@ fn count_hand_wounds(player: &mk_types::state::PlayerState) -> i32 {
         .count() as i32
 }
 
-// WHY: Count `hand + deck + discard` to match `mk-env::SingleEnv::{full_deck_wound_count,
-// full_deck_card_count}` verbatim so search shaping aligns with checkpoints trained in `mk-env`.
+// WHY: Delegate to `mk_engine::scoring::count_player_cards_and_wounds` so search shaping stays
+// in exact parity with `mk-env`, `mk-python`, `mk-features`, and official scoring.
 fn compute_wound_potential(player: &mk_types::state::PlayerState, wound_shaping_k: f32) -> f32 {
-    let wounds = player
-        .hand
-        .iter()
-        .filter(|c| c.as_str() == CARD_WOUND)
-        .count()
-        + player
-            .deck
-            .iter()
-            .filter(|c| c.as_str() == CARD_WOUND)
-            .count()
-        + player
-            .discard
-            .iter()
-            .filter(|c| c.as_str() == CARD_WOUND)
-            .count();
-    let total_cards = (player.hand.len() + player.deck.len() + player.discard.len()).max(1);
+    let (total_cards, wounds) = count_player_cards_and_wounds(player);
+    let total_cards = total_cards.max(1);
     let ratio = wounds as f32 / total_cards as f32;
     -wound_shaping_k * ratio * ratio
 }
@@ -246,5 +234,69 @@ mod tests {
         // -0.1 (step) + 4.0 (fame) - 2.0 (1 new wound) + 5.0 (scenario trigger)
         // + 3.0 (terminal_end) + 0.8 (0.2 * 4 fame) + 1.0 (2 non-wound cards * 0.5) = 11.7
         assert!((tr.reward - 11.7).abs() < 1e-5, "got {}", tr.reward);
+    }
+
+    #[test]
+    fn wound_potential_covers_all_owned_card_zones_without_double_counting_mysterious_box() {
+        use mk_data::cards::{CARD_BANNER_OF_COURAGE, CARD_MYSTERIOUS_BOX, CARD_RAGE};
+        use mk_types::ids::UnitInstanceId;
+        use mk_types::state::BannerAttachment;
+
+        let mut state = create_solo_game(11, Hero::Arythea);
+        let p = &mut state.players[0];
+        p.hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_WOUND),
+        ];
+        p.deck = vec![CardId::from(CARD_BANNER_OF_COURAGE)];
+        p.discard.clear();
+        p.play_area.clear();
+        p.attached_banners.clear();
+        p.tactic_state.sparing_power_stored.clear();
+        p.time_bending_set_aside_cards.clear();
+
+        let base = compute_wound_potential(p, 10.0);
+        // 1 wound / 4 cards = 0.25 -> -10 * 0.0625 = -0.625
+        assert!((base - (-0.625)).abs() < 1e-6, "got {base}");
+
+        // Move non-wound to play_area -> unchanged.
+        let moved = p.hand.remove(0);
+        p.play_area.push(moved);
+        assert!(
+            (compute_wound_potential(p, 10.0) - base).abs() < 1e-6,
+            "moving non-wound to play_area must not change wound_potential"
+        );
+
+        // Move wound to time_bending_set_aside_cards, banner to attached_banners,
+        // non-wound to sparing_power_stored -> still 1 wound / 4 cards.
+        let wound = p.hand.remove(1);
+        p.time_bending_set_aside_cards.push(wound);
+        let banner = p.deck.remove(0);
+        p.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_0"),
+            banner_id: banner,
+            is_used_this_round: false,
+        });
+        let stored = p.hand.remove(0);
+        p.tactic_state.sparing_power_stored.push(stored);
+        assert!(
+            (compute_wound_potential(p, 10.0) - base).abs() < 1e-6,
+            "moving cards across owned zones must preserve wound_potential"
+        );
+
+        // Physical Mysterious Box in play_area + temporary attachment counts as 1 card (total = 5).
+        p.play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+        p.attached_banners.push(BannerAttachment {
+            unit_instance_id: UnitInstanceId::from("unit_box"),
+            banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+            is_used_this_round: false,
+        });
+        let expected_with_box = -10.0 * (1.0f32 / 5.0f32).powi(2);
+        assert!(
+            (compute_wound_potential(p, 10.0) - expected_with_box).abs() < 1e-6,
+            "Mysterious Box must not double-count; got {}",
+            compute_wound_potential(p, 10.0)
+        );
     }
 }

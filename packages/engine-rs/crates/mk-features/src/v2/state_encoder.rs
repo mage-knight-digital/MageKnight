@@ -27,7 +27,7 @@ use mk_engine::modifiers::{modifier_applies_to_in_state, ModifierTarget};
 use mk_engine::movement::{
     city_level_at, evaluate_move_step, get_effective_site_type, get_terrain_cost, has_wall_between,
 };
-use mk_engine::scoring::conquered_city_count;
+use mk_engine::scoring::{conquered_city_count, count_player_cards_and_wounds};
 use mk_types::enums::{
     BasicManaColor, CombatPhase, CombatType, Element, EnemyAbilityType, EnemyColor, Faction,
     ManaColor, ResistanceElement, ScenarioEndTrigger, TimeOfDay, UnitState,
@@ -516,20 +516,9 @@ fn append_player_economy_scalars(state: &GameState, player: &PlayerState, out: &
         .iter()
         .filter(|c| c.as_str() == CARD_WOUND)
         .count() as f32;
-    let total_wounds = wounds_in_hand
-        + player
-            .deck
-            .iter()
-            .chain(player.tactic_state.sparing_power_stored.iter())
-            .chain(player.discard.iter())
-            .filter(|c| c.as_str() == CARD_WOUND)
-            .count() as f32;
-    let total_cards = (player.hand.len()
-        + player.deck.len()
-        + player.tactic_state.sparing_power_stored.len()
-        + player.discard.len()) as f32;
-    let wound_ratio = if total_cards > 0.0 {
-        scale(total_wounds / total_cards, 1.0)
+    let (total_cards, total_wounds) = count_player_cards_and_wounds(player);
+    let wound_ratio = if total_cards > 0 {
+        scale(total_wounds as f32 / total_cards as f32, 1.0)
     } else {
         0.0
     };

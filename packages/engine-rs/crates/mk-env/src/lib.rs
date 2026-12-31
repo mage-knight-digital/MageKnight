@@ -29,7 +29,7 @@ use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::scoring::{
     calculate_final_scores, calculate_solo_live_score, conquered_city_count,
-    count_player_deed_card_types,
+    count_player_cards_and_wounds, count_player_deed_card_types, count_player_wounds,
 };
 use mk_engine::undo::UndoStack;
 use mk_features::{EncodedStep, EncodedStepV2};
@@ -442,18 +442,14 @@ impl SingleEnv {
             .count() as i32
     }
 
-    /// Total wound cards across hand + deck + discard (full deck).
+    /// Total wound cards across all owned card zones.
     fn full_deck_wound_count(&self) -> i32 {
-        let p = &self.state.players[0];
-        (p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-            + p.deck.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-            + p.discard.iter().filter(|c| c.as_str() == CARD_WOUND).count()) as i32
+        count_player_wounds(&self.state.players[0]) as i32
     }
 
-    /// Total cards across hand + deck + discard (full deck).
+    /// Total cards across all owned card zones.
     fn full_deck_card_count(&self) -> i32 {
-        let p = &self.state.players[0];
-        (p.hand.len() + p.deck.len() + p.discard.len()) as i32
+        count_player_cards_and_wounds(&self.state.players[0]).0 as i32
     }
 
     /// Check if the player is on a hex they haven't visited before.
@@ -951,9 +947,9 @@ pub struct StepResult {
     pub wasted_move_points: Vec<i32>,
     /// (N,) — whether the player backtracked to a hex already visited this turn (0 or 1)
     pub backtrack_moves: Vec<i32>,
-    /// (N,) — total wound cards in full deck (hand + deck + discard) after stepping
+    /// (N,) — total wound cards across all owned card zones after stepping
     pub wound_counts: Vec<i32>,
-    /// (N,) — total cards in full deck (hand + deck + discard) after stepping
+    /// (N,) — total cards across all owned card zones after stepping
     pub total_card_counts: Vec<i32>,
     /// (N,) — whether each env is currently in combat after stepping
     pub in_combat: Vec<bool>,
@@ -3134,6 +3130,100 @@ mod tests {
         assert_eq!(
             drill_actions.actions.len() as i32,
             drill_env.action_counts()[1]
+        );
+    }
+
+    #[test]
+    fn step_batch_total_cards_and_wounds_stay_conserved_across_play_area_and_combat_drill_exit() {
+        use mk_types::scoring::POINTS_PER_WOUND;
+
+        let mut env = VecEnv::new(test_config(1, 42, 50));
+        // Select a tactic to enter PlayerTurns.
+        let tactic_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::SelectTactic { .. }))
+            .expect("SelectTactic should be legal at round start");
+        let r_tactic = env.step_batch(&[tactic_idx as i32]);
+        let initial_total = r_tactic.total_card_counts[0];
+        assert_eq!(initial_total, 16);
+
+        // Seed a wound in hand so wound_counts is non-zero before playing a card.
+        env.envs[0]
+            .state
+            .players[0]
+            .hand
+            .push(mk_types::ids::CardId::from(CARD_WOUND));
+        let expected_total = initial_total + 1;
+        let expected_wounds = 1;
+
+        let play_idx = env.envs[0]
+            .action_set
+            .actions
+            .iter()
+            .position(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+            .expect("a sideways play should be legal");
+        let r_play = env.step_batch(&[play_idx as i32]);
+        assert!(!env.envs[0].state.players[0].play_area.is_empty());
+        assert_eq!(
+            r_play.total_card_counts[0], expected_total,
+            "playing a card into play_area must not shrink total_card_counts"
+        );
+        assert_eq!(r_play.wound_counts[0], expected_wounds);
+        assert_eq!(
+            r_play.wound_counts[0],
+            count_player_wounds(&env.envs[0].state.players[0]) as i32
+        );
+
+        // CombatDrill ends immediately on combat exit while played cards are still in play_area.
+        let drill_scenario = TrainingScenario::CombatDrill {
+            enemy_tokens: vec![format_enemy_token_id(ENEMY_DIGGERS, 1)],
+            is_fortified: false,
+            hand_override: None,
+            extra_cards: None,
+            units: None,
+            skills: None,
+            crystals: None,
+            player_level: None,
+            city_color: None,
+        };
+        let mut drill_env = VecEnv::new(VecEnvConfig {
+            scenario: drill_scenario,
+            ..test_config(1, 42, 500)
+        });
+        let drill_initial_total = drill_env.envs[0].full_deck_card_count();
+        let mut saw_play_area_on_done = false;
+        let mut done_res = None;
+        for _ in 0..200 {
+            let play_action = drill_env.envs[0]
+                .action_set
+                .actions
+                .iter()
+                .position(|a| matches!(a, LegalAction::PlayCardSideways { .. } | LegalAction::PlayCardBasic { .. } | LegalAction::PlayCardPowered { .. }))
+                .unwrap_or(0);
+            // Capture whether play_area was non-empty before stepping if it finishes on this step.
+            let had_play_area = !drill_env.envs[0].state.players[0].play_area.is_empty();
+            let res = drill_env.step_batch(&[play_action as i32]);
+            if res.dones[0] {
+                saw_play_area_on_done = had_play_area;
+                done_res = Some(res);
+                break;
+            }
+        }
+        let done = done_res.expect("CombatDrill should finish within 200 steps");
+        assert!(
+            saw_play_area_on_done,
+            "test must finish CombatDrill with cards in play_area"
+        );
+        assert_eq!(
+            done.total_card_counts[0], drill_initial_total,
+            "terminal CombatDrill total_card_counts must include play_area cards"
+        );
+        assert_eq!(
+            done.wound_counts[0] * POINTS_PER_WOUND,
+            done.achievement_categories[0][5],
+            "terminal wound_counts must match GreatestBeating achievement category"
         );
     }
 }

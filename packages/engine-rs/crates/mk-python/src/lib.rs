@@ -21,7 +21,9 @@ use mk_engine::client_state::to_client_state;
 use mk_engine::combat_search::{search_combat, CombatSearchConfig};
 use mk_engine::commerce_search::{search_commerce, CommerceSearchConfig};
 use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
-use mk_engine::scoring::calculate_final_scores;
+use mk_engine::scoring::{
+    calculate_final_scores, count_player_cards_and_wounds, count_player_wounds,
+};
 use mk_engine::setup::{create_solo_game_with_scenario, place_initial_tiles};
 use mk_engine::undo::UndoStack;
 use mk_env::training_scenario::validate_solo_scenario_config;
@@ -567,18 +569,14 @@ impl GameEngine {
             .count() as i32
     }
 
-    /// Total wound cards across hand + deck + discard (full deck).
+    /// Total wound cards across all owned card zones.
     fn full_deck_wound_count(&self) -> i32 {
-        let p = &self.state.players[self.player_idx];
-        (p.hand.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-            + p.deck.iter().filter(|c| c.as_str() == CARD_WOUND).count()
-            + p.discard.iter().filter(|c| c.as_str() == CARD_WOUND).count()) as i32
+        count_player_wounds(&self.state.players[self.player_idx]) as i32
     }
 
-    /// Total cards across hand + deck + discard (full deck).
+    /// Total cards across all owned card zones.
     fn full_deck_card_count(&self) -> i32 {
-        let p = &self.state.players[self.player_idx];
-        (p.hand.len() + p.deck.len() + p.discard.len()) as i32
+        count_player_cards_and_wounds(&self.state.players[self.player_idx]).0 as i32
     }
 
     /// Current round number.
