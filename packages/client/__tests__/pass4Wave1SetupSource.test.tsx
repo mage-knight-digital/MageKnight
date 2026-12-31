@@ -64,12 +64,10 @@ import {
 import {
   CARD_ARYTHEA_BATTLE_VERSATILITY,
   CARD_ARYTHEA_MANA_PULL,
-  CARD_AXE_THROW,
   CARD_BRAEVALAR_DRUIDIC_PATHS,
   CARD_BRAEVALAR_ONE_WITH_THE_LAND,
   CARD_GOLDYX_CRYSTAL_JOY,
   CARD_GOLDYX_WILL_FOCUS,
-  CARD_KRANG_BATTLE_RAGE,
   CARD_KRANG_RUTHLESS_COERCION,
   CARD_KRANG_SAVAGE_HARVESTING,
   CARD_NOROWAS_NOBLE_MANNERS,
@@ -113,23 +111,15 @@ function rotatePoint(x: number, y: number, rad: number) {
 
 describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & Unified Source", () => {
   describe("1. Hero signature card metadata, visual preview & 340px zoom lightbox", () => {
-    it("documents all 16 canonical signature cards across all 7 heroes (including Wolfhawk Axe Throw and Krang Battle Rage) and fixes Krang variant copy", () => {
+    it("documents all 14 canonical signature cards across all 7 heroes and fixes Krang variant copy", () => {
       let totalCards = 0;
       const expectedCardIds = {
         [HERO_ARYTHEA]: [CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL],
         [HERO_TOVAK]: [CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT],
         [HERO_GOLDYX]: [CARD_GOLDYX_WILL_FOCUS, CARD_GOLDYX_CRYSTAL_JOY],
         [HERO_NOROWAS]: [CARD_NOROWAS_NOBLE_MANNERS, CARD_NOROWAS_REJUVENATE],
-        [HERO_WOLFHAWK]: [
-          CARD_WOLFHAWK_SWIFT_REFLEXES,
-          CARD_WOLFHAWK_TIRELESSNESS,
-          CARD_AXE_THROW,
-        ],
-        [HERO_KRANG]: [
-          CARD_KRANG_SAVAGE_HARVESTING,
-          CARD_KRANG_RUTHLESS_COERCION,
-          CARD_KRANG_BATTLE_RAGE,
-        ],
+        [HERO_WOLFHAWK]: [CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOLFHAWK_TIRELESSNESS],
+        [HERO_KRANG]: [CARD_KRANG_SAVAGE_HARVESTING, CARD_KRANG_RUTHLESS_COERCION],
         [HERO_BRAEVALAR]: [CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_BRAEVALAR_DRUIDIC_PATHS],
       } as const;
 
@@ -146,17 +136,15 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         }
       }
 
-      expect(totalCards).toBe(16);
-      expect(metaFor(HERO_WOLFHAWK).signatureCards.map((c) => c.cardId)).toContain(CARD_AXE_THROW);
-      expect(metaFor(HERO_KRANG).signatureCards.map((c) => c.cardId)).toContain(
-        CARD_KRANG_BATTLE_RAGE,
-      );
+      expect(totalCards).toBe(14);
+      expect(metaFor(HERO_WOLFHAWK).signatureCards.map((c) => c.name)).not.toContain("Axe Throw");
+      expect(metaFor(HERO_KRANG).signatureCards.map((c) => c.name)).not.toContain("Battle Rage");
 
-      // Krang expansion catalog copy no longer mentions Arythea's Battle Versatility
+      // Krang expansion catalog copy lists only official signature cards
       const krangSummary = VARIANT_CATALOG[EXPANSION_KRANG].ledgerSummary;
       expect(krangSummary).toContain("Savage Harvesting");
       expect(krangSummary).toContain("Ruthless Coercion");
-      expect(krangSummary).toContain("Battle Rage");
+      expect(krangSummary).not.toContain("Battle Rage");
       expect(krangSummary).not.toContain("Battle Versatility");
     });
 
@@ -165,22 +153,24 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
       try {
         expect(dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]')).toBeNull();
 
-        const axeBtn = dom.query(`[data-testid="signature-card-${CARD_AXE_THROW}"]`) as HTMLButtonElement | null;
-        expect(axeBtn).not.toBeNull();
-        expect(axeBtn?.textContent).toContain("Axe Throw");
-        expect(axeBtn?.textContent).toContain("Replaces Concentration");
-        expect(axeBtn?.textContent).toContain("Move 2 or Ranged Attack 1");
-        expect(axeBtn?.textContent).toContain("Ranged Attack 3 (+1 Fame per enemy defeated)");
+        const swiftBtn = dom.query(
+          `[data-testid="signature-card-${CARD_WOLFHAWK_SWIFT_REFLEXES}"]`,
+        ) as HTMLButtonElement | null;
+        expect(swiftBtn).not.toBeNull();
+        expect(swiftBtn?.textContent).toContain("Swift Reflexes");
+        expect(swiftBtn?.textContent).toContain("Replaces Swiftness");
+        expect(swiftBtn?.textContent).toContain("Move 2");
+        expect(swiftBtn?.textContent).toContain("Ranged Attack 3 or Block 3");
 
         // Focus card button, click -> opens zoom lightbox portal and moves focus into dialog
         act(() => {
-          axeBtn?.focus();
-          axeBtn?.click();
+          swiftBtn?.focus();
+          swiftBtn?.click();
         });
         const zoom = dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]');
         expect(zoom).not.toBeNull();
-        expect(zoom?.textContent).toContain("Axe Throw");
-        expect(zoom?.textContent).toContain("Ranged Attack 3 (+1 Fame per enemy defeated)");
+        expect(zoom?.textContent).toContain("Swift Reflexes");
+        expect(zoom?.textContent).toContain("Ranged Attack 3 or Block 3");
 
         // Close button receives initial focus and Tab stays contained inside dialog
         const closeBtn = dom.happyWindow.document.body.querySelector(
@@ -197,11 +187,11 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
 
         // Close button dismisses lightbox and restores focus to triggering card button
         act(() => closeBtn?.click());
-        expect(dom.happyWindow.document.activeElement as unknown).toBe(axeBtn);
+        expect(dom.happyWindow.document.activeElement as unknown).toBe(swiftBtn);
         expect(dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]')).toBeNull();
 
         // Re-open and dismiss with Escape key
-        act(() => axeBtn?.click());
+        act(() => swiftBtn?.click());
         expect(dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]')).not.toBeNull();
         act(() => {
           dom.happyWindow.dispatchEvent(
@@ -211,7 +201,7 @@ describe("Pass 4 Wave 1: Setup UX, Visual Signature Cards, Cartographic Maps & U
         expect(dom.happyWindow.document.body.querySelector('[data-testid="signature-card-zoom"]')).toBeNull();
 
         // Re-open and dismiss via backdrop click
-        act(() => axeBtn?.click());
+        act(() => swiftBtn?.click());
         const backdrop = dom.happyWindow.document.body.querySelector(
           '[data-testid="signature-card-zoom"]',
         ) as HTMLElement | null;

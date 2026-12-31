@@ -228,7 +228,7 @@ define_card_group!(
 define_card_group!(
     /// Look up a hero-specific basic action card by ID.
     fn get_hero_card,
-    /// All 16 hero-specific basic action card IDs.
+    /// All 16 hero-specific basic action card IDs (14 official + 2 inert legacy Ymirgh cards kept for CARD_VOCAB stability).
     pub const HERO_CARD_IDS,
     [
         CARD_ARYTHEA_BATTLE_VERSATILITY => ("arythea_battle_versatility", arythea_battle_versatility),
@@ -239,12 +239,14 @@ define_card_group!(
         CARD_WOLFHAWK_TIRELESSNESS => ("wolfhawk_tirelessness", wolfhawk_tirelessness),
         CARD_KRANG_SAVAGE_HARVESTING => ("krang_savage_harvesting", krang_savage_harvesting),
         CARD_KRANG_RUTHLESS_COERCION => ("krang_ruthless_coercion", krang_ruthless_coercion),
+        // WHY: Unofficial Ymirgh fan card excluded from Krang's starting deck, kept inert in HERO_CARD_IDS so CARD_VOCAB (v30) indices do not shift and invalidate existing v6/v30 RL checkpoints.
         CARD_KRANG_BATTLE_RAGE => ("krang_battle_rage", krang_battle_rage),
         CARD_BRAEVALAR_ONE_WITH_THE_LAND => ("braevalar_one_with_the_land", braevalar_one_with_the_land),
         CARD_BRAEVALAR_DRUIDIC_PATHS => ("braevalar_druidic_paths", braevalar_druidic_paths),
         CARD_TOVAK_INSTINCT => ("tovak_instinct", tovak_instinct),
         CARD_GOLDYX_CRYSTAL_JOY => ("goldyx_crystal_joy", goldyx_crystal_joy),
         CARD_NOROWAS_REJUVENATE => ("norowas_rejuvenate", norowas_rejuvenate),
+        // WHY: Unofficial Ymirgh fan card excluded from Wolfhawk's starting deck, kept inert in HERO_CARD_IDS so CARD_VOCAB (v30) indices do not shift and invalidate existing v6/v30 RL checkpoints.
         CARD_AXE_THROW => ("axe_throw", axe_throw),
         CARD_ARYTHEA_MANA_PULL => ("arythea_mana_pull", arythea_mana_pull),
     ]

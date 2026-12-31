@@ -34,10 +34,8 @@ export const CARD_NOROWAS_NOBLE_MANNERS: CardId = "norowas_noble_manners";
 export const CARD_NOROWAS_REJUVENATE: CardId = "norowas_rejuvenate";
 export const CARD_WOLFHAWK_SWIFT_REFLEXES: CardId = "wolfhawk_swift_reflexes";
 export const CARD_WOLFHAWK_TIRELESSNESS: CardId = "wolfhawk_tirelessness";
-export const CARD_AXE_THROW: CardId = "axe_throw";
 export const CARD_KRANG_SAVAGE_HARVESTING: CardId = "krang_savage_harvesting";
 export const CARD_KRANG_RUTHLESS_COERCION: CardId = "krang_ruthless_coercion";
-export const CARD_KRANG_BATTLE_RAGE: CardId = "krang_battle_rage";
 export const CARD_BRAEVALAR_ONE_WITH_THE_LAND: CardId = "braevalar_one_with_the_land";
 export const CARD_BRAEVALAR_DRUIDIC_PATHS: CardId = "braevalar_druidic_paths";
 
@@ -313,14 +311,6 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         basicSummary: "Move 2",
         poweredSummary: "Move 4 and Draw 1 card",
       },
-      {
-        cardId: CARD_AXE_THROW,
-        name: "Axe Throw",
-        manaColor: MANA_WHITE,
-        replacesLabel: "Replaces Concentration",
-        basicSummary: "Move 2 or Ranged Attack 1",
-        poweredSummary: "Ranged Attack 3 (+1 Fame per enemy defeated)",
-      },
     ],
     playstyle: "Agile lone blade specializing in swift movement, ranged strikes, and solo tempo.",
   },
@@ -344,14 +334,6 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         replacesLabel: "Replaces Threaten",
         basicSummary: "Influence 2",
         poweredSummary: "Influence 7 and -2 Reputation",
-      },
-      {
-        cardId: CARD_KRANG_BATTLE_RAGE,
-        name: "Battle Rage",
-        manaColor: MANA_RED,
-        replacesLabel: "Replaces Rage",
-        basicSummary: "Attack 2 or Block 2",
-        poweredSummary: "Attack 5 and take 1 Wound",
       },
     ],
     playstyle: "Fierce orc shaman trading reputation and rough terrain for explosive aggression.",

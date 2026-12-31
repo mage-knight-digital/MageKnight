@@ -10,10 +10,10 @@ use mk_types::rng::RngState;
 use mk_types::scoring::ExpansionId;
 
 use crate::cards::{
-    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL, CARD_AXE_THROW,
+    CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_ARYTHEA_MANA_PULL,
     CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CONCENTRATION,
     CARD_CRYSTALLIZE, CARD_DETERMINATION, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
-    CARD_IMPROVISATION, CARD_KRANG_BATTLE_RAGE, CARD_KRANG_RUTHLESS_COERCION,
+    CARD_IMPROVISATION, CARD_KRANG_RUTHLESS_COERCION,
     CARD_KRANG_SAVAGE_HARVESTING, CARD_MANA_DRAW, CARD_MARCH, CARD_NOROWAS_NOBLE_MANNERS,
     CARD_NOROWAS_REJUVENATE, CARD_PROMISE, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS,
     CARD_THREATEN, CARD_TOVAK_COLD_TOUGHNESS, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY,
@@ -236,11 +236,6 @@ fn hero_replacements(hero: Hero) -> &'static [Replacement] {
                 to: CARD_WOLFHAWK_TIRELESSNESS,
                 expansion: None,
             },
-            Replacement {
-                from: CARD_CONCENTRATION,
-                to: CARD_AXE_THROW,
-                expansion: None,
-            },
         ],
         Hero::Krang => &[
             Replacement {
@@ -251,11 +246,6 @@ fn hero_replacements(hero: Hero) -> &'static [Replacement] {
             Replacement {
                 from: CARD_THREATEN,
                 to: CARD_KRANG_RUTHLESS_COERCION,
-                expansion: None,
-            },
-            Replacement {
-                from: CARD_RAGE,
-                to: CARD_KRANG_BATTLE_RAGE,
                 expansion: None,
             },
         ],
@@ -344,6 +334,7 @@ pub const LEVEL_1_COMMAND_TOKENS: u32 = 1;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cards::{CARD_AXE_THROW, CARD_KRANG_BATTLE_RAGE};
 
     fn has_card(deck: &[CardId], card_id: &str) -> bool {
         deck.iter().any(|c| c.as_str() == card_id)
@@ -410,24 +401,33 @@ mod tests {
     }
 
     #[test]
-    fn krang_deck_replaces_three_cards() {
-        let deck = build_starting_deck(Hero::Krang);
-        assert_eq!(deck.len(), 16);
-        let rage_count = deck.iter().filter(|c| c.as_str() == CARD_RAGE).count();
-        assert_eq!(rage_count, 1);
-        assert!(has_card(&deck, CARD_KRANG_BATTLE_RAGE));
-        assert!(has_card(&deck, CARD_KRANG_SAVAGE_HARVESTING));
-        assert!(has_card(&deck, CARD_KRANG_RUTHLESS_COERCION));
+    fn krang_deck_replaces_two_cards() {
+        for expansions in [&[][..], &ALL_EXPANSIONS[..]] {
+            let deck = build_starting_deck_for_expansions(Hero::Krang, expansions);
+            let count = |id: &str| deck.iter().filter(|c| c.as_str() == id).count();
+            assert_eq!(deck.len(), 16);
+            assert_eq!(count(CARD_KRANG_SAVAGE_HARVESTING), 1);
+            assert_eq!(count(CARD_KRANG_RUTHLESS_COERCION), 1);
+            assert_eq!(count(CARD_RAGE), 2);
+            assert_eq!(count(CARD_MARCH), 1);
+            assert_eq!(count(CARD_THREATEN), 0);
+            assert!(!has_card(&deck, CARD_KRANG_BATTLE_RAGE));
+        }
     }
 
     #[test]
-    fn wolfhawk_deck_has_axe_throw() {
-        let deck = build_starting_deck_for_expansions(Hero::Wolfhawk, &[ExpansionId::LostLegion]);
-        assert_eq!(deck.len(), 16);
-        assert!(has_card(&deck, CARD_WOLFHAWK_SWIFT_REFLEXES));
-        assert!(has_card(&deck, CARD_WOLFHAWK_TIRELESSNESS));
-        assert!(has_card(&deck, CARD_AXE_THROW));
-        assert!(!has_card(&deck, CARD_CONCENTRATION));
+    fn wolfhawk_deck_replaces_two_cards() {
+        for expansions in [&[][..], &ALL_EXPANSIONS[..]] {
+            let deck = build_starting_deck_for_expansions(Hero::Wolfhawk, expansions);
+            let count = |id: &str| deck.iter().filter(|c| c.as_str() == id).count();
+            assert_eq!(deck.len(), 16);
+            assert_eq!(count(CARD_WOLFHAWK_SWIFT_REFLEXES), 1);
+            assert_eq!(count(CARD_WOLFHAWK_TIRELESSNESS), 1);
+            assert_eq!(count(CARD_CONCENTRATION), 1);
+            assert_eq!(count(CARD_SWIFTNESS), 1);
+            assert_eq!(count(CARD_STAMINA), 1);
+            assert!(!has_card(&deck, CARD_AXE_THROW));
+        }
     }
 
     #[test]
