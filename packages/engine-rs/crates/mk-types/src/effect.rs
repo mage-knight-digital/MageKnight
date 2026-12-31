@@ -192,7 +192,6 @@ pub enum EffectType {
 
     // === Endless Gem Pouch ===
     RollForCrystals,
-    ResolveCrystalRollChoice,
 
     // === Shapeshift ===
     ShapeshiftResolve,
