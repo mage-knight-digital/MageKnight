@@ -417,6 +417,12 @@ pub enum ModifierEffect {
     IgnoreNextWound,
     /// Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds from hand when combat ends.
     VampiricChalicePending,
+    /// Krang Savage Harvesting: after each hex move this turn, may discard a non-wound
+    /// card for a crystal of its color (or any basic color for an Artifact).
+    /// `remaining: Some(1)` for Basic (once per turn), `None` for Powered (every space).
+    SavageHarvesting {
+        remaining: Option<u32>,
+    },
 }
 
 /// Burning Shield mode.
@@ -645,6 +651,17 @@ impl ModifierEffect {
             ModifierEffect::IgnoreNextWound => Some("Ignore next 1 wound".to_string()),
             ModifierEffect::VampiricChalicePending => {
                 Some("After combat, discard up to 4 wounds from hand".to_string())
+            }
+            ModifierEffect::SavageHarvesting {
+                remaining: Some(1),
+            } => Some("Once this turn on move: discard a card for a crystal".to_string()),
+            ModifierEffect::SavageHarvesting {
+                remaining: Some(n),
+            } => Some(format!(
+                "{n}x this turn on move: discard a card for a crystal"
+            )),
+            ModifierEffect::SavageHarvesting { remaining: None } => {
+                Some("On each move this turn: discard a card for a crystal".to_string())
             }
             ModifierEffect::ColdToughnessBlock { element } => Some(format!(
                 "+1 {} Block per enemy ability, resistance, or attack color",

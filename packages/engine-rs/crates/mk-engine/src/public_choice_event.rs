@@ -146,7 +146,8 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::RecruitmentBonus { .. }
             | ModifierEffect::UnitCombatBonus { .. }
             | ModifierEffect::UnitArmorBonus { .. }
-            | ModifierEffect::BannerGloryFameTracking { .. } => effect.describe(),
+            | ModifierEffect::BannerGloryFameTracking { .. }
+            | ModifierEffect::SavageHarvesting { .. } => effect.describe(),
             _ => None,
         },
         CardEffect::DiscardCost { then_effect, .. } => {

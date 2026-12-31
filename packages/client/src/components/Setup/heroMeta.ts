@@ -324,8 +324,8 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         name: "Savage Harvesting",
         manaColor: MANA_GREEN,
         replacesLabel: "Replaces March",
-        basicSummary: "Move 2",
-        poweredSummary: "Move 4 and -1 Reputation",
+        basicSummary: "Move 2; once on move, discard a card for a crystal",
+        poweredSummary: "Move 4; on each move, discard a card for a crystal",
       },
       {
         cardId: CARD_KRANG_RUTHLESS_COERCION,

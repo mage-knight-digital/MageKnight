@@ -1236,6 +1236,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
     let mut rush_of_adrenaline_count = 0usize;
     let mut influence_to_block_count = 0usize;
     let mut sideways_value_count = 0usize;
+    let mut savage_harvesting_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1264,6 +1265,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
             ModifierEffect::RushOfAdrenalineActive { .. } => rush_of_adrenaline_count += 1,
             ModifierEffect::InfluenceToBlockConversion { .. } => influence_to_block_count += 1,
             ModifierEffect::SidewaysValue { .. } => sideways_value_count += 1,
+            ModifierEffect::SavageHarvesting { .. } => savage_harvesting_count += 1,
             ModifierEffect::SingleCardElement { .. }
             | ModifierEffect::SingleCardRanged
             | ModifierEffect::PhysicalAttackSourceBonus { .. }
@@ -1301,6 +1303,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
         && rush_of_adrenaline_count <= 1
         && influence_to_block_count <= 1
         && sideways_value_count <= 1
+        && savage_harvesting_count <= 1
     {
         encoded.sort_unstable();
     }

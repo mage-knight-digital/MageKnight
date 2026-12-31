@@ -1393,6 +1393,7 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids,
             optional,
+            ..
         } => {
             if *optional && choice_index == 0 {
                 Some(Sem::Skip)

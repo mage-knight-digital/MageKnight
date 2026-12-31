@@ -3,7 +3,8 @@ use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
     CARD_BOW_OF_STARSDAWN, CARD_CHARM, CARD_CHILL,
-    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
+    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DIAMOND_RING, CARD_DRUIDIC_STAFF,
+    CARD_EMERALD_RING, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
     CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
     CARD_MIND_READ, CARD_MIST_FORM,
@@ -10859,4 +10860,118 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 CardEffect::GainBlock { amount: 11, element: Element::Fire },
             ]
         ));
+    }
+
+    #[test]
+    fn discard_for_crystal_ring_artifact_offers_four_colors() {
+        for ring_id in [
+            CARD_RUBY_RING,
+            CARD_SAPPHIRE_RING,
+            CARD_DIAMOND_RING,
+            CARD_EMERALD_RING,
+        ] {
+            let mut state = test_state();
+            state.players[0].hand = vec![CardId::from(ring_id)];
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
+
+            match queue.drain(&mut state, 0) {
+                DrainResult::NeedsChoice { options, .. } => {
+                    assert!(
+                        matches!(
+                            options.as_slice(),
+                            [
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
+                            ]
+                        ),
+                        "Expected 4-color crystal choice for {ring_id}"
+                    );
+                }
+                other => panic!("Expected 4-color crystal choice for {ring_id}, got {other:?}"),
+            }
+            assert_eq!(state.players[0].discard, vec![CardId::from(ring_id)]);
+            assert!(state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+            assert_eq!(state.players[0].crystals.red, 0);
+            assert_eq!(state.players[0].crystals.blue, 0);
+            assert_eq!(state.players[0].crystals.green, 0);
+            assert_eq!(state.players[0].crystals.white, 0);
+        }
+    }
+
+    #[test]
+    fn discard_for_crystal_multi_card_ring_artifact_offers_four_colors_and_non_artifact_is_fixed() {
+        // Multi-card choice: discarding Ruby Ring opens 4-color crystal choice; pick Blue -> Blue crystal.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RUBY_RING), CardId::from(CARD_MARCH)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DiscardForCrystal { optional: true }, None);
+
+        let DrainResult::NeedsChoice { options, resolution, continuation } =
+            queue.drain(&mut state, 0)
+        else {
+            panic!("Expected NeedsChoice for multi-card DiscardForCrystal");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|q| ContinuationEntry {
+                    effect: q.effect,
+                    source_card_id: q.source_card_id,
+                })
+                .collect(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+
+        // index 0 = Skip, index 1 = CARD_RUBY_RING
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.red, 0);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(
+                    choice.options.as_slice(),
+                    [
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
+                    ]
+                ));
+            }
+            other => panic!("Expected 4-color crystal choice after discarding Ruby Ring, got {other:?}"),
+        }
+        // Pick index 1 = Blue
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.red, 0);
+        assert!(state.players[0].pending.active.is_none());
+
+        // Non-artifact colored card (March = Green) immediately grants Green crystal.
+        let mut non_art_state = test_state();
+        non_art_state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        let mut q2 = EffectQueue::new();
+        q2.push(CardEffect::DiscardForCrystal { optional: true }, None);
+        let DrainResult::NeedsChoice { options, resolution, .. } = q2.drain(&mut non_art_state, 0)
+        else {
+            panic!("Expected NeedsChoice");
+        };
+        non_art_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+        resolve_pending_choice(&mut non_art_state, 0, 1).unwrap();
+        assert_eq!(non_art_state.players[0].crystals.green, 1);
+        assert!(non_art_state.players[0].pending.active.is_none());
     }

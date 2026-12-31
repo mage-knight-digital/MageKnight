@@ -5,7 +5,7 @@ use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::modifier::*;
-use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+use mk_types::pending::{ActivePending, ChoiceResolution, DeferredPending, PendingChoice};
 use mk_types::state::*;
 
 use super::{ResolveChoiceError, ResolveResult};
@@ -247,21 +247,159 @@ pub(super) fn attack_element_to_element(ae: AttackElement) -> Element {
     }
 }
 
+/// Return the fixed crystal color gained when discarding `def`, or `None` when the player
+/// may choose any basic crystal color (all Artifacts — including colored Rings — and colorless cards).
+pub(super) fn discard_crystal_color(
+    def: &mk_data::cards::CardDefinition,
+) -> Option<BasicManaColor> {
+    if def.card_type == DeedCardType::Artifact {
+        None
+    } else {
+        def.color.to_basic_mana_color()
+    }
+}
+
+/// 4-color crystal choice options in canonical `ALL_BASIC_MANA_COLORS` order.
+pub(super) fn four_color_crystal_options() -> Vec<CardEffect> {
+    ALL_BASIC_MANA_COLORS
+        .into_iter()
+        .map(|color| CardEffect::GainCrystal { color: Some(color) })
+        .collect()
+}
+
+fn non_wound_hand_cards(player: &PlayerState) -> Vec<CardId> {
+    player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .cloned()
+        .collect()
+}
+
+fn active_savage_harvesting_info(
+    state: &GameState,
+    player_idx: usize,
+) -> Option<(bool, Option<CardId>)> {
+    let player_id = &state.players[player_idx].id;
+    let mut has_unlimited = false;
+    let mut has_limited = false;
+    let mut source_card_id = None;
+    for modifier in &state.active_modifiers {
+        if !crate::modifiers::modifier_applies_to_player(modifier, player_id) {
+            continue;
+        }
+        if let ModifierEffect::SavageHarvesting { remaining } = modifier.effect {
+            if source_card_id.is_none() {
+                if let ModifierSource::Card { ref card_id, .. } = modifier.source {
+                    source_card_id = Some(card_id.clone());
+                }
+            }
+            match remaining {
+                None => has_unlimited = true,
+                Some(n) if n > 0 => has_limited = true,
+                Some(_) => {}
+            }
+        }
+    }
+    if !has_unlimited && !has_limited {
+        return None;
+    }
+    // Only consume a limited Basic charge when no unlimited Powered charge covers this turn.
+    Some((!has_unlimited, source_card_id))
+}
+
+/// Decrement (or remove at 1) the first remaining finite `SavageHarvesting` charge for `player_idx`.
+pub(super) fn consume_one_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    let player_id = state.players[player_idx].id.clone();
+    let Some(pos) = state.active_modifiers.iter().position(|modifier| {
+        crate::modifiers::modifier_applies_to_player(modifier, &player_id)
+            && matches!(
+                modifier.effect,
+                ModifierEffect::SavageHarvesting { remaining: Some(n) } if n > 0
+            )
+    }) else {
+        return;
+    };
+    if let ModifierEffect::SavageHarvesting {
+        remaining: Some(ref mut n),
+    } = state.active_modifiers[pos].effect
+    {
+        if *n <= 1 {
+            state.active_modifiers.remove(pos);
+        } else {
+            *n -= 1;
+        }
+    }
+}
+
+/// Trigger Savage Harvesting after a normal hex move succeeds.
+/// Defers behind an active blocking pending (e.g. `ChallengeRampagingSelection`) rather than
+/// overwriting it. Skips during PvP combat because `legal_actions` does not enumerate attacker
+/// `pending.active` while `state.pvp_combat.is_some()`.
+pub(crate) fn trigger_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    if state.pvp_combat.is_some() {
+        return;
+    }
+    let Some((consume_savage_harvesting, source_card_id)) =
+        active_savage_harvesting_info(state, player_idx)
+    else {
+        return;
+    };
+    let eligible_card_ids = non_wound_hand_cards(&state.players[player_idx]);
+    if eligible_card_ids.is_empty() {
+        return;
+    }
+    if state.players[player_idx].pending.active.is_some() {
+        let deferred = &mut state.players[player_idx].pending.deferred;
+        if !deferred
+            .iter()
+            .any(|d| matches!(d, DeferredPending::SavageHarvesting))
+            && !deferred.is_full()
+        {
+            deferred.push(DeferredPending::SavageHarvesting);
+        }
+        return;
+    }
+    let options = vec![CardEffect::Noop; eligible_card_ids.len() + 1];
+    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: source_card_id,
+        skill_id: None,
+        unit_instance_id: None,
+        options,
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::DiscardForCrystalSelect {
+            eligible_card_ids,
+            optional: true,
+            consume_savage_harvesting,
+        },
+    }));
+}
+
+/// Promote a deferred `SavageHarvesting` trigger once `ChallengeRampagingSelection` finishes.
+pub(crate) fn promote_deferred_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    if state.players[player_idx].pending.active.is_some() {
+        return;
+    }
+    let Some(pos) = state.players[player_idx]
+        .pending
+        .deferred
+        .iter()
+        .position(|d| matches!(d, DeferredPending::SavageHarvesting))
+    else {
+        return;
+    };
+    state.players[player_idx].pending.deferred.remove(pos);
+    trigger_savage_harvesting(state, player_idx);
+}
+
 /// DiscardForCrystal: discard a non-wound card from hand to gain a crystal of card's color.
 pub(super) fn apply_discard_for_crystal(
     state: &mut GameState,
     player_idx: usize,
     optional: bool,
 ) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find non-wound cards in hand
-    let eligible: Vec<CardId> = player
-        .hand
-        .iter()
-        .filter(|c| c.as_str() != CARD_WOUND)
-        .cloned()
-        .collect();
+    let eligible = non_wound_hand_cards(&state.players[player_idx]);
 
     if eligible.is_empty() {
         // No eligible cards — skip (whether optional or not, nothing to discard)
@@ -293,17 +431,11 @@ pub(super) fn apply_discard_for_crystal(
                 .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
         }
         if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-            if let Some(basic) = def.color.to_basic_mana_color() {
+            if let Some(basic) = discard_crystal_color(&def) {
                 crate::mana::gain_crystal(&mut state.players[player_idx], basic);
             } else {
-                // Colorless artifact — need color choice
-                let crystal_options = vec![
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
-                ];
-                return ResolveResult::NeedsChoice(crystal_options);
+                // Artifact (colorless or colored Ring) or colorless card — need color choice
+                return ResolveResult::NeedsChoice(four_color_crystal_options());
             }
         }
         return ResolveResult::Applied;
@@ -314,6 +446,7 @@ pub(super) fn apply_discard_for_crystal(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: card_ids,
             optional,
+            consume_savage_harvesting: false,
         },
     )
 }
