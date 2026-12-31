@@ -155,8 +155,7 @@ MageKnight/
 │   │       └── mk-combat-search/   # Exhaustive DFS vs MCTS combat tree search benchmark
 │   ├── client/                 # React 19 + PixiJS v8 hex-map UI & replay viewer
 │   ├── shared/                 # Static game data catalogs, hex/terrain utils, narration & UI constants
-│   ├── python-sdk/             # PPO/REINFORCE training, evaluation suites, TensorBoard tools
-│   └── mage-dev/               # Trace generation and developer debugging CLI
+│   └── python-sdk/             # PPO/REINFORCE training, evaluation suites, TensorBoard tools
 ├── docs/                       # Consolidated rules reference, effect specs, and design notes
 └── monitoring/                 # Prometheus + Grafana observability stack
 ```

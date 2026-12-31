@@ -2,7 +2,7 @@
 
 > **Status:** Finalized v2 — decisions locked in, GitHub Epic (`#1208`) and 25 sub-issues (`#1209`–`#1233`) created and linked with sub-issue & `blocked by` dependencies on the `MageKnight Development` project board.
 > **Parent Epic:** `#1208` — *Epic: Codebase Health & Architecture Refactoring*
-> **Scope:** Full monorepo audit across `packages/engine-rs`, `packages/python-sdk`, `packages/shared`, `packages/client`, `packages/mage-dev`, and CI/tooling.
+> **Scope:** Full monorepo audit across `packages/engine-rs`, `packages/python-sdk`, `packages/shared`, `packages/client`, and CI/tooling.
 > **Audience:** Human maintainer + parallel coding agents executing independent workstreams in git worktrees.
 
 ---
@@ -21,7 +21,6 @@ The Rust engine core is **fundamentally well-engineered** (65K prod LOC, 66K tes
 - **Python HRL stack:** **Delete** the broken, untested HRL stack (`goal_tracker.py`, `hrl_policy.py`, `hrl_runner.py`, `_train_hrl` — 1.6K LOC) (`#1218`).
 - **Wire protocol pipeline:** Run a first-principles **RFC (`#1220`)** designing the Rust-anchored protocol (type codegen, runtime `protocol_version` across independent Docker deploys, CI breaking-change guard, retiring obsolete TS schemas) — while **immediately** adding CI `tsc --noEmit` and narrowing `GameAction` strictly to `LegalAction` (`#1219`).
 - **Write-only combat mechanics & Client Debug Panel:** Tracked as dedicated tickets — `#1213` for the 5 write-only combat mechanics, `#1214` for redesigning the Debug Panel on dev-gated Rust `mk-server` commands (deleting the broken TS debug tabs in `#1217`).
-- **`packages/mage-dev`:** Deprioritized (candidate for future removal; untouched by this plan).
 
 ---
 
@@ -174,4 +173,3 @@ flowchart TD
 - `packages/python-sdk`'s `evaluation/`, `cli/evaluate.py`, `sim/rl/mcts.py`, and `viewer/`.
 - `crates/rl-core` & `crates/mk-adapter` — untouched until RFC `#1221` decides the exact single-`VecEnv` target architecture.
 - Inline `#[cfg(test)]` blocks in `end_turn.rs` / `card_play.rs` / `movement.rs` (cosmetic only).
-- `packages/mage-dev` (deprioritized; candidate for future removal).

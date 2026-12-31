@@ -74,7 +74,6 @@ Read the relevant scoped guide when working inside a subsystem:
 | `packages/client/` | React + PixiJS frontend |
 | `packages/shared/` | Shared UI types, hex/terrain utils, Rust event narration |
 | `packages/python-sdk/` | Python/PyO3 RL training & replay viewer → **[packages/python-sdk/AGENTS.md](packages/python-sdk/AGENTS.md)** |
-| `packages/mage-dev/` | Dev tooling for trace generation and debugging |
 | `e2e/` | Playwright end-to-end suite → **[e2e/AGENTS.md](e2e/AGENTS.md)** |
 | `docs/README.md` | Board-game rules (`docs/rules/`), expansion/mechanic specs (`docs/reference/`), and design notes (`docs/design/`) |
 | `.coderabbit/instructions/` | Path-scoped review invariants (`mk-engine`, `rust-idioms`, `client-and-shared`, `test-integrity`, `anti-slop`) |
