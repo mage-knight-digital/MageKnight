@@ -100,10 +100,13 @@ pub(super) fn energy_flow_rival_order(
     let mut seen = std::collections::BTreeSet::new();
 
     if let Some(caster_pos) = state.turn_order.iter().position(|id| id == caster_id) {
-        let len = state.turn_order.len();
-        for offset in 1..len {
-            let id = &state.turn_order[(caster_pos + offset) % len];
-            if active_rival_ids.contains(id) && seen.insert(id) {
+        for idx in crate::cooperative_assault::round_order_participants(
+            state,
+            caster_pos + 1,
+            |id| active_rival_ids.contains(id),
+        ) {
+            let id = &state.players[idx].id;
+            if seen.insert(id) {
                 ordered.push(id.clone());
             }
         }

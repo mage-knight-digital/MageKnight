@@ -26,6 +26,30 @@ pub enum ResolveChoiceError {
     InternalError(String),
 }
 
+fn try_install_energy_flow_rival_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice: PendingChoice,
+    remaining_rival_ids: &[mk_types::ids::PlayerId],
+    max_level: u8,
+) -> Option<PendingChoice> {
+    let Some((options, next_resolution)) =
+        super::spells::next_energy_flow_rival_choice(state, remaining_rival_ids, max_level)
+    else {
+        return Some(choice);
+    };
+    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: choice.card_id,
+        skill_id: choice.skill_id,
+        unit_instance_id: choice.unit_instance_id,
+        options,
+        continuation: choice.continuation,
+        movement_bonus_applied: choice.movement_bonus_applied,
+        resolution: next_resolution,
+    }));
+    None
+}
+
 pub(super) fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
     // Encounter-wide stashes (Volkare attack, sequential coop assault, and coop Step 8)
     // keep their own stash across multiple actions and restore only when control returns.
@@ -335,20 +359,10 @@ pub(crate) fn resolve_pending_choice_with_undo(
             let max_level = super::spells::energy_flow_rival_max_level(heal);
             super::spells::ready_caster_unit_for_energy_flow(state, player_idx, unit_idx, heal);
             let rivals = super::spells::energy_flow_rival_order(state, player_idx);
-            if let Some((options, next_resolution)) =
-                super::spells::next_energy_flow_rival_choice(state, &rivals, max_level)
+            match try_install_energy_flow_rival_choice(state, player_idx, choice, &rivals, max_level)
             {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::Choice(PendingChoice {
-                        card_id: source_card_id,
-                        skill_id: choice.skill_id,
-                        unit_instance_id: choice.unit_instance_id,
-                        options,
-                        continuation: choice.continuation,
-                        movement_bonus_applied: choice.movement_bonus_applied,
-                        resolution: next_resolution,
-                    }));
-                return Ok(());
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
             }
         }
         ChoiceResolution::EnergyFlowSpendRivalUnit {
@@ -373,22 +387,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     }
                 }
             }
-            if let Some((options, next_resolution)) = super::spells::next_energy_flow_rival_choice(
+            match try_install_energy_flow_rival_choice(
                 state,
+                player_idx,
+                choice,
                 remaining_rival_ids,
                 *max_level,
             ) {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::Choice(PendingChoice {
-                        card_id: source_card_id,
-                        skill_id: choice.skill_id,
-                        unit_instance_id: choice.unit_instance_id,
-                        options,
-                        continuation: choice.continuation,
-                        movement_bonus_applied: choice.movement_bonus_applied,
-                        resolution: next_resolution,
-                    }));
-                return Ok(());
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
             }
         }
         ChoiceResolution::ManaBoltTokenSelect { ref token_options } => {

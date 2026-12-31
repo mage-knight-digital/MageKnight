@@ -26,6 +26,22 @@ use mk_types::{
     state::{GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit},
 };
 
+const INST_P0_U0: &str = "p0_u0";
+const INST_P0_U1: &str = "p0_u1";
+const INST_P0_L4: &str = "p0_l4";
+const INST_P1_U0: &str = "p1_u0";
+const INST_P1_L1: &str = "p1_l1";
+const INST_P1_L2: &str = "p1_l2";
+const INST_P1_L3: &str = "p1_l3";
+const INST_P1_L4: &str = "p1_l4";
+const INST_P1_HEALTHY: &str = "p1_healthy";
+const INST_P1_WOUNDED: &str = "p1_wounded";
+const INST_P1_BONDS: &str = "p1_bonds";
+const INST_P2_U0: &str = "p2_u0";
+const INST_P2_SPENT: &str = "p2_spent";
+const INST_P2_L3: &str = "p2_l3";
+const INST_P3_U0: &str = "p3_u0";
+
 fn make_unit(
     instance_id: &str,
     unit_id: &str,
@@ -123,10 +139,10 @@ fn energy_flow_basic_2p_prompts_rival_unit_spending() {
     give_mana_token(&mut state, 0, ManaColor::Green);
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
 
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -174,7 +190,7 @@ fn energy_flow_and_steal_enforce_level_boundaries_while_caster_can_ready_level_4
         }
         // Caster's own Spent + Wounded Level IV unit MUST be eligible to ready (and heal on Energy Steal).
         state.players[0].units.push(make_unit(
-            "p0_l4",
+            INST_P0_L4,
             UNIT_ALTEM_GUARDIANS,
             4,
             UnitState::Spent,
@@ -182,28 +198,28 @@ fn energy_flow_and_steal_enforce_level_boundaries_while_caster_can_ready_level_4
         ));
         // Rival holds Ready Level I, II, III, and IV units.
         state.players[1].units.push(make_unit(
-            "p1_l1",
+            INST_P1_L1,
             UNIT_PEASANTS,
             1,
             UnitState::Ready,
             false,
         ));
         state.players[1].units.push(make_unit(
-            "p1_l2",
+            INST_P1_L2,
             UNIT_UTEM_GUARDSMEN,
             2,
             UnitState::Ready,
             false,
         ));
         state.players[1].units.push(make_unit(
-            "p1_l3",
+            INST_P1_L3,
             UNIT_FIRE_MAGES,
             3,
             UnitState::Ready,
             false,
         ));
         state.players[1].units.push(make_unit(
-            "p1_l4",
+            INST_P1_L4,
             UNIT_ALTEM_MAGES,
             4,
             UnitState::Ready,
@@ -274,7 +290,7 @@ fn energy_flow_and_steal_enforce_level_boundaries_while_caster_can_ready_level_4
     assert!(!powered.players[0].units[0].wounded);
     assert_eq!(
         powered.players[0].units_healed_this_turn,
-        vec![UnitInstanceId::from("p0_l4")]
+        vec![UnitInstanceId::from(INST_P0_L4)]
     );
     assert_eq!(
         choice_options(&powered, 0),
@@ -315,31 +331,31 @@ fn energy_flow_targets_wounded_and_bonds_of_loyalty_rival_units_with_distinct_la
     state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
 
     // Duplicate unit IDs: healthy vs wounded, plus a Bonds of Loyalty unit.
     state.players[1].units.push(make_unit(
-        "p1_healthy",
+        INST_P1_HEALTHY,
         UNIT_UTEM_GUARDSMEN,
         2,
         UnitState::Ready,
         false,
     ));
     state.players[1].units.push(make_unit(
-        "p1_wounded",
+        INST_P1_WOUNDED,
         UNIT_UTEM_GUARDSMEN,
         2,
         UnitState::Ready,
         true,
     ));
     state.players[1].units.push(make_unit(
-        "p1_bonds",
+        INST_P1_BONDS,
         UNIT_SHOCKTROOPS,
         2,
         UnitState::Ready,
         false,
     ));
-    state.players[1].bonds_of_loyalty_unit_instance_id = Some(UnitInstanceId::from("p1_bonds"));
+    state.players[1].bonds_of_loyalty_unit_instance_id = Some(UnitInstanceId::from(INST_P1_BONDS));
 
     let mut queue = EffectQueue::new();
     queue.push(
@@ -371,7 +387,7 @@ fn energy_flow_targets_wounded_and_bonds_of_loyalty_rival_units_with_distinct_la
     assert_eq!(spent_bonds.players[1].units[2].state, UnitState::Spent);
     assert_eq!(
         spent_bonds.players[1].bonds_of_loyalty_unit_instance_id,
-        Some(UnitInstanceId::from("p1_bonds"))
+        Some(UnitInstanceId::from(INST_P1_BONDS))
     );
 }
 
@@ -392,20 +408,20 @@ fn energy_flow_4p_2v2_teammate_skip_eliminated_auto_skip_continuation_and_undo()
     // P0 has 2 spent units; P1 (teammate) has Ready L1; P2 (eliminated) has Ready L1; P3 has Ready L2.
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
     state.players[0]
         .units
-        .push(make_unit("p0_u1", UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U1, UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, false));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
     state.players[2].flags.insert(PlayerFlags::ELIMINATED);
     state.players[2]
         .units
-        .push(make_unit("p2_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P2_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
     state.players[3]
         .units
-        .push(make_unit("p3_u0", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
+        .push(make_unit(INST_P3_U0, UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
 
     let mut queue = EffectQueue::new();
     queue.push(
@@ -471,10 +487,10 @@ fn energy_flow_no_spent_caster_unit_skips_and_spares_rivals() {
     // Only a Ready + Wounded unit: "If you do" gate fails.
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Ready, true));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Ready, true));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
 
     let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     assert!(!legal.actions.contains(&LegalAction::PlayCardBasic {
@@ -505,13 +521,13 @@ fn energy_flow_uses_cyclic_turn_order_with_fallback_and_skips_empty_rivals() {
     state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P1_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
     state.players[2]
         .units
-        .push(make_unit("p2_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P2_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
 
     // Caster = P1, cyclic turn_order [P0, P1, P2] -> prompts P2 (Goldyx) first, then P0 (Arythea).
     let mut cyclic = state.clone();
@@ -551,10 +567,10 @@ fn energy_flow_uses_cyclic_turn_order_with_fallback_and_skips_empty_rivals() {
     skip_ineligible.players[2].units.clear();
     skip_ineligible.players[2]
         .units
-        .push(make_unit("p2_spent", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P2_SPENT, UNIT_PEASANTS, 1, UnitState::Spent, false));
     skip_ineligible.players[2]
         .units
-        .push(make_unit("p2_l3", UNIT_FIRE_MAGES, 3, UnitState::Ready, false));
+        .push(make_unit(INST_P2_L3, UNIT_FIRE_MAGES, 3, UnitState::Ready, false));
     let mut q = EffectQueue::new();
     q.push(CardEffect::EnergyFlow { heal: false }, None);
     let drain = q.drain(&mut skip_ineligible, 1);
@@ -573,13 +589,13 @@ fn energy_flow_invalid_choice_index_returns_err_and_preserves_pending() {
     state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
     state.players[0]
         .units
-        .push(make_unit("p0_u1", UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U1, UNIT_UTEM_GUARDSMEN, 2, UnitState::Spent, false));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
 
     let mut q = EffectQueue::new();
     q.push(CardEffect::EnergyFlow { heal: false }, None);
@@ -628,10 +644,10 @@ fn energy_flow_cast_via_magic_talent_in_multiplayer_spends_rival_unit() {
     give_mana_token(&mut state, 0, ManaColor::Black);
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, true));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, true));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_FIRE_MAGES, 3, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_FIRE_MAGES, 3, UnitState::Ready, false));
 
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -695,13 +711,13 @@ fn energy_flow_single_spent_unit_preserves_continuation_across_multiple_rivals()
     state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
     state.players[0]
         .units
-        .push(make_unit("p0_u0", UNIT_PEASANTS, 1, UnitState::Spent, false));
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
     state.players[1]
         .units
-        .push(make_unit("p1_u0", UNIT_PEASANTS, 1, UnitState::Ready, false));
+        .push(make_unit(INST_P1_U0, UNIT_PEASANTS, 1, UnitState::Ready, false));
     state.players[2]
         .units
-        .push(make_unit("p2_u0", UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
+        .push(make_unit(INST_P2_U0, UNIT_UTEM_GUARDSMEN, 2, UnitState::Ready, false));
 
     // Run EnergyFlow (single spent caster unit → NeedsChoiceWith) followed by a source-attributed
     // GainMove(2) through the production continuation installer (`apply_legal_action` -> `continuation::run_effect`).
@@ -769,4 +785,96 @@ fn energy_flow_single_spent_unit_preserves_continuation_across_multiple_rivals()
     assert_eq!(state.players[2].units[0].state, UnitState::Ready);
     assert_eq!(state.players[0].move_points, 2);
     assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn energy_flow_powered_multi_unit_heals_selected_and_allows_level_3_only() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    // Two spent caster units: index 0 healthy, index 1 wounded Level IV.
+    state.players[0]
+        .units
+        .push(make_unit(INST_P0_U0, UNIT_PEASANTS, 1, UnitState::Spent, false));
+    state.players[0].units.push(make_unit(
+        INST_P0_L4,
+        UNIT_ALTEM_GUARDIANS,
+        4,
+        UnitState::Spent,
+        true,
+    ));
+    // Rival holds Ready Level II, Level III, and Level IV units.
+    state.players[1].units.push(make_unit(
+        INST_P1_L2,
+        UNIT_UTEM_GUARDSMEN,
+        2,
+        UnitState::Ready,
+        false,
+    ));
+    state.players[1].units.push(make_unit(
+        INST_P1_L3,
+        UNIT_FIRE_MAGES,
+        3,
+        UnitState::Ready,
+        false,
+    ));
+    state.players[1].units.push(make_unit(
+        INST_P1_L4,
+        UNIT_ALTEM_MAGES,
+        4,
+        UnitState::Ready,
+        false,
+    ));
+
+    let mut queue = EffectQueue::new();
+    queue.push(
+        CardEffect::EnergyFlow { heal: true },
+        Some(CardId::from(CARD_ENERGY_FLOW)),
+    );
+    let drain = queue.drain(&mut state, 0);
+    assert!(matches!(
+        drain,
+        DrainResult::NeedsChoice {
+            resolution: ChoiceResolution::EnergyFlowTarget { heal: true, .. },
+            ..
+        }
+    ));
+    install_choice(&mut state, 0, Some(CardId::from(CARD_ENERGY_FLOW)), drain);
+
+    let mut undo = UndoStack::new();
+    // Pick the wounded Level IV unit (choice_index 1).
+    resolve_choice_action(&mut state, &mut undo, 0, 1);
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    assert!(!state.players[0].units[1].wounded);
+    assert_eq!(
+        state.players[0].units_healed_this_turn,
+        vec![UnitInstanceId::from(INST_P0_L4)]
+    );
+
+    // Powered Energy Steal must allow Level II & III rivals and exclude Level IV.
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::EnergyFlowSpendRivalUnit {
+                    eligible_unit_indices,
+                    max_level,
+                    ..
+                },
+            ..
+        })) => {
+            assert_eq!(*max_level, 3);
+            assert_eq!(*eligible_unit_indices, vec![0, 1]);
+        }
+        _ => panic!("expected EnergyFlowSpendRivalUnit with max_level 3"),
+    }
+    assert_eq!(
+        choice_options(&state, 0),
+        vec![
+            "Skip".to_string(),
+            format!("Spend {UNIT_UTEM_GUARDSMEN} (Tovak)"),
+            format!("Spend {UNIT_FIRE_MAGES} (Tovak)"),
+        ]
+    );
 }
