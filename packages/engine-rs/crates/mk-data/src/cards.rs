@@ -788,11 +788,29 @@ fn norowas_noble_manners() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::GainInfluence { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainInfluence { amount: 2 },
+                CardEffect::Conditional {
+                    condition: EffectCondition::InInteraction,
+                    then_effect: Box::new(CardEffect::GainFame { amount: 1 }),
+                    else_effect: None,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainInfluence { amount: 4 },
-                CardEffect::ChangeReputation { amount: 1 },
+                CardEffect::Conditional {
+                    condition: EffectCondition::InInteraction,
+                    then_effect: Box::new(CardEffect::Compound {
+                        effects: vec![
+                            CardEffect::GainFame { amount: 1 },
+                            CardEffect::ChangeReputation { amount: 1 },
+                        ],
+                    }),
+                    else_effect: None,
+                },
             ],
         },
         sideways_value: 1,

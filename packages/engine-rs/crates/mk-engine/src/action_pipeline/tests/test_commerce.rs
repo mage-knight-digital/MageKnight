@@ -4,10 +4,13 @@
 use super::*;
 use arrayvec::ArrayVec;
 use mk_data::cards::{
-    CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS, CARD_CHARM, CARD_CRYSTAL_MASTERY,
-    CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT, CARD_MARCH, CARD_MAXIMAL_EFFECT,
-    CARD_POWER_OF_CRYSTALS, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
+    CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS, CARD_CHARM, CARD_CONCENTRATION,
+    CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT, CARD_MARCH,
+    CARD_MAXIMAL_EFFECT, CARD_NOROWAS_NOBLE_MANNERS, CARD_POWER_OF_CRYSTALS, CARD_RESTORATION,
+    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
 };
+use mk_data::enemies::ENEMY_PROWLERS;
+use mk_data::sites::MAX_REPUTATION;
 use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
 use mk_data::units::{
     UNIT_ALTEM_MAGES, UNIT_FORESTERS, UNIT_GUARDIAN_GOLEMS, UNIT_HERBALIST, UNIT_HERO_BLUE,
@@ -16,7 +19,9 @@ use mk_data::units::{
 };
 use mk_types::hex::HexCoord;
 use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
-use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+use mk_types::modifier::{
+    ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+};
 use mk_types::state::{ManaToken, ManaTokenSource};
 
 
@@ -1913,4 +1918,456 @@ fn heroic_tale_self_scope_does_not_apply_to_other_player() {
     assert_eq!(state.players[0].fame, 0);
     assert_eq!(state.players[1].reputation, 0);
     assert_eq!(state.players[1].fame, 0);
+}
+
+// =========================================================================
+// Noble Manners & EffectCondition::InInteraction (#1770)
+// =========================================================================
+
+#[test]
+fn noble_manners_basic_and_powered_in_interaction_grant_fame_and_rep_and_undo() {
+    let mut state = setup_playing_game(vec![CARD_NOROWAS_NOBLE_MANNERS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.players[0].influence_points = 0;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    // Basic during interaction: +2 Influence, +1 Fame, 0 Rep
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].reputation, 0);
+
+    // Undo restores all three
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[0].reputation, 0);
+
+    // Powered during interaction: +4 Influence, +1 Fame, +1 Rep
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].reputation, 1);
+
+    // Undo restores all three
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].fame, 0);
+    assert_eq!(state.players[0].reputation, 0);
+}
+
+const TEST_INFLUENCE_COMBAT_MOD: &str = "test_influence_in_combat";
+
+fn push_influence_cards_in_combat(state: &mut GameState, player_idx: usize) {
+    let player_id = state.players[player_idx].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        player_idx,
+        TEST_INFLUENCE_COMBAT_MOD,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+            player_id,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::InfluenceCardsInCombat,
+        },
+    );
+}
+
+fn setup_combat_on_village_with_diplomacy(hand: Vec<&str>) -> GameState {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].hand = hand.into_iter().map(CardId::from).collect();
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.players[0].influence_points = 0;
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_influence_cards_in_combat(&mut state, 0);
+    state
+}
+
+#[test]
+fn noble_manners_outside_interaction_on_village_grants_only_influence() {
+    // 1. Direct effect-queue resolution while standing on a Village without IS_INTERACTING
+    let card_def = mk_data::cards::get_card(CARD_NOROWAS_NOBLE_MANNERS)
+        .expect("Noble Manners definition must exist");
+    for (label, effect, expected_inf) in [
+        ("basic", &card_def.basic_effect, 2),
+        ("powered", &card_def.powered_effect, 4),
+    ] {
+        let mut state = setup_playing_game(vec![]);
+        place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+        state.players[0].reputation = 0;
+        state.players[0].fame = 0;
+        state.players[0].influence_points = 0;
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+
+        let mut queue = crate::effect_queue::EffectQueue::new();
+        queue.push(effect.clone(), Some(CardId::from(CARD_NOROWAS_NOBLE_MANNERS)));
+        queue.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].influence_points, expected_inf, "direct {label} influence");
+        assert_eq!(state.players[0].fame, 0, "direct {label} must not grant fame outside interaction");
+        assert_eq!(state.players[0].reputation, 0, "direct {label} must not grant rep outside interaction");
+    }
+
+    // 2. During IS_PEACEFUL_MOMENT_HEALING while standing on a Village without IS_INTERACTING
+    for (label, powered, expected_inf) in [("basic", false, 2), ("powered", true, 4)] {
+        let mut state = setup_playing_game(vec![CARD_NOROWAS_NOBLE_MANNERS]);
+        place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+        state.players[0].reputation = 0;
+        state.players[0].fame = 0;
+        state.players[0].influence_points = 0;
+        state.players[0].flags.insert(PlayerFlags::IS_PEACEFUL_MOMENT_HEALING);
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let action = if powered {
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+                mana_color: Some(BasicManaColor::White),
+            }
+        } else {
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+            }
+        };
+        apply_legal_action(&mut state, &mut undo, 0, &action, epoch).unwrap();
+
+        assert_eq!(state.players[0].influence_points, expected_inf, "peaceful moment {label} influence");
+        assert_eq!(state.players[0].fame, 0, "peaceful moment {label} must not grant fame");
+        assert_eq!(state.players[0].reputation, 0, "peaceful moment {label} must not grant rep");
+    }
+
+    // 3. In combat on a Village with InfluenceCardsInCombat (Diplomacy) and without IS_INTERACTING
+    for (label, powered, expected_inf) in [("basic", false, 2), ("powered", true, 4)] {
+        let mut state = setup_combat_on_village_with_diplomacy(vec![CARD_NOROWAS_NOBLE_MANNERS]);
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let action = if powered {
+            LegalAction::PlayCardPowered {
+                hand_index: 0,
+                card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+                mana_color: Some(BasicManaColor::White),
+            }
+        } else {
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+            }
+        };
+        apply_legal_action(&mut state, &mut undo, 0, &action, epoch).unwrap();
+
+        assert_eq!(state.players[0].influence_points, expected_inf, "combat {label} influence");
+        assert_eq!(state.players[0].fame, 0, "combat {label} must not grant fame");
+        assert_eq!(state.players[0].reputation, 0, "combat {label} must not grant rep");
+    }
+}
+
+#[test]
+fn noble_manners_is_influence_only_and_suppressed_outside_interaction() {
+    let card_def = mk_data::cards::get_card(CARD_NOROWAS_NOBLE_MANNERS)
+        .expect("Noble Manners definition must exist");
+    assert!(crate::legal_actions::cards::is_influence_only(&card_def.basic_effect));
+    assert!(crate::legal_actions::cards::is_influence_only(&card_def.powered_effect));
+
+    let mut state = setup_playing_game(vec![CARD_NOROWAS_NOBLE_MANNERS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. }
+                | LegalAction::PlayCardPowered { card_id, .. }
+                if card_id.as_str() == CARD_NOROWAS_NOBLE_MANNERS
+        )),
+        "Noble Manners must stay suppressed outside interaction with no overrides, got {:?}",
+        legal.actions
+    );
+}
+
+#[test]
+fn noble_manners_powered_with_concentration_boosts_only_influence() {
+    let mut state = setup_playing_game(vec![CARD_CONCENTRATION, CARD_NOROWAS_NOBLE_MANNERS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = 0;
+    state.players[0].fame = 0;
+    state.players[0].influence_points = 0;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    // Concentration powered (+2 card boost) auto-selects the only other action card
+    // (Noble Manners) and resolves its boosted powered effect: +6 Inf, +1 Fame, +1 Rep.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].influence_points, 6);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].reputation, 1);
+}
+
+#[test]
+fn noble_manners_powered_at_reputation_cap_still_grants_influence_and_fame() {
+    let mut state = setup_playing_game(vec![CARD_NOROWAS_NOBLE_MANNERS]);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.players[0].reputation = MAX_REPUTATION;
+    state.players[0].fame = 0;
+    state.players[0].influence_points = 0;
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch).unwrap();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_NOROWAS_NOBLE_MANNERS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].influence_points, 4);
+    assert_eq!(state.players[0].fame, 1);
+    assert_eq!(state.players[0].reputation, MAX_REPUTATION);
+}
+
+#[test]
+fn charm_basic_respects_is_interacting_flag_in_combat_village_and_volkares_camp() {
+    // 1. Standing on a Village in combat with InfluenceCardsInCombat (not interacting):
+    //    Charm basic gives +4 Influence and NO crystal/discount pending choice.
+    let mut combat_state = setup_combat_on_village_with_diplomacy(vec![CARD_CHARM]);
+    assert!(!combat_state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+    let mut undo = UndoStack::new();
+    let epoch = combat_state.action_epoch;
+    apply_legal_action(
+        &mut combat_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(combat_state.players[0].influence_points, 4);
+    assert!(
+        combat_state.players[0].pending.active.is_none(),
+        "Charm basic outside interaction must not present crystal/discount choice, got {:?}",
+        combat_state.players[0].pending.active
+    );
+
+    // 2. After BeginInteraction at a Village: Charm basic presents the 5-option choice.
+    let mut village_state = setup_playing_game(vec![CARD_CHARM]);
+    place_site(&mut village_state, SiteType::Village, false, None, None, vec![]);
+    village_state.players[0].influence_points = 0;
+    village_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    village_state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+    let mut undo = UndoStack::new();
+    let epoch = village_state.action_epoch;
+    apply_legal_action(
+        &mut village_state,
+        &mut undo,
+        0,
+        &LegalAction::BeginInteraction,
+        epoch,
+    )
+    .unwrap();
+    let epoch = village_state.action_epoch;
+    apply_legal_action(
+        &mut village_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(village_state.players[0].influence_points, 4);
+    match &village_state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => assert_eq!(choice.options.len(), 5),
+        other => panic!("Expected 5-option Choice at Village interaction, got {other:?}"),
+    }
+
+    // 3. After BeginInteraction on an empty hex adjacent to conquered Volkare's Camp:
+    //    player_site_type is None, yet IS_INTERACTING is set, so Charm basic still presents 5 options.
+    let mut camp_state = setup_playing_game(vec![CARD_CHARM]);
+    let camp_coord = HexCoord { q: 50, r: 50 };
+    let adj_coord = HexCoord { q: 51, r: 50 };
+    camp_state.map.hexes.insert(
+        camp_coord.key(),
+        HexState {
+            coord: camp_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::VolkaresCamp,
+                owner: None,
+                is_conquered: true,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    camp_state.map.hexes.insert(
+        adj_coord.key(),
+        HexState {
+            coord: adj_coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    camp_state.volkare_camp = Some(mk_types::state::VolkareCampState {
+        coord: camp_coord,
+        level: 5,
+        is_conquered: true,
+        pursued_hexes: std::collections::BTreeMap::new(),
+    });
+    camp_state.players[0].position = Some(adj_coord);
+    camp_state.players[0].influence_points = 0;
+    camp_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(crate::movement::player_site_type(&camp_state, 0).is_none());
+
+    let mut undo = UndoStack::new();
+    let epoch = camp_state.action_epoch;
+    apply_legal_action(
+        &mut camp_state,
+        &mut undo,
+        0,
+        &LegalAction::BeginInteraction,
+        epoch,
+    )
+    .unwrap();
+    let epoch = camp_state.action_epoch;
+    apply_legal_action(
+        &mut camp_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CHARM),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(camp_state.players[0].influence_points, 4);
+    match &camp_state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => assert_eq!(choice.options.len(), 5),
+        other => panic!("Expected 5-option Choice at Volkare's Camp interaction, got {other:?}"),
+    }
 }

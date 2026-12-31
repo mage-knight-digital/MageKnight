@@ -3034,17 +3034,8 @@ mod tests {
             .clone();
         let snap3 = apply_wire_action_json(&mut session, &pick_charm, epoch2).unwrap();
         assert_eq!(session.state.players[0].influence_points, 4);
-        // Resolve Charm's site-bonus choice (player starts on Portal hex) so the turn is clear.
-        let epoch3 = snap3["epoch"].as_u64().unwrap();
-        let pick_charm_bonus = snap3["legal_actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["ResolveChoice"]["choice_index"] == 0)
-            .expect("Charm at Portal hex opens a bonus choice")
-            .clone();
-        let snap3_done = apply_wire_action_json(&mut session, &pick_charm_bonus, epoch3).unwrap();
-        assert!(snap3_done["state"]["players"][0]["pending"].is_null());
+        // Without IS_INTERACTING (merely standing on Portal hex), Charm must not open a bonus choice.
+        assert!(snap3["state"]["players"][0]["pending"].is_null());
 
         // 2. Circlet of Proficiency live wire
         session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
