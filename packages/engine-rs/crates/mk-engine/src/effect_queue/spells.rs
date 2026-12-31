@@ -637,8 +637,8 @@ fn active_player_indices_cyclic(state: &GameState, start_idx: usize) -> Vec<usiz
             }
         }
     } else {
-        for idx in 0..state.players.len() {
-            if !state.players[idx].flags.contains(PlayerFlags::ELIMINATED) {
+        for (idx, player) in state.players.iter().enumerate() {
+            if !player.flags.contains(PlayerFlags::ELIMINATED) {
                 indices.push(idx);
             }
         }
