@@ -1414,3 +1414,106 @@ fn add_siege_to_attacks_enables_melee_unit_abilities_in_pvp_ranged_siege() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert!(state.players[0].units[1].wounded);
 }
+
+#[test]
+fn attack_with_defeat_bonus_pvp_resolve_attack_clears_stale_tracker() {
+    use mk_types::enums::{AttackElement, CombatType};
+    use mk_types::pending::{AttackDefeatFameTracker, DeferredPending};
+
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(14, false, PvpDefenderAttendance::Full);
+    // Defender (player_1) starts RangedSiege Attack.
+    state.players[1].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[1].crystals.white = 1;
+    let mut trackers = ArrayVec::new();
+    trackers.push(AttackDefeatFameTracker {
+        source_card_id: Some(CardId::from(mk_data::cards::CARD_CHIVALRY)),
+        attack_type: CombatType::Ranged,
+        element: AttackElement::Physical,
+        amount: 2,
+        remaining: 2,
+        fame: 0,
+        reputation_per_defeat: Some(1),
+        fame_per_defeat: Some(1),
+        armor_reduction_per_defeat: None,
+    });
+    state.players[1]
+        .pending
+        .deferred
+        .push(DeferredPending::AttackDefeatFame(trackers));
+    state.players[1].reputation = 0;
+    state.players[1].fame = 0;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &LegalAction::ResolveAttack, epoch).unwrap();
+
+    assert!(
+        !state.players[1].pending.deferred.iter().any(|d| {
+            matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+        }),
+        "PvP ResolveAttack must clear stale AttackDefeatFame trackers"
+    );
+    assert_eq!(state.players[1].reputation, 0);
+    assert_eq!(state.players[1].fame, 0);
+}
+
+#[test]
+fn attack_with_defeat_bonus_pvp_pass_and_finish_clear_trackers() {
+    use mk_types::enums::{AttackElement, CombatType};
+    use mk_types::pending::{AttackDefeatFameTracker, DeferredPending};
+
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(15, false, PvpDefenderAttendance::Full);
+    let make_tracker = || {
+        let mut trackers = ArrayVec::new();
+        trackers.push(AttackDefeatFameTracker {
+            source_card_id: Some(CardId::from(mk_data::cards::CARD_CHIVALRY)),
+            attack_type: CombatType::Ranged,
+            element: AttackElement::Physical,
+            amount: 2,
+            remaining: 2,
+            fame: 0,
+            reputation_per_defeat: Some(1),
+            fame_per_defeat: Some(1),
+            armor_reduction_per_defeat: None,
+        });
+        DeferredPending::AttackDefeatFame(trackers)
+    };
+
+    // Pass without resolving clears the passing attacker's tracker.
+    state.players[1].pending.deferred.push(make_tracker());
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(
+        !state.players[1].pending.deferred.iter().any(|d| {
+            matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+        }),
+        "PvP pass must clear the passing attacker's AttackDefeatFame tracker"
+    );
+
+    // finish_pvp_combat clears trackers for BOTH participants.
+    state.players[0].pending.deferred.push(make_tracker());
+    state.players[1].pending.deferred.push(make_tracker());
+    mk_engine::pvp::finish_pvp_combat(&mut state);
+    for idx in [0, 1] {
+        assert!(
+            !state.players[idx].pending.deferred.iter().any(|d| {
+                matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+            }),
+            "finish_pvp_combat must clear player {idx}'s AttackDefeatFame tracker"
+        );
+    }
+}

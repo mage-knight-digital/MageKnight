@@ -2060,7 +2060,17 @@ fn state_has_special_defeat_or_armor_reduction(state: &GameState) -> bool {
 
     // Any active pending resolution may grant attack (e.g., ManaSourceSelect for a played
     // attack card already removed from hand), reduce armor, or directly defeat an enemy.
-    if player.pending.active.is_some() {
+    if player.pending.active.is_some()
+        || player.pending.deferred.iter().any(|d| {
+            matches!(
+                d,
+                mk_types::pending::DeferredPending::AttackDefeatFame(trackers)
+                    if trackers
+                        .iter()
+                        .any(|t| t.armor_reduction_per_defeat.is_some_and(|v| v > 0))
+            )
+        })
+    {
         return true;
     }
 
@@ -2243,7 +2253,18 @@ fn state_can_exceed_score_bound(state: &GameState) -> bool {
     use mk_types::modifier::ModifierEffect;
 
     let player = &state.players[0];
-    if player.pending.active.is_some() || !player.attached_banners.is_empty() {
+    if player.pending.active.is_some()
+        || !player.attached_banners.is_empty()
+        || player.pending.deferred.iter().any(|d| {
+            matches!(
+                d,
+                mk_types::pending::DeferredPending::AttackDefeatFame(trackers)
+                    if trackers
+                        .iter()
+                        .any(|t| t.fame_per_defeat.is_some_and(|v| v > 0))
+            )
+        })
+    {
         return true;
     }
     if state.active_modifiers.iter().any(|m| {
@@ -5809,5 +5830,51 @@ mod tests {
             build_combat_transposition_key(&s1, Some(&root)),
             build_combat_transposition_key(&s2, Some(&root)),
         );
+    }
+
+    #[test]
+    fn attack_with_defeat_bonus_deferred_tracker_keeps_combat_search_bounds_sound() {
+        use mk_types::enums::AttackElement;
+        use mk_types::pending::{AttackDefeatFameTracker, DeferredPending};
+
+        let base_tracker = AttackDefeatFameTracker {
+            source_card_id: None,
+            attack_type: CombatType::Ranged,
+            element: AttackElement::Physical,
+            amount: 3,
+            remaining: 3,
+            fame: 0,
+            reputation_per_defeat: None,
+            fame_per_defeat: None,
+            armor_reduction_per_defeat: None,
+        };
+
+        // Card already left hand; only deferred armor-reduction tracker remains.
+        let mut armor_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        assert!(!state_has_special_defeat_or_armor_reduction(&armor_state));
+        let mut armor_trackers = arrayvec::ArrayVec::new();
+        armor_trackers.push(AttackDefeatFameTracker {
+            armor_reduction_per_defeat: Some(1),
+            ..base_tracker.clone()
+        });
+        armor_state.players[0]
+            .pending
+            .deferred
+            .push(DeferredPending::AttackDefeatFame(armor_trackers));
+        assert!(state_has_special_defeat_or_armor_reduction(&armor_state));
+
+        // Card already left hand; only deferred fame-per-defeat tracker remains.
+        let mut fame_state = setup_combat_state(&[&format_enemy_token_id(ENEMY_PROWLERS, 1)], vec![]);
+        assert!(!state_can_exceed_score_bound(&fame_state));
+        let mut fame_trackers = arrayvec::ArrayVec::new();
+        fame_trackers.push(AttackDefeatFameTracker {
+            fame_per_defeat: Some(1),
+            ..base_tracker
+        });
+        fame_state.players[0]
+            .pending
+            .deferred
+            .push(DeferredPending::AttackDefeatFame(fame_trackers));
+        assert!(state_can_exceed_score_bound(&fame_state));
     }
 }

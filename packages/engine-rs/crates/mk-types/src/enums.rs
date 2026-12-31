@@ -877,6 +877,17 @@ impl From<AttackElement> for Element {
     }
 }
 
+impl From<Element> for AttackElement {
+    fn from(e: Element) -> Self {
+        match e {
+            Element::Physical => AttackElement::Physical,
+            Element::Fire => AttackElement::Fire,
+            Element::Ice => AttackElement::Ice,
+            Element::ColdFire => AttackElement::ColdFire,
+        }
+    }
+}
+
 // =============================================================================
 // Move-to-Attack Conversion Type
 // =============================================================================

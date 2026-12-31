@@ -11,7 +11,7 @@ use mk_types::pending::{
 use mk_types::state::*;
 
 use super::ResolveResult;
-use super::atomic::apply_gain_attack;
+use super::atomic::apply_gain_attack_with_outcome;
 use super::conditions::is_resolvable;
 use super::utils::*;
 
@@ -494,7 +494,7 @@ pub(super) fn apply_attack_with_defeat_bonus(
         armor_reduction_per_defeat,
     } = params;
     // Step 1: Apply the attack via normal GainAttack logic
-    let attack_result = apply_gain_attack(
+    let attack_outcome = apply_gain_attack_with_outcome(
         state,
         player_idx,
         amount,
@@ -502,15 +502,15 @@ pub(super) fn apply_attack_with_defeat_bonus(
         element,
         source_card_id,
     );
-    if matches!(attack_result, ResolveResult::Skipped) {
+    if matches!(attack_outcome.result, ResolveResult::Skipped) {
         return ResolveResult::Skipped;
     }
 
     // Step 2: Register a tracker for per-enemy-defeated bonuses
     let tracker = AttackDefeatFameTracker {
-        source_card_id: None, // Set by the queue's source tracking
-        attack_type: combat_type,
-        element: AttackElement::Physical,
+        source_card_id: source_card_id.cloned(),
+        attack_type: attack_outcome.effective_combat_type,
+        element: AttackElement::from(attack_outcome.effective_element),
         amount,
         remaining: amount,
         fame: 0,
@@ -552,5 +552,5 @@ pub(super) fn apply_attack_with_defeat_bonus(
             .push(DeferredPending::AttackDefeatFame(trackers));
     }
 
-    ResolveResult::Applied
+    attack_outcome.result
 }

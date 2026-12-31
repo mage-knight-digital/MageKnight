@@ -1043,6 +1043,7 @@ fn reset_player_turn_inner(
     player.move_points = 0;
     player.influence_points = 0;
     player.healing_points = 0;
+    crate::combat::clear_attack_defeat_trackers(player);
 
     // Clear all turn flags (preserve non-turn flags)
     player.flags.remove(PlayerFlags::USED_MANA_FROM_SOURCE);

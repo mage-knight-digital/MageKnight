@@ -1236,6 +1236,7 @@ pub(super) fn end_combat(
         let is_participant = is_active_player || participant_player_ids.contains(&player.id);
         if is_participant {
             player.combat_accumulator = Default::default();
+            crate::combat::clear_attack_defeat_trackers(player);
             for unit in &mut player.units {
                 unit.used_resistance_this_combat = false;
             }
