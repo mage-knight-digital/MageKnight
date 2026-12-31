@@ -1,5 +1,5 @@
 //! Behavioral regression tests for Tovak's Cold Toughness:
-//! - Basic effect: Ice Attack 2 or Ice Block 3 (including elemental efficiency)
+//! - Basic effect: Attack 2 (Physical) or Ice Block 3 (including elemental efficiency)
 //! - Powered PvE scaling: Ice Block 5 + 1 per printed enemy ability, resistance,
 //!   and distinct non-physical attack color (negated by Arcane Immunity)
 //! - Summoned monsters, site/wall/city/Interactive Combat exclusions
@@ -111,32 +111,8 @@ fn cold_toughness_modifier_count(state: &GameState) -> usize {
 }
 
 #[test]
-fn cold_toughness_basic_grants_ice_attack_2_or_ice_block_3_with_elemental_efficiency() {
-    // Attack phase: basic Cold Toughness -> choice 0 = Ice Attack 2.
-    let (mut state, mut undo) = setup_combat(&[ENEMY_SKELETAL_WARRIORS], CombatPhase::Attack);
-    apply_checked(
-        &mut state,
-        &mut undo,
-        LegalAction::PlayCardBasic {
-            hand_index: 0,
-            card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
-        },
-    );
-    apply_checked(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 2);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 0);
-
-    // Ice Attack 2 + 2 more Ice = 4 Ice, efficient vs Fire-resistant Skeletal Warriors (Armor 4).
-    state.players[0].combat_accumulator.attack.normal += 2;
-    state.players[0].combat_accumulator.attack.normal_elements.ice += 2;
-    apply_checked(&mut state, &mut undo, LegalAction::SubsetSelect { index: 0 });
-    apply_checked(&mut state, &mut undo, LegalAction::ResolveAttack);
-    assert!(
-        state.combat.as_ref().unwrap().enemies[0].is_defeated,
-        "4 Ice Attack must defeat Fire-resistant Armor 4"
-    );
-
-    // Ice Attack 2 is inefficient (halved to 1) vs Ice-resistant Crystal Sprites (unblocked Elusive Armor 2).
+fn cold_toughness_basic_grants_physical_attack_2_or_ice_block_3_with_elemental_efficiency() {
+    // Attack phase: basic Cold Toughness -> choice 0 = Physical Attack 2.
     let (mut state, mut undo) = setup_combat(&[ENEMY_CRYSTAL_SPRITES], CombatPhase::Attack);
     apply_checked(
         &mut state,
@@ -147,11 +123,60 @@ fn cold_toughness_basic_grants_ice_attack_2_or_ice_block_3_with_elemental_effici
         },
     );
     apply_checked(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.physical, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.ice, 0);
+
+    // Physical Attack 2 + 1 more Physical = 3, efficient vs Ice-resistant Crystal Sprites
+    // (effective armor 3 = unblocked Elusive Armor 2 + self Defend 1). If option 0 were Ice,
+    // it would halve to 1 (total 2 < 3) and could not defeat it.
+    state.players[0].combat_accumulator.attack.normal += 1;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 1;
+    apply_checked(&mut state, &mut undo, LegalAction::SubsetSelect { index: 0 });
+    apply_checked(&mut state, &mut undo, LegalAction::ResolveAttack);
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "2 Physical + 1 Physical (total 3) must defeat Ice-resistant Crystal Sprites (Armor 2 + Defend 1)"
+    );
+
+    // Physical Attack 2 + 3 more Physical = 5, inefficient (halved to 2 < 5) vs
+    // Physical-only resistant Earth Elemental (Armor 5).
+    let (mut state, mut undo) = setup_combat(&[ENEMY_EARTH_ELEMENTAL], CombatPhase::Attack);
+    apply_checked(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+        },
+    );
+    apply_checked(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    state.players[0].combat_accumulator.attack.normal += 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 3;
     apply_checked(&mut state, &mut undo, LegalAction::SubsetSelect { index: 0 });
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(
         !legal.actions.contains(&LegalAction::ResolveAttack),
-        "Ice Attack 2 halved to 1 must not defeat Ice-resistant Armor 2"
+        "5 Physical Attack halved to 2 must not defeat Physical-resistant Armor 5"
+    );
+
+    // Physical Attack 2 + 2 more Physical = 4, efficient vs Fire-resistant Skeletal Warriors (Armor 4).
+    let (mut state, mut undo) = setup_combat(&[ENEMY_SKELETAL_WARRIORS], CombatPhase::Attack);
+    apply_checked(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOVAK_COLD_TOUGHNESS),
+        },
+    );
+    apply_checked(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+    state.players[0].combat_accumulator.attack.normal += 2;
+    state.players[0].combat_accumulator.attack.normal_elements.physical += 2;
+    apply_checked(&mut state, &mut undo, LegalAction::SubsetSelect { index: 0 });
+    apply_checked(&mut state, &mut undo, LegalAction::ResolveAttack);
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].is_defeated,
+        "4 Physical Attack must defeat Fire-resistant Armor 4"
     );
 
     // Block phase: basic Cold Toughness -> choice 1 = Ice Block 3.

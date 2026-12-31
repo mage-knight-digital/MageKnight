@@ -703,7 +703,7 @@ fn tovak_cold_toughness() -> CardDefinition {
                 CardEffect::GainAttack {
                     amount: 2,
                     combat_type: CombatType::Melee,
-                    element: Element::Ice,
+                    element: Element::Physical,
                 },
                 CardEffect::GainBlock {
                     amount: 3,
