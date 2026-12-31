@@ -9,8 +9,11 @@
 pub mod config;
 pub mod gumbel;
 pub mod reward;
+mod session;
+mod tree;
 
 pub use config::{
     EvalWave, GumbelSearchConfig, SearchError, SearchResult, SearchRootInput, SearchRewardConfig,
     SearchStats,
 };
+pub use session::SearchSession;
