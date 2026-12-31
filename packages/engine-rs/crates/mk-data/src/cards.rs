@@ -2812,8 +2812,8 @@ fn power_of_crystals() -> CardDefinition {
     }
 }
 
-/// Mana Storm: Basic: select die from source, gain 2 mana tokens of that color.
-/// Powered: replace entire mana source with chosen colors.
+/// Mana Storm: Basic: select a basic die from the Source, gain a crystal of its color, and reroll it.
+/// Powered: reroll all in-Source dice, grant 3 extra Source dice, and let Black/Gold Source dice count as any basic color this turn.
 fn mana_storm() -> CardDefinition {
     CardDefinition {
         id: CARD_MANA_STORM,
