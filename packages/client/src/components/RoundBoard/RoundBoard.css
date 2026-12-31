@@ -549,3 +549,7 @@
   .round-board__sky--shifting::after,
   .round-board__crest--pulse { animation: none; }
 }
+
+:root[data-software-webgl="true"] .round-board__crest {
+  filter: none;
+}

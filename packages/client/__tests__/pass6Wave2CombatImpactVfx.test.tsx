@@ -36,11 +36,17 @@ import {
   resolveCombatShakeSpec,
 } from "../src/components/Combat/PixiScreenEffects";
 import {
+  DEV_VFX_PREVIEW_BLOCK,
+  DEV_VFX_PREVIEW_DEFEAT,
+  DEV_VFX_PREVIEW_VICTORY,
+  DEV_VFX_PREVIEW_WOUND,
+  dispatchDevCombatVfxPreview,
   resolveAttackImpactElement,
   resolveBlockImpactElement,
   useCombatEffects,
   type CombatEffectsState,
 } from "../src/components/Combat/useCombatEffects";
+import { PlaytestTab } from "../src/components/DebugPanel/PlaytestTab";
 import { AnimationManager } from "../src/components/GameBoard/pixi/animations";
 import { TurnActions } from "../src/components/TurnActions/TurnActions";
 import { AnimationDispatcherProvider } from "../src/contexts/AnimationDispatcherContext";
@@ -425,8 +431,9 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
         expect(fxRoot.getChildByLabel("wound-edge-vignette")).not.toBeNull();
         expect(fxRoot.getChildByLabel("flash-damage")).toBeNull();
 
-        // Mid-shake: combat stage containers move, while HAND & PLAY_AREA stay strictly at (0, 0)
+        // Mid-shake: prime ticker at start so first elapsed delta is deterministically 35ms
         const start = performance.now();
+        app.ticker.update(start);
         app.ticker.update(start + 35);
         expect(Math.hypot(enemyCards.x, enemyCards.y)).toBeGreaterThan(0);
         expect(Math.hypot(battleground.x, battleground.y)).toBeGreaterThan(0);
@@ -532,6 +539,45 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
         }
         expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_0")).toBeNull();
         expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_1")).toBeNull();
+
+        // Preview / same-enemies regression: incrementing effectKey WITHOUT changing `enemies`
+        // MUST still fire elemental burst, shatter, +N Fame popup, and shield-clang VFX!
+        const elemSpy = spyOn(CombatVfxPool.prototype, "spawnElementalBurst");
+        const clangSpy = spyOn(CombatVfxPool.prototype, "spawnShieldClang");
+        const stableEnemies = [{ enemy: e0 }, { enemy: e1 }];
+        try {
+          await act(async () => {
+            renderTokens({ enemies: stableEnemies, effectKey: 1 });
+          });
+          elemSpy.mockClear();
+          clangSpy.mockClear();
+
+          await act(async () => {
+            renderTokens({
+              enemies: stableEnemies,
+              justDefeatedIds: ["enemy_0"],
+              defeatedFameById: { enemy_0: 2 },
+              impactElement: ELEMENT_ICE,
+              fameDelta: 2,
+              effectKey: 2,
+            });
+          });
+          expect(elemSpy).toHaveBeenCalledTimes(1);
+          expect(elemSpy.mock.calls[0]![0]).toBe(ELEMENT_ICE);
+          expect(fxLayer.getChildByLabel("fx-fame-pop-enemy_0")).not.toBeNull();
+
+          await act(async () => {
+            renderTokens({
+              enemies: stableEnemies,
+              justBlockedIds: ["enemy_1"],
+              effectKey: 3,
+            });
+          });
+          expect(clangSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          elemSpy.mockRestore();
+          clangSpy.mockRestore();
+        }
       } finally {
         loadSpy.mockRestore();
         getSpy.mockRestore();
@@ -680,6 +726,82 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
       const phaseCss = readFileSync(resolve(CLIENT_SRC, "components/Combat/CombatPhaseTrack.css"), "utf8");
       expect(phaseCss).toContain(".phase-track--won::after");
       expect(phaseCss).toContain("prefers-reduced-motion: reduce");
+    });
+
+    it("renders dev-only Combat VFX Preview buttons in PlaytestTab and triggers all 9 preview effects via useCombatEffects", async () => {
+      const playSpy = spyOn(audioManager, "playSound").mockImplementation(() => {});
+      const combat = createCombatState({
+        phase: COMBAT_PHASE_ATTACK,
+        enemies: [
+          createCombatEnemy({ instanceId: "enemy_0", enemyId: ENEMY_DIGGERS, name: "Diggers", fame: 2 }),
+          createCombatEnemy({ instanceId: "enemy_1", enemyId: ENEMY_PROWLERS, name: "Prowlers", fame: 3 }),
+        ],
+      });
+      let latestEffects: CombatEffectsState | null = null;
+      function Harness() {
+        latestEffects = useCombatEffects(combat);
+        return <PlaytestTab />;
+      }
+
+      const combatState = createMinimalState({ combat });
+      const ctx = {
+        ...createMockGameContext(combatState, []),
+        launchDevFixture: () => true,
+      };
+
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <Harness />
+        </GameContext.Provider>,
+      );
+
+      try {
+        expect(dom.query('[data-testid="playtest-combat-vfx-section"]')).not.toBeNull();
+        const fireBtn = dom.query(`[data-testid="playtest-vfx-${ELEMENT_FIRE}"]`) as HTMLButtonElement | null;
+        expect(fireBtn).not.toBeNull();
+        expect(fireBtn?.disabled).toBe(false);
+
+        await act(async () => {
+          fireBtn?.click();
+        });
+        expect(latestEffects!.effect).toBe(EFFECT_ATTACK);
+        expect(latestEffects!.impactElement).toBe(ELEMENT_FIRE);
+        expect(latestEffects!.justDefeatedIds).toEqual(["enemy_0"]);
+
+        for (const el of [ELEMENT_PHYSICAL, ELEMENT_ICE, ELEMENT_COLD_FIRE, IMPACT_ELEMENT_SIEGE] as const) {
+          await act(async () => {
+            dispatchDevCombatVfxPreview(el);
+          });
+          expect(latestEffects!.impactElement).toBe(el);
+          expect(latestEffects!.justDefeatedIds).toEqual(["enemy_0"]);
+        }
+
+        await act(async () => {
+          dispatchDevCombatVfxPreview(DEV_VFX_PREVIEW_BLOCK);
+        });
+        expect(latestEffects!.effect).toBe(EFFECT_BLOCK);
+        expect(latestEffects!.justBlockedIds).toEqual(["enemy_0"]);
+
+        await act(async () => {
+          dispatchDevCombatVfxPreview(DEV_VFX_PREVIEW_WOUND);
+        });
+        expect(latestEffects!.effect).toBe(EFFECT_DAMAGE);
+        expect(latestEffects!.woundDelta).toBe(2);
+
+        await act(async () => {
+          dispatchDevCombatVfxPreview(DEV_VFX_PREVIEW_DEFEAT);
+        });
+        expect(latestEffects!.justDefeatedIds).toEqual(["enemy_0", "enemy_1"]);
+        expect(latestEffects!.fameDelta).toBe(5);
+
+        await act(async () => {
+          dispatchDevCombatVfxPreview(DEV_VFX_PREVIEW_VICTORY);
+        });
+        expect(latestEffects!.justWonCombat).toBe(true);
+      } finally {
+        playSpy.mockRestore();
+        dom.unmount();
+      }
     });
   });
 });

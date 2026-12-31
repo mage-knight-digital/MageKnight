@@ -127,6 +127,9 @@ interface RenderedTokenEntry {
   readonly container: Container;
   readonly restX: number;
   readonly restY: number;
+  readonly radius: number;
+  readonly index: number;
+  readonly fame: number;
 }
 
 function drawRim(border: Graphics, outerRadius: number, color: number, width: number, showHalo: boolean): void {
@@ -191,8 +194,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   const animatedEnemiesRef = useRef<Set<string>>(new Set());
   const fxLayerRef = useRef<Container | null>(null);
   const vfxPoolRef = useRef<CombatVfxPool | null>(null);
+  const lastRebuildEffectKeyRef = useRef<number>(0);
   const lastPlayedEffectKeyRef = useRef<number>(0);
-  const lastLungeVictoryKeyRef = useRef<number>(0);
 
   // Refs for one-shot impact pulses so hovering/resizing doesn't replay bursts.
   const impactRef = useRef({
@@ -409,17 +412,15 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     const { centers, tokenRadius: radius } = row ?? getEnemyRow(viewport, enemies.length);
     const impact = impactRef.current;
     const reduced = prefersReducedMotion();
-    const shouldPlayBurst =
+    const shouldPlayShadeRebuild =
       impact.effectKey > 0 &&
-      impact.effectKey !== lastPlayedEffectKeyRef.current &&
+      impact.effectKey !== lastRebuildEffectKeyRef.current &&
       (impact.justDefeatedIds.length > 0 || impact.justBlockedIds.length > 0);
-    if (shouldPlayBurst) {
-      lastPlayedEffectKeyRef.current = impact.effectKey;
+    if (shouldPlayShadeRebuild) {
+      lastRebuildEffectKeyRef.current = impact.effectKey;
     }
-    const defeatedBurstSet = new Set(shouldPlayBurst ? impact.justDefeatedIds : []);
-    const blockedBurstSet = new Set(shouldPlayBurst ? impact.justBlockedIds : []);
-    const fxLayer = fxLayerRef.current;
-    const vfxPool = vfxPoolRef.current;
+    const defeatedBurstSet = new Set(shouldPlayShadeRebuild ? impact.justDefeatedIds : []);
+    const blockedBurstSet = new Set(shouldPlayShadeRebuild ? impact.justBlockedIds : []);
 
     const activeIds = new Set(enemies.map((e) => e.enemy.instanceId));
     for (const [id, entry] of renderedTokens.entries()) {
@@ -687,163 +688,52 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         animatedEnemiesRef.current.add(enemy.instanceId);
       }
 
-      // Tactile defeat recoil, pooled elemental VFX + shatter, and multi-kill +N Fame popup
-      if (defeatedBurstSet.has(enemy.instanceId)) {
-        vfxPool?.spawnElementalBurst(impact.impactElement, pos.x, pos.y, radius);
-        vfxPool?.spawnDefeatShatter(pos.x, pos.y, radius);
-
-        if (!reduced) {
-          if (shadeNode) {
-            shadeNode.alpha = 0;
-            animManager.animate(trackTokenAnim(`defeat-shade-${enemy.instanceId}`), shadeNode, {
-              endAlpha: 1,
-              duration: 240,
-              easing: Easing.easeOutQuad,
-            });
-          }
-
-          // Defeated wax seal drop-stamp (1.48 -> 1.0 over 240ms after 40ms delay)
-          if (defeatedSealSprite) {
-            const sealRef = defeatedSealSprite;
-            const targetScaleX = sealRef.scale.x;
-            sealRef.alpha = 0;
-            sealRef.scale.set(targetScaleX * 1.48);
-            scheduleTimeout(() => {
-              if (isDestroyedRef.current || sealRef.destroyed || !sealRef.parent) return;
-              animManager.animate(trackTokenAnim(`defeat-seal-${enemy.instanceId}`), sealRef, {
-                endScale: targetScaleX,
-                endAlpha: 1,
-                duration: 240,
-                easing: Easing.easeOutBack,
-                onComplete: () => {
-                  if (!sealRef.destroyed) {
-                    sealRef.scale.set(targetScaleX);
-                    sealRef.alpha = 1;
-                  }
-                },
-                onCancel: () => {
-                  if (!sealRef.destroyed) {
-                    sealRef.scale.set(targetScaleX);
-                    sealRef.alpha = 1;
-                  }
-                },
-              });
-            }, 40);
-          }
-
-          // Two-phase knockback recoil (55ms easeOutQuad knockback -> 165ms easeOutBack spring return)
-          const recoilX = index % 2 === 0 ? -4 : 4;
-          const restorePose = () => {
-            if (!tokenContainer.destroyed) {
-              tokenContainer.position.set(pos.x, pos.y);
-              tokenContainer.scale.set(1);
-            }
-          };
-          animManager.animate(trackTokenAnim(`recoil-${enemy.instanceId}`), tokenContainer, {
-            endX: pos.x + recoilX,
-            endY: pos.y - 11,
-            endScale: 1.09,
-            duration: 55,
+      // Shade & wax-seal reveal animations on freshly rebuilt defeated/blocked tokens
+      if (defeatedBurstSet.has(enemy.instanceId) && !reduced) {
+        if (shadeNode) {
+          shadeNode.alpha = 0;
+          animManager.animate(trackTokenAnim(`defeat-shade-${enemy.instanceId}`), shadeNode, {
+            endAlpha: 1,
+            duration: 240,
             easing: Easing.easeOutQuad,
-            onCancel: restorePose,
-            onComplete: () => {
-              if (isDestroyedRef.current || tokenContainer.destroyed) return;
-              animManager.animate(trackTokenAnim(`recoil-${enemy.instanceId}`), tokenContainer, {
-                endX: pos.x,
-                endY: pos.y,
-                endScale: 1,
-                duration: 165,
-                easing: Easing.easeOutBack,
-                onComplete: restorePose,
-                onCancel: restorePose,
-              });
-            },
           });
         }
 
-        // Multi-kill safe +N Fame popup above EVERY defeated enemy in justDefeatedIds
-        const fameForEnemy =
-          impact.justDefeatedIds.length === 1 && impact.fameDelta > 0
-            ? impact.fameDelta
-            : (impact.defeatedFameById[enemy.instanceId] ?? enemy.fame);
-        if (fxLayer && !fxLayer.destroyed && impact.fameDelta > 0 && fameForEnemy > 0) {
-          const burstKey = `${impact.effectKey}-${enemy.instanceId}`;
-          const famePop = new Text({
-            text: `+${fameForEnemy} Fame`,
-            style: {
-              fontFamily: PIXI_FONT_TITLE,
-              fontSize: Math.max(22, Math.round(radius * 0.36)),
-              fontWeight: "600",
-              fill: COLORS.FAME_TEXT,
-              stroke: { color: COLORS.FAME_STROKE, width: 5 },
-            },
-            resolution: Math.max(window.devicePixelRatio ?? 1, 2),
-          });
-          famePop.label = `fx-fame-pop-${enemy.instanceId}`;
-          famePop.anchor.set(0.5);
-          famePop.position.set(pos.x, pos.y - radius * 0.08);
-          famePop.scale.set(reduced ? 1 : 0.78);
-          fxLayer.addChild(famePop);
-
-          const cleanupFame = () => {
-            if (!famePop.destroyed) {
-              famePop.parent?.removeChild(famePop);
-              famePop.destroy();
-            }
-          };
-
-          animManager.animate(`fx-fame-pop-${burstKey}`, famePop, {
-            endY: reduced ? pos.y - radius * 0.25 : pos.y - radius * 0.85,
-            endAlpha: 0,
-            duration: reduced ? 600 : 1100,
-            easing: Easing.easeOutCubic,
-            onUpdate: (eased) => {
-              if (famePop.destroyed) return;
-              // Crisp hold 0-55%, then fade 55-100%
-              famePop.alpha = eased < 0.55 ? 1 : Math.max(0, 1 - (eased - 0.55) / 0.45);
-              if (!reduced) {
-                // 140ms pop-in scale (0.78 -> 1.08 -> 1.0) over first ~13% of flight
-                if (eased < 0.08) {
-                  famePop.scale.set(0.78 + (eased / 0.08) * 0.3);
-                } else if (eased < 0.16) {
-                  famePop.scale.set(1.08 - ((eased - 0.08) / 0.08) * 0.08);
-                } else {
-                  famePop.scale.set(1);
-                }
-              }
-            },
-            onComplete: cleanupFame,
-            onCancel: cleanupFame,
-          });
-        }
-      } else if (blockedBurstSet.has(enemy.instanceId)) {
-        vfxPool?.spawnShieldClang(pos.x, pos.y, radius);
-
-        if (!reduced) {
-          if (shadeNode) {
-            shadeNode.alpha = 0;
-            animManager.animate(trackTokenAnim(`block-shade-${enemy.instanceId}`), shadeNode, {
+        // Defeated wax seal drop-stamp (1.48 -> 1.0 over 240ms after 40ms delay)
+        if (defeatedSealSprite) {
+          const sealRef = defeatedSealSprite;
+          const targetScaleX = sealRef.scale.x;
+          sealRef.alpha = 0;
+          sealRef.scale.set(targetScaleX * 1.48);
+          scheduleTimeout(() => {
+            if (isDestroyedRef.current || sealRef.destroyed || !sealRef.parent) return;
+            animManager.animate(trackTokenAnim(`defeat-seal-${enemy.instanceId}`), sealRef, {
+              endScale: targetScaleX,
               endAlpha: 1,
               duration: 240,
-              easing: Easing.easeOutQuad,
+              easing: Easing.easeOutBack,
+              onComplete: () => {
+                if (!sealRef.destroyed) {
+                  sealRef.scale.set(targetScaleX);
+                  sealRef.alpha = 1;
+                }
+              },
+              onCancel: () => {
+                if (!sealRef.destroyed) {
+                  sealRef.scale.set(targetScaleX);
+                  sealRef.alpha = 1;
+                }
+              },
             });
-          }
-          // Horizontal deflect shudder (160ms) restoring exact resting X
-          const restoreBlockX = () => {
-            if (!tokenContainer.destroyed) {
-              tokenContainer.position.set(pos.x, pos.y);
-            }
-          };
-          animManager.animate(trackTokenAnim(`block-shudder-${enemy.instanceId}`), tokenContainer, {
-            duration: 160,
-            easing: Easing.linear,
-            onUpdate: (t) => {
-              if (!tokenContainer.destroyed) {
-                tokenContainer.x = pos.x + Math.sin(t * Math.PI * 3) * 5 * (1 - t);
-              }
-            },
-            onComplete: restoreBlockX,
-            onCancel: restoreBlockX,
+          }, 40);
+        }
+      } else if (blockedBurstSet.has(enemy.instanceId) && !reduced) {
+        if (shadeNode) {
+          shadeNode.alpha = 0;
+          animManager.animate(trackTokenAnim(`block-shade-${enemy.instanceId}`), shadeNode, {
+            endAlpha: 1,
+            duration: 240,
+            easing: Easing.easeOutQuad,
           });
         }
       }
@@ -854,6 +744,9 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         container: tokenContainer,
         restX: pos.x,
         restY: pos.y,
+        radius,
+        index,
+        fame: enemy.fame,
       });
     });
 
@@ -876,16 +769,162 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     applyHoveredRimHighlight,
   ]);
 
-  // Trigger non-rebuilding impact animations keyed on effectKey: striking enemy lunge & victory golden embers
+  // Trigger all combat impact VFX & kinetic animations keyed on effectKey
+  // (works identically for live combat transitions and dev Playtest VFX previews).
   useEffect(() => {
     const animManager = animManagerRef.current;
-    if (!isReady || !animManager || effectKey <= 0 || effectKey === lastLungeVictoryKeyRef.current) {
+    if (
+      !isReady ||
+      !texturesLoaded ||
+      !animManager ||
+      effectKey <= 0 ||
+      effectKey === lastPlayedEffectKeyRef.current
+    ) {
       return;
     }
-    if (justDamagedByIds.length === 0 && !justWonCombat) return;
-    lastLungeVictoryKeyRef.current = effectKey;
+    if (
+      justDefeatedIds.length === 0 &&
+      justBlockedIds.length === 0 &&
+      justDamagedByIds.length === 0 &&
+      !justWonCombat
+    ) {
+      return;
+    }
+    lastPlayedEffectKeyRef.current = effectKey;
 
     const reduced = prefersReducedMotion();
+    const vfxPool = vfxPoolRef.current;
+    const fxLayer = fxLayerRef.current;
+    const tokenAnimIds = tokenAnimIdsRef.current;
+    const trackTokenAnim = (id: string) => {
+      tokenAnimIds.add(id);
+      return id;
+    };
+
+    // 1. Defeat / Elemental attack bursts, recoil, shatter, and multi-kill +N Fame popups
+    for (const defeatedId of justDefeatedIds) {
+      const entry = renderedTokensRef.current.get(defeatedId);
+      if (!entry || entry.container.destroyed) continue;
+      const { container, restX, restY, radius, index, fame } = entry;
+
+      vfxPool?.spawnElementalBurst(impactElement, restX, restY, radius);
+      vfxPool?.spawnDefeatShatter(restX, restY, radius);
+
+      if (!reduced) {
+        // Two-phase knockback recoil (55ms easeOutQuad knockback -> 165ms easeOutBack spring return)
+        const recoilX = index % 2 === 0 ? -4 : 4;
+        const restorePose = () => {
+          if (!container.destroyed) {
+            container.position.set(restX, restY);
+            container.scale.set(1);
+          }
+        };
+        animManager.animate(trackTokenAnim(`recoil-${defeatedId}`), container, {
+          endX: restX + recoilX,
+          endY: restY - 11,
+          endScale: 1.09,
+          duration: 55,
+          easing: Easing.easeOutQuad,
+          onCancel: restorePose,
+          onComplete: () => {
+            if (isDestroyedRef.current || container.destroyed) return;
+            animManager.animate(trackTokenAnim(`recoil-${defeatedId}`), container, {
+              endX: restX,
+              endY: restY,
+              endScale: 1,
+              duration: 165,
+              easing: Easing.easeOutBack,
+              onComplete: restorePose,
+              onCancel: restorePose,
+            });
+          },
+        });
+      }
+
+      // Multi-kill safe +N Fame popup above EVERY defeated enemy in justDefeatedIds
+      const fameForEnemy =
+        justDefeatedIds.length === 1 && fameDelta > 0
+          ? fameDelta
+          : (defeatedFameById[defeatedId] ?? fame);
+      if (fxLayer && !fxLayer.destroyed && fameDelta > 0 && fameForEnemy > 0) {
+        const burstKey = `${effectKey}-${defeatedId}`;
+        const famePop = new Text({
+          text: `+${fameForEnemy} Fame`,
+          style: {
+            fontFamily: PIXI_FONT_TITLE,
+            fontSize: Math.max(22, Math.round(radius * 0.36)),
+            fontWeight: "600",
+            fill: COLORS.FAME_TEXT,
+            stroke: { color: COLORS.FAME_STROKE, width: 5 },
+          },
+          resolution: Math.max(window.devicePixelRatio ?? 1, 2),
+        });
+        famePop.label = `fx-fame-pop-${defeatedId}`;
+        famePop.anchor.set(0.5);
+        famePop.position.set(restX, restY - radius * 0.08);
+        famePop.scale.set(reduced ? 1 : 0.78);
+        fxLayer.addChild(famePop);
+
+        const cleanupFame = () => {
+          if (!famePop.destroyed) {
+            famePop.parent?.removeChild(famePop);
+            famePop.destroy();
+          }
+        };
+
+        animManager.animate(`fx-fame-pop-${burstKey}`, famePop, {
+          endY: reduced ? restY - radius * 0.25 : restY - radius * 0.85,
+          endAlpha: 0,
+          duration: reduced ? 600 : 1100,
+          easing: Easing.easeOutCubic,
+          onUpdate: (eased) => {
+            if (famePop.destroyed) return;
+            famePop.alpha = eased < 0.55 ? 1 : Math.max(0, 1 - (eased - 0.55) / 0.45);
+            if (!reduced) {
+              if (eased < 0.08) {
+                famePop.scale.set(0.78 + (eased / 0.08) * 0.3);
+              } else if (eased < 0.16) {
+                famePop.scale.set(1.08 - ((eased - 0.08) / 0.08) * 0.08);
+              } else {
+                famePop.scale.set(1);
+              }
+            }
+          },
+          onComplete: cleanupFame,
+          onCancel: cleanupFame,
+        });
+      }
+    }
+
+    // 2. Confirmed Block shield-clang ripples & horizontal deflect shudder
+    for (const blockedId of justBlockedIds) {
+      const entry = renderedTokensRef.current.get(blockedId);
+      if (!entry || entry.container.destroyed) continue;
+      const { container, restX, restY, radius } = entry;
+
+      vfxPool?.spawnShieldClang(restX, restY, radius);
+
+      if (!reduced) {
+        const restoreBlockX = () => {
+          if (!container.destroyed) {
+            container.position.set(restX, restY);
+          }
+        };
+        animManager.animate(trackTokenAnim(`block-shudder-${blockedId}`), container, {
+          duration: 160,
+          easing: Easing.linear,
+          onUpdate: (t) => {
+            if (!container.destroyed) {
+              container.x = restX + Math.sin(t * Math.PI * 3) * 5 * (1 - t);
+            }
+          },
+          onComplete: restoreBlockX,
+          onCancel: restoreBlockX,
+        });
+      }
+    }
+
+    // 3. Unblocked Wound strike lunge
     if (!reduced && justDamagedByIds.length > 0) {
       for (const attackerId of justDamagedByIds) {
         const entry = renderedTokensRef.current.get(attackerId);
@@ -897,7 +936,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
             container.scale.set(1);
           }
         };
-        animManager.animate(`lunge-${attackerId}`, container, {
+        animManager.animate(trackTokenAnim(`lunge-${attackerId}`), container, {
           endX: restX,
           endY: restY + 12,
           endScale: 1.06,
@@ -906,7 +945,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
           onCancel: restorePose,
           onComplete: () => {
             if (isDestroyedRef.current || container.destroyed) return;
-            animManager.animate(`lunge-${attackerId}`, container, {
+            animManager.animate(trackTokenAnim(`lunge-${attackerId}`), container, {
               endX: restX,
               endY: restY,
               endScale: 1,
@@ -920,13 +959,20 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
       }
     }
 
+    // 4. Combat Victory rising golden embers
     if (justWonCombat) {
-      vfxPoolRef.current?.spawnVictoryEmbers(viewport.width, viewport.height);
+      vfxPool?.spawnVictoryEmbers(viewport.width, viewport.height);
     }
   }, [
     isReady,
+    texturesLoaded,
     effectKey,
+    justDefeatedIds,
+    justBlockedIds,
     justDamagedByIds,
+    defeatedFameById,
+    impactElement,
+    fameDelta,
     justWonCombat,
     viewport.width,
     viewport.height,

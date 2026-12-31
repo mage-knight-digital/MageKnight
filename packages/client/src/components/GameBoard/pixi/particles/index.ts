@@ -38,6 +38,7 @@ export { DropShadow, CircleShadow } from "./shadows";
 export {
   ConquestStampEffect,
   DustBurstEffect,
+  LevelUpEffect,
   MiniDustBurstEffect,
   type MiniDustBurstOptions,
 } from "./dustEffects";

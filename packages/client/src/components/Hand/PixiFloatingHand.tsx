@@ -65,7 +65,8 @@ import {
 
 const HOVER_DURATION_MS = CARD_FAN_HOVER.durationSec * 1000; // matches the card slide sound
 const HOVER_SOUND_THROTTLE_MS = 45;
-const HOVER_TILT_MAX_RAD = 0.022;
+const CARD_FLIGHT_LEAN_MAX_RAD = 0.075;
+const CARD_FLIGHT_LEAN_DIST_PX = 420;
 const HOVER_SHEEN_DURATION_MS = 190;
 const CARD_TO_STAGE_DURATION_MS = 300;
 const CARD_RETURN_DURATION_MS = 300;
@@ -609,9 +610,20 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
   }, [restPoses, placement, viewport, card, inCombat, combatEnemyBottomY, isParleying, parleyTrayBottomY]);
 
   const poseCard = useCallback(
-    (index: number, pose: Partial<CardPose> & { readonly alpha?: number }, durationMs: number, onComplete?: () => void) => {
+    (
+      index: number,
+      pose: Partial<CardPose> & { readonly alpha?: number },
+      durationMs: number,
+      onComplete?: () => void,
+      options?: { readonly flightLean?: boolean },
+    ) => {
       const container = cardContainersRef.current.get(index);
       if (!container || container.destroyed) return;
+      const dx = pose.x !== undefined ? pose.x - container.x : 0;
+      const flightLeanRad =
+        options?.flightLean && !prefersReducedMotion() && Math.abs(dx) > 1
+          ? Math.max(-1, Math.min(1, dx / CARD_FLIGHT_LEAN_DIST_PX)) * CARD_FLIGHT_LEAN_MAX_RAD
+          : 0;
       animationManagerRef.current?.animate(`hand-card-${index}`, container, {
         endX: pose.x,
         endY: pose.y,
@@ -620,6 +632,13 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         endAlpha: pose.alpha,
         duration: animationDuration(durationMs),
         easing: Easing.easeOutCubic,
+        onUpdate:
+          flightLeanRad !== 0
+            ? (easedProgress) => {
+                if (container.destroyed || easedProgress >= 1) return;
+                container.rotation += Math.sin(easedProgress * Math.PI) * flightLeanRad;
+              }
+            : undefined,
         onComplete,
       });
     },
@@ -1182,7 +1201,9 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         scale: stage.height / (spriteHeight * placement.scale),
         rotation: 0,
       },
-      CARD_TO_STAGE_DURATION_MS
+      CARD_TO_STAGE_DURATION_MS,
+      undefined,
+      { flightLean: true }
     );
     restPoses.forEach((pose, otherIndex) => {
       if (otherIndex === index) return;
@@ -1373,30 +1394,6 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
       }
       const nextHovered = isOverControl(event) ? null : findCardAt(event.clientX, event.clientY);
       hoverCard(nextHovered);
-
-      // Hardware-GPU-only subtle micro-tilt (±0.022 rad) written imperatively to Pixi rotation (zero React state).
-      if (
-        nextHovered !== null &&
-        shouldUseHoverTilt() &&
-        stagedIndexRef.current === null &&
-        !isReturningRef.current
-      ) {
-        const container = cardContainersRef.current.get(nextHovered);
-        const raisedPose = hoverPoseStateRef.current.raisedPoses[nextHovered];
-        if (
-          container &&
-          !container.destroyed &&
-          raisedPose &&
-          !animationManagerRef.current?.isAnimating(`hand-card-${nextHovered}`)
-        ) {
-          const canvasPoint = toCanvasPoint(event.clientX, event.clientY);
-          const localX = (canvasPoint.x - placement.x) / placement.scale;
-          const cardW = drawnCardSizeRef.current.width || card.width;
-          const halfW = Math.max(1, cardW * raisedPose.scale * 0.5);
-          const normOffset = Math.max(-1, Math.min(1, (localX - raisedPose.x) / halfW));
-          container.rotation = raisedPose.rotation + normOffset * HOVER_TILT_MAX_RAD;
-        }
-      }
     };
 
     const handleClick = (event: MouseEvent) => {

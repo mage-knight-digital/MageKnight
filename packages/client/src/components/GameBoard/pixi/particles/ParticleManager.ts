@@ -5,6 +5,7 @@
  */
 
 import { Container, Ticker } from "pixi.js";
+import { getMaxWorldParticles } from "../../../../utils/juiceCapabilities";
 import type { PixelPosition } from "../types";
 import { ParticleEmitter, createMagicSparkles } from "./ParticleEmitter";
 import { TileOutlineTracer, HexOutlineTracer } from "./outlineTracers";
@@ -12,6 +13,7 @@ import { DropShadow } from "./shadows";
 import {
   ConquestStampEffect,
   DustBurstEffect,
+  LevelUpEffect,
   MiniDustBurstEffect,
   type MiniDustBurstOptions,
 } from "./dustEffects";
@@ -29,6 +31,7 @@ export class ParticleManager {
   private dustEffects: Set<DustBurstEffect> = new Set();
   private miniDustEffects: Set<MiniDustBurstEffect> = new Set();
   private conquestEffects: Set<ConquestStampEffect> = new Set();
+  private levelUpEffects: Set<LevelUpEffect> = new Set();
   private portalEffects: Set<PortalEffect> = new Set();
   private shadows: Map<string, DropShadow> = new Map();
   private ticker: Ticker | null = null;
@@ -66,6 +69,7 @@ export class ParticleManager {
       this.dustEffects.size === 0 &&
       this.miniDustEffects.size === 0 &&
       this.conquestEffects.size === 0 &&
+      this.levelUpEffects.size === 0 &&
       this.portalEffects.size === 0
     ) {
       return;
@@ -106,6 +110,13 @@ export class ParticleManager {
       }
     }
 
+    // Update level-up pillar & shockwave effects
+    for (const levelUp of this.levelUpEffects) {
+      if (!levelUp.update(deltaMs, nowMs)) {
+        this.levelUpEffects.delete(levelUp);
+      }
+    }
+
     // Update portal effects
     for (const portal of this.portalEffects) {
       if (!portal.update(deltaMs, nowMs)) {
@@ -114,12 +125,72 @@ export class ParticleManager {
     }
   }
 
+  /** Total currently active particle count across all world particle effects. */
+  getActiveParticleCount(): number {
+    let total = 0;
+    for (const e of this.emitters) total += e.getParticleCount();
+    for (const t of this.tracers) total += t.getParticleCount();
+    for (const d of this.dustEffects) total += d.getParticleCount();
+    for (const d of this.miniDustEffects) total += d.getParticleCount();
+    for (const c of this.conquestEffects) total += c.getParticleCount();
+    for (const l of this.levelUpEffects) total += l.getParticleCount();
+    for (const p of this.portalEffects) total += p.getParticleCount();
+    return total;
+  }
+
+  /** Number of active world effects currently ticking in this manager. */
+  getActiveEffectCount(): number {
+    return (
+      this.emitters.size +
+      this.tracers.size +
+      this.dustEffects.size +
+      this.miniDustEffects.size +
+      this.conquestEffects.size +
+      this.levelUpEffects.size +
+      this.portalEffects.size
+    );
+  }
+
+  /**
+   * Enforce global world particle cap (`MAX_WORLD_PARTICLES_GPU = 180` / `MAX_WORLD_PARTICLES_SW = 64`)
+   * by evicting oldest transient bursts first while keeping the newly added effect alive.
+   */
+  private enforceWorldParticleCap(protectedEffect?: object): void {
+    const cap = getMaxWorldParticles();
+    let total = this.getActiveParticleCount();
+    if (total <= cap) return;
+
+    const evictFrom = <T extends { getParticleCount(): number; destroy(): void }>(
+      set: Set<T>
+    ) => {
+      for (const item of set) {
+        if (total <= cap) return;
+        if (item === protectedEffect) continue;
+        const count = item.getParticleCount();
+        set.delete(item);
+        item.destroy();
+        total -= count;
+      }
+    };
+
+    // Evict oldest transient bursts first; keep intro portals/tracers intact unless needed
+    evictFrom(this.miniDustEffects);
+    evictFrom(this.dustEffects);
+    evictFrom(this.emitters);
+    evictFrom(this.conquestEffects);
+    evictFrom(this.tracers);
+  }
+
   addEmitter(emitter: ParticleEmitter): void {
+    if (!emitter.isAlive()) return;
     this.emitters.add(emitter);
+    this.enforceWorldParticleCap(emitter);
   }
 
   addTracer(tracer: OutlineTracer): void {
+    if (!tracer.isAlive()) return;
     this.tracers.add(tracer);
+    this.enforceWorldParticleCap(tracer);
   }
 
   addShadow(id: string, shadow: DropShadow): void {
@@ -191,6 +262,7 @@ export class ParticleManager {
     const dust = new DustBurstEffect(container, origin, onComplete);
     if (dust.isAlive()) {
       this.dustEffects.add(dust);
+      this.enforceWorldParticleCap(dust);
     }
     return dust;
   }
@@ -208,6 +280,7 @@ export class ParticleManager {
     const dust = new MiniDustBurstEffect(container, origin, radius, onComplete, options);
     if (dust.isAlive()) {
       this.miniDustEffects.add(dust);
+      this.enforceWorldParticleCap(dust);
     }
     return dust;
   }
@@ -223,6 +296,7 @@ export class ParticleManager {
     const conquest = new ConquestStampEffect(container, origin, onComplete);
     if (conquest.isAlive()) {
       this.conquestEffects.add(conquest);
+      this.enforceWorldParticleCap(conquest);
     }
     // Pair with a warm parchment-ochre mini dust puff (auto-skipped under reduced-motion)
     this.miniDustBurst(container, origin, 20, undefined, {
@@ -234,6 +308,22 @@ export class ParticleManager {
   }
 
   /**
+   * Create a Diablo 3-style golden Level Up celebration (light pillar + sweeping halo + shockwave)
+   */
+  levelUpBurst(
+    container: Container,
+    origin: PixelPosition,
+    onComplete?: () => void
+  ): LevelUpEffect {
+    const levelUp = new LevelUpEffect(container, origin, onComplete);
+    if (levelUp.isAlive()) {
+      this.levelUpEffects.add(levelUp);
+      this.enforceWorldParticleCap(levelUp);
+    }
+    return levelUp;
+  }
+
+  /**
    * Create magic sparkles effect
    */
   magicSparkles(
@@ -242,7 +332,10 @@ export class ParticleManager {
     onComplete?: () => void
   ): ParticleEmitter {
     const emitter = createMagicSparkles(container, origin, onComplete);
-    this.emitters.add(emitter);
+    if (emitter.isAlive()) {
+      this.emitters.add(emitter);
+      this.enforceWorldParticleCap(emitter);
+    }
     return emitter;
   }
 
@@ -259,7 +352,10 @@ export class ParticleManager {
     } = {}
   ): PortalEffect {
     const portal = new PortalEffect(container, center, options);
-    this.portalEffects.add(portal);
+    if (portal.isAlive()) {
+      this.portalEffects.add(portal);
+      this.enforceWorldParticleCap(portal);
+    }
     return portal;
   }
 
@@ -291,6 +387,11 @@ export class ParticleManager {
       conquest.destroy();
     }
     this.conquestEffects.clear();
+
+    for (const levelUp of this.levelUpEffects) {
+      levelUp.destroy();
+    }
+    this.levelUpEffects.clear();
 
     for (const portal of this.portalEffects) {
       portal.destroy();

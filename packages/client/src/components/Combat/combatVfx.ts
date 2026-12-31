@@ -40,21 +40,181 @@ const SHAPE_KIND_RING = 0;
 const SHAPE_KIND_FLASH = 1;
 const SHAPE_KIND_SLASH = 2;
 const SHAPE_KIND_HEX_RING = 3;
-const SHAPE_KIND_SPLIT_FLASH = 4;
+const SHAPE_KIND_FLAME_CROWN = 4;
 const SHAPE_KIND_REDUCED_PULSE = 5;
+const SHAPE_KIND_FROST_SHATTER = 6;
+const SHAPE_KIND_COLDFIRE_VORTEX = 7;
 
 const PARTICLE_KIND_CIRCLE = 0;
 const PARTICLE_KIND_DIAMOND = 1;
 const PARTICLE_KIND_CHIP = 2;
 const PARTICLE_KIND_EMBER = 3;
+const PARTICLE_KIND_FLAME_WISP = 4;
 
 const MAX_SHAPE_BURSTS = 32;
 
-const FIRE_PALETTE = [0xfff0a6, 0xff8c2b, 0xd9381e] as const;
-const ICE_PALETTE = [0xffffff, 0x9be2ff, 0x4ba3d9] as const;
+const FIRE_PALETTE = [0xfff4b8, 0xffa028, 0xf05218, 0xc9220e] as const;
+const ICE_PALETTE = [0xffffff, 0xc8f4ff, 0x5cc9ff, 0x268cd6] as const;
 const SIEGE_PALETTE = [0xd4b98a, 0x8c7b64, 0xefc337] as const;
 const SHATTER_PALETTE = [0xc6a04e, 0x8c7b64, 0xefc337] as const;
 const VICTORY_PALETTE = [0xfff0a6, 0xefc337, 0xd9a83c] as const;
+
+/** Fixed deterministic angles & length multipliers for Flame Crown (zero per-frame allocations). */
+const FLAME_CROWN_ANGLES = [
+  -Math.PI * 0.5,
+  -Math.PI * 0.78,
+  -Math.PI * 0.22,
+  -Math.PI * 0.96,
+  -Math.PI * 0.04,
+  Math.PI * 0.76,
+  Math.PI * 0.24,
+  Math.PI * 0.5,
+] as const;
+const FLAME_CROWN_REACH = [1.56, 1.38, 1.42, 1.18, 1.2, 0.96, 0.98, 0.86] as const;
+
+/** Fixed deterministic angles & lengths for Glacial Ice Spikes & Frost Fracture veins. */
+const ICE_SPIKE_ANGLES = [
+  -Math.PI * 0.5,
+  -Math.PI * 0.17,
+  Math.PI * 0.15,
+  Math.PI * 0.48,
+  Math.PI * 0.82,
+  -Math.PI * 0.84,
+  -Math.PI * 0.34,
+  Math.PI * 0.66,
+] as const;
+const ICE_SPIKE_REACH = [1.54, 1.34, 1.46, 1.3, 1.48, 1.36, 1.12, 1.16] as const;
+const FROST_CRACK_ANGLES = [0.22, 1.28, 2.34, 3.38, 4.46, 5.42] as const;
+
+function drawFlameTongue(
+  g: Graphics,
+  cx: number,
+  cy: number,
+  angle: number,
+  innerR: number,
+  tipLen: number,
+  halfSpread: number,
+  flicker: number,
+  color: number,
+  alpha: number,
+): void {
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const perpX = -sinA;
+  const perpY = cosA;
+
+  const baseX = cx + cosA * innerR;
+  const baseY = cy + sinA * innerR;
+  const leftX = baseX + perpX * halfSpread;
+  const leftY = baseY + perpY * halfSpread;
+  const rightX = baseX - perpX * halfSpread;
+  const rightY = baseY - perpY * halfSpread;
+
+  // Natural upward buoyancy curl + subtle organic flame lick flicker
+  const liftY = -tipLen * 0.24;
+  const tipX = baseX + cosA * tipLen + perpX * flicker;
+  const tipY = baseY + sinA * tipLen + liftY + perpY * flicker;
+
+  const midDist = tipLen * 0.52;
+  const bulge = halfSpread * 0.88;
+  const ctrlLX = baseX + cosA * midDist + perpX * bulge;
+  const ctrlLY = baseY + sinA * midDist + liftY * 0.35 + perpY * bulge;
+  const ctrlRX = baseX + cosA * midDist - perpX * bulge;
+  const ctrlRY = baseY + sinA * midDist + liftY * 0.35 - perpY * bulge;
+
+  g.moveTo(leftX, leftY);
+  g.quadraticCurveTo(ctrlLX, ctrlLY, tipX, tipY);
+  g.quadraticCurveTo(ctrlRX, ctrlRY, rightX, rightY);
+  g.closePath();
+  g.fill({ color, alpha });
+}
+
+function drawFacetedIceSpike(
+  g: Graphics,
+  cx: number,
+  cy: number,
+  angle: number,
+  innerR: number,
+  tipLen: number,
+  halfWidth: number,
+  lightColor: number,
+  darkColor: number,
+  alpha: number,
+): void {
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  const perpX = -sinA;
+  const perpY = cosA;
+
+  const baseX = cx + cosA * innerR;
+  const baseY = cy + sinA * innerR;
+  const shoulderDist = tipLen * 0.24;
+  const shoulderX = baseX + cosA * shoulderDist;
+  const shoulderY = baseY + sinA * shoulderDist;
+  const tipX = baseX + cosA * tipLen;
+  const tipY = baseY + sinA * tipLen;
+
+  const leftX = shoulderX + perpX * halfWidth;
+  const leftY = shoulderY + perpY * halfWidth;
+  const rightX = shoulderX - perpX * halfWidth;
+  const rightY = shoulderY - perpY * halfWidth;
+
+  // Bright sunlit glacier facet
+  g.moveTo(baseX, baseY);
+  g.lineTo(leftX, leftY);
+  g.lineTo(tipX, tipY);
+  g.closePath();
+  g.fill({ color: lightColor, alpha });
+
+  // Deep crystal shadow facet
+  g.moveTo(baseX, baseY);
+  g.lineTo(tipX, tipY);
+  g.lineTo(rightX, rightY);
+  g.closePath();
+  g.fill({ color: darkColor, alpha: alpha * 0.94 });
+
+  // Crisp specular ridge spine
+  g.moveTo(baseX, baseY);
+  g.lineTo(tipX, tipY);
+  g.stroke({ color: 0xffffff, width: 1.4, alpha: alpha * 0.85 });
+}
+
+function drawVortexArm(
+  g: Graphics,
+  cx: number,
+  cy: number,
+  startAngle: number,
+  arcSweep: number,
+  baseRadius: number,
+  maxHalfW: number,
+  color: number,
+  alpha: number,
+): void {
+  const steps = 8;
+  // Forward outer edge of crescent spiral arm
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    const a = startAngle + arcSweep * u;
+    const r = baseRadius * (0.62 + u * 0.56);
+    const w = maxHalfW * Math.sin(u * Math.PI);
+    const px = cx + Math.cos(a) * (r + w);
+    const py = cy + Math.sin(a) * (r + w);
+    if (i === 0) g.moveTo(px, py);
+    else g.lineTo(px, py);
+  }
+  // Return inner edge
+  for (let i = steps; i >= 0; i--) {
+    const u = i / steps;
+    const a = startAngle + arcSweep * u;
+    const r = baseRadius * (0.62 + u * 0.56);
+    const w = maxHalfW * Math.sin(u * Math.PI);
+    const px = cx + Math.cos(a) * Math.max(2, r - w);
+    const py = cy + Math.sin(a) * Math.max(2, r - w);
+    g.lineTo(px, py);
+  }
+  g.closePath();
+  g.fill({ color, alpha });
+}
 
 const ELEMENT_PULSE_COLORS: Readonly<Record<CombatImpactElement, number>> = {
   [ELEMENT_PHYSICAL]: 0xf6f8ff,
@@ -326,112 +486,116 @@ export class CombatVfxPool {
       }
 
       case ELEMENT_FIRE: {
-        const core = this.allocShape();
-        core.kind = SHAPE_KIND_FLASH;
-        core.x = x;
-        core.y = y;
-        core.radius = radius * 0.95;
-        core.startScale = 0.72;
-        core.endScale = 1.15;
-        core.startWidth = 0;
-        core.endWidth = 0;
-        core.color = 0xffa23a;
-        core.secondaryColor = 0xfff0a6;
-        core.startAlpha = 0.65;
-        core.delayMs = 0;
-        core.ageMs = 0;
-        core.lifeMs = 180;
+        // Layered roaring flame crown erupting upward & outward from the token
+        const crown = this.allocShape();
+        crown.kind = SHAPE_KIND_FLAME_CROWN;
+        crown.x = x;
+        crown.y = y;
+        crown.radius = radius;
+        crown.startScale = 0.55;
+        crown.endScale = 1.18;
+        crown.startWidth = 0;
+        crown.endWidth = 0;
+        crown.color = 0xf05218;
+        crown.secondaryColor = 0xfff4b8;
+        crown.startAlpha = 0.94;
+        crown.delayMs = 0;
+        crown.ageMs = 0;
+        crown.lifeMs = 390;
 
+        // Scorched crimson-amber heat shockwave ring
         const ring = this.allocShape();
         ring.kind = SHAPE_KIND_RING;
         ring.x = x;
         ring.y = y;
         ring.radius = radius;
-        ring.startScale = 1.0;
-        ring.endScale = 1.38;
-        ring.startWidth = 4.5;
+        ring.startScale = 0.88;
+        ring.endScale = 1.44;
+        ring.startWidth = 5;
         ring.endWidth = 1;
-        ring.color = 0xff7b29;
-        ring.secondaryColor = 0xfff0a6;
-        ring.startAlpha = 0.9;
+        ring.color = 0xff6e1a;
+        ring.secondaryColor = 0xfff4b8;
+        ring.startAlpha = 0.88;
         ring.delayMs = 0;
         ring.ageMs = 0;
-        ring.lifeMs = 380;
+        ring.lifeMs = 360;
 
-        const count = scaleParticleCount(18, 3);
+        const count = scaleParticleCount(22, 4);
         for (let i = 0; i < count; i++) {
           const p = this.allocParticle();
-          const angle = Math.random() * Math.PI * 2;
-          const dist = Math.random() * radius * 0.65;
+          const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * Math.PI * 1.45;
+          const dist = Math.random() * radius * 0.72;
           p.x = x + Math.cos(angle) * dist;
-          p.y = y + Math.sin(angle) * dist;
-          p.vx = Math.cos(angle) * (40 + Math.random() * 85);
-          p.vy = -65 - Math.random() * 95;
-          p.gravity = -45;
-          p.size = 2.2 + Math.random() * 2.6;
+          p.y = y + Math.sin(angle) * dist * 0.75;
+          p.vx = Math.cos(angle) * (35 + Math.random() * 80);
+          p.vy = -85 - Math.random() * 125;
+          p.gravity = -65;
+          p.size = 2.6 + Math.random() * 3.0;
           p.color = FIRE_PALETTE[i % FIRE_PALETTE.length]!;
-          p.alpha = 0.96;
+          p.alpha = 0.98;
           p.ageMs = 0;
-          p.lifeMs = 300 + Math.random() * 110;
+          p.lifeMs = 300 + Math.random() * 130;
           p.rotation = 0;
           p.spin = 0;
           p.wobblePhase = Math.random() * Math.PI * 2;
-          p.wobbleAmp = 18 + Math.random() * 16;
-          p.kind = PARTICLE_KIND_EMBER;
+          p.wobbleAmp = 24 + Math.random() * 20;
+          p.kind = i % 3 === 0 ? PARTICLE_KIND_EMBER : PARTICLE_KIND_FLAME_WISP;
         }
         break;
       }
 
       case ELEMENT_ICE: {
-        const core = this.allocShape();
-        core.kind = SHAPE_KIND_FLASH;
-        core.x = x;
-        core.y = y;
-        core.radius = radius * 0.92;
-        core.startScale = 0.8;
-        core.endScale = 1.1;
-        core.startWidth = 0;
-        core.endWidth = 0;
-        core.color = 0xd8f3ff;
-        core.secondaryColor = 0xffffff;
-        core.startAlpha = 0.65;
-        core.delayMs = 0;
-        core.ageMs = 0;
-        core.lifeMs = 160;
+        // Faceted glacial ice spike burst + instant frost-fracture crack web
+        const shatter = this.allocShape();
+        shatter.kind = SHAPE_KIND_FROST_SHATTER;
+        shatter.x = x;
+        shatter.y = y;
+        shatter.radius = radius;
+        shatter.startScale = 0.35;
+        shatter.endScale = 1.12;
+        shatter.startWidth = 2.6;
+        shatter.endWidth = 0.8;
+        shatter.color = 0xe8f9ff;
+        shatter.secondaryColor = 0x2f98de;
+        shatter.startAlpha = 0.96;
+        shatter.delayMs = 0;
+        shatter.ageMs = 0;
+        shatter.lifeMs = 400;
 
+        // Crisp crystalline frost ring expanding behind the spikes
         const hex = this.allocShape();
         hex.kind = SHAPE_KIND_HEX_RING;
         hex.x = x;
         hex.y = y;
         hex.radius = radius;
-        hex.startScale = 0.9;
-        hex.endScale = 1.36;
-        hex.startWidth = 4;
+        hex.startScale = 0.82;
+        hex.endScale = 1.42;
+        hex.startWidth = 4.2;
         hex.endWidth = 1;
-        hex.color = 0x9be2ff;
+        hex.color = 0x9be8ff;
         hex.secondaryColor = 0xffffff;
         hex.startAlpha = 0.92;
-        hex.delayMs = 0;
+        hex.delayMs = 20;
         hex.ageMs = 0;
         hex.lifeMs = 360;
 
-        const count = scaleParticleCount(14, 3);
+        const count = scaleParticleCount(18, 4);
         for (let i = 0; i < count; i++) {
           const p = this.allocParticle();
-          const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-          const speed = 80 + Math.random() * 115;
-          p.x = x + Math.cos(angle) * radius * 0.28;
-          p.y = y + Math.sin(angle) * radius * 0.28;
+          const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.32;
+          const speed = 95 + Math.random() * 135;
+          p.x = x + Math.cos(angle) * radius * 0.32;
+          p.y = y + Math.sin(angle) * radius * 0.32;
           p.vx = Math.cos(angle) * speed;
           p.vy = Math.sin(angle) * speed;
-          p.gravity = 55;
-          p.size = 3.2 + Math.random() * 2.8;
+          p.gravity = 45;
+          p.size = 3.8 + Math.random() * 3.0;
           p.color = ICE_PALETTE[i % ICE_PALETTE.length]!;
-          p.alpha = 0.95;
+          p.alpha = 0.98;
           p.ageMs = 0;
-          p.lifeMs = 280 + Math.random() * 100;
+          p.lifeMs = 290 + Math.random() * 115;
           p.rotation = angle;
-          p.spin = (Math.random() > 0.5 ? 1 : -1) * (4 + Math.random() * 5);
+          p.spin = (Math.random() > 0.5 ? 1 : -1) * (4.5 + Math.random() * 5.5);
           p.wobblePhase = 0;
           p.wobbleAmp = 0;
           p.kind = PARTICLE_KIND_DIAMOND;
@@ -440,34 +604,35 @@ export class CombatVfxPool {
       }
 
       case ELEMENT_COLD_FIRE: {
-        const split = this.allocShape();
-        split.kind = SHAPE_KIND_SPLIT_FLASH;
-        split.x = x;
-        split.y = y;
-        split.radius = radius * 0.95;
-        split.startScale = 0.78;
-        split.endScale = 1.14;
-        split.startWidth = 0;
-        split.endWidth = 0;
-        split.color = 0xff7b29;
-        split.secondaryColor = 0x68cfff;
-        split.startAlpha = 0.65;
-        split.delayMs = 0;
-        split.ageMs = 0;
-        split.lifeMs = 180;
+        // Intertwining twin-vortex flame & frost arcs + alternating flame tongues & faceted ice spikes
+        const vortex = this.allocShape();
+        vortex.kind = SHAPE_KIND_COLDFIRE_VORTEX;
+        vortex.x = x;
+        vortex.y = y;
+        vortex.radius = radius;
+        vortex.startScale = 0.48;
+        vortex.endScale = 1.18;
+        vortex.startWidth = 0;
+        vortex.endWidth = 0;
+        vortex.color = 0xff6e1a;
+        vortex.secondaryColor = 0x3ac8ff;
+        vortex.startAlpha = 0.96;
+        vortex.delayMs = 0;
+        vortex.ageMs = 0;
+        vortex.lifeMs = 430;
 
         const fireRing = this.allocShape();
         fireRing.kind = SHAPE_KIND_RING;
         fireRing.x = x;
         fireRing.y = y;
         fireRing.radius = radius;
-        fireRing.startScale = 0.92;
-        fireRing.endScale = 1.38;
+        fireRing.startScale = 0.88;
+        fireRing.endScale = 1.44;
         fireRing.startWidth = 4;
         fireRing.endWidth = 1;
-        fireRing.color = 0xff8c2b;
-        fireRing.secondaryColor = 0xff8c2b;
-        fireRing.startAlpha = 0.88;
+        fireRing.color = 0xff7b29;
+        fireRing.secondaryColor = 0xfff4b8;
+        fireRing.startAlpha = 0.86;
         fireRing.delayMs = 0;
         fireRing.ageMs = 0;
         fireRing.lifeMs = 380;
@@ -477,40 +642,40 @@ export class CombatVfxPool {
         iceRing.x = x;
         iceRing.y = y;
         iceRing.radius = radius;
-        iceRing.startScale = 0.9;
-        iceRing.endScale = 1.42;
-        iceRing.startWidth = 3.5;
+        iceRing.startScale = 0.86;
+        iceRing.endScale = 1.48;
+        iceRing.startWidth = 3.8;
         iceRing.endWidth = 1;
-        iceRing.color = 0x68cfff;
+        iceRing.color = 0x7ae2ff;
         iceRing.secondaryColor = 0xffffff;
-        iceRing.startAlpha = 0.88;
-        iceRing.delayMs = 45;
+        iceRing.startAlpha = 0.9;
+        iceRing.delayMs = 40;
         iceRing.ageMs = 0;
-        iceRing.lifeMs = 380;
+        iceRing.lifeMs = 390;
 
-        const count = scaleParticleCount(20, 3);
+        const count = scaleParticleCount(24, 4);
         for (let i = 0; i < count; i++) {
           const p = this.allocParticle();
           const isFire = i % 2 === 0;
-          const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
-          const speed = 75 + Math.random() * 115;
-          p.x = x + Math.cos(angle) * radius * 0.25;
-          p.y = y + Math.sin(angle) * radius * 0.25;
+          const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+          const speed = 85 + Math.random() * 125;
+          p.x = x + Math.cos(angle) * radius * 0.3;
+          p.y = y + Math.sin(angle) * radius * 0.3;
           p.vx = Math.cos(angle) * speed;
-          p.vy = isFire ? Math.sin(angle) * speed - 45 : Math.sin(angle) * speed;
-          p.gravity = isFire ? -40 : 50;
-          p.size = isFire ? 2.4 + Math.random() * 2.2 : 3.2 + Math.random() * 2.4;
+          p.vy = isFire ? Math.sin(angle) * speed - 65 : Math.sin(angle) * speed;
+          p.gravity = isFire ? -55 : 48;
+          p.size = isFire ? 2.8 + Math.random() * 2.6 : 3.8 + Math.random() * 2.8;
           p.color = isFire
             ? FIRE_PALETTE[i % FIRE_PALETTE.length]!
             : ICE_PALETTE[i % ICE_PALETTE.length]!;
-          p.alpha = 0.95;
+          p.alpha = 0.98;
           p.ageMs = 0;
-          p.lifeMs = 310 + Math.random() * 110;
+          p.lifeMs = 320 + Math.random() * 120;
           p.rotation = angle;
-          p.spin = isFire ? 0 : (Math.random() > 0.5 ? 1 : -1) * 5;
+          p.spin = isFire ? 0 : (Math.random() > 0.5 ? 1 : -1) * 5.5;
           p.wobblePhase = Math.random() * Math.PI * 2;
-          p.wobbleAmp = isFire ? 16 : 0;
-          p.kind = isFire ? PARTICLE_KIND_EMBER : PARTICLE_KIND_DIAMOND;
+          p.wobbleAmp = isFire ? 22 : 0;
+          p.kind = isFire ? PARTICLE_KIND_FLAME_WISP : PARTICLE_KIND_DIAMOND;
         }
         break;
       }
@@ -756,14 +921,128 @@ export class CombatVfxPool {
         }
         g.closePath();
         g.stroke({ color: s.color, width: strokeW, alpha });
-      } else if (s.kind === SHAPE_KIND_SPLIT_FLASH) {
-        // Left hemisphere Fire / Right hemisphere Ice
-        g.arc(s.x, s.y, r, Math.PI / 2, (Math.PI * 3) / 2);
-        g.closePath();
-        g.fill({ color: s.color, alpha });
-        g.arc(s.x, s.y, r, -Math.PI / 2, Math.PI / 2);
-        g.closePath();
-        g.fill({ color: s.secondaryColor, alpha });
+      } else if (s.kind === SHAPE_KIND_FLAME_CROWN) {
+        // 3-layer organic roaring flame tongues (scarlet outer -> solar gold mid -> white-hot core)
+        const rise = Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.5);
+        const tongueCount = useGlow ? FLAME_CROWN_ANGLES.length : 5;
+        const innerR = s.radius * (0.28 + eased * 0.25);
+        for (let i = 0; i < tongueCount; i++) {
+          const angle = FLAME_CROWN_ANGLES[i]!;
+          const reach = FLAME_CROWN_REACH[i]!;
+          const tipLen = s.radius * reach * (0.35 + rise * 0.72) * (1 - t * 0.25);
+          const halfSpread = s.radius * (0.24 - t * 0.08);
+          const flicker = Math.sin(t * 26 + i * 1.9) * (s.radius * 0.11);
+          drawFlameTongue(g, s.x, s.y, angle, innerR, tipLen, halfSpread, flicker, 0xe03212, alpha * 0.78);
+          drawFlameTongue(
+            g,
+            s.x,
+            s.y,
+            angle,
+            innerR * 0.92,
+            tipLen * 0.76,
+            halfSpread * 0.68,
+            flicker * 0.7,
+            0xff9c24,
+            alpha * 0.9,
+          );
+          if (t < 0.62) {
+            drawFlameTongue(
+              g,
+              s.x,
+              s.y,
+              angle,
+              innerR * 0.85,
+              tipLen * 0.48,
+              halfSpread * 0.4,
+              flicker * 0.4,
+              0xfff7c2,
+              alpha * (1 - t / 0.62) * 0.95,
+            );
+          }
+        }
+        // Blazing incandescent heart during initial flash
+        if (t < 0.45) {
+          const coreAlpha = (1 - t / 0.45) * 0.65;
+          g.circle(s.x, s.y, s.radius * (0.58 + eased * 0.22));
+          g.fill({ color: 0xffe484, alpha: coreAlpha });
+        }
+      } else if (s.kind === SHAPE_KIND_FROST_SHATTER) {
+        // 1. Instant jagged crystalline frost-fracture crack web across the token face
+        if (t < 0.72) {
+          const crackProgress = Math.min(1, t / 0.22);
+          const crackAlpha = (1 - t / 0.72) * 0.92;
+          const crackReach = s.radius * 0.92 * easeOutQuad(crackProgress);
+          for (let i = 0; i < FROST_CRACK_ANGLES.length; i++) {
+            const a = FROST_CRACK_ANGLES[i]!;
+            const zig = (i % 2 === 0 ? 1 : -1) * 0.22;
+            const midR = crackReach * 0.54;
+            const mx = s.x + Math.cos(a + zig) * midR;
+            const my = s.y + Math.sin(a + zig) * midR;
+            const ex = s.x + Math.cos(a) * crackReach;
+            const ey = s.y + Math.sin(a) * crackReach;
+            if (useGlow) {
+              g.moveTo(s.x, s.y).lineTo(mx, my).lineTo(ex, ey);
+              g.stroke({ color: 0x5cc9ff, width: 4.5 * crackAlpha, alpha: crackAlpha * 0.42 });
+            }
+            g.moveTo(s.x, s.y).lineTo(mx, my).lineTo(ex, ey);
+            g.stroke({ color: 0xffffff, width: Math.max(1, 2.2 * crackAlpha), alpha: crackAlpha });
+            // Side crystalline branch
+            const branchA = a - zig * 2.1;
+            const bx = mx + Math.cos(branchA) * crackReach * 0.34;
+            const by = my + Math.sin(branchA) * crackReach * 0.34;
+            g.moveTo(mx, my).lineTo(bx, by);
+            g.stroke({ color: 0xc8f4ff, width: Math.max(0.8, 1.4 * crackAlpha), alpha: crackAlpha * 0.85 });
+          }
+        }
+        // 2. Faceted 2-tone glacial ice spikes shooting outward from the token rim
+        const spikeCount = useGlow ? ICE_SPIKE_ANGLES.length : 6;
+        const innerR = s.radius * (0.22 + eased * 0.42);
+        for (let i = 0; i < spikeCount; i++) {
+          const angle = ICE_SPIKE_ANGLES[i]!;
+          const reach = ICE_SPIKE_REACH[i]!;
+          const tipLen = s.radius * reach * (0.3 + eased * 0.68) * (1 - t * 0.2);
+          const halfW = s.radius * (0.14 - t * 0.045);
+          drawFacetedIceSpike(
+            g,
+            s.x,
+            s.y,
+            angle,
+            innerR,
+            tipLen,
+            halfW,
+            0xe8f9ff,
+            0x2a94de,
+            alpha,
+          );
+        }
+      } else if (s.kind === SHAPE_KIND_COLDFIRE_VORTEX) {
+        // Counter-swirling twin elemental vortex ribbons (blazing flame CW + glacial frost CCW)
+        const spin = eased * 1.45;
+        const baseR = s.radius * (0.72 + eased * 0.34);
+        const armW = s.radius * (0.22 - t * 0.11);
+        // Blazing Fire vortex arm (clockwise)
+        drawVortexArm(g, s.x, s.y, -Math.PI * 0.85 + spin, Math.PI * 0.95, baseR, armW, 0xe63b14, alpha * 0.78);
+        drawVortexArm(g, s.x, s.y, -Math.PI * 0.75 + spin, Math.PI * 0.78, baseR * 0.98, armW * 0.62, 0xffa629, alpha * 0.92);
+        drawVortexArm(g, s.x, s.y, -Math.PI * 0.55 + spin, Math.PI * 0.48, baseR * 0.97, armW * 0.28, 0xfff7c2, alpha * 0.95);
+        // Piercing Ice vortex arm (counter-clockwise, opposing side)
+        drawVortexArm(g, s.x, s.y, Math.PI * 0.15 - spin, Math.PI * 0.95, baseR, armW, 0x268cd6, alpha * 0.78);
+        drawVortexArm(g, s.x, s.y, Math.PI * 0.25 - spin, Math.PI * 0.78, baseR * 1.02, armW * 0.62, 0x7ae2ff, alpha * 0.92);
+        drawVortexArm(g, s.x, s.y, Math.PI * 0.42 - spin, Math.PI * 0.48, baseR * 1.03, armW * 0.28, 0xffffff, alpha * 0.96);
+
+        // Alternating Flame Tongues (even slots) & Faceted Ice Spikes (odd slots) erupting around rim
+        const innerR = s.radius * (0.34 + eased * 0.34);
+        const slotCount = useGlow ? 8 : 6;
+        for (let i = 0; i < slotCount; i++) {
+          const a = (i / slotCount) * Math.PI * 2 - Math.PI * 0.5;
+          const tipLen = s.radius * (0.55 + eased * 0.55) * (1 - t * 0.22);
+          if (i % 2 === 0) {
+            const flicker = Math.sin(t * 24 + i * 2.1) * (s.radius * 0.09);
+            drawFlameTongue(g, s.x, s.y, a, innerR, tipLen * 1.08, s.radius * 0.18, flicker, 0xf05218, alpha * 0.84);
+            drawFlameTongue(g, s.x, s.y, a, innerR, tipLen * 0.68, s.radius * 0.1, flicker * 0.6, 0xffe484, alpha * 0.92);
+          } else {
+            drawFacetedIceSpike(g, s.x, s.y, a, innerR, tipLen * 1.15, s.radius * 0.12, 0xe8f9ff, 0x2a94de, alpha * 0.94);
+          }
+        }
       } else if (s.kind === SHAPE_KIND_SLASH) {
         // Diagonal crescent slash wiping tip-to-tail over first 140ms (t < 0.44), fading over rest
         const wipe = Math.min(1, t / 0.44);
@@ -827,14 +1106,42 @@ export class CombatVfxPool {
       const sz = Math.max(0.8, p.size * (1 - t * 0.45));
 
       if (p.kind === PARTICLE_KIND_DIAMOND) {
+        // Elongated razor-sharp crystal icicle shard with white specular ridge
         const c = Math.cos(p.rotation);
         const s = Math.sin(p.rotation);
-        const rx = sz * 1.4;
-        const ry = sz * 0.72;
-        g.moveTo(p.x + c * rx, p.y + s * rx);
+        const rx = sz * 2.25;
+        const ry = sz * 0.62;
+        const tipX = p.x + c * rx;
+        const tipY = p.y + s * rx;
+        const tailX = p.x - c * rx * 0.85;
+        const tailY = p.y - s * rx * 0.85;
+        g.moveTo(tipX, tipY);
         g.lineTo(p.x - s * ry, p.y + c * ry);
-        g.lineTo(p.x - c * rx, p.y - s * rx);
+        g.lineTo(tailX, tailY);
         g.lineTo(p.x + s * ry, p.y - c * ry);
+        g.closePath();
+        g.fill({ color: p.color, alpha });
+        g.moveTo(tailX, tailY);
+        g.lineTo(tipX, tipY);
+        g.stroke({ color: 0xffffff, width: 1.0, alpha: alpha * 0.78 });
+      } else if (p.kind === PARTICLE_KIND_FLAME_WISP) {
+        // Upward-stretching tapered teardrop flame wisp aligned with velocity
+        const vLen = Math.hypot(p.vx, p.vy) || 1;
+        const dx = p.vx / vLen;
+        const dy = p.vy / vLen;
+        const nx = -dy;
+        const ny = dx;
+        const tip = sz * 2.4;
+        const tail = sz * 1.4;
+        const hw = sz * 0.82;
+        if (useGlow) {
+          g.circle(p.x, p.y, sz * 1.6);
+          g.fill({ color: p.color, alpha: alpha * 0.24 });
+        }
+        g.moveTo(p.x + dx * tip, p.y + dy * tip);
+        g.lineTo(p.x + nx * hw, p.y + ny * hw);
+        g.lineTo(p.x - dx * tail, p.y - dy * tail);
+        g.lineTo(p.x - nx * hw, p.y - ny * hw);
         g.closePath();
         g.fill({ color: p.color, alpha });
       } else if (p.kind === PARTICLE_KIND_CHIP) {

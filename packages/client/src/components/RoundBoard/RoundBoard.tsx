@@ -22,6 +22,11 @@ import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/use
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { SITE_TYPE_KEEP } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
+import {
+  DEV_WORLD_VFX_DAY_TO_NIGHT,
+  DEV_WORLD_VFX_NIGHT_TO_DAY,
+  subscribeDevWorldVfxPreview,
+} from "../../utils/devWorldVfxPreview";
 import { getTacticMetadata } from "../Hand/tacticCatalog";
 import { PlayerListPanel } from "../PlayerList";
 import "./RoundBoard.css";
@@ -137,22 +142,37 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
   // Detect actual Day <-> Night transitions (never firing on initial mount).
   const currentTimeOfDay = state?.timeOfDay ?? null;
   const [prevTimeOfDay, setPrevTimeOfDay] = useState<typeof currentTimeOfDay>(currentTimeOfDay);
+  const [previewTimeOfDay, setPreviewTimeOfDay] = useState<typeof currentTimeOfDay>(null);
   const [dayNightShiftKey, setDayNightShiftKey] = useState(0);
   const [isShiftingTimeOfDay, setIsShiftingTimeOfDay] = useState(false);
   if (currentTimeOfDay !== prevTimeOfDay) {
     setPrevTimeOfDay(currentTimeOfDay);
+    setPreviewTimeOfDay(null);
     if (prevTimeOfDay !== null && currentTimeOfDay !== null) {
       setDayNightShiftKey((k) => k + 1);
       setIsShiftingTimeOfDay(true);
     }
   }
 
+  const effectiveTimeOfDay = previewTimeOfDay ?? currentTimeOfDay;
+
+  useEffect(() => {
+    return subscribeDevWorldVfxPreview((kind) => {
+      if (kind !== DEV_WORLD_VFX_DAY_TO_NIGHT && kind !== DEV_WORLD_VFX_NIGHT_TO_DAY) return;
+      setPreviewTimeOfDay(
+        kind === DEV_WORLD_VFX_DAY_TO_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY,
+      );
+      setDayNightShiftKey((k) => k + 1);
+      setIsShiftingTimeOfDay(true);
+    });
+  }, []);
+
   useEffect(() => {
     if (dayNightShiftKey === 0) return;
-    playSound("dayNightShift", { isNight: currentTimeOfDay === TIME_OF_DAY_NIGHT });
+    playSound("dayNightShift", { isNight: effectiveTimeOfDay === TIME_OF_DAY_NIGHT });
     const timer = setTimeout(() => setIsShiftingTimeOfDay(false), DAY_NIGHT_SHIFT_DURATION_MS);
     return () => clearTimeout(timer);
-  }, [dayNightShiftKey, currentTimeOfDay]);
+  }, [dayNightShiftKey, effectiveTimeOfDay]);
 
   const canOfferConcede =
     state !== null &&
@@ -247,7 +267,7 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
 
   const magicalSeals = state.magicalSeals ?? [];
   const lowestSeal = magicalSeals[0];
-  const isNight = state.timeOfDay === TIME_OF_DAY_NIGHT;
+  const isNight = effectiveTimeOfDay === TIME_OF_DAY_NIGHT;
   const ghostlyAttacks = state.ghostlyAttacks;
   const enemyLookup = ENEMIES as Partial<Record<string, EnemyDefinition>>;
   const formatGhostlyHero = (playerId: string): string => {
@@ -284,7 +304,7 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
         <div className="round-board__plate">
           <div
             className={isShiftingTimeOfDay ? "round-board__sky round-board__sky--shifting" : "round-board__sky"}
-            style={{ backgroundImage: `url("${getBoardImageUrl(state.timeOfDay)}")` }}
+            style={{ backgroundImage: `url("${getBoardImageUrl(effectiveTimeOfDay ?? state.timeOfDay)}")` }}
           >
             <div className="round-board__heading">
               <img
@@ -294,7 +314,7 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
                 aria-hidden="true"
               />
               <div className="round-board__meta">
-                <span className="round-board__time">{formatTimeOfDay(state.timeOfDay)}</span>
+                <span className="round-board__time">{formatTimeOfDay(effectiveTimeOfDay ?? state.timeOfDay)}</span>
                 <span className="round-board__round">
                   Round {state.round}
                   {state.totalRounds ? ` of ${state.totalRounds}` : ""}

@@ -21,6 +21,10 @@ import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import { extractManaSearchOptions, extractTurnOptions } from "../../rust/legalActionUtils";
 import type { ClientPlayer, ClientStolenDie, LegalAction, TacticId } from "../../rust/types";
 import { playSound } from "../../utils/audioManager";
+import {
+  DEV_WORLD_VFX_LEVEL_UP,
+  subscribeDevWorldVfxPreview,
+} from "../../utils/devWorldVfxPreview";
 import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
 import { CARD_ASPECT } from "../CardInteraction/cardStageGeometry";
 import { getTacticMetadata, resolveHeldTacticStatus } from "../Hand/tacticCatalog";
@@ -309,6 +313,14 @@ export const HeroMat = memo(function HeroMat({
       setIsCelebratingLevelUp(true);
     }
   }
+
+  useEffect(() => {
+    return subscribeDevWorldVfxPreview((kind) => {
+      if (kind !== DEV_WORLD_VFX_LEVEL_UP) return;
+      setLevelUpPulseKey((k) => k + 1);
+      setIsCelebratingLevelUp(true);
+    });
+  }, []);
 
   useEffect(() => {
     if (levelUpPulseKey === 0) return;

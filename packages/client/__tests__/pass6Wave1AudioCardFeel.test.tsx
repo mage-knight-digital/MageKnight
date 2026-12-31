@@ -929,11 +929,13 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
         });
         expect(playSpy.mock.calls.filter(([ev]) => ev === "cardHover")).toHaveLength(2);
 
-        // Advance ticker so card 2 finishes hover-in tween, then move pointer across its face for micro-tilt
+        // Advance ticker so card 2 finishes hover-in tween, then move pointer across its face:
+        // hovered cards stay rock-steady upright (0 rad) for crisp text readability (no 2D hover wobble).
         for (let step = 1; step <= 6; step++) {
           fakeNow += 40;
           app.ticker.update(fakeNow);
         }
+        const settledHoverRotation = cardSlots[2]!.rotation;
         const pt2Right = cardPoint(2, 0.9);
         await act(async () => {
           harness.dom.document.dispatchEvent(
@@ -944,16 +946,28 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
             }),
           );
         });
-        const tiltedRotation = cardSlots[2]!.rotation;
-        expect(Math.abs(tiltedRotation)).toBeGreaterThan(0);
-        expect(Math.abs(tiltedRotation)).toBeLessThanOrEqual(0.023);
+        expect(cardSlots[2]!.rotation).toBe(settledHoverRotation);
 
-        // Click to stage -> fires cardStage; then return without playing -> fires cardCancel
+        // Click to stage card 0 -> fires cardStage with subtle momentum lean mid-flight, landing upright at 0 rad
         playSpy.mockClear();
         await act(async () => {
           harness.host.querySelector<HTMLButtonElement>('[data-card-index="0"]')?.click();
         });
         expect(playSpy.mock.calls.filter(([ev]) => ev === "cardStage")).toHaveLength(1);
+        // Advance ~80ms into the 300ms lift flight -> leans subtly into horizontal travel
+        fakeNow += 16;
+        app.ticker.update(fakeNow);
+        fakeNow += 64;
+        app.ticker.update(fakeNow);
+        const midFlightLean = Math.abs(cardSlots[0]!.rotation);
+        expect(midFlightLean).toBeGreaterThan(0);
+        expect(midFlightLean).toBeLessThanOrEqual(0.08);
+        // Finish flight -> lands cleanly upright at 0 rad
+        for (let step = 1; step <= 10; step++) {
+          fakeNow += 40;
+          app.ticker.update(fakeNow);
+        }
+        expect(cardSlots[0]!.rotation).toBe(0);
 
         await act(async () => {
           renderHand(0);

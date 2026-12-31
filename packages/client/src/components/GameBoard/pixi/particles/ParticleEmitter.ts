@@ -2,11 +2,17 @@
  * Particle Emitter
  *
  * Core particle system that manages a batch of particles with configurable behavior.
+ * Scales particle density via `juiceCapabilities` (0.4x SwiftShader, 0 reduced-motion)
+ * and uses O(1) swap-with-last removal in the hot update loop.
  */
 
 import { Container, Graphics } from "pixi.js";
+import { scaleParticleCount } from "../../../../utils/juiceCapabilities";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 import type { PixelPosition } from "../types";
 import type { Particle, ParticleConfig } from "./types";
+
+const MAGIC_SPARKLE_COLORS = [0xffffff, 0x88ccff, 0xaaddff, 0xffeeaa];
 
 /**
  * Particle emitter - manages a batch of particles
@@ -27,10 +33,24 @@ export class ParticleEmitter {
     this.container.addChild(this.graphics);
     this.onComplete = onComplete;
     this.spawn();
+    if (this.particles.length === 0) {
+      this.destroy();
+    }
+  }
+
+  getParticleCount(): number {
+    return this.particles.length;
+  }
+
+  isAlive(): boolean {
+    return this.isActive;
   }
 
   private spawn(): void {
-    for (let i = 0; i < this.config.count; i++) {
+    if (prefersReducedMotion()) return;
+    const count = scaleParticleCount(this.config.count, Math.min(4, this.config.count));
+
+    for (let i = 0; i < count; i++) {
       const lifetimeVar = this.config.lifetimeVariance ?? 0;
       const lifetime =
         this.config.lifetime + (Math.random() - 0.5) * 2 * lifetimeVar;
@@ -82,14 +102,18 @@ export class ParticleEmitter {
 
     const dt = Math.min(deltaMs, 100) / 1000; // Convert to seconds for physics
 
-    // Update particles
+    // Update particles using O(1) swap-with-last removal
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       if (!p) continue;
       p.life -= deltaMs;
 
       if (p.life <= 0) {
-        this.particles.splice(i, 1);
+        const last = this.particles.length - 1;
+        if (i !== last) {
+          this.particles[i] = this.particles[last]!;
+        }
+        this.particles.pop();
         continue;
       }
 
@@ -120,7 +144,9 @@ export class ParticleEmitter {
   private render(): void {
     this.graphics.clear();
 
-    for (const p of this.particles) {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (!p) continue;
       this.graphics
         .circle(p.x, p.y, p.size)
         .fill({ color: p.color, alpha: p.alpha });
@@ -128,12 +154,17 @@ export class ParticleEmitter {
   }
 
   destroy(): void {
+    if (!this.isActive) return;
     this.isActive = false;
-    this.container.removeChild(this.graphics);
-    this.graphics.destroy();
-    if (this.onComplete) {
-      this.onComplete();
+    if (!this.container.destroyed && !this.graphics.destroyed) {
+      this.container.removeChild(this.graphics);
     }
+    if (!this.graphics.destroyed) {
+      this.graphics.destroy();
+    }
+    const cb = this.onComplete;
+    this.onComplete = undefined;
+    cb?.();
   }
 }
 
@@ -155,7 +186,7 @@ export function createMagicSparkles(
       startSize: 2,
       endSize: 0,
       sizeVariance: 1,
-      colors: [0xffffff, 0x88ccff, 0xaaddff, 0xffeeaa], // White/blue/gold sparkles
+      colors: MAGIC_SPARKLE_COLORS,
       startAlpha: 1,
       endAlpha: 0,
       speed: 60,

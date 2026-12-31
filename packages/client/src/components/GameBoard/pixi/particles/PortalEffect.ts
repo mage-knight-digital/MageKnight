@@ -8,6 +8,12 @@
 
 import { Container, Graphics } from "pixi.js";
 import type { HeroId } from "@mage-knight/shared";
+import {
+  getParticleDensityScale,
+  scaleParticleCount,
+  shouldUseGlowHalos,
+} from "../../../../utils/juiceCapabilities";
+import { prefersReducedMotion } from "../../../../utils/reducedMotion";
 import { HERO_COLOR_PALETTE, type HeroPortalColors } from "../../../Setup/heroMeta";
 import type { PixelPosition } from "../types";
 import { HEX_SIZE } from "../types";
@@ -100,8 +106,19 @@ export class PortalEffect {
       spark: 0xffffff, // White sparks for all heroes
     };
 
-    // Spawn initial swirl particles
-    this.spawnSwirlParticles(15);
+    // Spawn initial swirl particles (scaled for SwiftShader; 0 under reduced-motion)
+    const initialSwirl = scaleParticleCount(15, 6);
+    if (initialSwirl > 0) {
+      this.spawnSwirlParticles(initialSwirl);
+    }
+  }
+
+  getParticleCount(): number {
+    return this.particles.length;
+  }
+
+  isAlive(): boolean {
+    return this.isActive;
   }
 
   private spawnSwirlParticles(count: number): void {
@@ -220,14 +237,18 @@ export class PortalEffect {
     // Update shockwave
     this.updateShockwave(dt);
 
-    // Update particles with spiral motion
+    // Update particles with spiral motion using O(1) swap-with-last removal
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       if (!p) continue;
       p.life -= stepMs;
 
       if (p.life <= 0) {
-        this.particles.splice(i, 1);
+        const last = this.particles.length - 1;
+        if (i !== last) {
+          this.particles[i] = this.particles[last]!;
+        }
+        this.particles.pop();
         continue;
       }
 
@@ -264,8 +285,9 @@ export class PortalEffect {
       p.alpha = p.startAlpha + (p.endAlpha - p.startAlpha) * progress;
     }
 
-    // Continuously spawn swirl particles during opening and emerging
-    if (this.phase !== "closing" && Math.random() < 0.3) {
+    // Continuously spawn swirl particles during opening and emerging (scaled by density)
+    const densityScale = getParticleDensityScale();
+    if (densityScale > 0 && this.phase !== "closing" && Math.random() < 0.3 * densityScale) {
       this.spawnSwirlParticles(1);
     }
 
@@ -390,12 +412,28 @@ export class PortalEffect {
   private render(): void {
     this.graphics.clear();
 
+    const reducedMotion = prefersReducedMotion();
+    const useGlow = shouldUseGlowHalos();
+
     if (this.portalRadius > 1) {
-      // Draw void glow (larger, softer)
-      const glowRadius = this.portalRadius * 1.5;
-      this.graphics
-        .circle(this.center.x, this.center.y, glowRadius)
-        .fill({ color: this.colors.glow, alpha: 0.2 });
+      if (reducedMotion) {
+        // Static crisp ring without swirling pulse wobble
+        const ringAlpha = this.phase === "closing"
+          ? Math.max(0, 0.55 * (this.portalRadius / this.targetRadius))
+          : 0.55;
+        this.graphics
+          .circle(this.center.x, this.center.y, this.targetRadius * 0.85)
+          .stroke({ width: 3, color: this.colors.primary, alpha: ringAlpha });
+        return;
+      }
+
+      // Draw void glow (larger, softer — hardware GPU only)
+      if (useGlow) {
+        const glowRadius = this.portalRadius * 1.5;
+        this.graphics
+          .circle(this.center.x, this.center.y, glowRadius)
+          .fill({ color: this.colors.glow, alpha: 0.2 });
+      }
 
       // Draw inner void darkness - gets more solid as portal opens
       const voidAlpha = Math.min(
@@ -427,7 +465,9 @@ export class PortalEffect {
     }
 
     // Draw particles
-    for (const p of this.particles) {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (!p) continue;
       this.graphics
         .circle(p.x, p.y, p.size)
         .fill({ color: p.color, alpha: p.alpha });
@@ -438,12 +478,17 @@ export class PortalEffect {
   }
 
   destroy(): void {
+    if (!this.isActive) return;
     this.isActive = false;
-    this.container.removeChild(this.graphics);
-    this.graphics.destroy();
-    if (this.onComplete) {
-      this.onComplete();
+    if (!this.container.destroyed && !this.graphics.destroyed) {
+      this.container.removeChild(this.graphics);
     }
+    if (!this.graphics.destroyed) {
+      this.graphics.destroy();
+    }
+    const cb = this.onComplete;
+    this.onComplete = undefined;
+    cb?.();
   }
 
   /**

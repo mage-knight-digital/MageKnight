@@ -170,7 +170,17 @@
   .piece-picker__button {
     transition: none;
   }
+  .piece-picker__button:active {
+    transform: none;
+  }
   .piece-picker__emblem--celebrate {
     animation: none;
   }
+}
+
+:root[data-software-webgl="true"] .piece-picker__emblem,
+:root[data-software-webgl="true"] .piece-picker__header,
+:root[data-software-webgl="true"] .piece-picker__button--confirm,
+:root[data-software-webgl="true"] .piece-picker__button--confirm:hover {
+  filter: none;
 }

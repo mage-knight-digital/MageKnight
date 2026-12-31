@@ -785,3 +785,15 @@
   font-size: 0.75rem;
   color: var(--text-muted);
 }
+
+.playtest-tab__hint {
+  margin: 0 0 0.45rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.playtest-tab__vfx-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}

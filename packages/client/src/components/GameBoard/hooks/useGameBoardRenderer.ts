@@ -18,7 +18,7 @@ import type {
   HexCoord,
   TimeOfDay,
 } from "@mage-knight/shared";
-import { TIME_OF_DAY_NIGHT, hexKey } from "@mage-knight/shared";
+import { SITE_PORTAL, TIME_OF_DAY_NIGHT, hexKey } from "@mage-knight/shared";
 import type {
   ClientMapState,
   ClientPlayer,
@@ -27,8 +27,10 @@ import type {
 import type { CinematicSequence } from "../../../contexts/CinematicContext";
 import type { AnimationEvent } from "../../../contexts/AnimationDispatcherContext";
 import type { PixelPosition, CameraState } from "../pixi/types";
+import { HEX_SIZE } from "../pixi/types";
 import {
   AnimationManager,
+  Easing,
   HERO_MOVE_DURATION_MS,
 } from "../pixi/animations";
 import { ParticleManager } from "../pixi/particles";
@@ -37,6 +39,17 @@ import { hexToPixel } from "../pixi/hexMath";
 import type { WorldLayers } from "../pixi/types";
 import { playSound } from "../../../utils/audioManager";
 import {
+  DEV_WORLD_VFX_CONQUEST_STAMP,
+  DEV_WORLD_VFX_DAY_TO_NIGHT,
+  DEV_WORLD_VFX_HERO_STEP,
+  DEV_WORLD_VFX_LEVEL_UP,
+  DEV_WORLD_VFX_NIGHT_TO_DAY,
+  DEV_WORLD_VFX_TILE_REVEAL,
+  subscribeDevWorldVfxPreview,
+} from "../../../utils/devWorldVfxPreview";
+import { prefersReducedMotion } from "../../../utils/reducedMotion";
+import {
+  applyScreenShake,
   renderTiles,
   renderCityMarkers,
   renderOverlayTiles,
@@ -46,6 +59,7 @@ import {
   renderRuinsTokens,
   renderShieldTokens,
   collectNewlyStampedShieldKeys,
+  previewConquestShieldStamp,
   renderSiteMarkers,
   computeSiteMarkersSignature,
   renderBoardShape,
@@ -280,6 +294,141 @@ export function useGameBoardRenderer({
       immediate: isInitialSync,
     });
   }, [isInitialized, timeOfDay, backgroundRef]);
+
+  // Dev-only World & Milestone VFX preview listener (idle unless PlaytestTab dispatches).
+  useEffect(() => {
+    if (!isInitialized) return;
+    return subscribeDevWorldVfxPreview((kind) => {
+      if (kind === DEV_WORLD_VFX_DAY_TO_NIGHT || kind === DEV_WORLD_VFX_NIGHT_TO_DAY) {
+        backgroundRef.current?.setNight(kind === DEV_WORLD_VFX_DAY_TO_NIGHT, { immediate: false });
+        return;
+      }
+
+      const layers = layersRef.current;
+      const world = worldRef.current;
+      const animManager = animationManagerRef.current;
+      const particleManager = particleManagerRef.current;
+      const currentPlayers = latestPlayersRef.current ?? [];
+      const activePlayer =
+        currentPlayers.find((p) => p.id === latestMyPlayerIdRef.current) ?? currentPlayers[0];
+      const heroCoord = activePlayer?.position ?? { q: 0, r: 0 };
+      const heroPixel = hexToPixel(heroCoord);
+
+      if (kind === DEV_WORLD_VFX_CONQUEST_STAMP && layers) {
+        const hexes = latestMapRef.current?.hexes ?? {};
+        // Prefer an on-map site hex close to the hero so the stamp is centered in view, else hero hex.
+        let targetPixel = heroPixel;
+        let bestDist = Infinity;
+        for (const hex of Object.values(hexes)) {
+          if (!hex.site || hex.site.siteType === SITE_PORTAL) continue;
+          const p = hexToPixel(hex.coord);
+          const d = Math.hypot(p.x - heroPixel.x, p.y - heroPixel.y);
+          if (d < bestDist && d <= 260) {
+            bestDist = d;
+            targetPixel = p;
+          }
+        }
+        playSound("conquestStamp");
+        previewConquestShieldStamp(
+          layers,
+          targetPixel,
+          activePlayer?.id ?? "player_0",
+          currentPlayers,
+          animManager,
+          particleManager,
+        );
+      } else if (kind === DEV_WORLD_VFX_HERO_STEP && layers) {
+        playSound("heroStep");
+        const heroContainer = activePlayer
+          ? heroContainersRef.current.get(activePlayer.id)
+          : undefined;
+        if (heroContainer && !heroContainer.destroyed && animManager && !prefersReducedMotion()) {
+          const restoreScale = () => {
+            if (!heroContainer.destroyed) heroContainer.scale.set(1, 1);
+          };
+          animManager.animate(`dev-preview-hero-hop-${activePlayer?.id ?? "hero"}`, heroContainer, {
+            duration: HERO_MOVE_DURATION_MS,
+            easing: Easing.easeOutQuad,
+            onUpdate: (p) => {
+              if (!heroContainer.destroyed) {
+                const hop = Math.sin(p * Math.PI);
+                heroContainer.scale.set(1 + hop * 0.075);
+              }
+            },
+            onCancel: restoreScale,
+            onComplete: () => {
+              restoreScale();
+              if (particleManager && !layers.particles.destroyed) {
+                particleManager.miniDustBurst(
+                  layers.particles,
+                  heroPixel,
+                  Math.round(HEX_SIZE * 0.72),
+                  undefined,
+                  {
+                    warmOchre: true,
+                    maxLifeMs: 400,
+                    baseCount: 10,
+                  },
+                );
+              }
+            },
+          });
+        } else if (particleManager && !layers.particles.destroyed) {
+          particleManager.miniDustBurst(
+            layers.particles,
+            heroPixel,
+            Math.round(HEX_SIZE * 0.72),
+            undefined,
+            {
+              warmOchre: true,
+              maxLifeMs: 400,
+              baseCount: 10,
+            },
+          );
+        }
+      } else if (kind === DEV_WORLD_VFX_TILE_REVEAL && layers && world) {
+        playSound("tileReveal");
+        if (particleManager && !layers.particles.destroyed) {
+          particleManager.dustBurst(layers.particles, heroPixel);
+        }
+        applyScreenShake(world, 6, 200);
+      } else if (kind === DEV_WORLD_VFX_LEVEL_UP && layers) {
+        if (particleManager && !layers.ui.destroyed) {
+          particleManager.levelUpBurst(layers.ui, heroPixel);
+        }
+      }
+    });
+  }, [
+    isInitialized,
+    backgroundRef,
+    layersRef,
+    worldRef,
+    animationManagerRef,
+    particleManagerRef,
+    heroContainersRef,
+  ]);
+
+  // Trigger Diablo 3-style golden Level Up pillar + shockwave on the hero token when the local player levels up.
+  const prevHeroLevelRef = useRef<{ readonly playerId: string; readonly level: number } | null>(null);
+  useEffect(() => {
+    if (!isInitialized) return;
+    const activePlayer =
+      (players ?? []).find((p) => p.id === myPlayerId) ?? (players ?? [])[0] ?? null;
+    if (!activePlayer) {
+      prevHeroLevelRef.current = null;
+      return;
+    }
+    const prev = prevHeroLevelRef.current;
+    prevHeroLevelRef.current = { playerId: activePlayer.id, level: activePlayer.level };
+    if (!prev || prev.playerId !== activePlayer.id || activePlayer.level <= prev.level) {
+      return;
+    }
+    const layers = layersRef.current;
+    const particleManager = particleManagerRef.current;
+    if (layers && !layers.ui.destroyed && particleManager && activePlayer.position) {
+      particleManager.levelUpBurst(layers.ui, hexToPixel(activePlayer.position));
+    }
+  }, [isInitialized, players, myPlayerId, layersRef, particleManagerRef]);
 
   // Map render effect: only re-runs when map structure, tiles, slots, enemies, or shields actually change
   useEffect(() => {

@@ -22,12 +22,14 @@ import {
   renderHeroIntoContainer,
 } from "../pixi/rendering";
 import type { WorldLayers } from "../pixi/types";
+import { HEX_SIZE } from "../pixi/types";
 import { computeHeroVisualKey, getPositionedPlayerIds } from "./boardRenderState";
 
 export const HERO_STEP_AUDIO_THROTTLE_MS = 80;
 const HERO_STEP_HOP_SCALE = 0.075;
-const HERO_STEP_DUST_RADIUS = 18;
-const HERO_STEP_DUST_MAX_LIFE_MS = 380;
+// Local hero medallion is HEX_SIZE * 1.4 (~119px) wide; spawn puffs at outer brass rim so they clear the token!
+const HERO_STEP_DUST_RADIUS = Math.round(HEX_SIZE * 0.72);
+const HERO_STEP_DUST_MAX_LIFE_MS = 400;
 
 let lastHeroStepAudioAt = -Infinity;
 
