@@ -1234,6 +1234,14 @@ pub(crate) fn apply_attack_with_modifiers(
     effective_element
 }
 
+/// Remove all unconsumed `DeferredPending::AttackDefeatFame` trackers from `player`.
+pub(crate) fn clear_attack_defeat_trackers(player: &mut PlayerState) {
+    player
+        .pending
+        .deferred
+        .retain(|d| !matches!(d, mk_types::pending::DeferredPending::AttackDefeatFame(_)));
+}
+
 /// Add `amount` to the appropriate element field of `ElementalValues`.
 pub(crate) fn add_to_elemental(ev: &mut ElementalValues, element: Element, amount: u32) {
     match element {

@@ -485,6 +485,7 @@ pub(super) fn apply_resolve_attack(
         .collect();
 
     let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+    let siege_only = evaluation.siege_only;
 
     // A reduced Faction Leader is still fighting, so the attack did not defeat every target.
     let defeated_all_targets =
@@ -492,6 +493,7 @@ pub(super) fn apply_resolve_attack(
 
     // Phase 3: Apply mutations on success
     let mut total_fame_gained = 0u32;
+    let mut non_summoned_defeats = 0u32;
     if result.success {
         // A leader only counts as defeated once its level 1 is marked; until then it
         // keeps fighting at its frozen level.
@@ -510,6 +512,7 @@ pub(super) fn apply_resolve_attack(
             Some(undo_stack),
             settlement.faction_tokens_drawn,
         );
+        non_summoned_defeats = settlement.non_summoned_count;
         if in_ranged_siege && settlement.non_summoned_count > 0 {
             combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
                 settlement.non_summoned_count;
@@ -575,6 +578,21 @@ pub(super) fn apply_resolve_attack(
             combat.per_enemy_attack.remove(target_id.as_str());
         }
     }
+
+    // Hook: AttackDefeatFame — drain matching trackers (even on failure or 0 defeats)
+    // and apply Chivalry Rep/Fame bonuses + Explosive Bolt Armor -1 prompts.
+    resolve_attack_defeat_bonuses(
+        state,
+        player_idx,
+        AttackDefeatContext {
+            in_ranged_siege,
+            attack_type,
+            siege_only,
+            non_summoned_defeats,
+        },
+        &mut total_fame_gained,
+        undo_stack,
+    )?;
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -979,6 +997,7 @@ pub(super) fn apply_end_combat_phase(
             let accumulator = &mut state.players[player_idx].combat_accumulator;
             accumulator.attack = AccumulatedAttack::default();
             accumulator.assigned_attack = AccumulatedAttack::default();
+            crate::combat::clear_attack_defeat_trackers(&mut state.players[player_idx]);
 
             // Clear ranged/siege per-enemy bonuses (Forked Lightning, Sorcerers).
             // Rules: attack points don't carry across phases.
@@ -1933,6 +1952,117 @@ pub(super) fn apply_assign_damage_to_unit(
 // =============================================================================
 // Combat modifier hook helpers
 // =============================================================================
+
+struct AttackDefeatContext {
+    in_ranged_siege: bool,
+    attack_type: CombatType,
+    siege_only: bool,
+    non_summoned_defeats: u32,
+}
+
+/// Drain matching `DeferredPending::AttackDefeatFame` trackers for a resolved attack
+/// and apply *Chivalry* Reputation/Fame bonuses (suppressed in Ghostly Attacks) and
+/// *Explosive Bolt* Armor -1 target selections (applied even in Ghostly Attacks).
+fn resolve_attack_defeat_bonuses(
+    state: &mut GameState,
+    player_idx: usize,
+    ctx: AttackDefeatContext,
+    total_fame_gained: &mut u32,
+    undo_stack: &mut UndoStack,
+) -> Result<(), ApplyError> {
+    let AttackDefeatContext {
+        in_ranged_siege,
+        attack_type,
+        siege_only,
+        non_summoned_defeats,
+    } = ctx;
+    let has_add_siege = crate::combat::has_add_siege_to_attacks(state, player_idx);
+    let mut total_rep = 0i32;
+    let mut total_fame = 0u32;
+    let mut armor_reduction_sources: Vec<Option<mk_types::ids::CardId>> = Vec::new();
+
+    for deferred in state.players[player_idx].pending.deferred.iter_mut() {
+        let mk_types::pending::DeferredPending::AttackDefeatFame(trackers) = deferred else {
+            continue;
+        };
+        let mut kept = arrayvec::ArrayVec::new();
+        for tracker in trackers.drain(..) {
+            let matches_attack = if in_ranged_siege {
+                matches!(tracker.attack_type, CombatType::Ranged | CombatType::Siege)
+                    || (tracker.attack_type == CombatType::Melee && has_add_siege)
+            } else {
+                tracker.attack_type == attack_type
+                    || (attack_type == CombatType::Siege
+                        && tracker.attack_type != CombatType::Siege
+                        && has_add_siege)
+            };
+            if !matches_attack {
+                kept.push(tracker);
+                continue;
+            }
+            let contributed = if in_ranged_siege && siege_only {
+                tracker.attack_type == CombatType::Siege || has_add_siege
+            } else {
+                true
+            };
+            if contributed && non_summoned_defeats > 0 {
+                if let Some(rep) = tracker.reputation_per_defeat {
+                    total_rep = total_rep.saturating_add(rep.saturating_mul(non_summoned_defeats as i32));
+                }
+                if let Some(fame) = tracker.fame_per_defeat {
+                    total_fame = total_fame.saturating_add(fame.saturating_mul(non_summoned_defeats));
+                }
+                if let Some(reductions) = tracker.armor_reduction_per_defeat {
+                    let count = reductions.saturating_mul(non_summoned_defeats) as usize;
+                    for _ in 0..count {
+                        armor_reduction_sources.push(tracker.source_card_id.clone());
+                    }
+                }
+            }
+        }
+        *trackers = kept;
+    }
+    state.players[player_idx].pending.deferred.retain(|d| {
+        !matches!(d, mk_types::pending::DeferredPending::AttackDefeatFame(t) if t.is_empty())
+    });
+
+    if non_summoned_defeats == 0 {
+        return Ok(());
+    }
+
+    let is_ghostly_attack =
+        combat_ref(state, "ResolveAttack")?.combat_context == CombatContext::GhostlyAttack;
+    if !is_ghostly_attack {
+        if total_rep != 0 {
+            crate::effect_queue::change_reputation(&mut state.players[player_idx], total_rep);
+        }
+        if total_fame > 0 {
+            let gained = crate::fame::award_fame(state, player_idx, total_fame);
+            combat_mut(state, "ResolveAttack")?.fame_gained += gained;
+            *total_fame_gained += gained;
+        }
+    }
+
+    if !armor_reduction_sources.is_empty() {
+        let template = mk_types::pending::SelectEnemyTemplate {
+            exclude_arcane_immune: true,
+            exclude_resistance: Some(ResistanceElement::Fire),
+            armor_change: -1,
+            armor_minimum: 1,
+            ..mk_types::pending::SelectEnemyTemplate::new()
+        };
+        let mut queue = crate::effect_queue::EffectQueue::new();
+        for source_card_id in armor_reduction_sources {
+            queue.push(
+                mk_types::effect::CardEffect::SelectCombatEnemy { template },
+                source_card_id,
+            );
+        }
+        queue.drain_with_undo(state, player_idx, Some(undo_stack));
+    }
+
+    Ok(())
+}
 
 /// Award crystals from SoulHarvesterCrystalTracking modifiers on enemy defeat.
 ///

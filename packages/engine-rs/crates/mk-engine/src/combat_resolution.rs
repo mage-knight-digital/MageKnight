@@ -909,6 +909,7 @@ pub struct AttackEvaluation {
     pub defend: Vec<DefendAssignment>,
     pub resistances: Vec<ResistanceElement>,
     pub spent_attack: ElementalValues,
+    pub siege_only: bool,
 }
 
 /// Read-only attack evaluation query delegating to [`evaluate_attack`] for feature encoders.
@@ -1091,6 +1092,7 @@ pub fn evaluate_attack(
         defend,
         resistances,
         spent_attack,
+        siege_only,
     })
 }
 

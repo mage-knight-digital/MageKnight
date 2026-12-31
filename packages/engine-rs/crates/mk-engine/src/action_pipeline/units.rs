@@ -482,7 +482,9 @@ pub(super) fn apply_resolve_select_enemy(
 
     let attribution = unit_instance_id
         .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
-        .unwrap_or_else(crate::effect_queue::continuation::PendingChoiceAttribution::none);
+        .unwrap_or_else(|| {
+            crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(card_id)
+        });
     crate::effect_queue::continuation::run_continuation(
         state, player_idx, continuation, attribution, Some(undo_stack),
     );

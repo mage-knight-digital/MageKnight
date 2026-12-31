@@ -215,6 +215,14 @@ fn consume_single_card_ranged(
     }
 }
 
+/// Outcome of applying a `GainAttack` effect, preserving the effective combat type
+/// and element after single-card modifiers (`SingleCardRanged`, `SingleCardElement`).
+pub(super) struct GainAttackOutcome {
+    pub result: ResolveResult,
+    pub effective_combat_type: CombatType,
+    pub effective_element: Element,
+}
+
 pub(super) fn apply_gain_attack(
     state: &mut GameState,
     player_idx: usize,
@@ -223,9 +231,25 @@ pub(super) fn apply_gain_attack(
     element: Element,
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
+    apply_gain_attack_with_outcome(state, player_idx, amount, combat_type, element, source_card_id)
+        .result
+}
+
+pub(super) fn apply_gain_attack_with_outcome(
+    state: &mut GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+    source_card_id: Option<&CardId>,
+) -> GainAttackOutcome {
     // Attack only applies in combat
     if !crate::pvp::is_in_any_combat(state) {
-        return ResolveResult::Skipped;
+        return GainAttackOutcome {
+            result: ResolveResult::Skipped,
+            effective_combat_type: combat_type,
+            effective_element: element,
+        };
     }
 
     let combat_type = consume_single_card_ranged(state, player_idx, combat_type, source_card_id);
@@ -269,12 +293,27 @@ pub(super) fn apply_gain_attack(
                 ),
                 _ => unreachable!(),
             };
-            return ResolveResult::NeedsChoice(vec![opt0, opt1]);
+            let effective_element = if crate::combat::has_transform_attacks_cold_fire(state, player_id)
+            {
+                Element::ColdFire
+            } else {
+                element
+            };
+            return GainAttackOutcome {
+                result: ResolveResult::NeedsChoice(vec![opt0, opt1]),
+                effective_combat_type: combat_type,
+                effective_element,
+            };
         }
     }
 
-    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
-    ResolveResult::Applied
+    let effective_element =
+        apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
+    GainAttackOutcome {
+        result: ResolveResult::Applied,
+        effective_combat_type: combat_type,
+        effective_element,
+    }
 }
 
 /// Apply a resolved bow attack transformation choice — writes directly to accumulator
@@ -291,8 +330,42 @@ pub(super) fn apply_gain_attack_bow_resolved(
         return ResolveResult::Skipped;
     }
 
-    apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
+    let effective_element =
+        apply_card_bonused_attack(state, player_idx, amount, combat_type, element, source_card_id);
+    // Keep any AttackDefeatFameTracker registered before the Bow choice in sync with
+    // the chosen pool (Ranged 2x vs Siege 1x) and effective element.
+    update_bow_resolved_defeat_tracker(
+        &mut state.players[player_idx],
+        source_card_id,
+        amount,
+        combat_type,
+        effective_element,
+    );
     ResolveResult::Applied
+}
+
+fn update_bow_resolved_defeat_tracker(
+    player: &mut PlayerState,
+    source_card_id: Option<&CardId>,
+    amount: u32,
+    combat_type: CombatType,
+    effective_element: Element,
+) {
+    for deferred in player.pending.deferred.iter_mut().rev() {
+        if let mk_types::pending::DeferredPending::AttackDefeatFame(trackers) = deferred {
+            if let Some(tracker) = trackers.iter_mut().rev().find(|t| {
+                t.source_card_id.as_ref() == source_card_id
+                    && matches!(t.attack_type, CombatType::Ranged | CombatType::Siege)
+                    && (t.amount == amount || t.amount.saturating_mul(2) == amount)
+            }) {
+                tracker.attack_type = combat_type;
+                tracker.amount = amount;
+                tracker.remaining = amount;
+                tracker.element = AttackElement::from(effective_element);
+                return;
+            }
+        }
+    }
 }
 
 pub(super) fn apply_gain_block(

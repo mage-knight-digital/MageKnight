@@ -1414,3 +1414,58 @@ fn add_siege_to_attacks_enables_melee_unit_abilities_in_pvp_ranged_siege() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert!(state.players[0].units[1].wounded);
 }
+
+#[test]
+fn attack_with_defeat_bonus_pvp_resolve_attack_clears_stale_tracker() {
+    use mk_types::enums::{AttackElement, CombatType};
+    use mk_types::pending::{AttackDefeatFameTracker, DeferredPending};
+
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(14, false, PvpDefenderAttendance::Full);
+    // Defender (player_1) starts RangedSiege Attack.
+    state.players[1].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[1].crystals.white = 1;
+    let mut trackers = ArrayVec::new();
+    trackers.push(AttackDefeatFameTracker {
+        source_card_id: Some(CardId::from(mk_data::cards::CARD_CHIVALRY)),
+        attack_type: CombatType::Ranged,
+        element: AttackElement::Physical,
+        amount: 2,
+        remaining: 2,
+        fame: 0,
+        reputation_per_defeat: Some(1),
+        fame_per_defeat: Some(1),
+        armor_reduction_per_defeat: None,
+    });
+    state.players[1]
+        .pending
+        .deferred
+        .push(DeferredPending::AttackDefeatFame(trackers));
+    state.players[1].reputation = 0;
+    state.players[1].fame = 0;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SWIFTNESS),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &LegalAction::ResolveAttack, epoch).unwrap();
+
+    assert!(
+        !state.players[1].pending.deferred.iter().any(|d| {
+            matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+        }),
+        "PvP ResolveAttack must clear stale AttackDefeatFame trackers"
+    );
+    assert_eq!(state.players[1].reputation, 0);
+    assert_eq!(state.players[1].fame, 0);
+}

@@ -3107,6 +3107,7 @@ pub fn apply_pvp_resolve_attack(
     let attacker_acc = &mut state.players[attacker_idx].combat_accumulator;
     attacker_acc.attack = Default::default();
     attacker_acc.assigned_attack = Default::default();
+    crate::combat::clear_attack_defeat_trackers(&mut state.players[attacker_idx]);
 
     let (unit_ids, pools, mana_spent) = {
         let pvp = state.pvp_combat.as_deref_mut().expect("validated above");
