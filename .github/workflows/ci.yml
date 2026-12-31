@@ -183,13 +183,13 @@ jobs:
           files: packages/engine-rs/lcov.info
           fail_ci_if_error: false
 
-      - name: Setup Python for Rust feature contract verification
+      - name: Setup Python for Python SDK tests
         if: steps.rust-changes.outputs.rust == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
-      - name: Build native module and verify the Python feature contract
+      - name: Build native module and run Python SDK tests
         if: steps.rust-changes.outputs.rust == 'true'
         env:
           PYTHON_VENV: ${{ runner.temp }}/mk-python-contract-venv
@@ -201,15 +201,7 @@ jobs:
           cd packages/engine-rs
           maturin develop --release
           cd ../..
-          python -m unittest discover -s packages/python-sdk/tests -p test_native_runner.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_rl_features.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_rl_rewards.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_vec_env.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_evaluation.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_rl_embedding_network.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_reporting.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_viewer_ndjson_index.py
-          python -m unittest discover -s packages/python-sdk/tests -p test_viewer_replay_conversion.py
+          python -m unittest discover -s packages/python-sdk/tests -p 'test_*.py'
 
   browser-e2e:
     name: Browser E2E
