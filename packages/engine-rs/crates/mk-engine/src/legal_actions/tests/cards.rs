@@ -3833,3 +3833,200 @@ fn dual_color_card_played_event_records_chosen_mana_color() {
     });
     assert_eq!(played_color, Some(BasicManaColor::Blue));
 }
+
+#[test]
+fn noop_banners_suppress_play_card_basic_across_windows() {
+    use mk_data::cards::{
+        CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY, CARD_BANNER_OF_PROTECTION,
+    };
+    use mk_data::units::UNIT_PEASANTS;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+
+    const NOOP_BANNERS: &[&str] = &[
+        CARD_BANNER_OF_COURAGE,
+        CARD_BANNER_OF_FORTITUDE,
+        CARD_BANNER_OF_PROTECTION,
+        CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_GLORY,
+    ];
+
+    for &banner_id in NOOP_BANNERS {
+        for window in [None, Some(PlayerFlags::IS_INTERACTING), Some(PlayerFlags::IS_RESTING)] {
+            let mut state = setup_game(vec![banner_id]);
+            state.players[0].units.push(PlayerUnit {
+                instance_id: UnitInstanceId::from("unit_0"),
+                unit_id: UnitId::from(UNIT_PEASANTS),
+                level: 1,
+                state: UnitState::Spent,
+                wounded: true,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            if let Some(flag) = window {
+                state.players[0].flags.insert(flag);
+            }
+            let mut undo = UndoStack::new();
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+
+            assert!(
+                !legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} must not emit PlayCardBasic in window {window:?}"
+            );
+            let has_sideways = legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == banner_id
+            ));
+            let has_assign_banner = legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::AssignBanner { card_id, .. } if card_id.as_str() == banner_id
+            ));
+            if window == Some(PlayerFlags::IS_RESTING) {
+                assert!(
+                    !has_sideways,
+                    "{banner_id} must not emit PlayCardSideways while resting"
+                );
+                assert!(
+                    !has_assign_banner,
+                    "{banner_id} must not emit AssignBanner while resting"
+                );
+            } else {
+                assert!(
+                    has_sideways,
+                    "{banner_id} must still emit PlayCardSideways in window {window:?}"
+                );
+                assert!(
+                    has_assign_banner,
+                    "{banner_id} must still emit AssignBanner in window {window:?}"
+                );
+            }
+            // Non-combat-only Noop banners remain playable powered outside combat.
+            if matches!(
+                banner_id,
+                CARD_BANNER_OF_COURAGE
+                    | CARD_BANNER_OF_FORTITUDE
+                    | CARD_BANNER_OF_PROTECTION
+                    | CARD_BANNER_OF_GLORY
+            ) {
+                assert!(
+                    legal.actions.iter().any(|a| matches!(
+                        a,
+                        LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                    )),
+                    "{banner_id} must still emit PlayCardPowered in window {window:?}"
+                );
+            }
+
+            // Direct execution must fail without mutating state or undo stack.
+            let pre_snapshot = serde_json::to_string(&state).unwrap();
+            let pre_undo_depth = undo.depth();
+            let direct_err = crate::card_play::play_card_with_undo(
+                &mut state,
+                0,
+                0,
+                false,
+                None,
+                Some(&mut undo),
+            );
+            assert_eq!(
+                direct_err.unwrap_err(),
+                crate::card_play::CardPlayError::NoBasicEffect,
+                "play_card_with_undo must reject basic play for {banner_id} in window {window:?}"
+            );
+            let epoch = state.action_epoch;
+            let err = crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: CardId::from(banner_id),
+                },
+                epoch,
+            );
+            assert!(
+                err.is_err(),
+                "apply_legal_action(PlayCardBasic) must fail for {banner_id} in window {window:?}"
+            );
+            assert_eq!(
+                serde_json::to_string(&state).unwrap(),
+                pre_snapshot,
+                "state must remain untouched on error for {banner_id}"
+            );
+            assert_eq!(undo.depth(), pre_undo_depth, "undo stack must remain untouched on error");
+        }
+    }
+
+    // In combat, all 3 combat-oriented Noop banners remain playable powered and sideways, never basic.
+    for banner_id in [
+        CARD_BANNER_OF_PROTECTION,
+        CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_GLORY,
+    ] {
+        let (mut state, mut undo) = setup_card_combat(banner_id, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == banner_id
+            )),
+            "{banner_id} must not emit PlayCardBasic in combat"
+        );
+        // Banner of Protection combat playability is tracked separately in #1765.
+        if matches!(banner_id, CARD_BANNER_OF_FEAR | CARD_BANNER_OF_GLORY) {
+            assert!(
+                legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} must still emit PlayCardPowered in combat"
+            );
+        }
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == banner_id
+            )),
+            "{banner_id} must still emit PlayCardSideways in combat"
+        );
+        let pre_snapshot = serde_json::to_string(&state).unwrap();
+        let pre_undo_depth = undo.depth();
+        let epoch = state.action_epoch;
+        assert!(
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: CardId::from(banner_id),
+                },
+                epoch,
+            )
+            .is_err()
+        );
+        assert_eq!(serde_json::to_string(&state).unwrap(), pre_snapshot);
+        assert_eq!(undo.depth(), pre_undo_depth);
+    }
+
+    // Positive control: Banner of Command has basic_effect GainInfluence(4), so PlayCardBasic stays legal & works.
+    let mut state = setup_game(vec![CARD_BANNER_OF_COMMAND]);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cmd_basic = legal.actions.iter().find(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_COMMAND
+    )).cloned();
+    assert!(cmd_basic.is_some(), "Banner of Command must still emit PlayCardBasic when interacting");
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &cmd_basic.unwrap(), epoch)
+        .expect("Banner of Command PlayCardBasic must succeed");
+    assert_eq!(state.players[0].influence_points, 4);
+}

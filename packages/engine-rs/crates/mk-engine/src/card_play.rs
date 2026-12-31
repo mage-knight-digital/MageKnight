@@ -33,6 +33,7 @@ pub enum CardPlayError {
     CardNotInHand,
     InvalidHandIndex,
     CardNotFound,
+    NoBasicEffect,
     NotPowerable,
     ManaSourceRequired,
     InvalidManaSource,
@@ -91,6 +92,11 @@ pub(crate) fn play_card_with_undo(
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
 
     let mode = if powered { EffectMode::Powered } else { EffectMode::Basic };
+    if mode == EffectMode::Basic
+        && matches!(card_payment::card_mode_effect(&card_def, mode), CardEffect::Noop)
+    {
+        return Err(CardPlayError::NoBasicEffect);
+    }
     if powered
         && card_id.as_str() == mk_data::cards::CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx)

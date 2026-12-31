@@ -5674,6 +5674,43 @@ mod tests {
     }
 
     #[test]
+    fn max_attack_bounds_credit_sideways_1_for_rings_and_banners() {
+        use mk_data::cards::{
+            CARD_BANNER_OF_FEAR, CARD_BANNER_OF_GLORY, CARD_BANNER_OF_PROTECTION,
+            CARD_DIAMOND_RING, CARD_EMERALD_RING, CARD_ENDLESS_BAG_OF_GOLD, CARD_RUBY_RING,
+            CARD_SAPPHIRE_RING,
+        };
+
+        for card_id in [
+            CARD_RUBY_RING,
+            CARD_SAPPHIRE_RING,
+            CARD_DIAMOND_RING,
+            CARD_EMERALD_RING,
+            CARD_ENDLESS_BAG_OF_GOLD,
+            CARD_BANNER_OF_PROTECTION,
+            CARD_BANNER_OF_FEAR,
+            CARD_BANNER_OF_GLORY,
+        ] {
+            let state = setup_combat_state(&[ENEMY_PROWLERS], vec![card_id]);
+            assert_eq!(
+                max_future_attack_elements(&state).melee.physical,
+                1,
+                "max_future_attack_elements should credit sideways 1 for {card_id}"
+            );
+            assert_eq!(
+                max_future_melee_attack(&state),
+                1,
+                "max_future_melee_attack should credit sideways 1 for {card_id}"
+            );
+            assert_eq!(
+                max_remaining_attack(&state),
+                1,
+                "max_remaining_attack should credit sideways 1 for {card_id}"
+            );
+        }
+    }
+
+    #[test]
     fn transposition_key_distinguishes_faction_enemy_piles() {
         use mk_data::enemies::ENEMY_SKELETAL_WARRIORS;
         use mk_types::enums::Faction;

@@ -1,8 +1,7 @@
 //! Card definitions — basic action cards and advanced action cards with their effects.
 //!
 //! Each card has a basic effect (free play) and powered effect (costs 1 mana).
-//! All basic action cards have sideways_value = 1.
-//! All advanced action cards have sideways_value = 1.
+//! All non-Wound cards (basic actions, advanced actions, spells, artifacts) have sideways_value = 1.
 
 use mk_types::effect::{
     CardDeckPosition, CardEffect, CardEndTurnEffect, EffectCondition, EffectType, ScalingFactor,
@@ -4060,7 +4059,7 @@ fn ruby_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4088,7 +4087,7 @@ fn sapphire_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4116,7 +4115,7 @@ fn diamond_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4144,7 +4143,7 @@ fn emerald_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4172,7 +4171,7 @@ fn endless_bag_of_gold() -> CardDefinition {
                 CardEffect::GainFame { amount: 3 },
             ],
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Influence],
         powered_categories: &[CardCategory::Influence],
@@ -4248,7 +4247,7 @@ fn banner_of_protection() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
         powered_effect: CardEffect::ActivateBannerProtection,
-        sideways_value: 0,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -4269,7 +4268,7 @@ fn banner_of_fear() -> CardDefinition {
                 ..SelectEnemyTemplate::new()
             },
         },
-        sideways_value: 0,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -4308,7 +4307,7 @@ fn banner_of_glory() -> CardDefinition {
                 },
             ],
         },
-        sideways_value: 0,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -6251,6 +6250,18 @@ mod tests {
     }
 
     #[test]
+    fn all_artifacts_have_sideways_value_1() {
+        for id in ARTIFACT_IDS {
+            let card = get_card(id).unwrap();
+            assert_eq!(
+                card.sideways_value, 1,
+                "Artifact '{}' sideways_value != 1",
+                id
+            );
+        }
+    }
+
+    #[test]
     fn all_artifacts_have_correct_card_type() {
         for id in ARTIFACT_IDS {
             let card = get_artifact_card(id).unwrap();
@@ -6287,7 +6298,7 @@ mod tests {
         let card = get_artifact_card(CARD_RUBY_RING).unwrap();
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.powered_by, PoweredBy::Free);
-        assert_eq!(card.sideways_value, 2);
+        assert_eq!(card.sideways_value, 1);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 3);
@@ -6330,10 +6341,10 @@ mod tests {
     }
 
     #[test]
-    fn rings_have_sideways_value_2() {
+    fn rings_have_sideways_value_1() {
         for id in &[CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_DIAMOND_RING, CARD_EMERALD_RING] {
             let card = get_artifact_card(id).unwrap();
-            assert_eq!(card.sideways_value, 2, "Ring {} should have sideways_value 2", id);
+            assert_eq!(card.sideways_value, 1, "Ring {} should have sideways_value 1", id);
         }
     }
 
@@ -6341,7 +6352,7 @@ mod tests {
     fn endless_bag_of_gold_basic_influence_and_fame() {
         let card = get_artifact_card(CARD_ENDLESS_BAG_OF_GOLD).unwrap();
         assert_eq!(card.color, CardColor::Colorless);
-        assert_eq!(card.sideways_value, 2);
+        assert_eq!(card.sideways_value, 1);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6388,7 +6399,7 @@ mod tests {
     fn banner_of_protection_powered_activates() {
         let card = get_artifact_card(CARD_BANNER_OF_PROTECTION).unwrap();
         assert!(matches!(card.powered_effect, CardEffect::ActivateBannerProtection));
-        assert_eq!(card.sideways_value, 0);
+        assert_eq!(card.sideways_value, 1);
     }
 
     #[test]
