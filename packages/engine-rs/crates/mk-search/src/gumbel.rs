@@ -244,15 +244,22 @@ pub fn qtransform_completed_by_mix_value(
         }
     };
 
-    let mut min_q = v_mix_f64;
-    let mut max_q = v_mix_f64;
-    for a in 0..n {
-        if visit_counts[a] > 0 {
-            let q_a = value_sums[a] / f64::from(visit_counts[a]);
-            min_q = min_q.min(q_a);
-            max_q = max_q.max(q_a);
-        }
-    }
+    let completed_q: Vec<f64> = (0..n)
+        .map(|a| {
+            if visit_counts[a] > 0 {
+                value_sums[a] / f64::from(visit_counts[a])
+            } else {
+                v_mix_f64
+            }
+        })
+        .collect();
+    // WHY: Take extrema over `completed_q` (exact MCTX `qtransform_completed_by_mix_value`)
+    // so `v_mix` enters the normalization span only when at least one action is unvisited.
+    let min_q = completed_q.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_q = completed_q
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
 
     let span = max_q - min_q;
     let max_n = visit_counts.iter().copied().max().unwrap_or(0) as f64;
@@ -262,15 +269,10 @@ pub fn qtransform_completed_by_mix_value(
     let mut sigma_f64 = Vec::with_capacity(n);
     let mut improved_logits = Vec::with_capacity(n);
     for a in 0..n {
-        let completed_q = if visit_counts[a] > 0 {
-            value_sums[a] / f64::from(visit_counts[a])
-        } else {
-            v_mix_f64
-        };
         let q_norm = if span < Q_SPAN_EPS {
             0.0
         } else {
-            (completed_q - min_q) / span.max(min_span)
+            (completed_q[a] - min_q) / span.max(min_span)
         };
         let s = scale * q_norm;
         sigma_f64.push(s);
@@ -549,6 +551,28 @@ mod tests {
         );
         assert!(out_subnormal.sigma.iter().all(|s| s.is_finite()));
         assert!((out_subnormal.pi_improved.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+
+        // When every action is visited, `v_mix` must NOT stretch the Q-normalization span.
+        let out_all_visited = qtransform_completed_by_mix_value(
+            &[0.0, 0.0],
+            &[1, 1],
+            &[0.0, 1.0],
+            100.0,
+            50.0,
+            1.0,
+            0.0,
+        );
+        assert!(out_all_visited.sigma[0].abs() < 1e-6);
+        assert!(
+            (out_all_visited.sigma[1] - 51.0).abs() < 1e-4,
+            "expected sigma[1] == 51.0, got {}",
+            out_all_visited.sigma[1]
+        );
+        assert!(
+            out_all_visited.pi_improved[1] > 0.9999,
+            "expected pi_improved[1] near 1.0, got {}",
+            out_all_visited.pi_improved[1]
+        );
     }
 
     #[test]

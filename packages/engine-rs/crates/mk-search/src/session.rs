@@ -679,10 +679,10 @@ impl SearchSession {
         config.validate()?;
         reward_config.validate()?;
         for (root_idx, input) in roots.iter().enumerate() {
-            if input.state.players.is_empty() {
+            if input.state.players.len() != 1 {
                 return Err(SearchError::UnsupportedRoot {
                     root_idx,
-                    reason: "state.players must be non-empty",
+                    reason: "mk-search v1 only supports single-player (players.len() == 1) roots",
                 });
             }
             if input.legal_actions.player_idx != 0 {

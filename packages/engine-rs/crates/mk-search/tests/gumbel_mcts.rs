@@ -771,6 +771,23 @@ fn empty_roots_and_invalid_config_errors() {
         ),
         Err(SearchError::UnsupportedRoot { root_idx: 0, .. })
     ));
+
+    let mut two_player_state = state.clone();
+    let second_player = two_player_state.players[0].clone();
+    two_player_state.players.push(second_player);
+    assert!(matches!(
+        SearchSession::try_new(
+            &[SearchRootInput {
+                state: &two_player_state,
+                legal_actions: &legal,
+                end_on_combat_exit: false,
+            }],
+            GumbelSearchConfig::default(),
+            SearchRewardConfig::official_score(),
+            0,
+        ),
+        Err(SearchError::UnsupportedRoot { root_idx: 0, .. })
+    ));
 }
 
 #[test]

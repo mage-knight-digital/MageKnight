@@ -161,6 +161,8 @@ fn count_hand_wounds(player: &mk_types::state::PlayerState) -> i32 {
         .count() as i32
 }
 
+// WHY: Count `hand + deck + discard` to match `mk-env::SingleEnv::{full_deck_wound_count,
+// full_deck_card_count}` verbatim so search shaping aligns with checkpoints trained in `mk-env`.
 fn compute_wound_potential(player: &mk_types::state::PlayerState, wound_shaping_k: f32) -> f32 {
     let wounds = player
         .hand
