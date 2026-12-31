@@ -1317,6 +1317,7 @@ mod tests {
         use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget};
 
         let mut state = setup_game(vec![CARD_WOLFHAWK_SWIFT_REFLEXES]);
+        state.round_phase = RoundPhase::PlayerTurns;
         state.combat = Some(Box::new(CombatState {
             phase: CombatPhase::RangedSiege,
             enemies: vec![
@@ -1341,7 +1342,7 @@ mod tests {
         // Pick Hydra (index 0) -> opens EnemyAttackIndex.
         let mut undo = crate::undo::UndoStack::new();
         let epoch = state.action_epoch;
-        crate::action_pipeline::apply_legal_action(
+        crate::action_pipeline::apply_checked_action(
             &mut state,
             &mut undo,
             0,
@@ -1367,7 +1368,16 @@ mod tests {
             other => panic!("Expected EnemyAttackIndex choice after selecting Hydra, got {other:?}"),
         }
 
-        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        // Resolve final card-attributed EnemyAttackIndex via checked pipeline.
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 2 },
+            epoch,
+        )
+        .unwrap();
         assert!(!state.players[0].pending.has_active());
         assert_eq!(hydra_attack_damages(&state, "hydra_0"), [2, 2, 1]);
     }
@@ -1502,6 +1512,71 @@ mod tests {
         resolve_pending_choice(&mut max_state, 0, 1).unwrap();
         assert!(!max_state.players[0].pending.has_active());
         assert_eq!(hydra_attack_damages(&max_state, "hydra_0"), [1, 1, 1]);
+
+        // 3. Two-enemy Compound (Hydra + Prowlers): continuation must survive
+        // SelectCombatEnemy -> EnemyAttackIndex via action_pipeline/units.rs park_continuation.
+        let mut two_state = setup_game(vec![]);
+        two_state.round_phase = RoundPhase::PlayerTurns;
+        let mut two_undo = crate::undo::UndoStack::new();
+        two_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![
+                make_test_combat_enemy("hydra_0", ENEMY_HYDRA),
+                make_test_combat_enemy("prowlers_0", ENEMY_PROWLERS),
+            ],
+            ..CombatState::default()
+        }));
+        let mut two_queue = EffectQueue::new();
+        two_queue.push(
+            CardEffect::Compound {
+                effects: vec![
+                    CardEffect::SelectCombatEnemy {
+                        template: SelectEnemyTemplate {
+                            attack_change: -1,
+                            attack_minimum: 0,
+                            single_attack_only: true,
+                            ..SelectEnemyTemplate::new()
+                        },
+                    },
+                    CardEffect::GainAttack {
+                        amount: 4,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Physical,
+                    },
+                ],
+            },
+            Some(CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)),
+        );
+        let two_drain = two_queue.drain(&mut two_state, 0);
+        assert!(matches!(two_drain, crate::effect_queue::DrainResult::PendingSet));
+        assert!(matches!(
+            two_state.players[0].pending.active,
+            Some(ActivePending::SelectCombatEnemy { .. })
+        ));
+        // Pick Hydra (index 0); Ranged 4 must remain parked behind EnemyAttackIndex.
+        let epoch = two_state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut two_state,
+            &mut two_undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(two_state.players[0].combat_accumulator.attack.ranged, 0);
+        // Pick attack #1 (index 1); now both the reduction AND Ranged 4 resolve exactly once.
+        let epoch = two_state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut two_state,
+            &mut two_undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 1 },
+            epoch,
+        )
+        .unwrap();
+        assert!(!two_state.players[0].pending.has_active());
+        assert_eq!(hydra_attack_damages(&two_state, "hydra_0"), [2, 1, 2]);
+        assert_eq!(two_state.players[0].combat_accumulator.attack.ranged, 4);
     }
 
     #[test]
