@@ -5,6 +5,7 @@ use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveChoiceErro
 use crate::mana;
 use crate::undo::UndoStack;
 use mk_data::cards::CARD_BOOK_OF_WISDOM;
+use mk_types::enums::BasicManaColor;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingBookOfWisdom};
@@ -101,12 +102,22 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             }
 
             if available.is_empty() {
-                // No matching cards — card was still removed
+                // No matching cards — card was still removed; powered mode still grants the crystal.
+                if pending.mode == EffectMode::Powered {
+                    mana::gain_crystal(&mut state.players[player_idx], card_color);
+                }
                 Ok(())
             } else if available.len() == 1 {
                 // Auto-select the only option
                 let selected_id = available[0].clone();
-                resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
+                resolve_book_of_wisdom_selection(
+                    state,
+                    player_idx,
+                    pending.mode,
+                    card_color,
+                    &selected_id,
+                    undo_stack,
+                );
                 Ok(())
             } else {
                 state.players[player_idx].pending.active =
@@ -129,7 +140,24 @@ pub(crate) fn apply_resolve_book_of_wisdom(
             }
 
             let selected_id = pending.available_offer_cards[selection_index].clone();
-            resolve_book_of_wisdom_selection(state, player_idx, &pending, &selected_id, undo_stack);
+            let Some(thrown_card_color) = pending.thrown_card_color.or_else(|| match pending.mode {
+                EffectMode::Basic => mk_data::cards::get_card_color(selected_id.as_str()),
+                EffectMode::Powered => mk_data::cards::get_spell_color(selected_id.as_str()),
+            }) else {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::BookOfWisdom(pending));
+                return Err(ResolveChoiceError::InternalError(
+                    "ResolveBookOfWisdom: missing thrown card color".to_string(),
+                ));
+            };
+            resolve_book_of_wisdom_selection(
+                state,
+                player_idx,
+                pending.mode,
+                thrown_card_color,
+                &selected_id,
+                undo_stack,
+            );
             Ok(())
         }
     }
@@ -138,13 +166,14 @@ pub(crate) fn apply_resolve_book_of_wisdom(
 fn resolve_book_of_wisdom_selection(
     state: &mut GameState,
     player_idx: usize,
-    pending: &mk_types::pending::PendingBookOfWisdom,
+    mode: EffectMode,
+    thrown_card_color: BasicManaColor,
     selected_id: &CardId,
     undo_stack: &mut UndoStack,
 ) {
-    match pending.mode {
-        mk_types::pending::EffectMode::Basic => {
-            // Remove AA from offer, add to player's discard
+    match mode {
+        EffectMode::Basic => {
+            // Remove AA from offer, add to player's hand
             if let Some(idx) = state
                 .offers
                 .advanced_actions
@@ -156,23 +185,19 @@ fn resolve_book_of_wisdom_selection(
                     undo_stack.set_checkpoint();
                 }
             }
-            state.players[player_idx].discard.push(selected_id.clone());
+            state.players[player_idx].hand.push(selected_id.clone());
         }
-        mk_types::pending::EffectMode::Powered => {
-            // Remove spell from offer, add to top of player's deck
+        EffectMode::Powered => {
+            // Remove spell from offer, add to player's hand
             if let Some(idx) = state.offers.spells.iter().position(|id| id == selected_id) {
                 state.offers.spells.remove(idx);
                 if super::replenish_spell_offer(state) {
                     undo_stack.set_checkpoint();
                 }
             }
-            state.players[player_idx]
-                .deck
-                .insert(0, selected_id.clone());
-            // Powered mode also grants a crystal of the discarded card's color
-            if let Some(color) = pending.thrown_card_color {
-                mana::gain_crystal(&mut state.players[player_idx], color);
-            }
+            state.players[player_idx].hand.push(selected_id.clone());
+            // Powered mode also grants a crystal of the thrown card's color
+            mana::gain_crystal(&mut state.players[player_idx], thrown_card_color);
         }
     }
 }
