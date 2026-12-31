@@ -2687,13 +2687,33 @@ pub(crate) fn apply_forked_lightning(
                 "Forked Lightning: blocked by PvP fortification in RangedSiege".into(),
             ));
         }
-        crate::combat::apply_attack_with_modifiers(
+        if let Some(options) = crate::effect_queue::bow_transformation_options(
             state,
             player_idx,
             1,
             CombatType::Ranged,
             Element::ColdFire,
-        );
+        ) {
+            state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: None,
+                    skill_id: Some(skill_id.clone()),
+                    unit_instance_id: None,
+                    options,
+                    continuation: Vec::new(),
+                    movement_bonus_applied: false,
+                    resolution: ChoiceResolution::Standard,
+                },
+            ));
+        } else {
+            crate::combat::apply_attack_with_modifiers(
+                state,
+                player_idx,
+                1,
+                CombatType::Ranged,
+                Element::ColdFire,
+            );
+        }
         return Ok(ApplyResult {
             needs_reenumeration: true,
             game_ended: false,

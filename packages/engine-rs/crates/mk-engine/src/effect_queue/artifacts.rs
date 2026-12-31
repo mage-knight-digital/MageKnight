@@ -61,7 +61,7 @@ pub(super) fn apply_fame_per_enemy_defeated(
         }
     }
 
-    // Apply as a combat-duration modifier that tracks fame per enemy defeated.
+    // Apply as a turn-duration modifier that tracks fame per enemy defeated.
     let player_id = state.players[player_idx].id.clone();
     let source_card = state.players[player_idx]
         .play_area
@@ -76,7 +76,7 @@ pub(super) fn apply_fame_per_enemy_defeated(
             card_id: source_card,
             player_id,
         },
-        ModifierDuration::Combat,
+        ModifierDuration::Turn,
         ModifierScope::SelfScope,
         ModifierEffect::FamePerEnemyDefeated {
             fame_per_enemy: amount,

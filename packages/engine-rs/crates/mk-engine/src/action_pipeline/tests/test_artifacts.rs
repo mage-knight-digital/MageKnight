@@ -397,9 +397,9 @@ fn double_physical_does_not_double_elemental_attack() {
 }
 
 #[test]
-fn double_physical_works_with_ranged() {
+fn double_physical_does_not_double_ranged_in_ranged_siege() {
     let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
-    // RangedSiege phase for ranged attacks
+    // RangedSiege phase: DoublePhysicalAttacks only applies in Attack phase.
     state.players[0].combat_accumulator.attack.ranged = 2;
     state.players[0].combat_accumulator.attack.ranged_elements.physical = 2;
     add_double_physical_modifier(&mut state, 0);
@@ -407,8 +407,42 @@ fn double_physical_works_with_ranged() {
     let mut undo = UndoStack::new();
     execute_attack(&mut state, &mut undo, CombatType::Ranged, 1);
 
-    // 2 physical * 2 = 4 vs 3 armor → defeated
-    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    // 2 physical (not doubled in RangedSiege) vs 3 armor → not defeated
+    assert!(!state.combat.as_ref().unwrap().enemies[0].is_defeated);
+}
+
+#[test]
+fn double_physical_doubles_melee_ranged_and_siege_in_attack_phase() {
+    for (combat_type, expected_ranged, expected_siege, expected_melee) in [
+        (CombatType::Melee, 0u32, 0u32, 2u32),
+        (CombatType::Ranged, 2u32, 0u32, 0u32),
+        (CombatType::Siege, 0u32, 2u32, 0u32),
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let atk = &mut state.players[0].combat_accumulator.attack;
+        atk.normal = expected_melee;
+        atk.normal_elements.physical = expected_melee;
+        atk.ranged = expected_ranged;
+        atk.ranged_elements.physical = expected_ranged;
+        atk.siege = expected_siege;
+        atk.siege_elements.physical = expected_siege;
+        add_double_physical_modifier(&mut state, 0);
+
+        let enemy_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+        let eval = crate::combat_resolution::evaluate_attack(
+            &state,
+            &state.players[0],
+            std::slice::from_ref(&enemy_id),
+            combat_type,
+        )
+        .unwrap();
+        assert!(
+            eval.result.success,
+            "{combat_type:?} physical 2 doubled to 4 in Attack phase must defeat armor 3"
+        );
+        assert_eq!(eval.result.effective_attack, 4);
+    }
 }
 
 #[test]
@@ -2013,5 +2047,310 @@ fn bow_basic_in_ranged_siege_expires_before_attack_phase() {
     let fame_before_attack_exit = state.players[0].fame;
     apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
     assert_eq!(state.players[0].fame, fame_before_attack_exit);
+}
+
+#[test]
+fn bow_powered_transforms_ranged_and_siege_units_in_attack_phase_and_coordinated_fire() {
+    use mk_data::units::{UNIT_CATAPULTS, UNIT_SHOCKTROOPS, UNIT_UTEM_CROSSBOWMEN};
+
+    for (unit_id, ability_index, opt0_expected, opt1_expected, expects_unit_bonus) in [
+        (
+            UNIT_UTEM_CROSSBOWMEN,
+            2usize,
+            (4u32, CombatType::Ranged),
+            (2u32, CombatType::Siege),
+            false,
+        ),
+        (
+            UNIT_CATAPULTS,
+            0usize,
+            (3u32, CombatType::Siege),
+            (6u32, CombatType::Ranged),
+            false,
+        ),
+        (
+            UNIT_SHOCKTROOPS,
+            0usize,
+            (2u32, CombatType::Ranged),
+            (1u32, CombatType::Siege),
+            true,
+        ),
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.players[0].hand = vec![CardId::from(CARD_BOW_OF_STARSDAWN)];
+        state.players[0].units.push(make_unit("u_test", unit_id, 2, false));
+
+        let mut undo = UndoStack::new();
+        play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Powered);
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ActivateUnit { ability_index: idx, .. } if *idx == ability_index)
+        });
+
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 2);
+                assert!(matches!(
+                    choice.options[0],
+                    CardEffect::GainAttackBowResolved { amount, combat_type, .. }
+                        if amount == opt0_expected.0 && combat_type == opt0_expected.1
+                ));
+                assert!(matches!(
+                    choice.options[1],
+                    CardEffect::GainAttackBowResolved { amount, combat_type, .. }
+                        if amount == opt1_expected.0 && combat_type == opt1_expected.1
+                ));
+            }
+            other => panic!("Expected Bow choice for {unit_id}, got {other:?}"),
+        }
+
+        if expects_unit_bonus {
+            assert!(
+                state.active_modifiers.iter().any(|m| matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::UnitAttackBonus {
+                        amount: 1,
+                        exclude_unit_instance_id: Some(uid),
+                    } if uid.as_str() == "u_test"
+                )),
+                "CoordinatedFire must still apply UnitAttackBonus for other units"
+            );
+        }
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ResolveChoice { choice_index: 1 })
+        });
+        assert!(state.players[0].pending.active.is_none());
+        let atk = &state.players[0].combat_accumulator.attack;
+        match opt1_expected.1 {
+            CombatType::Siege => assert_eq!(atk.siege, opt1_expected.0),
+            CombatType::Ranged => assert_eq!(atk.ranged, opt1_expected.0),
+            CombatType::Melee => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn bow_powered_fortified_keep_enumerates_ranged_unit_and_filters_bow_choice_to_siege() {
+    use mk_data::units::{UNIT_CATAPULTS, UNIT_UTEM_CROSSBOWMEN};
+
+    for (unit_id, ability_index, expected_siege_idx, expected_siege_amount) in [
+        // Ranged 2 input -> [Ranged 4 (filtered), Siege 2 (kept at index 1)]
+        (UNIT_UTEM_CROSSBOWMEN, 2usize, 1usize, 2u32),
+        // Siege 3 input -> [Siege 3 (kept at index 0), Ranged 6 (filtered)]
+        (UNIT_CATAPULTS, 0usize, 0usize, 3u32),
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().is_at_fortified_site = true;
+        state.players[0].hand = vec![CardId::from(CARD_BOW_OF_STARSDAWN)];
+        state.players[0].units.push(make_unit("u_fort", unit_id, 2, false));
+
+        let mut undo = UndoStack::new();
+        play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Powered);
+
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ActivateUnit { ability_index: idx, .. } if *idx == ability_index
+            )),
+            "{unit_id} ability {ability_index} must be enumerated at fortified Keep with Bow Powered"
+        );
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ActivateUnit { ability_index: idx, .. } if *idx == ability_index)
+        });
+
+        let choice_indices: Vec<usize> = enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .into_iter()
+            .filter_map(|a| match a {
+                LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            choice_indices,
+            vec![expected_siege_idx],
+            "{unit_id} Bow choice at fortified Keep must only offer Siege option"
+        );
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ResolveChoice { choice_index } if *choice_index == expected_siege_idx)
+        });
+        assert_eq!(
+            state.players[0].combat_accumulator.attack.siege,
+            expected_siege_amount
+        );
+    }
+}
+
+#[test]
+fn bow_and_sword_powered_stack_in_attack_phase_and_persist_across_second_combat() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
+    state.players[0].hand = vec![
+        CardId::from(CARD_BOW_OF_STARSDAWN),
+        CardId::from(CARD_SWORD_OF_JUSTICE),
+    ];
+
+    let mut undo = UndoStack::new();
+    play_bow_of_starsdawn(&mut state, &mut undo, EffectMode::Powered);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a,
+        LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_SWORD_OF_JUSTICE));
+
+    // Confirm Siege 4 Physical -> Ranged 8 Physical via Bow stays 8 in RangedSiege (not doubled by Sword).
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(
+        CardEffect::GainAttack {
+            amount: 4,
+            combat_type: CombatType::Siege,
+            element: Element::Physical,
+        },
+        None,
+    );
+    match queue.drain(&mut state, 0) {
+        crate::effect_queue::DrainResult::NeedsChoice { options, continuation, resolution } => {
+            assert!(continuation.is_empty());
+            state.players[0].pending.active = Some(ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: None,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: Vec::new(),
+                    movement_bonus_applied: false,
+                    resolution,
+                },
+            ));
+        }
+        other => panic!("Expected Bow choice for Siege 4 Physical, got {other:?}"),
+    }
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveChoice { choice_index: 1 })
+    });
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 8);
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.ranged_elements.physical,
+        8
+    );
+    let enemy_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let rs_eval = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        std::slice::from_ref(&enemy_id),
+        CombatType::Ranged,
+    )
+    .unwrap();
+    assert_eq!(rs_eval.result.effective_attack, 8);
+
+    // In Attack phase, Ranged 8 Physical is doubled by Sword Powered to 16 effective Physical.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let atk_eval = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        std::slice::from_ref(&enemy_id),
+        CombatType::Ranged,
+    )
+    .unwrap();
+    assert_eq!(atk_eval.result.effective_attack, 16);
+
+    // End combat #1 and start combat #2 on the same turn: Bow & Sword modifiers persist.
+    crate::modifiers::expire_modifiers_combat(&mut state.active_modifiers);
+    state.combat = None;
+    let tokens = [mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 2))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::BowAttackTransformation
+    )));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::DoublePhysicalAttacks
+    )));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::RemovePhysicalResistance
+    )));
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::FamePerEnemyDefeated {
+            fame_per_enemy: 1,
+            exclude_summoned: true,
+        }
+    )));
+}
+
+#[test]
+fn convert_move_to_attack_ranged_triggers_bow_powered_choice() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.players[0].move_points = 3;
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("mod_move_to_ranged"),
+        source: mk_types::modifier::ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_NOROWAS_FORWARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::MoveToAttackConversion {
+            cost_per_point: 1,
+            attack_type: mk_types::modifier::CombatValueType::Ranged,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from("mod_bow_conv"),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Turn,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| matches!(
+        a,
+        LegalAction::ConvertMoveToAttack {
+            move_points: 3,
+            attack_type: mk_types::modifier::CombatValueType::Ranged,
+        }
+    ));
+
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => {
+            assert_eq!(choice.options.len(), 2);
+            assert!(matches!(
+                choice.options[0],
+                CardEffect::GainAttackBowResolved {
+                    amount: 6,
+                    combat_type: CombatType::Ranged,
+                    element: Element::Physical,
+                }
+            ));
+            assert!(matches!(
+                choice.options[1],
+                CardEffect::GainAttackBowResolved {
+                    amount: 3,
+                    combat_type: CombatType::Siege,
+                    element: Element::Physical,
+                }
+            ));
+        }
+        other => panic!("Expected Bow choice for ConvertMoveToAttack Ranged, got {other:?}"),
+    }
+    apply_enumerated(&mut state, &mut undo, |a| matches!(
+        a,
+        LegalAction::ResolveChoice { choice_index: 1 }
+    ));
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 3);
 }
 

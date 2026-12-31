@@ -59,7 +59,25 @@ pub(super) fn apply_convert_move_to_attack(
             }
         }
         mk_types::modifier::CombatValueType::Ranged => {
-            if in_pvp {
+            if let Some(options) = crate::effect_queue::bow_transformation_options(
+                state,
+                player_idx,
+                attack_points,
+                CombatType::Ranged,
+                Element::Physical,
+            ) {
+                state.players[player_idx].pending.active = Some(
+                    mk_types::pending::ActivePending::Choice(mk_types::pending::PendingChoice {
+                        card_id: None,
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution: mk_types::pending::ChoiceResolution::Standard,
+                    }),
+                );
+            } else if in_pvp {
                 crate::combat::apply_attack_with_modifiers(
                     state,
                     player_idx,

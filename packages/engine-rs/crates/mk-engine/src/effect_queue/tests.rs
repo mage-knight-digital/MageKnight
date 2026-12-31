@@ -7128,6 +7128,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.active_modifiers.len(), initial_mod_count + 1);
+        assert_eq!(
+            state.active_modifiers.last().unwrap().duration,
+            ModifierDuration::Turn
+        );
         assert!(matches!(
             &state.active_modifiers.last().unwrap().effect,
             ModifierEffect::FamePerEnemyDefeated { fame_per_enemy: 1, exclude_summoned: false }
@@ -7544,7 +7548,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             .find(|&seed| count_roll_wounds(&RngState::new(seed), 3) >= 1)
             .expect("must find seed producing >=1 wound on 3 rolls");
 
-        for (bow_idx, expected_siege, expected_ranged) in [(0usize, 16u32, 0u32), (1usize, 0u32, 8u32)]
+        for (bow_idx, expected_siege, expected_ranged) in [(0usize, 8u32, 0u32), (1usize, 0u32, 16u32)]
         {
             let mut state = combat_state_with_bow();
             state.rng = RngState::new(roll_seed);
@@ -7572,7 +7576,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     assert!(matches!(
                         choice.options[0],
                         CardEffect::GainAttackBowResolved {
-                            amount: 16,
+                            amount: 8,
                             combat_type: CombatType::Siege,
                             element: Element::Physical,
                         }
@@ -7580,7 +7584,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     assert!(matches!(
                         choice.options[1],
                         CardEffect::GainAttackBowResolved {
-                            amount: 8,
+                            amount: 16,
                             combat_type: CombatType::Ranged,
                             element: Element::Physical,
                         }
@@ -8219,28 +8223,29 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         match result {
             DrainResult::NeedsChoice { options, .. } => {
                 assert_eq!(options.len(), 2);
-                // opt0: doubled siege (8)
+                // opt0: unchanged siege (4)
                 match &options[0] {
                     CardEffect::GainAttackBowResolved {
                         amount,
                         combat_type,
                         element,
                     } => {
-                        assert_eq!(*amount, 8);
+                        assert_eq!(*amount, 4);
                         assert_eq!(*combat_type, CombatType::Siege);
                         assert_eq!(*element, Element::Fire);
                     }
                     other => panic!("Expected GainAttackBowResolved, got {:?}", other),
                 }
-                // opt1: converted ranged (4)
+                // opt1: doubled ranged (8)
                 match &options[1] {
                     CardEffect::GainAttackBowResolved {
                         amount,
                         combat_type,
-                        ..
+                        element,
                     } => {
-                        assert_eq!(*amount, 4);
+                        assert_eq!(*amount, 8);
                         assert_eq!(*combat_type, CombatType::Ranged);
+                        assert_eq!(*element, Element::Fire);
                     }
                     other => panic!("Expected GainAttackBowResolved, got {:?}", other),
                 }
@@ -8314,9 +8319,117 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             None,
         );
         let result = queue.drain(&mut state, 0);
-        // Should pass through without choice since not RangedSiege phase
+        // Should pass through without choice since not RangedSiege or Attack phase
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    }
+
+    #[test]
+    fn bow_active_during_attack_phase_for_ranged_and_siege() {
+        let mut state = combat_state_with_bow();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+        let mut ranged_q = EffectQueue::new();
+        ranged_q.push(
+            CardEffect::GainAttack {
+                amount: 3,
+                combat_type: CombatType::Ranged,
+                element: Element::Ice,
+            },
+            None,
+        );
+        match ranged_q.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 6,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Ice,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 3,
+                        combat_type: CombatType::Siege,
+                        element: Element::Ice,
+                    }
+                ));
+            }
+            other => panic!("Expected NeedsChoice for Ranged in Attack phase, got {other:?}"),
+        }
+
+        let mut siege_q = EffectQueue::new();
+        siege_q.push(
+            CardEffect::GainAttack {
+                amount: 4,
+                combat_type: CombatType::Siege,
+                element: Element::Fire,
+            },
+            None,
+        );
+        match siege_q.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 4,
+                        combat_type: CombatType::Siege,
+                        element: Element::Fire,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 8,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Fire,
+                    }
+                ));
+            }
+            other => panic!("Expected NeedsChoice for Siege in Attack phase, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sword_and_bow_powered_use_turn_duration() {
+        let sword = mk_data::cards::get_card(CARD_SWORD_OF_JUSTICE).unwrap();
+        match &sword.powered_effect {
+            CardEffect::Compound { effects } => {
+                let durations: Vec<_> = effects
+                    .iter()
+                    .filter_map(|e| match e {
+                        CardEffect::ApplyModifier { effect, duration, .. } => {
+                            Some((effect, *duration))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(durations.len(), 2);
+                assert!(matches!(
+                    durations[0],
+                    (ModifierEffect::DoublePhysicalAttacks, ModifierDuration::Turn)
+                ));
+                assert!(matches!(
+                    durations[1],
+                    (ModifierEffect::RemovePhysicalResistance, ModifierDuration::Turn)
+                ));
+            }
+            other => panic!("Expected Sword powered Compound, got {other:?}"),
+        }
+
+        let bow = mk_data::cards::get_card(CARD_BOW_OF_STARSDAWN).unwrap();
+        assert!(matches!(
+            bow.powered_effect,
+            CardEffect::ApplyModifier {
+                effect: ModifierEffect::BowAttackTransformation,
+                duration: ModifierDuration::Turn,
+                ..
+            }
+        ));
     }
 
     // =========================================================================

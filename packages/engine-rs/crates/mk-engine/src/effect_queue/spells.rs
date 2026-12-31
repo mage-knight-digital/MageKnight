@@ -573,6 +573,8 @@ pub(super) fn resolve_select_combat_enemy(
                 .is_err()
                 {
                     ResolveResult::Skipped
+                } else if state.players[player_idx].pending.has_active() {
+                    ResolveResult::PendingSet
                 } else {
                     ResolveResult::Applied
                 }

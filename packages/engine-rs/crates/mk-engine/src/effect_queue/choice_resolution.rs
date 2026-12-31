@@ -928,13 +928,50 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
     let attribution = if let Some(card_id) = source_card_id.clone() {
         super::continuation::PendingChoiceAttribution::card(card_id)
-    } else if let Some(skill_id) = choice.skill_id {
+    } else if let Some(skill_id) = choice.skill_id.clone() {
         super::continuation::PendingChoiceAttribution::skill(skill_id)
-    } else if let Some(unit_id) = choice.unit_instance_id {
+    } else if let Some(unit_id) = choice.unit_instance_id.clone() {
         super::continuation::PendingChoiceAttribution::unit(unit_id)
     } else {
         super::continuation::PendingChoiceAttribution::none()
     };
+
+    // For a unit-originated Bow transformation choice, execute GainAttackBowResolved
+    // before any parked continuation so PvP unit delta attribution records only the
+    // unit's post-Bow attack contribution.
+    if source_card_id.is_none()
+        && choice.skill_id.is_none()
+        && matches!(chosen_effect, CardEffect::GainAttackBowResolved { .. })
+    {
+        if let Some(uid) = choice.unit_instance_id {
+            let pre_acc = state.players[player_idx].combat_accumulator.attack;
+            super::continuation::run_effect(
+                state,
+                player_idx,
+                QueuedEffect {
+                    effect: chosen_effect,
+                    source_card_id,
+                },
+                Vec::new(),
+                attribution,
+                undo.as_deref_mut(),
+            );
+            let post_acc = state.players[player_idx].combat_accumulator.attack;
+            let delta = crate::combat_resolution::attack_accumulator_delta(&pre_acc, &post_acc);
+            crate::pvp::record_pvp_unit_attack_delta(state, &uid, delta);
+            if !choice.continuation.is_empty() {
+                super::continuation::run_continuation(
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::none(),
+                    undo,
+                );
+            }
+            restore_choice_interrupted_turn_start_pending(state, player_idx);
+            return Ok(());
+        }
+    }
 
     // Build a new queue with the chosen option + continuation
     super::continuation::run_effect(
