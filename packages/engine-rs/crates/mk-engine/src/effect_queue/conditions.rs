@@ -328,14 +328,7 @@ pub(crate) fn is_resolvable_with_context(
 
         // === Spell effects (new) ===
         CardEffect::ManaMeltdown { powered } => {
-            if *powered {
-                // Solo Mana Radiance: need at least 1 crystal
-                let c = &player.crystals;
-                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
-            } else {
-                // Solo Mana Meltdown basic: skip (no opponents)
-                false
-            }
+            *powered || crate::end_turn::active_player_count(state) > 1
         }
         CardEffect::MindRead { .. } => true,
         CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
@@ -433,7 +426,6 @@ pub(crate) enum PostPaymentResourceCheck {
     PureMagic,
     ManaBolt,
     Sacrifice,
-    ManaMeltdownPowered,
     ManaClaim,
     ManaDrawPowered,
     CallToArms,
@@ -447,9 +439,6 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::PureMagic { .. } => PostPaymentResourceCheck::PureMagic,
         CardEffect::ManaBolt { .. } => PostPaymentResourceCheck::ManaBolt,
         CardEffect::Sacrifice => PostPaymentResourceCheck::Sacrifice,
-        CardEffect::ManaMeltdown { powered: true } => {
-            PostPaymentResourceCheck::ManaMeltdownPowered
-        }
         CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
@@ -543,10 +532,6 @@ impl PostPaymentResourceCheck {
                     || has_pair(c.white, c.red)
                     || has_pair(c.white, c.blue)
             }
-            Self::ManaMeltdownPowered => {
-                let c = crystals_after_payment(&player.crystals, payment);
-                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
-            }
             Self::ManaClaim => super::mana_claim::is_resolvable_after_payment(state, payment),
             // The die that pays to power the card can't also be the die it takes.
             Self::ManaDrawPowered => state.source.dice.iter().any(|d| {
@@ -591,7 +576,6 @@ impl PostPaymentResourceCheck {
             ),
             Self::None
             | Self::Sacrifice
-            | Self::ManaMeltdownPowered
             | Self::ManaClaim
             | Self::ManaDrawPowered => false,
         }

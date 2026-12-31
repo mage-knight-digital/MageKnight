@@ -74,7 +74,7 @@ pub enum ChoiceCardTargetKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceManaColorKind {
     GainCrystal,
-    SacrificeCrystals,
+    ManaRadianceColor,
     SpendBasicMana,
     ManaStormDie(BasicManaColor),
     ManaClaimDie,
@@ -1077,11 +1077,26 @@ pub fn describe_choice_resolution_semantics(
                 color: ManaColor::from(color),
                 kind: ChoiceManaColorKind::GainCrystal,
             }),
+        ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors,
+            optional,
+        } => {
+            if let Some(&color) = lost_colors.get(choice_index) {
+                Some(Sem::ManaColorOption {
+                    color: ManaColor::from(color),
+                    kind: ChoiceManaColorKind::GainCrystal,
+                })
+            } else if *optional && choice_index == lost_colors.len() {
+                Some(Sem::Skip)
+            } else {
+                None
+            }
+        }
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => available_colors
             .get(choice_index)
             .map(|&color| Sem::ManaColorOption {
                 color: ManaColor::from(color),
-                kind: ChoiceManaColorKind::SacrificeCrystals,
+                kind: ChoiceManaColorKind::ManaRadianceColor,
             }),
         ChoiceResolution::UniversalPowerMana { available_colors } => available_colors
             .get(choice_index)
@@ -1771,7 +1786,7 @@ pub(crate) fn describe_choice_resolution(
         },
         Sem::ManaColorOption { color, kind } => Some(match kind {
             ChoiceManaColorKind::GainCrystal => format!("Gain {:?} crystal", color),
-            ChoiceManaColorKind::SacrificeCrystals => format!("Sacrifice {:?} crystals", color),
+            ChoiceManaColorKind::ManaRadianceColor => format!("Mana Radiance: {:?}", color),
             ChoiceManaColorKind::SpendBasicMana
             | ChoiceManaColorKind::PureMagicConsume => format!("Spend {:?} mana", color),
             ChoiceManaColorKind::BloodBasicMana(source) => format!(

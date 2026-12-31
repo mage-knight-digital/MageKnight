@@ -266,7 +266,7 @@ fn powered_tome_preserves_spell_choice_and_resumes_after_serialization() {
             assert_eq!(choice.card_id, Some(CardId::from(CARD_MANA_MELTDOWN)));
             assert!(matches!(&choice.resolution,
                 ChoiceResolution::ManaMeltdownColorSelect { available_colors }
-                    if available_colors.len() == 2));
+                    if available_colors.len() == 4));
         }
         other => panic!("expected Mana Meltdown choice, got {other:?}"),
     }

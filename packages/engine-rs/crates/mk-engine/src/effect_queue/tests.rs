@@ -890,33 +890,71 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn mana_radiance_skips_without_crystals() {
+    fn mana_radiance_offers_all_four_colors_even_without_crystals() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ManaMeltdown { powered: true }, None);
 
         let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
+            panic!("Expected all 4 basic color choices even with 0 crystals");
+        };
+        assert_eq!(options.len(), 4);
+        assert!(matches!(
+            &resolution,
+            ChoiceResolution::ManaMeltdownColorSelect { available_colors }
+                if available_colors == &ALL_BASIC_MANA_COLORS.to_vec()
+        ));
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
         assert!(state.players[0].hand.is_empty());
-        assert_eq!(state.players[0].crystals, Crystals::default());
+        assert_eq!(state.players[0].crystals.red, 2);
+        assert_eq!(state.players[0].crystals.blue, 0);
+        assert_eq!(state.players[0].crystals.green, 0);
+        assert_eq!(state.players[0].crystals.white, 0);
     }
 
     #[test]
-    fn mana_radiance_auto_resolves_the_only_color_with_crystals() {
+    fn mana_radiance_takes_pre_gain_wounds_and_overflows_at_cap_three() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ManaMeltdown { powered: true }, None);
 
         let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
+            panic!("Expected all 4 basic color choices");
+        };
+        assert_eq!(options.len(), 4);
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
         assert_eq!(state.players[0].hand.len(), 3);
         assert_eq!(state.players[0].crystals.red, 3);
         assert_eq!(state.players[0].crystals.blue, 0);
         assert_eq!(state.players[0].crystals.green, 0);
         assert_eq!(state.players[0].crystals.white, 0);
+        assert_eq!(state.players[0].pure_mana.len(), 2);
+        assert!(state.players[0].pure_mana.iter().all(|t| t.color == ManaColor::Red));
     }
 
     #[test]
@@ -929,9 +967,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         let result = queue.drain(&mut state, 0);
         let DrainResult::NeedsChoice { options, resolution, .. } = result else {
-            panic!("Expected a choice between blue and green crystals");
+            panic!("Expected all 4 basic color choices");
         };
-        assert_eq!(options.len(), 2);
+        assert_eq!(options.len(), 4);
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -942,13 +980,116 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution,
         }));
 
-        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        // Index 2 is Green in ALL_BASIC_MANA_COLORS [Red, Blue, Green, White].
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
 
         assert_eq!(state.players[0].hand.len(), 3);
         assert_eq!(state.players[0].crystals.blue, 1);
         assert_eq!(state.players[0].crystals.green, 3);
         assert_eq!(state.players[0].crystals.red, 0);
         assert_eq!(state.players[0].crystals.white, 0);
+        assert_eq!(state.players[0].pure_mana.len(), 2);
+        assert!(state.players[0].pure_mana.iter().all(|t| t.color == ManaColor::Green));
+    }
+
+    #[test]
+    fn non_enemy_spell_wound_ignores_veil_honors_cloak_and_triggers_combat_knockout_and_rush() {
+        use mk_types::ids::ModifierId;
+
+        // 1. Veil of Mist (WOUND_IMMUNITY_ACTIVE) is NOT consumed and does NOT block spell wound.
+        let mut state = test_state();
+        state.wound_pile_count = Some(5);
+        state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        super::apply_non_enemy_spell_wound(&mut state, 0, 1, true, None);
+        assert!(
+            state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "Veil of Mist must not be consumed by non-enemy spell wound"
+        );
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.wound_pile_count, Some(4));
+
+        // 2. Cloak of Shielding (IgnoreNextWound) IS consumed in active combat and blocks 1 wound.
+        let pid = state.players[0].id.clone();
+        state.turn_order = vec![pid.clone()];
+        state.current_player_index = 0;
+        state.combat = Some(Box::new(CombatState::default()));
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("cloak_mod"),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from("cloak"),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::IgnoreNextWound,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        super::apply_non_enemy_spell_wound(&mut state, 0, 2, true, None);
+        assert!(
+            !state.active_modifiers.iter().any(|m| matches!(m.effect, ModifierEffect::IgnoreNextWound)),
+            "Cloak of Shielding must be consumed"
+        );
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+        assert_eq!(state.wound_pile_count, Some(3));
+
+        // 3. PvE combat knockout discards non-wounds BEFORE Rush draws and checkpoints undo.
+        let mut pve = combat_state();
+        pve.turn_order = vec![pve.players[0].id.clone()];
+        pve.current_player_index = 0;
+        pve.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+        pve.players[0].deck = vec![CardId::from(CARD_RAGE)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
+        queue.drain(&mut pve, 0);
+        let mut undo = UndoStack::new();
+        undo.save(&pve);
+        let limit = crate::combat_resolution::printed_hand_limit(&pve.players[0]);
+        super::apply_non_enemy_spell_wound(&mut pve, 0, limit, true, Some(&mut undo));
+        assert!(pve.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+        assert!(pve.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+        assert!(pve.players[0].discard.iter().any(|c| c.as_str() == CARD_SWIFTNESS));
+        assert!(
+            pve.players[0].hand.iter().any(|c| c.as_str() == CARD_RAGE),
+            "Rush of Adrenaline must draw after Knockout discard without re-discarding"
+        );
+        assert!(!undo.can_undo(), "newly-triggered Knockout must checkpoint undo");
+        assert_eq!(
+            pve.combat
+                .as_ref()
+                .unwrap()
+                .wounds_to_hand_by_player
+                .get(&pve.players[0].id)
+                .copied(),
+            Some(limit)
+        );
+        assert_eq!(pve.combat.as_ref().unwrap().wounds_this_combat, limit);
+
+        // 4. PvP combat knockout discards non-wounds, sets KNOCKED_OUT, checkpoints undo.
+        let mut pvp_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        pvp_state.round_phase = RoundPhase::PlayerTurns;
+        pvp_state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        let pvp_p1_id = pvp_state.players[1].id.clone();
+        let combat_hex = pvp_state.players[1].position.unwrap();
+        crate::pvp::enter_pvp_combat(&mut pvp_state, 0, 1, combat_hex, None, false);
+        let mut pvp_undo = UndoStack::new();
+        pvp_undo.save(&pvp_state);
+        let def_limit = crate::combat_resolution::printed_hand_limit(&pvp_state.players[1]);
+        super::apply_non_enemy_spell_wound(&mut pvp_state, 1, def_limit, true, Some(&mut pvp_undo));
+        assert!(pvp_state.players[1].flags.contains(PlayerFlags::KNOCKED_OUT));
+        assert!(pvp_state.players[1].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+        assert!(!pvp_undo.can_undo(), "PvP Knockout must checkpoint undo");
+        assert_eq!(
+            pvp_state
+                .pvp_combat
+                .as_ref()
+                .unwrap()
+                .wounds_to_hand_by_player
+                .get(&pvp_p1_id)
+                .copied(),
+            Some(def_limit)
+        );
     }
 
     #[test]

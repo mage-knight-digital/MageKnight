@@ -2891,6 +2891,37 @@ fn rush_deferred_undo_boundaries_nonempty_blocks_and_empty_allows() {
             epoch,
         )
         .unwrap();
+        // Resolve ManaSourceSelect (pay Red token + Black token, keeping Red crystal),
+        // then ManaMeltdownColorSelect (Red, index 0) to take 1 wound and trigger Rush draw.
+        if matches!(
+            state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::Choice(ref c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaSourceSelect { .. })
+        ) {
+            let pay_epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                pay_epoch,
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::Choice(ref c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaMeltdownColorSelect { .. })
+        ));
+        let choice_epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            choice_epoch,
+        )
+        .unwrap();
         assert_eq!(remaining_rush_draws(&state), 2);
         if has_deck {
             assert_undo_blocked(&state, &undo, &format!("Mana Meltdown powered ({label})"));

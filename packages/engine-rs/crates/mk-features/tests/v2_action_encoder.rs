@@ -712,6 +712,7 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::ManaStormDieSelect { .. }
                             | ChoiceResolution::BloodBasicManaSelect { .. }
                             | ChoiceResolution::BloodPoweredWoundSelect
+                            | ChoiceResolution::ManaMeltdownGainCrystal { .. }
                             | ChoiceResolution::ManaMeltdownColorSelect { .. }
                             | ChoiceResolution::MindReadColorSelect { .. }
                             | ChoiceResolution::MindStealSelect { .. }

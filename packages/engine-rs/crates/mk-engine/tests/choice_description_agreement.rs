@@ -1175,3 +1175,40 @@ fn energy_flow_spend_rival_unit_labels_agree_with_events() {
     assert_eq!(spent_wounded.players[1].units[1].state, UnitState::Spent);
     assert!(spent_wounded.players[1].units[1].wounded);
 }
+
+#[test]
+fn mana_meltdown_and_mana_radiance_choices_agree() {
+    use mk_types::enums::BasicManaColor;
+
+    let mut radiance_state = create_solo_game(42, Hero::Arythea);
+    radiance_state.round_phase = RoundPhase::PlayerTurns;
+    radiance_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(mk_data::cards::CARD_MANA_MELTDOWN)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 4],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ManaMeltdownColorSelect {
+            available_colors: mk_types::enums::ALL_BASIC_MANA_COLORS.to_vec(),
+        },
+    }));
+    assert_choice_agrees(&radiance_state, 0, "Mana Radiance: Red");
+
+    let mut gain_state = create_solo_game(42, Hero::Arythea);
+    gain_state.round_phase = RoundPhase::PlayerTurns;
+    gain_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(mk_data::cards::CARD_MANA_MELTDOWN)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 3],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors: vec![BasicManaColor::Red, BasicManaColor::Blue],
+            optional: true,
+        },
+    }));
+    assert_choice_agrees(&gain_state, 0, "Gain Red crystal");
+    assert_choice_agrees(&gain_state, 2, "Skip");
+}

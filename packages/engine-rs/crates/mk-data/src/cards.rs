@@ -3125,7 +3125,10 @@ fn flame_wall() -> CardDefinition {
     }
 }
 
-/// Mana Meltdown: Solo basic = skip, powered = crystal sacrifice for wounds.
+/// Mana Meltdown: Each other active player loses 1 random crystal (or takes a Wound if none);
+/// caster may gain 1 crystal lost this way.
+/// Powered (Mana Radiance): Choose a basic color; every active player (including caster)
+/// takes 1 Wound per crystal of that color they own, then caster gains 2 crystals of that color.
 fn mana_meltdown() -> CardDefinition {
     CardDefinition {
         id: CARD_MANA_MELTDOWN,

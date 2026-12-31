@@ -165,16 +165,6 @@ pub(crate) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -
     crate::mana::consume_mana_cost(state, player_idx, ManaColor::Blue)
 }
 
-pub(super) fn increment_crystal(c: &mut Crystals, color: BasicManaColor) {
-    let slot = match color {
-        BasicManaColor::Red => &mut c.red,
-        BasicManaColor::Blue => &mut c.blue,
-        BasicManaColor::Green => &mut c.green,
-        BasicManaColor::White => &mut c.white,
-    };
-    *slot += 1;
-}
-
 /// Replenish the spell offer from the deck. Returns true if a new spell was revealed.
 pub fn replenish_spell_offer(state: &mut GameState) -> bool {
     mk_data::offers::replenish_offer_top(&mut state.offers.spells, &mut state.decks.spell_deck)

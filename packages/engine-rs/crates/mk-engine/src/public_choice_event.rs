@@ -331,6 +331,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::BloodPoweredAaSelect
                 | ChoiceResolution::MagicTalentSpellSelect { .. }
                 | ChoiceResolution::MagicTalentGainSelect { .. }
+                | ChoiceResolution::ManaMeltdownGainCrystal { .. }
                 | ChoiceResolution::ManaMeltdownColorSelect { .. }
                 | ChoiceResolution::MindReadColorSelect { .. }
                 | ChoiceResolution::MindReadRivalDiscard { .. }
