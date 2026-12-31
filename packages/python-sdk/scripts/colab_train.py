@@ -278,8 +278,8 @@ def detect_bf16_setting(
     )
 
 
-def _read_checkpoint_episode(path: Path) -> int | None:
-    """Return `metadata["episode"]` from a `.pt` checkpoint, or None if unreadable."""
+def _read_checkpoint_progress(path: Path) -> tuple[int, int, int, str] | None:
+    """Return `(episode, phase_index, phase_episodes_done, timestamp)` or None if unreadable."""
     try:
         import torch
 
@@ -294,7 +294,26 @@ def _read_checkpoint_episode(path: Path) -> int | None:
     episode = meta.get("episode")
     if isinstance(episode, bool) or not isinstance(episode, int):
         return None
-    return episode
+    raw_phase_idx = meta.get("phase_index")
+    phase_idx = (
+        raw_phase_idx
+        if isinstance(raw_phase_idx, int) and not isinstance(raw_phase_idx, bool)
+        else -1
+    )
+    raw_phase_done = meta.get("phase_episodes_done")
+    phase_done = (
+        raw_phase_done
+        if isinstance(raw_phase_done, int) and not isinstance(raw_phase_done, bool)
+        else -1
+    )
+    timestamp = str(meta.get("timestamp") or "")
+    return episode, phase_idx, phase_done, timestamp
+
+
+def _read_checkpoint_episode(path: Path) -> int | None:
+    """Return `metadata["episode"]` from a `.pt` checkpoint, or None if unreadable."""
+    progress = _read_checkpoint_progress(path)
+    return progress[0] if progress is not None else None
 
 
 def _checkpoint_episode(path: Path) -> int | None:
@@ -345,9 +364,22 @@ def find_latest_checkpoint(run_dir: Path) -> Path | None:
             # non-mtime-preserving copies (Drive "Make a copy", cp -r) where
             # alphabetical ordering makes older `policy_phase_*` newer than `policy_ep_*`,
             # as well as 1-second GCS mtime truncation ties.
-            phase_ep = _read_checkpoint_episode(best_phase[3])
-            if phase_ep is not None:
-                return best_phase[3] if phase_ep >= best_ep[0] else best_ep[2]
+            phase_progress = _read_checkpoint_progress(best_phase[3])
+            if phase_progress is not None:
+                phase_ep = phase_progress[0]
+                if phase_ep > best_ep[0]:
+                    return best_phase[3]
+                if phase_ep < best_ep[0]:
+                    return best_ep[2]
+                # Equal episode count: prefer an episode checkpoint with newer phase progress
+                # (e.g., an optimizer-only SIGTERM flush immediately after a phase transition).
+                ep_progress = _read_checkpoint_progress(best_ep[2])
+                if ep_progress is not None:
+                    ep_key = (ep_progress[1], ep_progress[2], ep_progress[3])
+                    phase_key = (phase_progress[1], phase_progress[2], phase_progress[3])
+                    if ep_key > phase_key:
+                        return best_ep[2]
+                return best_phase[3]
             if best_phase[1] > best_ep[2].stat().st_mtime_ns:
                 return best_phase[3]
             return best_ep[2]
@@ -752,7 +784,9 @@ def _run_training_process(train_cmd: list[str]) -> int:
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         returncode = int(proc.wait())
-        return 143 if received_sigterm else returncode
+        if received_sigterm and returncode in (0, 143, -signal.SIGTERM):
+            return 143
+        return returncode
     except KeyboardInterrupt:
         if proc.poll() is None:
             proc.terminate()

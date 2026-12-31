@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import subprocess
 
 import numpy as np
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -890,6 +891,20 @@ def main(argv: list[str] | None = None) -> int:
 
     print("-" * 88)
 
+    global _ACTIVE_STOP_REQUESTED
+    sigterm_requested = False
+    previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+    previous_stop_requested = _ACTIVE_STOP_REQUESTED
+
+    def _handle_sigterm(_signum: int, _frame: Any) -> None:
+        nonlocal sigterm_requested
+        sigterm_requested = True
+
+    def _is_sigterm_requested() -> bool:
+        return sigterm_requested
+
+    _ACTIVE_STOP_REQUESTED = _is_sigterm_requested
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         if args.curriculum or args.curriculum_plan:
             return _train_curriculum(
@@ -903,9 +918,23 @@ def main(argv: list[str] | None = None) -> int:
                 args, policy, reward_config, checkpoint_dir, metrics_path, tb,
                 resume_episode_offset, resume_reward_normalizer_state,
             )
-        return _train_native_sequential(args, policy, reward_config, checkpoint_dir, metrics_path, tb, resume_episode_offset)
+        return _train_native_sequential(
+            args, policy, reward_config, checkpoint_dir, metrics_path, tb,
+            resume_episode_offset,
+        )
     finally:
+        _ACTIVE_STOP_REQUESTED = previous_stop_requested
+        signal.signal(signal.SIGTERM, previous_sigterm_handler)
         tb.close()
+
+
+_ACTIVE_STOP_REQUESTED: Callable[[], bool] | None = None
+
+
+def _resolve_stop_requested(
+    explicit: Callable[[], bool] | None,
+) -> Callable[[], bool] | None:
+    return explicit if explicit is not None else _ACTIVE_STOP_REQUESTED
 
 
 # ---------------------------------------------------------------------------
@@ -921,12 +950,29 @@ def _train_native_sequential(
     metrics_path: Path,
     tb: _TBWriter | None = None,
     resume_episode_offset: int = 0,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> int:
     """Native Rust engine training loop — no WebSocket server needed."""
     from mage_knight_sdk.sim.rl.native_rl_runner import run_native_rl_game
 
     scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
+    stop_requested = _resolve_stop_requested(stop_requested)
+    last_saved_ep = resume_episode_offset
+    last_completed_ep = resume_episode_offset
+
+    def _save_episode_checkpoint(ep: int) -> Path:
+        checkpoint_path = checkpoint_dir / f"policy_ep_{ep:06d}.pt"
+        policy.save_checkpoint(
+            checkpoint_path,
+            metadata={
+                "episode": ep,
+                "seed": _episode_seed(args, ep - 1),
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+            reward_config=reward_config,
+        )
+        return checkpoint_path
 
     for episode in range(args.episodes):
         global_ep = resume_episode_offset + episode + 1
@@ -945,8 +991,19 @@ def _train_native_sequential(
 
         if stats is None:
             print(f"ep={global_ep:04d} seed={seed} hero={hero} ERROR: {result.reason}", file=sys.stderr)
+            if stop_requested is not None and stop_requested():
+                if last_completed_ep > last_saved_ep:
+                    checkpoint_path = _save_episode_checkpoint(last_completed_ep)
+                    print(f"SIGTERM flush checkpoint: {checkpoint_path}", flush=True)
+                else:
+                    print(
+                        f"SIGTERM received at episode {last_completed_ep} (already checkpointed) — exiting cleanly.",
+                        flush=True,
+                    )
+                return 143
             continue
 
+        last_completed_ep = global_ep
         _append_metrics_log(
             path=metrics_path,
             episode=global_ep - 1,
@@ -973,16 +1030,19 @@ def _train_native_sequential(
             )
 
         if args.checkpoint_every > 0 and global_ep % args.checkpoint_every == 0:
-            checkpoint_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
-            policy.save_checkpoint(
-                checkpoint_path,
-                metadata={
-                    "episode": global_ep,
-                    "seed": seed,
-                    "timestamp": datetime.now(UTC).isoformat(),
-                },
-                reward_config=reward_config,
-            )
+            _save_episode_checkpoint(global_ep)
+            last_saved_ep = global_ep
+
+        if stop_requested is not None and stop_requested():
+            if global_ep > last_saved_ep:
+                checkpoint_path = _save_episode_checkpoint(global_ep)
+                print(f"SIGTERM flush checkpoint: {checkpoint_path}", flush=True)
+            else:
+                print(
+                    f"SIGTERM received at episode {global_ep} (already checkpointed) — exiting cleanly.",
+                    flush=True,
+                )
+            return 143
 
     if not args.no_final_checkpoint:
         final_ep = resume_episode_offset + args.episodes
@@ -1016,12 +1076,15 @@ def _train_ppo_native(
     tb: _TBWriter | None = None,
     resume_episode_offset: int = 0,
     resume_reward_normalizer_state: dict[str, Any] | None = None,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> int:
     """Native PPO training: collect batch of episodes, compute GAE, optimize, repeat."""
     from mage_knight_sdk.sim.rl.native_rl_runner import EpisodeTrainingStats, run_native_rl_game_ppo
     from mage_knight_sdk.sim.rl.policy_gradient import OptimizationStats, Transition, compute_gae
 
     episode_num = 0
+    last_saved_ep = resume_episode_offset
+    stop_requested = _resolve_stop_requested(stop_requested)
     reward_normalizer = (
         RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
     )
@@ -1029,6 +1092,22 @@ def _train_ppo_native(
         reward_normalizer.load_state_dict(resume_reward_normalizer_state)
     scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
+
+    def _save_episode_checkpoint(ep: int) -> Path:
+        checkpoint_path = checkpoint_dir / f"policy_ep_{ep:06d}.pt"
+        policy.save_checkpoint(
+            checkpoint_path,
+            metadata={
+                "episode": ep,
+                "seed": _episode_seed(args, ep - 1),
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+            reward_normalizer_state=(
+                reward_normalizer.state_dict() if reward_normalizer is not None else None
+            ),
+            reward_config=reward_config,
+        )
+        return checkpoint_path
 
     while episode_num < args.episodes:
         batch_size = min(args.batch_episodes, args.episodes - episode_num)
@@ -1200,19 +1279,19 @@ def _train_ppo_native(
         # Checkpoint
         global_ep_end = resume_episode_offset + episode_num
         if args.checkpoint_every > 0 and global_ep_end % args.checkpoint_every < len(batch_stats):
-            checkpoint_path = checkpoint_dir / f"policy_ep_{global_ep_end:06d}.pt"
-            policy.save_checkpoint(
-                checkpoint_path,
-                metadata={
-                    "episode": global_ep_end,
-                    "seed": _episode_seed(args, global_ep_end - 1),
-                    "timestamp": datetime.now(UTC).isoformat(),
-                },
-                reward_normalizer_state=(
-                    reward_normalizer.state_dict() if reward_normalizer is not None else None
-                ),
-                reward_config=reward_config,
-            )
+            _save_episode_checkpoint(global_ep_end)
+            last_saved_ep = global_ep_end
+
+        if stop_requested is not None and stop_requested():
+            if global_ep_end > last_saved_ep:
+                checkpoint_path = _save_episode_checkpoint(global_ep_end)
+                print(f"SIGTERM flush checkpoint: {checkpoint_path}", flush=True)
+            else:
+                print(
+                    f"SIGTERM received at episode {global_ep_end} (already checkpointed) — exiting cleanly.",
+                    flush=True,
+                )
+            return 143
 
     if not args.no_final_checkpoint:
         final_ep = resume_episode_offset + args.episodes
@@ -1250,6 +1329,7 @@ def _train_curriculum(
     resume_reward_normalizer_state: dict[str, Any] | None = None,
     resolved_schedule: Any | None = None,
     resume_curriculum_state: dict[str, int] | None = None,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> int:
     """Train with curriculum learning: iterate phases using fixed-horizon CSR PPO."""
     from mk_python import PyVecEnv
@@ -1269,6 +1349,9 @@ def _train_curriculum(
         else CURRICULA[args.curriculum]()
     )
     global_ep = resume_episode_offset
+    last_saved_ep = resume_episode_offset
+    has_unsaved_updates = False
+    stop_requested = _resolve_stop_requested(stop_requested)
     reward_normalizer = (
         RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
     )
@@ -1332,7 +1415,41 @@ def _train_curriculum(
         phase_episodes_done = phase_start_done
         if phase_episodes_done >= phase.episodes:
             continue
+        if stop_requested is not None and stop_requested():
+            print(
+                f"SIGTERM received before phase {phase.name} at episode {global_ep} — exiting cleanly.",
+                flush=True,
+            )
+            return 143
         phase_remaining_budget = max(0, phase.episodes - phase_start_done)
+
+        def _save_phase_episode_checkpoint() -> Path:
+            nonlocal last_saved_ep, has_unsaved_updates
+            cp_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
+            ckpt_lr_completed = lr_completed_base + min(
+                max(0, phase_episodes_done - phase_start_done),
+                phase_remaining_budget,
+            )
+            policy.save_checkpoint(
+                cp_path,
+                metadata={
+                    "episode": global_ep,
+                    "phase": phase.name,
+                    "phase_index": phase_idx,
+                    "phase_episodes_done": phase_episodes_done,
+                    "lr_completed_episodes": ckpt_lr_completed,
+                    "lr_total_episodes": lr_total_episodes,
+                    "curriculum_phase_names": schedule_phase_names,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+                reward_normalizer_state=(
+                    reward_normalizer.state_dict() if reward_normalizer is not None else None
+                ),
+                reward_config=phase.reward_config,
+            )
+            last_saved_ep = global_ep
+            has_unsaved_updates = False
+            return cp_path
 
         ran_any_phase = True
         phase_scenario_id = phase.scenario_id if phase.scenario_id is not None else scenario_id
@@ -1465,6 +1582,7 @@ def _train_curriculum(
                     target_kl=getattr(args, "target_kl", None),
                     entropy_floor=getattr(args, "entropy_floor", 0.0),
                 )
+                has_unsaved_updates = True
             else:
                 opt_stats = OptimizationStats(
                     loss=0.0, total_reward=0.0, mean_reward=0.0,
@@ -1556,28 +1674,18 @@ def _train_curriculum(
                 args.checkpoint_every > 0
                 and (global_ep // args.checkpoint_every) > (prev_global_ep // args.checkpoint_every)
             ):
-                cp_path = checkpoint_dir / f"policy_ep_{global_ep:06d}.pt"
-                ckpt_lr_completed = lr_completed_base + min(
-                    max(0, phase_episodes_done - phase_start_done),
-                    phase_remaining_budget,
-                )
-                policy.save_checkpoint(
-                    cp_path,
-                    metadata={
-                        "episode": global_ep,
-                        "phase": phase.name,
-                        "phase_index": phase_idx,
-                        "phase_episodes_done": phase_episodes_done,
-                        "lr_completed_episodes": ckpt_lr_completed,
-                        "lr_total_episodes": lr_total_episodes,
-                        "curriculum_phase_names": schedule_phase_names,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                    },
-                    reward_normalizer_state=(
-                        reward_normalizer.state_dict() if reward_normalizer is not None else None
-                    ),
-                    reward_config=phase.reward_config,
-                )
+                _save_phase_episode_checkpoint()
+
+            if stop_requested is not None and stop_requested():
+                if has_unsaved_updates or global_ep > last_saved_ep:
+                    cp_path = _save_phase_episode_checkpoint()
+                    print(f"SIGTERM flush checkpoint: {cp_path}", flush=True)
+                else:
+                    print(
+                        f"SIGTERM received at episode {global_ep} (already checkpointed) — exiting cleanly.",
+                        flush=True,
+                    )
+                return 143
 
         # Phase boundary checkpoint
         lr_completed_base += phase_remaining_budget
@@ -1599,6 +1707,8 @@ def _train_curriculum(
             ),
             reward_config=phase.reward_config,
         )
+        last_saved_ep = global_ep
+        has_unsaved_updates = False
         print(f"Phase checkpoint: {cp_path}")
         last_phase_idx = phase_idx
         last_phase_name = phase.name
