@@ -1003,6 +1003,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mk-search"
+version = "0.1.0"
+dependencies = [
+ "mk-data",
+ "mk-engine",
+ "mk-features",
+ "mk-types",
+ "proptest",
+ "rayon",
+]
+
+[[package]]
 name = "mk-server"
 version = "0.1.0"
 dependencies = [

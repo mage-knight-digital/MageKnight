@@ -24,6 +24,14 @@ use mk_types::state::{
     FactionEnemyPiles, GameState, InteractiveCombatRevealStatus, PlayerState,
 };
 
+/// Sort before Fisher-Yates shuffling so `determinize_state` is pointwise
+/// (seed-for-seed) invariant to the input permutation of hidden zones, not
+/// merely distributionally invariant.
+fn canonical_shuffle<T: Ord>(slice: &mut [T], rng: &mut RngState) {
+    slice.sort();
+    rng.shuffle(slice);
+}
+
 /// Resample all information hidden from `observer_idx` using `rng`.
 ///
 /// # Panics
@@ -116,7 +124,7 @@ fn shuffle_player_hidden_skills(
     }
 
     if active_len.is_none() && deferred_slots.is_empty() {
-        rng.shuffle(&mut player.remaining_hero_skills);
+        canonical_shuffle(&mut player.remaining_hero_skills, rng);
         return;
     }
 
@@ -136,7 +144,7 @@ fn shuffle_player_hidden_skills(
         }
     }
 
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     let mut iter = pool.into_iter();
     if let Some(len) = active_len {
         if let Some(ActivePending::LevelUpReward(ref mut r)) = player.pending.active {
@@ -157,14 +165,14 @@ fn shuffle_deck_and_sparing_power(
     rng: &mut RngState,
 ) {
     if sparing_power_stored.is_empty() {
-        rng.shuffle(deck);
+        canonical_shuffle(deck, rng);
         return;
     }
     let deck_len = deck.len();
     let mut pool = Vec::with_capacity(deck_len + sparing_power_stored.len());
     pool.append(deck);
     pool.append(sparing_power_stored);
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     *sparing_power_stored = pool.split_off(deck_len);
     *deck = pool;
 }
@@ -402,7 +410,7 @@ fn shuffle_hand_deck_and_sparing_power(
     pool.append(hand);
     pool.append(deck);
     pool.append(sparing_power_stored);
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
 
     let mut rest = pool.split_off(hand_len);
     *sparing_power_stored = rest.split_off(deck_len);
@@ -414,10 +422,10 @@ fn determinize_shared_decks(det: &mut GameState, observer_idx: usize, rng: &mut 
     determinize_spell_pool(det, observer_idx, rng);
     determinize_advanced_action_pool(det, observer_idx, rng);
     determinize_unit_pool(det, observer_idx, rng);
-    rng.shuffle(&mut det.decks.elite_unit_deck);
+    canonical_shuffle(&mut det.decks.elite_unit_deck, rng);
     determinize_artifact_pool(det, observer_idx, rng);
-    rng.shuffle(&mut det.faction_tokens.elementalist_draw);
-    rng.shuffle(&mut det.faction_tokens.dark_crusaders_draw);
+    canonical_shuffle(&mut det.faction_tokens.elementalist_draw, rng);
+    canonical_shuffle(&mut det.faction_tokens.dark_crusaders_draw, rng);
 }
 
 fn determinize_spell_pool(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
@@ -438,7 +446,7 @@ fn determinize_spell_pool(det: &mut GameState, observer_idx: usize, rng: &mut Rn
         })
         .collect();
     if opp_hld_lens.is_empty() {
-        rng.shuffle(&mut det.decks.spell_deck);
+        canonical_shuffle(&mut det.decks.spell_deck, rng);
         return;
     }
 
@@ -451,7 +459,7 @@ fn determinize_spell_pool(det: &mut GameState, observer_idx: usize, rng: &mut Rn
             pool.append(&mut d.drawn_spells);
         }
     }
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     let mut iter = pool.into_iter();
     det.decks.spell_deck = iter.by_ref().take(deck_len).collect();
     for (j, len) in opp_hld_lens {
@@ -479,7 +487,7 @@ fn determinize_unit_pool(det: &mut GameState, observer_idx: usize, rng: &mut Rng
         })
         .collect();
     if opp_hld_lens.is_empty() {
-        rng.shuffle(&mut det.decks.unit_deck);
+        canonical_shuffle(&mut det.decks.unit_deck, rng);
         return;
     }
 
@@ -492,7 +500,7 @@ fn determinize_unit_pool(det: &mut GameState, observer_idx: usize, rng: &mut Rng
             pool.append(&mut d.drawn_units);
         }
     }
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     let mut iter = pool.into_iter();
     det.decks.unit_deck = iter.by_ref().take(deck_len).collect();
     for (j, len) in opp_hld_lens {
@@ -523,7 +531,7 @@ fn determinize_artifact_pool(det: &mut GameState, observer_idx: usize, rng: &mut
     // Unconditional shuffle is a 0-RNG no-op when `artifact_deck` is empty, while still
     // shuffling non-empty decks on legacy saves or returned-artifact states.
     if opp_sel_lens.is_empty() && opp_hld_lens.is_empty() {
-        rng.shuffle(&mut det.decks.artifact_deck);
+        canonical_shuffle(&mut det.decks.artifact_deck, rng);
         return;
     }
 
@@ -546,7 +554,7 @@ fn determinize_artifact_pool(det: &mut GameState, observer_idx: usize, rng: &mut
         }
     }
 
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     let mut iter = pool.into_iter();
     det.decks.artifact_deck = iter.by_ref().take(deck_len).collect();
     for (j, len) in opp_sel_lens {
@@ -605,7 +613,7 @@ fn determinize_advanced_action_pool(
         .collect();
 
     if opp_drafted_lens.is_empty() && opp_initial_hand_lens.is_empty() && opp_hld_lens.is_empty() {
-        rng.shuffle(&mut det.decks.advanced_action_deck);
+        canonical_shuffle(&mut det.decks.advanced_action_deck, rng);
         return;
     }
 
@@ -631,7 +639,7 @@ fn determinize_advanced_action_pool(
         }
     }
 
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
     let mut iter = pool.into_iter();
     det.decks.advanced_action_deck = iter.by_ref().take(aa_deck_len).collect();
     for (j, len) in opp_drafted_lens {
@@ -651,8 +659,8 @@ fn determinize_advanced_action_pool(
 
 fn determinize_tile_deck(det: &mut GameState, rng: &mut RngState) {
     let config = &det.scenario_config;
-    rng.shuffle(&mut det.map.tile_deck.countryside);
-    rng.shuffle(&mut det.map.tile_deck.city_colors);
+    canonical_shuffle(&mut det.map.tile_deck.countryside, rng);
+    canonical_shuffle(&mut det.map.tile_deck.city_colors, rng);
 
     let core = &mut det.map.tile_deck.core;
     if core.len() <= 1 {
@@ -665,7 +673,7 @@ fn determinize_tile_deck(det: &mut GameState, rng: &mut RngState) {
         || !config.predefined_countryside_tiles.is_empty()
         || !config.predefined_core_tiles.is_empty()
     {
-        rng.shuffle(core);
+        canonical_shuffle(core, rng);
         return;
     }
 
@@ -678,7 +686,7 @@ fn determinize_tile_deck(det: &mut GameState, rng: &mut RngState) {
 
     let split_idx = core.iter().position(|&t| is_city_slot(t)).unwrap_or(core.len());
     let (non_city_prefix, city_suffix) = core.split_at_mut(split_idx);
-    rng.shuffle(non_city_prefix);
+    canonical_shuffle(non_city_prefix, rng);
 
     let fixed_cities = !config.fixed_city_tiles.is_empty()
         && matches!(
@@ -693,9 +701,9 @@ fn determinize_tile_deck(det: &mut GameState, rng: &mut RngState) {
         && city_suffix.last() == Some(&TileId::CoreVolkare)
     {
         let shuffle_len = city_suffix.len().saturating_sub(1);
-        rng.shuffle(&mut city_suffix[..shuffle_len]);
+        canonical_shuffle(&mut city_suffix[..shuffle_len], rng);
     } else {
-        rng.shuffle(city_suffix);
+        canonical_shuffle(city_suffix, rng);
     }
 }
 
@@ -888,7 +896,7 @@ fn determinize_enemy_tokens(det: &mut GameState, observer_id: &PlayerId, rng: &m
             unpinned_top
         });
 
-        rng.shuffle(&mut pool);
+        canonical_shuffle(&mut pool, rng);
         let mut iter = pool.into_iter();
 
         for (slot, old_tid) in slots {
@@ -978,7 +986,7 @@ fn determinize_enemy_tokens(det: &mut GameState, observer_id: &PlayerId, rng: &m
             for &(idx, _) in &unentered_lens {
                 pool.append(&mut coop.participants[idx].assigned_garrison_tokens);
             }
-            rng.shuffle(&mut pool);
+            canonical_shuffle(&mut pool, rng);
             let mut iter = pool.into_iter();
             for (idx, len) in unentered_lens {
                 coop.participants[idx].assigned_garrison_tokens =
@@ -1002,7 +1010,7 @@ fn determinize_ruins_tokens(det: &mut GameState, rng: &mut RngState) {
     }
 
     pool.append(&mut det.ruins_tokens.draw);
-    rng.shuffle(&mut pool);
+    canonical_shuffle(&mut pool, rng);
 
     let mut iter = pool.into_iter();
     for hex_key in hidden_keys {
@@ -1022,7 +1030,7 @@ fn determinize_dummy_player(det: &mut GameState, rng: &mut RngState) {
     let Some(ref mut dummy) = det.dummy_player else {
         return;
     };
-    rng.shuffle(&mut dummy.deck);
+    canonical_shuffle(&mut dummy.deck, rng);
     let keep = dummy.current_turn_index.min(dummy.precomputed_turns.len());
     dummy.precomputed_turns.truncate(keep);
     let remaining = crate::dummy_player::precompute_dummy_turns(dummy);
@@ -1033,8 +1041,8 @@ fn determinize_volkare(det: &mut GameState, rng: &mut RngState) {
     let Some(ref mut volkare) = det.volkare else {
         return;
     };
-    rng.shuffle(&mut volkare.deed_deck);
-    rng.shuffle(&mut volkare.extra_hero_skills);
+    canonical_shuffle(&mut volkare.deed_deck, rng);
+    canonical_shuffle(&mut volkare.extra_hero_skills, rng);
 }
 
 const RULED_OUT_WHITE_COLORS: [ManaColor; 5] = [

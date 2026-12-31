@@ -2286,3 +2286,46 @@ fn hidden_drawn_pending_pools_resample_with_source_decks_and_skills() {
     }
     assert!(seen_art_choices.len() > 1, "opponent ArtifactSelection.choices must resample");
 }
+
+#[test]
+fn determinize_state_is_pointwise_invariant_to_hidden_input_order() {
+    let state_a = create_solo_game(42, Hero::Arythea);
+    let mut state_b = state_a.clone();
+
+    // Radically scramble every hidden zone while keeping observable state + multisets identical.
+    state_b.rng = RngState::new(999_999);
+    state_b.players[0].deck.reverse();
+    state_b.players[0].remaining_hero_skills.reverse();
+    state_b.decks.spell_deck.reverse();
+    state_b.decks.advanced_action_deck.reverse();
+    state_b.decks.unit_deck.reverse();
+    state_b.decks.elite_unit_deck.reverse();
+    state_b.decks.artifact_deck.reverse();
+    state_b.map.tile_deck.countryside.reverse();
+    state_b.map.tile_deck.city_colors.reverse();
+    if let Some(ref mut dummy) = state_b.dummy_player {
+        dummy.deck.reverse();
+    }
+    state_b.enemy_tokens.green_draw.reverse();
+    state_b.enemy_tokens.brown_draw.reverse();
+    state_b.enemy_tokens.red_draw.reverse();
+    state_b.enemy_tokens.violet_draw.reverse();
+    state_b.enemy_tokens.gray_draw.reverse();
+    state_b.enemy_tokens.white_draw.reverse();
+    state_b.ruins_tokens.draw.reverse();
+
+    let p0_id = state_a.players[0].id.clone();
+    assert_eq!(to_client_state(&state_a, &p0_id), to_client_state(&state_b, &p0_id));
+
+    for seed in [1u32, 7, 1337, 0xDEAD_BEEF] {
+        let mut rng_a = RngState::new(seed);
+        let mut rng_b = RngState::new(seed);
+        let det_a = determinize_state(&state_a, 0, &mut rng_a);
+        let det_b = determinize_state(&state_b, 0, &mut rng_b);
+        assert_eq!(
+            serde_json::to_value(&det_a).unwrap(),
+            serde_json::to_value(&det_b).unwrap(),
+            "determinize_state must be pointwise identical for seed {seed}"
+        );
+    }
+}

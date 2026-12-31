@@ -1,0 +1,242 @@
+//! Edge reward and turn-boundary computation for `mk-search`.
+//!
+//! Mirrors `mk-env`'s `step_batch` turn-boundary formula and Python `RewardConfig`
+//! so MCTS Bellman backups match the critic's value scale without double-counting
+//! terminal scores.
+
+use mk_data::cards::CARD_WOUND;
+use mk_engine::scoring::{calculate_solo_live_score, SoloLiveScore};
+use mk_types::state::GameState;
+
+use crate::config::SearchRewardConfig;
+
+/// Lightweight pre-step metrics cached per tree node to avoid redundant full-state scans.
+#[derive(Debug, Clone, Copy)]
+pub struct RewardSnapshot {
+    pub live_score: SoloLiveScore,
+    pub fame: i32,
+    pub hand_wounds: i32,
+    pub wound_potential: f32,
+    pub scenario_end_triggered: bool,
+    pub turn_number: u32,
+    pub round: u32,
+    pub terminal: bool,
+}
+
+impl RewardSnapshot {
+    /// Capture reward-relevant scalars from `state` for `players[0]`.
+    pub fn capture(state: &GameState, reward_config: &SearchRewardConfig, terminal: bool) -> Self {
+        let live_score = if reward_config.needs_live_score() {
+            calculate_solo_live_score(state)
+        } else {
+            SoloLiveScore::default()
+        };
+        let (fame, hand_wounds, wound_potential) = match state.players.first() {
+            Some(player) => {
+                let hand_wounds = if reward_config.wound_delta_penalty != 0.0 {
+                    count_hand_wounds(player)
+                } else {
+                    0
+                };
+                let wound_potential = if reward_config.wound_shaping_k != 0.0 {
+                    compute_wound_potential(player, reward_config.wound_shaping_k)
+                } else {
+                    0.0
+                };
+                (player.fame, hand_wounds, wound_potential)
+            }
+            None => (0, 0, 0.0),
+        };
+        Self {
+            live_score,
+            fame,
+            hand_wounds,
+            wound_potential,
+            scenario_end_triggered: state.scenario_end_triggered,
+            turn_number: state.turn_number,
+            round: state.round,
+            terminal,
+        }
+    }
+}
+
+/// Output of transitioning from `parent` to `child`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeTransition {
+    pub reward: f32,
+    pub is_turn_boundary: bool,
+}
+
+/// Compute edge reward and canonical turn-boundary flag between `before` and `after`.
+///
+/// Terminal nodes always bootstrap `0.0`; all step and natural-terminal rewards live
+/// on the incoming edge, avoiding double-counting with `calculate_final_scores`.
+pub fn compute_edge_transition(
+    before: &RewardSnapshot,
+    after: &RewardSnapshot,
+    child_state: &GameState,
+    reward_config: &SearchRewardConfig,
+    gamma_turn: f32,
+    gamma_intra: f32,
+) -> EdgeTransition {
+    // Canonical turn-boundary formula matching `mk-env/src/lib.rs`:
+    let is_turn_boundary = after.turn_number != before.turn_number
+        || after.round != before.round
+        || (after.terminal && !before.terminal);
+
+    let mut reward = reward_config.step_penalty;
+
+    if reward_config.game_score_delta_scale != 0.0 {
+        let delta = after.live_score.total_score - before.live_score.total_score;
+        reward += reward_config.game_score_delta_scale * delta as f32;
+    }
+
+    if reward_config.fame_delta_scale != 0.0 {
+        let delta = after.fame - before.fame;
+        reward += reward_config.fame_delta_scale * delta as f32;
+    }
+
+    if reward_config.achievement_delta_scale != 0.0 {
+        let delta = after.live_score.achievement_points_no_wounds
+            - before.live_score.achievement_points_no_wounds;
+        reward += reward_config.achievement_delta_scale * delta as f32;
+    }
+
+    if reward_config.objective_delta_scale != 0.0 {
+        let delta = after.live_score.objective_points - before.live_score.objective_points;
+        reward += reward_config.objective_delta_scale * delta as f32;
+    }
+
+    if reward_config.wound_delta_penalty != 0.0 {
+        let delta = after.hand_wounds - before.hand_wounds;
+        reward += reward_config.wound_delta_penalty * delta as f32;
+    }
+
+    if reward_config.wound_shaping_k != 0.0 {
+        let gamma_edge = if is_turn_boundary {
+            gamma_turn
+        } else {
+            gamma_intra
+        };
+        reward += gamma_edge * after.wound_potential - before.wound_potential;
+    }
+
+    if reward_config.scenario_trigger_bonus != 0.0
+        && after.scenario_end_triggered
+        && !before.scenario_end_triggered
+    {
+        reward += reward_config.scenario_trigger_bonus;
+    }
+
+    if after.terminal && !before.terminal {
+        if reward_config.terminal_end_bonus != 0.0 {
+            reward += reward_config.terminal_end_bonus;
+        }
+        if reward_config.terminal_fame_scale != 0.0 {
+            reward += reward_config.terminal_fame_scale * after.fame as f32;
+        }
+        if reward_config.cards_remaining_bonus != 0.0 {
+            if let Some(player) = child_state.players.first() {
+                let non_wounds = player
+                    .hand
+                    .iter()
+                    .filter(|c| c.as_str() != CARD_WOUND)
+                    .count() as f32;
+                reward += reward_config.cards_remaining_bonus * non_wounds;
+            }
+        }
+    }
+
+    EdgeTransition {
+        reward,
+        is_turn_boundary,
+    }
+}
+
+fn count_hand_wounds(player: &mk_types::state::PlayerState) -> i32 {
+    player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count() as i32
+}
+
+fn compute_wound_potential(player: &mk_types::state::PlayerState, wound_shaping_k: f32) -> f32 {
+    let wounds = player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count()
+        + player
+            .deck
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count()
+        + player
+            .discard
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+    let total_cards = (player.hand.len() + player.deck.len() + player.discard.len()).max(1);
+    let ratio = wounds as f32 / total_cards as f32;
+    -wound_shaping_k * ratio * ratio
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mk_data::cards::CARD_MARCH;
+    use mk_engine::setup::create_solo_game;
+    use mk_types::enums::Hero;
+    use mk_types::ids::CardId;
+
+    #[test]
+    fn official_score_reward_tracks_fame_and_wounds_without_double_counting() {
+        let mut before_state = create_solo_game(42, Hero::Arythea);
+        let cfg = SearchRewardConfig::official_score();
+        let before = RewardSnapshot::capture(&before_state, &cfg, false);
+
+        // Gain +5 fame and 1 wound (-2 in official solo scoring)
+        before_state.players[0].fame += 5;
+        before_state.players[0].hand.push(CardId::from(CARD_WOUND));
+        let after = RewardSnapshot::capture(&before_state, &cfg, false);
+
+        let tr = compute_edge_transition(&before, &after, &before_state, &cfg, 0.99, 1.0);
+        assert!(!tr.is_turn_boundary);
+        let expected_delta = (after.live_score.total_score - before.live_score.total_score) as f32;
+        assert!((tr.reward - expected_delta).abs() < 1e-6);
+    }
+
+    #[test]
+    fn custom_combat_drill_rewards_fire_on_terminal_and_turn_boundary() {
+        let mut state = create_solo_game(7, Hero::Tovak);
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+        ];
+        let cfg = SearchRewardConfig {
+            fame_delta_scale: 1.0,
+            wound_delta_penalty: -2.0,
+            step_penalty: -0.1,
+            scenario_trigger_bonus: 5.0,
+            cards_remaining_bonus: 0.5,
+            terminal_end_bonus: 3.0,
+            terminal_fame_scale: 0.2,
+            ..SearchRewardConfig::zero()
+        };
+        let before = RewardSnapshot::capture(&state, &cfg, false);
+
+        state.players[0].fame += 4;
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.scenario_end_triggered = true;
+        state.game_ended = true;
+        let after = RewardSnapshot::capture(&state, &cfg, true);
+
+        let tr = compute_edge_transition(&before, &after, &state, &cfg, 0.99, 1.0);
+        assert!(tr.is_turn_boundary);
+        // -0.1 (step) + 4.0 (fame) - 2.0 (1 new wound) + 5.0 (scenario trigger)
+        // + 3.0 (terminal_end) + 0.8 (0.2 * 4 fame) + 1.0 (2 non-wound cards * 0.5) = 11.7
+        assert!((tr.reward - 11.7).abs() < 1e-5, "got {}", tr.reward);
+    }
+}
