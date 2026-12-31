@@ -3097,6 +3097,9 @@ mod tests {
         use mk_types::ids::{CardId, UnitInstanceId};
         use mk_types::state::BannerAttachment;
 
+        const FIXTURE_UNIT_BANNER: &str = "unit_0";
+        const FIXTURE_UNIT_BOX: &str = "unit_1";
+
         let mut state = create_solo_game(42, Hero::Arythea);
         let player = &mut state.players[0];
         player.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
@@ -3108,13 +3111,13 @@ mod tests {
         ];
         player.attached_banners.clear();
         player.attached_banners.push(BannerAttachment {
-            unit_instance_id: UnitInstanceId::from("unit_0"),
+            unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BANNER),
             banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
             is_used_this_round: false,
         });
         // Temporary Mysterious Box copy must not double-count.
         player.attached_banners.push(BannerAttachment {
-            unit_instance_id: UnitInstanceId::from("unit_1"),
+            unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BOX),
             banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
             is_used_this_round: false,
         });

@@ -490,6 +490,8 @@ fn wound_ratio_covers_all_seven_owned_card_zones_in_v2_and_v1() {
 
     const V2_WOUNDS_IN_HAND_IDX: usize = 85;
     const V2_WOUND_RATIO_IDX: usize = 86;
+    const FIXTURE_UNIT_BANNER: &str = "unit_0";
+    const FIXTURE_UNIT_BOX: &str = "unit_box";
 
     let mut state = create_solo_game(42, Hero::Arythea);
     place_initial_tiles(&mut state);
@@ -563,7 +565,7 @@ fn wound_ratio_covers_all_seven_owned_card_zones_in_v2_and_v1() {
     let mut s_all_zones = state.clone();
     s_all_zones.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
     s_all_zones.players[0].attached_banners.push(BannerAttachment {
-        unit_instance_id: UnitInstanceId::from("unit_box"),
+        unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BOX),
         banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
         is_used_this_round: false,
     });
@@ -586,7 +588,7 @@ fn wound_ratio_covers_all_seven_owned_card_zones_in_v2_and_v1() {
     let mut s_spread = s_all_zones.clone();
     let c0 = s_spread.players[0].hand.remove(0);
     s_spread.players[0].attached_banners.push(BannerAttachment {
-        unit_instance_id: UnitInstanceId::from("unit_0"),
+        unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BANNER),
         banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
         is_used_this_round: false,
     });

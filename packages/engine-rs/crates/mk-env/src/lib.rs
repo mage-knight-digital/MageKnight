@@ -3213,6 +3213,14 @@ mod tests {
         }
         let done = done_res.expect("CombatDrill should finish within 200 steps");
         assert!(
+            !done.panicked[0],
+            "CombatDrill must finish cleanly without an engine panic"
+        );
+        assert_eq!(
+            done.termination_causes[0], TERMINATION_CAUSE_NATURAL_END,
+            "CombatDrill must terminate naturally before checking terminal counts"
+        );
+        assert!(
             saw_play_area_on_done,
             "test must finish CombatDrill with cards in play_area"
         );

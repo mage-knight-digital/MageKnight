@@ -242,6 +242,9 @@ mod tests {
         use mk_types::ids::UnitInstanceId;
         use mk_types::state::BannerAttachment;
 
+        const FIXTURE_UNIT_BANNER: &str = "unit_0";
+        const FIXTURE_UNIT_BOX: &str = "unit_box";
+
         let mut state = create_solo_game(11, Hero::Arythea);
         let p = &mut state.players[0];
         p.hand = vec![
@@ -274,7 +277,7 @@ mod tests {
         p.time_bending_set_aside_cards.push(wound);
         let banner = p.deck.remove(0);
         p.attached_banners.push(BannerAttachment {
-            unit_instance_id: UnitInstanceId::from("unit_0"),
+            unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BANNER),
             banner_id: banner,
             is_used_this_round: false,
         });
@@ -288,7 +291,7 @@ mod tests {
         // Physical Mysterious Box in play_area + temporary attachment counts as 1 card (total = 5).
         p.play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
         p.attached_banners.push(BannerAttachment {
-            unit_instance_id: UnitInstanceId::from("unit_box"),
+            unit_instance_id: UnitInstanceId::from(FIXTURE_UNIT_BOX),
             banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
             is_used_this_round: false,
         });
