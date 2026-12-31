@@ -107,7 +107,12 @@ pub(super) fn apply_recruit_unit(
         && commerce::normal_units_used(&state.players[player_idx])
             > commerce::normal_command_slots(&state.players[player_idx])
     {
-        attach_banner_of_command_from_play_area(&mut state.players[player_idx], &inst_id);
+        let attached =
+            attach_banner_of_command_from_play_area(&mut state.players[player_idx], &inst_id);
+        assert!(
+            attached,
+            "validated play_area Banner of Command must attach when recruiting above normal command slots"
+        );
     } else if state.players[player_idx].pending.active.is_none()
         && commerce::has_unattached_banner_of_command_in_play_area(&state.players[player_idx])
     {
