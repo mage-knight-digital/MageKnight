@@ -486,7 +486,9 @@ pub enum CardEffect {
     /// Disease: set armor to 1 for all fully-blocked enemies in combat.
     Disease,
 
-    /// Energy Flow: ready a spent unit (any level), optionally heal if wounded.
+    /// Energy Flow / Energy Steal: ready a spent unit (any level); if you do, optionally spend
+    /// one ready unit in each other active player's unit area (level <= II, or <= III when `heal`
+    /// is true). When `heal` is true, also heal one wound on the readied unit if wounded.
     EnergyFlow {
         heal: bool,
     },

@@ -311,6 +311,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::WolfsHowlAttackTarget { .. }
                 | ChoiceResolution::SourceOpeningDieSelect { .. }
                 | ChoiceResolution::EnergyFlowTarget { .. }
+                | ChoiceResolution::EnergyFlowSpendRivalUnit { .. }
                 | ChoiceResolution::ManaBoltTokenSelect { .. }
                 | ChoiceResolution::SacrificePairSelect { .. }
                 | ChoiceResolution::ManaClaimDieSelect { .. }

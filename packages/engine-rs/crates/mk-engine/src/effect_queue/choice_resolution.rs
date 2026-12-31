@@ -326,18 +326,69 @@ pub(crate) fn resolve_pending_choice_with_undo(
             ref eligible_unit_indices,
             heal,
         } => {
-            if choice_index < eligible_unit_indices.len() {
-                let unit_idx = eligible_unit_indices[choice_index];
-                let player = &mut state.players[player_idx];
-                if unit_idx < player.units.len() {
-                    player.units[unit_idx].state = UnitState::Ready;
-                    if *heal && player.units[unit_idx].heal_one_wound() {
-                        let iid = player.units[unit_idx].instance_id.clone();
-                        if !player.units_healed_this_turn.contains(&iid) {
-                            player.units_healed_this_turn.push(iid);
-                        }
+            if choice_index >= eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            let unit_idx = eligible_unit_indices[choice_index];
+            let heal = *heal;
+            let max_level = super::spells::energy_flow_rival_max_level(heal);
+            super::spells::ready_caster_unit_for_energy_flow(state, player_idx, unit_idx, heal);
+            let rivals = super::spells::energy_flow_rival_order(state, player_idx);
+            if let Some((options, next_resolution)) =
+                super::spells::next_energy_flow_rival_choice(state, &rivals, max_level)
+            {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: source_card_id,
+                        skill_id: choice.skill_id,
+                        unit_instance_id: choice.unit_instance_id,
+                        options,
+                        continuation: choice.continuation,
+                        movement_bonus_applied: choice.movement_bonus_applied,
+                        resolution: next_resolution,
+                    }));
+                return Ok(());
+            }
+        }
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id,
+            eligible_unit_indices,
+            remaining_rival_ids,
+            max_level,
+        } => {
+            if choice_index > eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            if choice_index > 0 {
+                let rival_unit_idx = eligible_unit_indices[choice_index - 1];
+                if let Some(rival) = state
+                    .players
+                    .iter_mut()
+                    .find(|p| p.id == *rival_player_id)
+                {
+                    if let Some(unit) = rival.units.get_mut(rival_unit_idx) {
+                        unit.state = UnitState::Spent;
                     }
                 }
+            }
+            if let Some((options, next_resolution)) = super::spells::next_energy_flow_rival_choice(
+                state,
+                remaining_rival_ids,
+                *max_level,
+            ) {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: source_card_id,
+                        skill_id: choice.skill_id,
+                        unit_instance_id: choice.unit_instance_id,
+                        options,
+                        continuation: choice.continuation,
+                        movement_bonus_applied: choice.movement_bonus_applied,
+                        resolution: next_resolution,
+                    }));
+                return Ok(());
             }
         }
         ChoiceResolution::ManaBoltTokenSelect { ref token_options } => {

@@ -3532,7 +3532,8 @@ fn restoration() -> CardDefinition {
     }
 }
 
-/// Energy Flow: Ready a unit / Ready + heal a unit
+/// Energy Flow: Ready a unit; if you do, you may spend one unit (level <= II) per other active player.
+/// Powered (Energy Steal): Also heal that unit; rival unit limit is level <= III.
 fn energy_flow() -> CardDefinition {
     CardDefinition {
         id: CARD_ENERGY_FLOW,
