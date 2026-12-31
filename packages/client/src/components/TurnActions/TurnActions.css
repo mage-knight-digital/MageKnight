@@ -296,9 +296,16 @@
 .end-turn-seal:focus-visible { outline: none; filter: brightness(1.22); }
 
 .end-turn-seal--intro-reveal { animation: end-turn-land 0.45s var(--ease-out-expo); }
+.end-turn-seal--combat-won { animation: end-turn-victory-pulse 0.36s var(--ease-out-expo); }
 
 @keyframes end-turn-land {
   from { transform: scale(1.6); opacity: 0; }
+}
+
+@keyframes end-turn-victory-pulse {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.07); }
+  100% { transform: scale(1); }
 }
 
 .end-turn-seal__icon { width: 2.85em; height: 2.85em; margin: -0.4em 0 -0.3em; }
@@ -337,7 +344,8 @@
 @media (prefers-reduced-motion: reduce) {
   .turn-tally__points--up { animation: turn-tally-up-reduced 0.18s ease-out; }
   .turn-tally__points--down,
-  .end-turn-seal--intro-reveal { animation: none; }
+  .end-turn-seal--intro-reveal,
+  .end-turn-seal--combat-won { animation: none; }
   .turn-plate__btn:active:enabled,
   .turn-plate__announce:active,
   .end-turn-seal:active:enabled { transform: none; }

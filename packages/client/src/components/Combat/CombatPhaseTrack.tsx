@@ -112,6 +112,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   const isCompact = gap.width < COMPACT_TRACK_THRESHOLD_PX;
   const trackClassName = [
     "phase-track",
+    isWon && "phase-track--won",
     isCompact && "phase-track--compact",
     isOfferViewVisible && "phase-track--behind-offers",
   ]

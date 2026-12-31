@@ -419,10 +419,11 @@ export const TurnActions = memo(function TurnActions({
     }
   };
 
-  // Build seal class names based on intro animation state, spectator mode, and unused combat point demotion
+  // Build seal class names based on intro animation state, spectator mode, combat victory, and unused combat point demotion
   const sealClassNames = [
     "end-turn-seal",
     isSealRevealing && !isSpectating && "end-turn-seal--intro-reveal",
+    state?.combat?.isCombatWon && !isSpectating && "end-turn-seal--combat-won",
     sealState.isDemoted && "end-turn-seal--demoted",
     isSpectating && "end-turn-seal--spectating",
   ]
