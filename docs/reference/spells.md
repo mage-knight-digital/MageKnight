@@ -1,6 +1,6 @@
 # Mage Knight Spell Cards Reference
 
-Source: Card images extracted to `docs/sprites/cards/spells_full/`
+Source: Card atlas scan at `packages/client/public/assets/atlas/cards/spells.jpg` (grid metadata in `packages/client/public/assets/atlas.json`)
 
 Spells require mana of their color to cast. Each spell has a basic effect (top) and a powered/strong effect (bottom).
 
@@ -42,7 +42,7 @@ Spells require mana of their color to cast. Each spell has a basic effect (top) 
 
 | # | Card # | ● | Basic Name | Basic Effect | Powered Name | Powered Effect |
 |---|--------|---|------------|--------------|--------------|----------------|
-| 12 | 110/377 | | **Mana Claim** | Take a mana die of a basic color from the Source and keep it in your Play area until the end of the Round. You can either gain 3 mana tokens of that color this turn, or one mana token of that color each turn for the remainder of the Round (starting with your next turn). | **Mana Curse** | Same as the basic effect. In addition, until the end of the Round: Each time another player uses one or more mana of that color on their turn (from any source), they take a Wound. Each player can get only one Wound per turn this way. |
+| 12 | 110/377 | ● | **Mana Claim** | Take a mana die of a basic color from the Source and keep it in your Play area until the end of the Round. You can either gain 3 mana tokens of that color this turn, or one mana token of that color each turn for the remainder of the Round (starting with your next turn). | **Mana Curse** | Same as the basic effect. In addition, until the end of the Round: Each time another player uses one or more mana of that color on their turn (from any source), they take a Wound. Each player can get only one Wound per turn this way. |
 | 13 | 102/377 | | **Chill** | Target enemy does not attack this combat. If it has Fire Resistance, it loses it for the rest of the turn. | **Lethal Chill** | Target enemy does not attack this combat and gets Armor -4 (to a minimum of 1) for the rest of the turn. |
 | 14 | 300/377 | | **Mist Form** | Move 4. The Move cost of all terrains, including lakes, is 2. You cannot enter hills and mountains for the rest of this turn. | **Veil of Mist** | All your Units gain all resistances. Your hero ignores the first Wound from enemies this turn. Also ignore any additional effects of that wound. |
 | 15 | 94/377 | | **Snowstorm** | Ranged Ice Attack 5 | **Blizzard** | Take a Wound. Siege Ice Attack 8. |
@@ -66,9 +66,9 @@ Spells require mana of their color to cast. Each spell has a basic effect (top) 
 
 ## Notes
 
-- File # corresponds to extracted files: `docs/sprites/cards/spells_full/spell_XX.jpg`
+- `#` corresponds to the atlas grid index (`row * 6 + col`) in `packages/client/public/assets/atlas.json` (`cards.spells`) / `packages/client/public/assets/atlas/cards/spells.jpg`
 - Cards with ♥ prefix on card number (299, 300, 301, 302) appear to be from an expansion
-- **Black dot (●)** appears on 3 cards: Energy Flow (#00), Mana Meltdown (#06), Mind Read (#18) - one per color except blue
+- **Black dot (●)** appears on 4 cards: Energy Flow (#00), Mana Meltdown (#06), Mana Claim (#12), Mind Read (#18) - one per color
 
 ## Scaling Effects
 
