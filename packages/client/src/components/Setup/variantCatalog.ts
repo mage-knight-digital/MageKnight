@@ -239,7 +239,7 @@ export const VARIANT_CATALOG: Record<VariantCatalogKey, VariantCatalogEntry> = {
     impactTag: "Hero",
     subtitle: "Adds the Chaos Shaman hero Krang with his unique cards and skills.",
     ledgerSummary:
-      "Unlocks hero Krang for seat selection, adding his signature Basic Actions (Savage Harvesting, Ruthless Coercion, and Battle Rage) and his Chaos Shaman skill set.",
+      "Unlocks hero Krang for seat selection, adding his signature Basic Actions (Savage Harvesting and Ruthless Coercion) and his Chaos Shaman skill set.",
     marchRecall: "Chaos Shaman hero Krang is available for seat selection.",
   },
   [EXPANSION_SHADES_OF_TEZLA]: {
