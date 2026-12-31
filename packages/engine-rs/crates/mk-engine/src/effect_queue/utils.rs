@@ -131,18 +131,17 @@ pub(crate) fn move_hand_card_to_destination(
     player: &mut PlayerState,
     hand_idx: usize,
     destination: HandCardDestination,
-) -> CardId {
+) {
     let card_id = player.hand.remove(hand_idx);
     match destination {
         HandCardDestination::Discard => {
-            player.discard.push(card_id.clone());
+            player.discard.push(card_id);
             player.flags.insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
         }
         HandCardDestination::Removed => {
-            player.removed_cards.push(card_id.clone());
+            player.removed_cards.push(card_id);
         }
     }
-    card_id
 }
 
 pub(crate) fn select_colored_hand_card(
