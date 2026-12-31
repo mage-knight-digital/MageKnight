@@ -29,8 +29,8 @@ pub(crate) enum HandCardDestination {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CrystalGainEligibility {
-    AnyBelowMaximum,
     ExistingBelowMaximum,
+    NotOwned,
 }
 
 /// Return crystal colors eligible for a card that gains one crystal.
@@ -42,8 +42,12 @@ pub(crate) fn eligible_crystal_gain_colors(
         .into_iter()
         .filter(|&color| {
             let count = crystal_count(crystals, color);
-            count < MAX_CRYSTALS_PER_COLOR
-                && (eligibility == CrystalGainEligibility::AnyBelowMaximum || count > 0)
+            match eligibility {
+                CrystalGainEligibility::ExistingBelowMaximum => {
+                    count > 0 && count < MAX_CRYSTALS_PER_COLOR
+                }
+                CrystalGainEligibility::NotOwned => count == 0,
+            }
         })
         .collect()
 }

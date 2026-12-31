@@ -5428,7 +5428,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     // ---- Power of Crystals ----
 
     #[test]
-    fn power_crystals_basic_all_below_max_4_colors() {
+    fn power_crystals_basic_all_unowned_4_colors() {
         let mut state = test_state();
         // All at 0 — 4 eligible colors
         let mut queue = EffectQueue::new();
@@ -5437,32 +5437,87 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 4);
-                assert!(matches!(resolution, ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors } if eligible_colors.len() == 4));
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors
+                            == vec![
+                                BasicManaColor::Red,
+                                BasicManaColor::Blue,
+                                BasicManaColor::Green,
+                                BasicManaColor::White,
+                            ]
+                ));
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
     }
 
     #[test]
-    fn power_crystals_basic_one_at_max_3_colors() {
+    fn power_crystals_basic_one_owned_3_colors() {
         let mut state = test_state();
-        state.players[0].crystals.red = 3;
+        state.players[0].crystals.red = 1;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 3);
-                if let ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors } = &resolution {
-                    assert!(!eligible_colors.contains(&BasicManaColor::Red));
-                }
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors
+                            == vec![
+                                BasicManaColor::Blue,
+                                BasicManaColor::Green,
+                                BasicManaColor::White,
+                            ]
+                ));
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
     }
 
     #[test]
-    fn power_crystals_basic_one_below_max_auto() {
+    fn power_crystals_basic_two_owned_2_colors() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.green = 2;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::PowerOfCrystalsBasic, None);
+        let result = queue.drain(&mut state, 0);
+        match result {
+            DrainResult::NeedsChoice { options, resolution, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors == vec![BasicManaColor::Blue, BasicManaColor::White]
+                ));
+            }
+            other => panic!("Expected NeedsChoice, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn power_crystals_basic_one_unowned_auto() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 0;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::PowerOfCrystalsBasic, None);
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.green, 1);
+        assert_eq!(state.players[0].crystals.white, 1);
+    }
+
+    #[test]
+    fn power_crystals_basic_all_owned_below_max_skips() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         state.players[0].crystals.blue = 3;
@@ -5472,20 +5527,27 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        assert_eq!(state.players[0].crystals.white, 3);
+        assert_eq!(state.players[0].crystals.red, 3);
+        assert_eq!(state.players[0].crystals.blue, 3);
+        assert_eq!(state.players[0].crystals.green, 3);
+        assert_eq!(state.players[0].crystals.white, 2);
     }
 
     #[test]
-    fn power_crystals_basic_all_at_max_skips() {
+    fn power_crystals_basic_all_owned_at_one_skips() {
         let mut state = test_state();
-        state.players[0].crystals.red = 3;
-        state.players[0].crystals.blue = 3;
-        state.players[0].crystals.green = 3;
-        state.players[0].crystals.white = 3;
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.green, 1);
+        assert_eq!(state.players[0].crystals.white, 1);
     }
 
     #[test]
@@ -5582,12 +5644,20 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     fn power_crystals_basic_resolvable() {
         let state = test_state();
         assert!(is_resolvable(&state, 0, &CardEffect::PowerOfCrystalsBasic));
-        let mut state2 = test_state();
-        state2.players[0].crystals.red = 3;
-        state2.players[0].crystals.blue = 3;
-        state2.players[0].crystals.green = 3;
-        state2.players[0].crystals.white = 3;
-        assert!(!is_resolvable(&state2, 0, &CardEffect::PowerOfCrystalsBasic));
+
+        let mut partial = test_state();
+        partial.players[0].crystals.red = 1;
+        partial.players[0].crystals.blue = 2;
+        partial.players[0].crystals.green = 3;
+        partial.players[0].crystals.white = 0;
+        assert!(is_resolvable(&partial, 0, &CardEffect::PowerOfCrystalsBasic));
+
+        let mut all_owned = test_state();
+        all_owned.players[0].crystals.red = 1;
+        all_owned.players[0].crystals.blue = 1;
+        all_owned.players[0].crystals.green = 1;
+        all_owned.players[0].crystals.white = 1;
+        assert!(!is_resolvable(&all_owned, 0, &CardEffect::PowerOfCrystalsBasic));
     }
 
     // ---- Crystal Mastery ----

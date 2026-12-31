@@ -298,7 +298,7 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::PowerOfCrystalsBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,
-                CrystalGainEligibility::AnyBelowMaximum,
+                CrystalGainEligibility::NotOwned,
             )
             .is_empty()
         }
