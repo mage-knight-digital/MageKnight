@@ -225,7 +225,7 @@ export const HERO_PROFILE: Record<HeroId, HeroProfile> = {
         name: "Cold Toughness",
         manaColor: MANA_BLUE,
         replacesLabel: "Replaces Determination",
-        basicSummary: "Ice Attack 2 or Ice Block 3",
+        basicSummary: "Attack 2 or Ice Block 3",
         poweredSummary: "Ice Block 5 (+1 per enemy icon/ability)",
       },
       {
