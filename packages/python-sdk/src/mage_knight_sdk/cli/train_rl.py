@@ -891,8 +891,10 @@ def main(argv: list[str] | None = None) -> int:
 
     print("-" * 88)
 
+    global _ACTIVE_STOP_REQUESTED
     sigterm_requested = False
     previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+    previous_stop_requested = _ACTIVE_STOP_REQUESTED
 
     def _handle_sigterm(_signum: int, _frame: Any) -> None:
         nonlocal sigterm_requested
@@ -901,6 +903,7 @@ def main(argv: list[str] | None = None) -> int:
     def _is_sigterm_requested() -> bool:
         return sigterm_requested
 
+    _ACTIVE_STOP_REQUESTED = _is_sigterm_requested
     signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         if args.curriculum or args.curriculum_plan:
@@ -909,22 +912,29 @@ def main(argv: list[str] | None = None) -> int:
                 resume_episode_offset, resume_reward_normalizer_state,
                 resolved_schedule,
                 resume_curriculum_state=resume_curriculum_state,
-                stop_requested=_is_sigterm_requested,
             )
         if args.ppo:
             return _train_ppo_native(
                 args, policy, reward_config, checkpoint_dir, metrics_path, tb,
                 resume_episode_offset, resume_reward_normalizer_state,
-                stop_requested=_is_sigterm_requested,
             )
         return _train_native_sequential(
             args, policy, reward_config, checkpoint_dir, metrics_path, tb,
             resume_episode_offset,
-            stop_requested=_is_sigterm_requested,
         )
     finally:
+        _ACTIVE_STOP_REQUESTED = previous_stop_requested
         signal.signal(signal.SIGTERM, previous_sigterm_handler)
         tb.close()
+
+
+_ACTIVE_STOP_REQUESTED: Callable[[], bool] | None = None
+
+
+def _resolve_stop_requested(
+    explicit: Callable[[], bool] | None,
+) -> Callable[[], bool] | None:
+    return explicit if explicit is not None else _ACTIVE_STOP_REQUESTED
 
 
 # ---------------------------------------------------------------------------
@@ -947,6 +957,7 @@ def _train_native_sequential(
 
     scenario_id = str(getattr(args, "scenario_id", DEFAULT_SCENARIO_ID))
     enabled_expansions = _resolve_expansions(getattr(args, "expansions", None))
+    stop_requested = _resolve_stop_requested(stop_requested)
     last_saved_ep = resume_episode_offset
     last_completed_ep = resume_episode_offset
 
@@ -1073,6 +1084,7 @@ def _train_ppo_native(
 
     episode_num = 0
     last_saved_ep = resume_episode_offset
+    stop_requested = _resolve_stop_requested(stop_requested)
     reward_normalizer = (
         RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
     )
@@ -1339,6 +1351,7 @@ def _train_curriculum(
     global_ep = resume_episode_offset
     last_saved_ep = resume_episode_offset
     has_unsaved_updates = False
+    stop_requested = _resolve_stop_requested(stop_requested)
     reward_normalizer = (
         RunningMeanStd() if getattr(args, "reward_norm", "none") == "rms" else None
     )
