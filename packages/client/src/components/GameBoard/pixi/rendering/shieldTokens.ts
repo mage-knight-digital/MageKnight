@@ -251,3 +251,102 @@ export function renderShieldTokens(
     layers.shields.addChild(stackContainer);
   }
 }
+
+const PREVIEW_SHIELD_HOLD_MS = 1200;
+const PREVIEW_SHIELD_FADE_MS = 260;
+
+/**
+ * Dev-only preview helper: drops a temporary crowned conquest shield token onto
+ * `hexCenter` with the exact golden stamp overshoot + radial conquest burst, holds
+ * briefly for inspection, then fades out cleanly without touching real board state.
+ */
+export function previewConquestShieldStamp(
+  layers: WorldLayers,
+  hexCenter: { readonly x: number; readonly y: number },
+  playerId: string,
+  players: readonly Pick<ClientPlayer, "id" | "hero">[] | undefined,
+  animManager: AnimationManager | null,
+  particleManager: ParticleManager | null,
+): void {
+  if (layers.shields.destroyed) return;
+  const previewLabel = "dev-preview-conquest-shield";
+  const existing = layers.shields.getChildByLabel(previewLabel);
+  if (existing && !existing.destroyed) {
+    animManager?.cancel("dev-preview-shield-stamp");
+    animManager?.cancel("dev-preview-shield-fade");
+    layers.shields.removeChild(existing);
+    existing.destroy({ children: true });
+  }
+
+  const appearance = getShieldAppearance(playerId, players);
+  const reducedMotion = prefersReducedMotion();
+  const container = new Container();
+  container.label = previewLabel;
+  container.eventMode = "none";
+  container.interactiveChildren = false;
+  container.position.set(hexCenter.x, hexCenter.y + SHIELD_Y_OFFSET);
+
+  const shieldGraphics = new Graphics();
+  drawShieldShape(shieldGraphics, appearance.fillColor, true);
+  container.addChild(shieldGraphics);
+
+  const initialText = new Text({
+    text: appearance.initial,
+    style: new TextStyle({
+      fontFamily: PIXI_FONT_UI,
+      fontSize: 10,
+      fontWeight: "bold",
+      fill: 0xffffff,
+      stroke: { color: 0x000000, width: 2.5 },
+      align: "center",
+    }),
+  });
+  initialText.anchor.set(0.5, 0.5);
+  initialText.position.set(0, -1);
+  container.addChild(initialText);
+  container.addChild(createLeaderMarker());
+  layers.shields.addChild(container);
+
+  if (particleManager && !layers.particles.destroyed) {
+    particleManager.conquestBurst(layers.particles, hexCenter);
+  }
+
+  const scheduleFadeOut = () => {
+    setTimeout(() => {
+      if (container.destroyed || !container.parent) return;
+      if (reducedMotion || !animManager) {
+        container.parent.removeChild(container);
+        container.destroy({ children: true });
+        return;
+      }
+      animManager.animate("dev-preview-shield-fade", container, {
+        endAlpha: 0,
+        duration: PREVIEW_SHIELD_FADE_MS,
+        easing: Easing.easeOutQuad,
+        onComplete: () => {
+          if (!container.destroyed) {
+            container.parent?.removeChild(container);
+            container.destroy({ children: true });
+          }
+        },
+      });
+    }, PREVIEW_SHIELD_HOLD_MS);
+  };
+
+  if (!reducedMotion && animManager) {
+    container.scale.set(SHIELD_STAMP_START_SCALE);
+    container.position.set(hexCenter.x, hexCenter.y + SHIELD_Y_OFFSET + SHIELD_STAMP_START_Y);
+    container.alpha = SHIELD_STAMP_START_ALPHA;
+    animManager.animate("dev-preview-shield-stamp", container, {
+      endX: hexCenter.x,
+      endY: hexCenter.y + SHIELD_Y_OFFSET,
+      endScale: 1,
+      endAlpha: 1,
+      duration: SHIELD_STAMP_DURATION_MS,
+      easing: Easing.easeOutBack,
+      onComplete: scheduleFadeOut,
+    });
+  } else {
+    scheduleFadeOut();
+  }
+}

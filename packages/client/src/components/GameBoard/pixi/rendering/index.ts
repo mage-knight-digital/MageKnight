@@ -30,6 +30,7 @@ export { TOKEN_DROP_DURATION, TOKEN_BOUNCE_DURATION } from "./circularToken";
 export {
   renderShieldTokens,
   collectNewlyStampedShieldKeys,
+  previewConquestShieldStamp,
   type RenderShieldTokensOptions,
 } from "./shieldTokens";
 export {

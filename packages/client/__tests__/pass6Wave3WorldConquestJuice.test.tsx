@@ -30,9 +30,16 @@ import {
   cancelScreenShake,
   collectNewlyStampedShieldKeys,
   MAX_SCREEN_SHAKE_DURATION_MS,
+  previewConquestShieldStamp,
   renderShieldTokens,
   renderTiles,
 } from "../src/components/GameBoard/pixi/rendering";
+import { PlaytestTab } from "../src/components/DebugPanel/PlaytestTab";
+import {
+  DEV_WORLD_VFX_DAY_TO_NIGHT,
+  DEV_WORLD_VFX_LEVEL_UP,
+  DEV_WORLD_VFX_NIGHT_TO_DAY,
+} from "../src/utils/devWorldVfxPreview";
 import { createWorldLayers } from "../src/components/GameBoard/pixi/worldLayers";
 import {
   HERO_STEP_AUDIO_THROTTLE_MS,
@@ -886,6 +893,81 @@ describe("Pass 6 Wave 3 — World Exploration, Conquests, Milestones & Offer Pic
       expect(offerCss).toContain("animation: offer-row-fade 160ms ease-out");
       expect(offerCss).toContain("offer-card-sheen");
       expect(offerCss).toContain(':root[data-software-webgl="true"] .offer-view__slot .piece__face::after');
+    });
+
+    it("renders dev-only World & Milestone VFX Preview buttons in PlaytestTab and drives RoundBoard, HeroMat & Conquest stamp previews", async () => {
+      const playSpy = spyOn(audioManager, "playSound").mockImplementation(() => {});
+      audioManager.resetLevelUpDedupForTests();
+      const player = createMinimalPlayer({ id: "player_0", level: 1, fame: 0 });
+      const state = createMinimalState({ players: [player], timeOfDay: TIME_OF_DAY_DAY });
+      const ctx = {
+        ...createMockGameContext(state, []),
+        launchDevFixture: () => true,
+      };
+
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <AnimationDispatcherProvider>
+            <GameIntroProvider initialComplete>
+              <RoundBoard />
+              <HeroMat />
+              <PlaytestTab />
+            </GameIntroProvider>
+          </AnimationDispatcherProvider>
+        </GameContext.Provider>,
+      );
+
+      try {
+        expect(dom.query('[data-testid="playtest-world-vfx-section"]')).not.toBeNull();
+        const nightBtn = dom.query(
+          `[data-testid="playtest-world-vfx-${DEV_WORLD_VFX_DAY_TO_NIGHT}"]`,
+        ) as HTMLButtonElement | null;
+        const dayBtn = dom.query(
+          `[data-testid="playtest-world-vfx-${DEV_WORLD_VFX_NIGHT_TO_DAY}"]`,
+        ) as HTMLButtonElement | null;
+        const levelUpBtn = dom.query(
+          `[data-testid="playtest-world-vfx-${DEV_WORLD_VFX_LEVEL_UP}"]`,
+        ) as HTMLButtonElement | null;
+
+        expect(nightBtn?.disabled).toBe(false);
+        await act(async () => {
+          nightBtn?.click();
+        });
+        expect(dom.query(".round-board__sky--shifting")).not.toBeNull();
+        expect(dom.query(".round-board__crest--pulse")).not.toBeNull();
+        expect(playSpy).toHaveBeenCalledWith("dayNightShift", { isNight: true });
+
+        playSpy.mockClear();
+        await act(async () => {
+          dayBtn?.click();
+        });
+        expect(playSpy).toHaveBeenCalledWith("dayNightShift", { isNight: false });
+
+        playSpy.mockClear();
+        await act(async () => {
+          levelUpBtn?.click();
+        });
+        expect(dom.query(".hero-mat__portrait--levelup")).not.toBeNull();
+        expect(playSpy).toHaveBeenCalledWith("levelUp");
+
+        // Verify temporary Conquest Shield stamp preview adds & stamps cleanly on layers.shields + particles
+        const { layers } = createWorldLayers();
+        const animManager = new AnimationManager();
+        const particleManager = new ParticleManager();
+        previewConquestShieldStamp(
+          layers,
+          { x: 100, y: 120 },
+          "player_0",
+          [player],
+          animManager,
+          particleManager,
+        );
+        expect(layers.shields.getChildByLabel("dev-preview-conquest-shield")).not.toBeNull();
+        expect(particleManager.getActiveEffectCount()).toBeGreaterThan(0);
+      } finally {
+        playSpy.mockRestore();
+        dom.unmount();
+      }
     });
   });
 });

@@ -22,8 +22,30 @@ import {
   dispatchDevCombatVfxPreview,
   type DevCombatVfxPreviewKind,
 } from "../Combat/useCombatEffects";
+import {
+  DEV_WORLD_VFX_CONQUEST_STAMP,
+  DEV_WORLD_VFX_DAY_TO_NIGHT,
+  DEV_WORLD_VFX_HERO_STEP,
+  DEV_WORLD_VFX_LEVEL_UP,
+  DEV_WORLD_VFX_NIGHT_TO_DAY,
+  DEV_WORLD_VFX_TILE_REVEAL,
+  dispatchDevWorldVfxPreview,
+  type DevWorldVfxPreviewKind,
+} from "../../utils/devWorldVfxPreview";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import type { DebugFeedbackState } from "./debugReport";
+
+const WORLD_VFX_PREVIEW_BUTTONS: readonly {
+  readonly kind: DevWorldVfxPreviewKind;
+  readonly label: string;
+}[] = [
+  { kind: DEV_WORLD_VFX_DAY_TO_NIGHT, label: "Day → Night" },
+  { kind: DEV_WORLD_VFX_NIGHT_TO_DAY, label: "Night → Day" },
+  { kind: DEV_WORLD_VFX_CONQUEST_STAMP, label: "Conquest Shield" },
+  { kind: DEV_WORLD_VFX_HERO_STEP, label: "Hero Step Dust" },
+  { kind: DEV_WORLD_VFX_TILE_REVEAL, label: "Tile Reveal" },
+  { kind: DEV_WORLD_VFX_LEVEL_UP, label: "Level Up" },
+];
 
 const COMBAT_VFX_PREVIEW_BUTTONS: readonly {
   readonly kind: DevCombatVfxPreviewKind;
@@ -476,6 +498,28 @@ export function PlaytestTab() {
               disabled={!isInCombat}
               onClick={() => dispatchDevCombatVfxPreview(kind)}
               data-testid={`playtest-vfx-${kind}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="debug-panel__section" data-testid="playtest-world-vfx-section">
+        <h4>World &amp; Milestone VFX Preview</h4>
+        {!state && (
+          <p className="playtest-tab__hint">
+            Start a local game or Exploration Drill to preview map &amp; milestone animations.
+          </p>
+        )}
+        <div className="playtest-tab__vfx-grid">
+          {WORLD_VFX_PREVIEW_BUTTONS.map(({ kind, label }) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={!state}
+              onClick={() => dispatchDevWorldVfxPreview(kind)}
+              data-testid={`playtest-world-vfx-${kind}`}
             >
               {label}
             </button>
