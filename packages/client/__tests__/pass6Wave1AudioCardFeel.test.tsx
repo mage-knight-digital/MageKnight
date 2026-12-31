@@ -485,6 +485,28 @@ describe("Pass 6 Wave 1: Procedural Tabletop Audio, Card Feel, Rolling Tallies &
       }
     });
 
+    it("only assigns WAV files listed in e2e/assets-manifest.json to default sound events", () => {
+      audioManager.resetAllSoundAssignments();
+      const manifestPath = resolve(import.meta.dir, "../../../e2e/assets-manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+        files: Array<{ path: string }>;
+      };
+      const manifestedPaths = new Set(manifest.files.map((entry) => entry.path));
+      const soundSrcById = new Map(
+        audioManager.AVAILABLE_SOUNDS.map((sound) => [sound.id, sound.src])
+      );
+
+      for (const event of audioManager.getSoundEvents()) {
+        const assignment = audioManager.getSoundAssignment(event);
+        for (const soundId of assignment.soundIds) {
+          const src = soundSrcById.get(soundId);
+          expect(src).toBeDefined();
+          const relativeAssetPath = src!.replace(/^\/?assets\//, "");
+          expect(manifestedPaths.has(relativeAssetPath)).toBe(true);
+        }
+      }
+    });
+
     it("gracefully no-ops without AudioContext and exposes every SoundEvent in AudioTab with readable labels", () => {
       const prevAudioContext = Reflect.get(globalThis, "AudioContext");
       const prevWebkit = Reflect.get(globalThis, "webkitAudioContext");

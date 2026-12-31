@@ -80,7 +80,7 @@ const defaultAssignments: Record<SoundEvent, SoundAssignment> = {
     volume: 0.36,
   },
   cardPlay: {
-    soundIds: ["card_play", "card_slap_2"],
+    soundIds: ["card_play"],
     volume: 0.48,
   },
   cardStage: { soundIds: [], volume: 1.0 },
