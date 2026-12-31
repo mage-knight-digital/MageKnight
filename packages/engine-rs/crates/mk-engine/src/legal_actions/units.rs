@@ -269,34 +269,25 @@ pub(crate) fn ability_is_playable_in_combat(
     })
 }
 
-/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+/// Whether `attack_type` is blocked by fortification in PvE `CombatPhase::RangedSiege`.
 ///
 /// Reuses `eligible_attack_targets` (backed by `combat_resolution::enemy_fortification`) so
-/// unit Ranged abilities stay in parity with `is_wall_fortified`, `RuleOverride::IgnoreFortification`,
-/// `Unfortified` enemies, provoked rampagers, `Expose`, `AddSiegeToAttacks`, and declared targets.
-fn ranged_attack_blocked_by_fortification(
+/// unit Ranged abilities and resolved Bow choices stay in parity with `is_wall_fortified`,
+/// `RuleOverride::IgnoreFortification`, `Unfortified` enemies, provoked rampagers, `Expose`,
+/// and declared targets.
+pub(super) fn attack_type_blocked_in_rangedsiege(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
+    attack_type: CombatType,
 ) -> bool {
     if combat.phase != CombatPhase::RangedSiege {
         return false;
     }
     let player_id = &state.players[player_idx].id;
-    let has_add_siege = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks));
-
-    let effective_type = if has_add_siege {
-        CombatType::Siege
-    } else {
-        CombatType::Ranged
-    };
     let eligible = super::combat::eligible_attack_targets(
         combat,
-        effective_type,
+        attack_type,
         &state.active_modifiers,
         Some(player_id.as_str()),
     );
@@ -308,6 +299,20 @@ fn ranged_attack_blocked_by_fortification(
         return !declared.iter().all(|target| eligible.contains(target));
     }
     eligible.is_empty()
+}
+
+/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+fn ranged_attack_blocked_by_fortification(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+) -> bool {
+    let effective_type = if crate::combat::has_ranged_to_siege_modifier(state, player_idx) {
+        CombatType::Siege
+    } else {
+        CombatType::Ranged
+    };
+    attack_type_blocked_in_rangedsiege(state, player_idx, combat, effective_type)
 }
 
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.

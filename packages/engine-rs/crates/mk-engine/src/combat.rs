@@ -1119,6 +1119,23 @@ pub(crate) fn has_add_siege_to_attacks(state: &GameState, player_idx: usize) -> 
     .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks))
 }
 
+/// Whether `player_idx` has an active modifier that converts/mirrors Ranged attacks
+/// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
+pub(crate) fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| {
+        matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::AddSiegeToAttacks
+                | mk_types::modifier::ModifierEffect::BowAttackTransformation
+        )
+    })
+}
+
 /// Whether the current combat phase allows melee attack additions (Attack, or
 /// Ranged/Siege when `AddSiegeToAttacks` mirrors melee attacks to Siege).
 pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) -> bool {

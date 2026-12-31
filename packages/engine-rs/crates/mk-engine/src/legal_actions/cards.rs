@@ -63,17 +63,6 @@ fn is_ghostly_elixir_card(card_def: &CardDefinition, card_id: &CardId) -> bool {
         && card_id.as_str() != mk_data::cards::CARD_MAXIMAL_EFFECT
 }
 
-/// Check if the player has an active modifier that converts/mirrors Ranged attacks
-/// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
-fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
-    has_player_modifier(state, player_idx, |effect| {
-        matches!(
-            effect,
-            ModifierEffect::AddSiegeToAttacks | ModifierEffect::BowAttackTransformation
-        )
-    })
-}
-
 /// Check if the combat has any undefeated cumbersome enemy (native or modifier-granted).
 fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
     state.combat.as_ref().is_some_and(|combat| {
@@ -175,6 +164,7 @@ pub(crate) struct CombatPlayabilityContext {
     is_pvp: bool,
     allow_sideways: bool,
     siege_only: bool,
+    pve_ranged_blocked: bool,
     has_siege_add: bool,
     has_ranged_to_siege: bool,
     has_attack_conversion: bool,
@@ -197,13 +187,23 @@ impl CombatPlayabilityContext {
         let in_block = phase == CombatPhase::Block;
         let has_siege_add =
             in_ranged_siege && crate::combat::has_add_siege_to_attacks(state, player_idx);
-        let has_ranged_to_siege = in_ranged_siege && has_ranged_to_siege_modifier(state, player_idx);
+        let has_ranged_to_siege =
+            in_ranged_siege && crate::combat::has_ranged_to_siege_modifier(state, player_idx);
         let pvp_fortified_attack = in_ranged_siege
             && state.pvp_combat.as_deref().is_some_and(|pvp| {
                 pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
                     && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
             });
         let combat = state.combat.as_deref();
+        let pve_ranged_blocked = in_ranged_siege
+            && combat.is_some_and(|c| {
+                super::units::attack_type_blocked_in_rangedsiege(
+                    state,
+                    player_idx,
+                    c,
+                    CombatType::Ranged,
+                )
+            });
         let has_ranged_hittable_enemy = in_ranged_siege
             && (combat.is_some_and(|c| {
                 let attack_type = if has_ranged_to_siege {
@@ -239,6 +239,7 @@ impl CombatPlayabilityContext {
             is_pvp: state.pvp_combat.is_some(),
             allow_sideways: !crate::pvp::is_pvp_sideways_blocked(state),
             siege_only: pvp_fortified_attack,
+            pve_ranged_blocked,
             has_siege_add,
             has_ranged_to_siege,
             has_attack_conversion: in_ranged_siege
@@ -891,9 +892,11 @@ impl EffectLeafClass {
                     combat_type: CombatType::Ranged,
                     bow_resolved,
                 } => {
-                    !ctx.siege_only
-                        || ctx.has_siege_add
-                        || (!bow_resolved && ctx.has_ranged_to_siege)
+                    if bow_resolved {
+                        !(ctx.siege_only || ctx.pve_ranged_blocked) || ctx.has_siege_add
+                    } else {
+                        !ctx.siege_only || ctx.has_ranged_to_siege
+                    }
                 }
                 Self::Attack {
                     combat_type: CombatType::Melee,

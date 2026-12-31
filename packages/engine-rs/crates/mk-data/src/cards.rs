@@ -4340,12 +4340,12 @@ fn sword_of_justice() -> CardDefinition {
             effects: vec![
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::DoublePhysicalAttacks,
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::RemovePhysicalResistance,
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::AllEnemies,
                 },
                 CardEffect::FamePerEnemyDefeated {
@@ -4431,7 +4431,7 @@ fn bow_of_starsdawn() -> CardDefinition {
         },
         powered_effect: CardEffect::ApplyModifier {
             effect: ModifierEffect::BowAttackTransformation,
-            duration: ModifierDuration::Combat,
+            duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
         sideways_value: 1,

@@ -1517,3 +1517,287 @@ fn attack_with_defeat_bonus_pvp_pass_and_finish_clear_trackers() {
         );
     }
 }
+
+#[test]
+fn pvp_double_physical_only_doubles_in_melee_phase() {
+    let (mut state, _undo) =
+        setup_pvp_in_ranged_siege(17, false, PvpDefenderAttendance::Full);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("pvp_sword_double"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_SWORD_OF_JUSTICE),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::DoublePhysicalAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    let atk = &mut state.players[0].combat_accumulator.attack;
+    atk.ranged = 3;
+    atk.ranged_elements.physical = 3;
+
+    // RangedSiege: physical attack is NOT doubled.
+    let pvp_rs = state.pvp_combat.as_deref().unwrap();
+    assert_eq!(pvp_eligible_attack_elements(&state, pvp_rs, 0).physical, 3);
+
+    // Melee: physical attack IS doubled (3 -> 6).
+    state.pvp_combat.as_deref_mut().unwrap().phase = PvpCombatPhase::Melee;
+    let pvp_melee = state.pvp_combat.as_deref().unwrap();
+    assert_eq!(pvp_eligible_attack_elements(&state, pvp_melee, 0).physical, 6);
+}
+
+#[test]
+fn pvp_bow_powered_fortified_unit_delta_and_forked_lightning() {
+    use mk_data::skills::SKILL_BRAEVALAR_FORKED_LIGHTNING;
+    use mk_data::units::{UNIT_SORCERERS, UNIT_UTEM_CROSSBOWMEN};
+    use mk_types::effect::CardEffect;
+    use mk_types::enums::CombatType;
+
+    // 1. Fortified PvP RangedSiege: Bow unlocks Utem Crossbowmen Ranged, filters choice to Siege,
+    //    and attributes chosen delta to unit_instance_id.
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(18, true, PvpDefenderAttendance::Full);
+    // Defender acts first in RangedSiege; pass so fortified aggressor attacks.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("pvp_bow_fort"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_BOW_OF_STARSDAWN),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: pid.clone(),
+    });
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_pvp_xbow"),
+        unit_id: UnitId::from(UNIT_UTEM_CROSSBOWMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_pvp_cat"),
+        unit_id: UnitId::from(UNIT_CATAPULTS),
+        level: 3,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    // Ranged unit ability IS enumerated against fortified defender when Bow is active.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let xbow_act = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: 2 }
+                    if unit_instance_id.as_str() == "u_pvp_xbow"
+            )
+        })
+        .expect("Utem Crossbowmen Ranged must be enumerated in fortified PvP with Bow Powered")
+        .clone();
+    apply_checked_action(&mut state, &mut undo, 0, &xbow_act, legal.epoch).unwrap();
+
+    // Only Siege option (index 1 for Ranged input) is legal against fortified PvP defender.
+    let choices: Vec<usize> = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .into_iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choices, vec![1]);
+
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let xbow_pool = state
+        .pvp_combat
+        .as_deref()
+        .unwrap()
+        .current_attack_unit_pools
+        .get(&UnitInstanceId::from("u_pvp_xbow"))
+        .expect("Bow-resolved unit attack must be attributed to u_pvp_xbow");
+    assert_eq!(xbow_pool.siege, 2);
+    assert_eq!(xbow_pool.siege_elements.physical, 2);
+
+    // Siege input (Catapults): only Siege option (index 0) is legal.
+    let legal_cat = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cat_act = legal_cat
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: 0 }
+                    if unit_instance_id.as_str() == "u_pvp_cat"
+            )
+        })
+        .expect("Catapults Siege must be enumerated in fortified PvP")
+        .clone();
+    apply_checked_action(&mut state, &mut undo, 0, &cat_act, legal_cat.epoch).unwrap();
+    let cat_choices: Vec<usize> = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .into_iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cat_choices, vec![0]);
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let cat_pool = state
+        .pvp_combat
+        .as_deref()
+        .unwrap()
+        .current_attack_unit_pools
+        .get(&UnitInstanceId::from("u_pvp_cat"))
+        .expect("Bow-resolved Siege unit attack must be attributed to u_pvp_cat");
+    assert_eq!(cat_pool.siege, 3);
+
+    // 2. Unfortified PvP: Sorcerers bundled_ranged_attack triggers Bow choice and attributes post-Bow 2x delta.
+    let (mut sorc_state, mut sorc_undo) =
+        setup_pvp_in_ranged_siege(19, false, PvpDefenderAttendance::Full);
+    let epoch = sorc_state.action_epoch;
+    apply_legal_action(&mut sorc_state, &mut sorc_undo, 1, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    let spid = sorc_state.players[0].id.clone();
+    sorc_state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("pvp_bow_sorc"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_BOW_OF_STARSDAWN),
+            player_id: spid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::BowAttackTransformation,
+        created_at_round: 1,
+        created_by_player_id: spid,
+    });
+    sorc_state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_pvp_sorc"),
+        unit_id: UnitId::from(UNIT_SORCERERS),
+        level: 3,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    sorc_state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    sorc_state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_def_1"),
+        unit_id: UnitId::from(UNIT_UTEM_SWORDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let legal_sorc = enumerate_legal_actions_with_undo(&sorc_state, 0, &sorc_undo);
+    let sorc_act = legal_sorc
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::ActivateUnit { unit_instance_id, ability_index: 1 }
+                    if unit_instance_id.as_str() == "u_pvp_sorc"
+            )
+        })
+        .expect("Sorcerers strip-fort bundled ranged ability must be legal in PvP")
+        .clone();
+    apply_checked_action(&mut sorc_state, &mut sorc_undo, 0, &sorc_act, legal_sorc.epoch).unwrap();
+    let epoch = sorc_state.action_epoch;
+    apply_checked_action(
+        &mut sorc_state,
+        &mut sorc_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let sorc_pool = sorc_state
+        .pvp_combat
+        .as_deref()
+        .unwrap()
+        .current_attack_unit_pools
+        .get(&UnitInstanceId::from("u_pvp_sorc"))
+        .expect("Sorcerers bundled_ranged_attack Bow choice must attribute post-Bow delta");
+    assert_eq!(sorc_pool.ranged, 6);
+    assert_eq!(sorc_pool.ranged_elements.physical, 6);
+
+    // 3. PvP Forked Lightning triggers Bow choice (ColdFire Ranged 1 -> Ranged 2 or Siege 1).
+    sorc_state.players[0].skills.push(SkillId::from(SKILL_BRAEVALAR_FORKED_LIGHTNING));
+    let legal_fl = enumerate_legal_actions_with_undo(&sorc_state, 0, &sorc_undo);
+    let fl_act = legal_fl
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_FORKED_LIGHTNING)
+        })
+        .expect("Forked Lightning must be usable in PvP RangedSiege")
+        .clone();
+    apply_checked_action(&mut sorc_state, &mut sorc_undo, 0, &fl_act, legal_fl.epoch).unwrap();
+    match &sorc_state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => {
+            assert_eq!(choice.options.len(), 2);
+            assert!(matches!(
+                choice.options[0],
+                CardEffect::GainAttackBowResolved {
+                    amount: 2,
+                    combat_type: CombatType::Ranged,
+                    element: Element::ColdFire,
+                }
+            ));
+            assert!(matches!(
+                choice.options[1],
+                CardEffect::GainAttackBowResolved {
+                    amount: 1,
+                    combat_type: CombatType::Siege,
+                    element: Element::ColdFire,
+                }
+            ));
+        }
+        other => panic!("Expected Bow choice for PvP Forked Lightning, got {other:?}"),
+    }
+}

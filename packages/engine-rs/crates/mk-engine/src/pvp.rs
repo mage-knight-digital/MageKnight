@@ -712,7 +712,7 @@ pub fn is_pvp_ranged_blocked(state: &GameState, player_idx: usize) -> bool {
         pvp.phase == PvpCombatPhase::RangedSiege
             && pvp.sub_phase == PvpSubPhase::Attack
             && is_pvp_fortified_for_player(state, pvp, player_idx)
-            && !crate::combat::has_add_siege_to_attacks(state, player_idx)
+            && !crate::combat::has_ranged_to_siege_modifier(state, player_idx)
     })
 }
 
@@ -813,7 +813,11 @@ fn eligible_attack_elements_from_pool(
     };
 
     let player_id = &state.players[player_idx].id;
-    if modifiers::modifiers_for(&state.active_modifiers, modifiers::ModifierTarget::Player(player_id))
+    if pvp.phase == PvpCombatPhase::Melee
+        && modifiers::modifiers_for(
+            &state.active_modifiers,
+            modifiers::ModifierTarget::Player(player_id),
+        )
         .any(|m| matches!(m.effect, ModifierEffect::DoublePhysicalAttacks))
     {
         elements.physical = elements.physical.saturating_mul(2);
@@ -2024,35 +2028,42 @@ pub(crate) fn apply_pvp_select_enemy_effects(
         }
         let boosted = boosted as u32;
         if boosted > 0 {
-            let pre_acc = state.players[player_idx].combat_accumulator.attack;
-            crate::combat::apply_attack_with_modifiers(
+            if let Some(options) = crate::effect_queue::bow_transformation_options(
                 state,
                 player_idx,
                 boosted,
                 CombatType::Ranged,
                 Element::Physical,
-            );
-            let post_acc = state.players[player_idx].combat_accumulator.attack;
-            if let Some(uid) = unit_instance_id {
-                let delta = AccumulatedAttack {
-                    normal: post_acc.normal.saturating_sub(pre_acc.normal),
-                    normal_elements: combat_resolution::subtract_elements(
-                        &post_acc.normal_elements,
-                        &pre_acc.normal_elements,
-                    ),
-                    ranged: post_acc.ranged.saturating_sub(pre_acc.ranged),
-                    ranged_elements: combat_resolution::subtract_elements(
-                        &post_acc.ranged_elements,
-                        &pre_acc.ranged_elements,
-                    ),
-                    siege: post_acc.siege.saturating_sub(pre_acc.siege),
-                    siege_elements: combat_resolution::subtract_elements(
-                        &post_acc.siege_elements,
-                        &pre_acc.siege_elements,
-                    ),
-                };
-                record_pvp_unit_attack_delta(state, uid, delta);
-                crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+            ) {
+                if let Some(uid) = unit_instance_id {
+                    crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+                }
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                    mk_types::pending::PendingChoice {
+                        card_id: None,
+                        skill_id: None,
+                        unit_instance_id: unit_instance_id.clone(),
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution: mk_types::pending::ChoiceResolution::Standard,
+                    },
+                ));
+            } else {
+                let pre_acc = state.players[player_idx].combat_accumulator.attack;
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    boosted,
+                    CombatType::Ranged,
+                    Element::Physical,
+                );
+                let post_acc = state.players[player_idx].combat_accumulator.attack;
+                if let Some(uid) = unit_instance_id {
+                    let delta = combat_resolution::attack_accumulator_delta(&pre_acc, &post_acc);
+                    record_pvp_unit_attack_delta(state, uid, delta);
+                    crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+                }
             }
         }
     }

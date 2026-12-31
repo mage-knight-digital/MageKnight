@@ -537,14 +537,25 @@ pub(super) fn apply_resolve_select_enemy(
         )?;
     }
 
-    let attribution = unit_instance_id
-        .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
-        .unwrap_or_else(|| {
-            crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(card_id)
-        });
-    crate::effect_queue::continuation::run_continuation(
-        state, player_idx, continuation, attribution, Some(undo_stack),
-    );
+    if state.players[player_idx].pending.has_active() {
+        crate::effect_queue::continuation::park_continuation(
+            &mut state.players[player_idx].pending,
+            continuation,
+        );
+    } else {
+        let attribution = unit_instance_id
+            .map(crate::effect_queue::continuation::PendingChoiceAttribution::unit)
+            .unwrap_or_else(|| {
+                crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(card_id)
+            });
+        crate::effect_queue::continuation::run_continuation(
+            state,
+            player_idx,
+            continuation,
+            attribution,
+            Some(undo_stack),
+        );
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,

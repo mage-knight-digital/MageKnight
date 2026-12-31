@@ -992,11 +992,12 @@ pub fn evaluate_attack(
     remaining.siege_elements = subtract_elements(&remaining.siege_elements, &excluded_siege);
     let spent_attack = select_pool(&remaining);
     let mut available = spent_attack;
-    if crate::modifiers::modifiers_for(
-        modifiers,
-        crate::modifiers::ModifierTarget::Player(&player.id),
-    )
-    .any(|modifier| matches!(modifier.effect, ModifierEffect::DoublePhysicalAttacks))
+    if combat.phase == CombatPhase::Attack
+        && crate::modifiers::modifiers_for(
+            modifiers,
+            crate::modifiers::ModifierTarget::Player(&player.id),
+        )
+        .any(|modifier| matches!(modifier.effect, ModifierEffect::DoublePhysicalAttacks))
     {
         available.physical *= 2;
     }
@@ -1755,6 +1756,21 @@ pub fn subtract_elements(a: &ElementalValues, b: &ElementalValues) -> ElementalV
         fire: a.fire.saturating_sub(b.fire),
         ice: a.ice.saturating_sub(b.ice),
         cold_fire: a.cold_fire.saturating_sub(b.cold_fire),
+    }
+}
+
+/// Difference between post- and pre-attack accumulator snapshots, clamped to 0.
+pub(crate) fn attack_accumulator_delta(
+    pre: &AccumulatedAttack,
+    post: &AccumulatedAttack,
+) -> AccumulatedAttack {
+    AccumulatedAttack {
+        normal: post.normal.saturating_sub(pre.normal),
+        normal_elements: subtract_elements(&post.normal_elements, &pre.normal_elements),
+        ranged: post.ranged.saturating_sub(pre.ranged),
+        ranged_elements: subtract_elements(&post.ranged_elements, &pre.ranged_elements),
+        siege: post.siege.saturating_sub(pre.siege),
+        siege_elements: subtract_elements(&post.siege_elements, &pre.siege_elements),
     }
 }
 
