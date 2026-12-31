@@ -1471,9 +1471,8 @@ mod tests {
         let state = crate::setup::create_solo_game(1, mk_types::enums::Hero::Braevalar);
         let ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
         let combat_cats = [CardCategory::Combat, CardCategory::Healing];
-        let attack = CardEffect::GainAttack {
+        let block = CardEffect::GainBlock {
             amount: 2,
-            combat_type: CombatType::Melee,
             element: Element::Physical,
         };
         let heal = CardEffect::GainHealing { amount: 1 };
@@ -1481,7 +1480,7 @@ mod tests {
         // Choice with HealAllUnits / ReadyAllUnits stays rejected even with CardCategory::Combat.
         for unit_effect in [CardEffect::HealAllUnits, CardEffect::ReadyAllUnits] {
             let effect = CardEffect::Choice {
-                options: vec![attack.clone(), unit_effect],
+                options: vec![block.clone(), unit_effect],
             };
             assert!(
                 ctx.is_card_effect_dominated(&effect, &combat_cats),
@@ -1491,7 +1490,7 @@ mod tests {
 
         // Compound with GainHealing stays rejected even with CardCategory::Combat.
         let compound = CardEffect::Compound {
-            effects: vec![attack.clone(), heal.clone()],
+            effects: vec![block, heal.clone()],
         };
         assert!(
             ctx.is_card_effect_dominated(&compound, &combat_cats),
