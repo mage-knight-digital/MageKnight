@@ -6,8 +6,9 @@ use mk_data::cards::{
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
     CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
-    CARD_MIND_READ, CARD_MIST_FORM,
-    CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RITUAL_ATTACK,
+    CARD_MAXIMAL_EFFECT, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_PEACEFUL_MOMENT, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
+    CARD_RESTORATION, CARD_RITUAL_ATTACK,
     CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
     CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
     CARD_TRANQUILITY, CARD_WINGS_OF_WIND, CARD_WOUND,
@@ -5742,16 +5743,26 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn power_crystals_powered_no_combat_3_options() {
         let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
                 assert_eq!(options.len(), 3);
                 // Move(4), Heal(2), Draw(2) with 0 complete sets
                 assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
                 assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
                 assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert!(continuation.is_empty());
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5764,14 +5775,33 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         state.players[0].crystals.blue = 1;
         state.players[0].crystals.green = 1;
         state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
-                assert!(matches!(options[0], CardEffect::GainMove { amount: 6 }));
-                assert!(matches!(options[1], CardEffect::GainHealing { amount: 3 }));
-                assert!(matches!(options[2], CardEffect::DrawCards { count: 3 }));
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
+                assert_eq!(options.len(), 3);
+                assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
+                assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+                assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert_eq!(continuation.len(), 1);
+                match &continuation[0].effect {
+                    CardEffect::Choice { options: set_opts } => {
+                        assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                        assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                        assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+                    }
+                    other => panic!("Expected per-set Choice continuation, got {:?}", other),
+                }
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5784,14 +5814,39 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         state.players[0].crystals.blue = 2;
         state.players[0].crystals.green = 2;
         state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_RAGE),
+        ];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
-                assert!(matches!(options[0], CardEffect::GainMove { amount: 8 }));
-                assert!(matches!(options[1], CardEffect::GainHealing { amount: 4 }));
-                assert!(matches!(options[2], CardEffect::DrawCards { count: 4 }));
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
+                assert_eq!(options.len(), 3);
+                assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
+                assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+                assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert_eq!(continuation.len(), 2);
+                for entry in &continuation {
+                    match &entry.effect {
+                        CardEffect::Choice { options: set_opts } => {
+                            assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                            assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                            assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+                        }
+                        other => panic!("Expected per-set Choice continuation, got {:?}", other),
+                    }
+                }
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5800,10 +5855,537 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn power_crystals_powered_in_combat_skips() {
         let mut state = combat_state();
+        let effect = CardEffect::PowerOfCrystalsPowered { move_boost: 0 };
+        assert!(!is_resolvable(&state, 0, &effect));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(effect, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].move_points, 0);
+        assert_eq!(state.players[0].healing_points, 0);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_draw_unlocks_heal_on_next_step() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand.clear();
+        state.players[0].deck = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::ChoiceInstalled
+        );
+
+        // Step 1: 0 wounds -> ONLY [Move 4, Draw 2]
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert_eq!(c1.options.len(), 2);
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(c1.options[1], CardEffect::DrawCards { count: 2 }));
+
+        // Pick Draw 2 -> checkpoint set, Wound drawn into hand, deck now empty
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(!undo.can_undo());
+        assert!(state.players[0].deck.is_empty());
+        assert!(
+            state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+
+        // Step 2: newly drawn Wound unlocks Heal 1, empty deck omits Draw 1
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert_eq!(c2.options.len(), 2);
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+
+        // Pick Heal 1 -> heals the Wound drawn on Step 1
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(
+            !state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_heal_drops_dead_heal_and_draw_drops_dead_draw() {
+        // Case A: Heal 2 removes the only Wound -> Step 2 omits Heal 1
+        {
+            let mut state = test_state();
+            state.players[0].crystals.red = 1;
+            state.players[0].crystals.blue = 1;
+            state.players[0].crystals.green = 1;
+            state.players[0].crystals.white = 1;
+            state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+            state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            crate::effect_queue::continuation::run_effects(
+                &mut state,
+                0,
+                vec![QueuedEffect {
+                    effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                    source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+                }],
+                crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                    CARD_POWER_OF_CRYSTALS,
+                )),
+                Some(&mut undo),
+            );
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                1,
+                Some(&mut undo),
+            )
+            .unwrap();
+            let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+                panic!("Expected set 1 choice after Heal 2");
+            };
+            assert_eq!(c2.options.len(), 2);
+            assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+            assert!(matches!(c2.options[1], CardEffect::DrawCards { count: 1 }));
+            assert!(undo.can_undo());
+        }
+
+        // Case B: Draw 2 empties the deck -> Step 2 omits Draw 1
+        {
+            let mut state = test_state();
+            state.players[0].crystals.red = 1;
+            state.players[0].crystals.blue = 1;
+            state.players[0].crystals.green = 1;
+            state.players[0].crystals.white = 1;
+            state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+            state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            crate::effect_queue::continuation::run_effects(
+                &mut state,
+                0,
+                vec![QueuedEffect {
+                    effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                    source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+                }],
+                crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                    CARD_POWER_OF_CRYSTALS,
+                )),
+                Some(&mut undo),
+            );
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                2,
+                Some(&mut undo),
+            )
+            .unwrap();
+            let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+                panic!("Expected set 1 choice after Draw 2");
+            };
+            assert_eq!(c2.options.len(), 2);
+            assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+            assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+            assert!(!undo.can_undo());
+        }
+    }
+
+    #[test]
+    fn power_crystals_powered_auto_resolves_move_when_no_wounds_or_deck() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0].units.clear();
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::Complete
+        );
+        assert_eq!(state.players[0].move_points, 8);
+        assert!(state.players[0].pending.active.is_none());
+        assert!(undo.can_undo());
+    }
+
+    #[test]
+    fn boost_card_effect_power_crystals_powered_adds_move_boost_only() {
+        let raw = CardEffect::PowerOfCrystalsPowered { move_boost: 0 };
+        assert!(matches!(
+            boost_card_effect(&raw, 2),
+            CardEffect::PowerOfCrystalsPowered { move_boost: 2 }
+        ));
+        let stacked = boost_card_effect(&boost_card_effect(&raw, 2), 3);
+        assert!(matches!(
+            stacked,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 5 }
+        ));
+
+        // Wire compatibility: zero move_boost omitted on serialize, defaults to 0 on deserialize
+        let json = serde_json::to_value(&raw).unwrap();
+        assert_eq!(json, serde_json::json!({ "type": "power_of_crystals_powered" }));
+        let roundtrip: CardEffect =
+            serde_json::from_value(serde_json::json!({ "type": "power_of_crystals_powered" }))
+                .unwrap();
+        assert!(matches!(
+            roundtrip,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 }
+        ));
+    }
+
+    #[test]
+    fn power_crystals_powered_will_focus_boosts_only_base_move() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+        let boosted = boost_card_effect(&CardEffect::PowerOfCrystalsPowered { move_boost: 0 }, 3);
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: boosted,
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 7 }));
+        assert!(matches!(c1.options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(c1.options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(c1.continuation.len(), 2);
+
+        // Pick Move 7 -> set 1 & set 2 stay unboosted at Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 7);
+
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+        assert!(matches!(c2.options[2], CardEffect::DrawCards { count: 1 }));
+
+        // Pick Move 2 -> total 9
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 9);
+
+        let Some(ActivePending::Choice(c3)) = &state.players[0].pending.active else {
+            panic!("Expected set 2 choice pending");
+        };
+        assert!(matches!(c3.options[0], CardEffect::GainMove { amount: 2 }));
+    }
+
+    #[test]
+    fn power_crystals_powered_maximal_effect_preserves_copy_2_continuation() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_POWER_OF_CRYSTALS), CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+        state.players[0].pending.active = Some(ActivePending::MaximalEffect(
+            mk_types::pending::PendingMaximalEffect {
+                source_card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+                multiplier: 2,
+                effect_kind: EffectMode::Powered,
+            },
+        ));
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveMaximalEffect { hand_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        // Copy 1 base choice: continuation holds copy 1 set 1 + copy 2 PowerOfCrystalsPowered
+        let Some(ActivePending::Choice(c1_base)) = &state.players[0].pending.active else {
+            panic!("Expected copy 1 base choice pending");
+        };
+        assert_eq!(c1_base.continuation.len(), 2);
+        assert!(matches!(c1_base.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(
+            c1_base.continuation[1].effect,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 }
+        ));
+
+        // Copy 1 base -> Move 4
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        // Copy 1 set 1 -> Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+
+        // Copy 2 base choice should now be active with its own set 1 continuation
+        let Some(ActivePending::Choice(c2_base)) = &state.players[0].pending.active else {
+            panic!("Expected copy 2 base choice pending");
+        };
+        assert!(matches!(c2_base.options[0], CardEffect::GainMove { amount: 4 }));
+        assert_eq!(c2_base.continuation.len(), 1);
+
+        // Copy 2 base -> Move 4, set 1 -> Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 12);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_independent_mixed_choices_with_undo() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_RAGE),
+        ];
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let effect = mk_data::cards::get_card(CARD_POWER_OF_CRYSTALS)
+            .unwrap()
+            .powered_effect;
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect,
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::ChoiceInstalled
+        );
+
+        // Step 1 (base): Move 4 / Heal 2 / Draw 2
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert_eq!(c1.options.len(), 3);
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(c1.options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(c1.options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(c1.continuation.len(), 2);
+
+        // Pick Move 4 — still undoable
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 4);
+        assert!(undo.can_undo());
+
+        // Step 2 (set 1): Move 2 / Heal 1 / Draw 1
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert_eq!(c2.options.len(), 3);
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+        assert!(matches!(c2.options[2], CardEffect::DrawCards { count: 1 }));
+        assert_eq!(c2.continuation.len(), 1);
+
+        // Pick Heal 1 — heals Wound, still undoable
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(
+            !state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+        assert!(undo.can_undo());
+
+        // Step 3 (set 2): Wound is gone so only Move 2 / Draw 1 remain
+        let Some(ActivePending::Choice(c3)) = &state.players[0].pending.active else {
+            panic!("Expected set 2 choice pending");
+        };
+        assert_eq!(c3.options.len(), 2);
+        assert!(matches!(c3.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c3.options[1], CardEffect::DrawCards { count: 1 }));
+        assert!(c3.continuation.is_empty());
+
+        // Pick Draw 1 — draws 1 card and sets undo checkpoint
+        let hand_before_draw = state.players[0].hand.len();
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 4);
+        assert_eq!(state.players[0].hand.len(), hand_before_draw + 1);
+        assert!(!undo.can_undo());
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_concentration_boosts_only_base_move() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+        let raw = mk_data::cards::get_card(CARD_POWER_OF_CRYSTALS)
+            .unwrap()
+            .powered_effect;
+        let boosted = boost_card_effect(&raw, 2);
+
+        let mut queue = EffectQueue::new();
+        queue.push(boosted, Some(CardId::from(CARD_POWER_OF_CRYSTALS)));
+        let DrainResult::NeedsChoice {
+            options,
+            continuation,
+            ..
+        } = queue.drain(&mut state, 0)
+        else {
+            panic!("Expected base choice for boosted Power of Crystals");
+        };
+        assert_eq!(options.len(), 3);
+        assert!(matches!(options[0], CardEffect::GainMove { amount: 6 }));
+        assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(continuation.len(), 1);
+        match &continuation[0].effect {
+            CardEffect::Choice { options: set_opts } => {
+                assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+            }
+            other => panic!("Expected unboosted set 1 Choice, got {:?}", other),
+        }
     }
 
     #[test]

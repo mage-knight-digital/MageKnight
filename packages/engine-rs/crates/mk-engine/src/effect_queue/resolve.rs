@@ -224,7 +224,9 @@ pub(super) fn resolve_one(
             apply_rush_of_adrenaline(state, player_idx, *mode, undo)
         }
         CardEffect::PowerOfCrystalsBasic => apply_power_of_crystals_basic(state, player_idx),
-        CardEffect::PowerOfCrystalsPowered => apply_power_of_crystals_powered(state, player_idx),
+        CardEffect::PowerOfCrystalsPowered { move_boost } => {
+            apply_power_of_crystals_powered(state, player_idx, *move_boost)
+        }
         CardEffect::CrystalMasteryBasic => apply_crystal_mastery_basic(state, player_idx),
         CardEffect::CrystalMasteryPowered => apply_crystal_mastery_powered(state, player_idx),
         CardEffect::ManaStormBasic => apply_mana_storm_basic(state, player_idx, undo),

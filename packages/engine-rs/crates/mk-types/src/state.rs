@@ -434,7 +434,7 @@ fn default_fame_multiplier() -> u32 {
     1
 }
 
-fn is_zero_u32(v: &u32) -> bool {
+pub(crate) fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 

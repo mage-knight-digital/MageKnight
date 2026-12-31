@@ -2869,7 +2869,7 @@ fn training() -> CardDefinition {
 }
 
 /// Power of Crystals: Basic: gain a crystal of a color you do not have yet.
-/// Powered: outside combat, choose Move 4 (+2/set), Heal 2 (+1/set), or Draw 2 (+1/set) for each complete set of all 4 crystal colors.
+/// Powered: outside combat, choose Move 4, Heal 2, or Draw 2; then for each complete set of all 4 crystal colors in Inventory, independently choose Move 2, Heal 1, or Draw 1.
 fn power_of_crystals() -> CardDefinition {
     CardDefinition {
         id: CARD_POWER_OF_CRYSTALS,
@@ -2878,7 +2878,7 @@ fn power_of_crystals() -> CardDefinition {
         card_type: DeedCardType::AdvancedAction,
         powered_by: PoweredBy::Either(BasicManaColor::Green, BasicManaColor::Blue),
         basic_effect: CardEffect::PowerOfCrystalsBasic,
-        powered_effect: CardEffect::PowerOfCrystalsPowered,
+        powered_effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Movement, CardCategory::Healing, CardCategory::Special],

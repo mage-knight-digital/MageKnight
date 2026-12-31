@@ -1133,7 +1133,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::Sacrifice
         | CardEffect::ManaClaim { .. }
         | CardEffect::PowerOfCrystalsBasic
-        | CardEffect::PowerOfCrystalsPowered
+        | CardEffect::PowerOfCrystalsPowered { .. }
         | CardEffect::CrystalMasteryBasic
         | CardEffect::CrystalMasteryPowered
         | CardEffect::ManaStormBasic
