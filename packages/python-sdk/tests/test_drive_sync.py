@@ -341,7 +341,7 @@ class _MockDriveServer:
                             return
                         q = qs.get("q", [""])[0]
                         parent_m = re.search(r"'([^']+)' in parents", q)
-                        name_m = re.search(r"name = '((?:\\.|[^'])*)'", q)
+                        name_m = re.search(r"name = '((?:\\.|[^'\\])*)'", q)
                         mime_m = re.search(r"mimeType = '([^']+)'", q)
                         target_name = (
                             name_m.group(1).replace("\\'", "'").replace("\\\\", "\\")
