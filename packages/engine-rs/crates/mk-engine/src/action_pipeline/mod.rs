@@ -100,6 +100,22 @@ pub fn apply_checked_action(
     })
 }
 
+fn mana_curse_trigger_count(state: &GameState, player_idx: usize) -> usize {
+    let player_id = &state.players[player_idx].id;
+    state
+        .active_modifiers
+        .iter()
+        .filter(|m| {
+            matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::ManaCurse {
+                    wounded_player_ids_this_turn,
+                    ..
+                } if wounded_player_ids_this_turn.contains(player_id)
+            )
+        })
+        .count()
+}
 /// Apply a legal action to the game state.
 ///
 /// # Epoch check
@@ -139,6 +155,11 @@ pub fn apply_legal_action(
     let pre_round_phase = state.round_phase;
     let pre_in_combat = state.combat.is_some();
     let pre_in_pvp = state.pvp_combat.is_some();
+    let pre_curse_triggers = mana_curse_trigger_count(state, player_idx);
+    let pre_deck_len = state.players[player_idx].deck.len();
+    let pre_knocked_out = state.players[player_idx]
+        .flags
+        .contains(mk_types::state::PlayerFlags::KNOCKED_OUT);
 
     let mut result = match dispatch_action(state, undo_stack, player_idx, action) {
         Ok(result) => result,
@@ -197,6 +218,22 @@ pub fn apply_legal_action(
 
     if let Some(combat) = &mut state.combat {
         combat_actions::prune_defeated_attack_targets(combat);
+    }
+
+    // If a ManaCurse wound triggered during a mana spend whose internal helper did
+    // not thread `UndoStack` (e.g. ActivateUnit, Crystallize, SealGraveyard) and it
+    // drew hidden cards (Rush of Adrenaline) or newly knocked the player out
+    // (discarding private hand), escalate to a checkpoint so the reveal cannot be undone.
+    if mana_curse_trigger_count(state, player_idx) > pre_curse_triggers {
+        let post_player = &state.players[player_idx];
+        let drew_cards = post_player.deck.len() < pre_deck_len;
+        let newly_knocked_out = !pre_knocked_out
+            && post_player
+                .flags
+                .contains(mk_types::state::PlayerFlags::KNOCKED_OUT);
+        if drew_cards || newly_knocked_out {
+            undo_stack.set_checkpoint();
+        }
     }
 
     undo_tx.finish_ok(undo_stack);

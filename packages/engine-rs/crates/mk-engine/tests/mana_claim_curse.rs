@@ -1015,3 +1015,91 @@ fn mana_curse_polarization_triggers_only_on_final_spent_color() {
     );
     assert_eq!(count_wounds_in_hand(&state, 1), 1);
 }
+
+#[test]
+fn mana_curse_undo_rolls_back_wound_and_checkpoints_on_knockout_or_rush_draw() {
+    // 1. Reversible spend with no Knockout/Rush draw rolls back both wound and curse tracking.
+    let mut state = setup_2p_day();
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    state.current_player_index = 1;
+    state.players[1].pure_mana = vec![mana_token(ManaColor::Red)];
+    state.players[1].hand = vec![CardId::from(CARD_CRYSTALLIZE)];
+    apply_action(&mut state, &mut undo, 1, &play_basic(0, CARD_CRYSTALLIZE));
+    assert_eq!(count_wounds_in_hand(&state, 1), 1);
+    assert!(undo.can_undo());
+    apply_action(&mut state, &mut undo, 1, &LegalAction::Undo);
+    assert_eq!(count_wounds_in_hand(&state, 1), 0);
+    assert!(state.active_modifiers.iter().all(|m| match &m.effect {
+        ModifierEffect::ManaCurse {
+            wounded_player_ids_this_turn,
+            ..
+        } => wounded_player_ids_this_turn.is_empty(),
+        _ => true,
+    }));
+
+    // 2. Mana Curse triggered via ActivateUnit causing Knockout checkpoints undo.
+    let mut state = setup_2p_day();
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    state.current_player_index = 1;
+    let p1_id = state.players[1].id.clone();
+    state.players[1].crystals.red = 1;
+    state.players[1].units.push(red_cape_monks());
+    enter_dummy_combat(&mut state, 1);
+    let hand_limit = mk_engine::combat_resolution::printed_hand_limit(&state.players[1]);
+    if let Some(combat) = state.combat.as_deref_mut() {
+        combat
+            .wounds_to_hand_by_player
+            .insert(p1_id, hand_limit - 1);
+    }
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_MONKS_ID),
+            ability_index: 3,
+        },
+    );
+    assert!(state.players[1].flags.contains(PlayerFlags::KNOCKED_OUT));
+    assert!(!undo.can_undo());
+
+    // 3. Mana Curse triggered via ActivateUnit causing Rush of Adrenaline draw checkpoints undo.
+    let mut state = setup_2p_day();
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    state.current_player_index = 1;
+    let p1_id = state.players[1].id.clone();
+    state.players[1].crystals.red = 1;
+    state.players[1].units.push(red_cape_monks());
+    state.players[1].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+    mk_engine::modifiers::push_modifier(
+        &mut state,
+        1,
+        "rush_test",
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            player_id: p1_id,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode: mk_types::modifier::RushOfAdrenalineMode::Basic,
+            remaining_draws: 2,
+            thrown_first_wound: false,
+        },
+    );
+    enter_dummy_combat(&mut state, 1);
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_MONKS_ID),
+            ability_index: 3,
+        },
+    );
+    assert_eq!(state.players[1].deck.len(), 1);
+    assert!(!undo.can_undo());
+}
