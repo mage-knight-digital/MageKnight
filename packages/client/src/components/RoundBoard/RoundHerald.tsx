@@ -110,7 +110,9 @@ export function RoundHerald({
   }, [enterMs, exitMs, holdMs, reducedMotion]);
 
   const isNight = payload.timeOfDay === TIME_OF_DAY_NIGHT;
-  const topPx = anchorTopPx ?? computeRoundHeraldTopPx();
+  // Measure safe top anchor once per mount so entering/holding/exiting flips never trigger forced layout reads.
+  const [measuredTopPx] = useState<number>(() => anchorTopPx ?? computeRoundHeraldTopPx());
+  const topPx = anchorTopPx ?? measuredTopPx;
   const style: CSSProperties = { "--round-herald-top": `${Math.round(topPx)}px` } as CSSProperties;
 
   return (

@@ -650,11 +650,15 @@ export const CombatOverlay = memo(function CombatOverlay({
     };
   }, [interactiveTopY]);
 
+  const isCompactHeight = viewport.height <= 640;
+  const heraldBandBottom = Math.min(enemyControlsBottomY, viewport.height * 0.72);
   const heraldAnchorTopPx = Math.max(
-    phaseBottomY + 64,
+    phaseBottomY + (isCompactHeight ? 50 : 64),
     Math.min(
       viewport.height - 96,
-      Math.round((phaseBottomY + Math.min(enemyControlsBottomY, viewport.height * 0.72)) * 0.5),
+      Math.round(
+        phaseBottomY + (heraldBandBottom - phaseBottomY) * (isCompactHeight ? 0.36 : 0.5),
+      ),
     ),
   );
 

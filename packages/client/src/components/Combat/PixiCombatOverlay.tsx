@@ -151,12 +151,14 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
   const viewport = useViewport();
   const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
   const hasRevealedRef = useRef(false);
+  const lastBuiltKeyRef = useRef<string | null>(null);
   const activeTexturesRef = useRef<Texture[]>([]);
 
   useEffect(() => {
     const root = rootContainerRef.current;
     const animationManager = animManagerRef.current;
     return () => {
+      lastBuiltKeyRef.current = null;
       animationManager?.cancel("battleground-fade-in");
       if (root && !root.destroyed) {
         for (const child of root.removeChildren()) {
@@ -192,10 +194,19 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
     const animationManager = animManagerRef.current;
     if (!isReady || !root || !animationManager) return;
 
+    const buildKey = `${viewport.width}x${viewport.height}:${timeOfDay}`;
+    if (lastBuiltKeyRef.current === buildKey && activeTexturesRef.current.length > 0) {
+      return;
+    }
+
     let isActive = true;
     const shade = BATTLEGROUND_SHADES[timeOfDay];
 
     const replaceContents = (buildNext: (nextTextures: Texture[]) => void) => {
+      // Cancel any in-flight fade/unfurl before resetting root transform on resize rebuild.
+      if (hasRevealedRef.current) {
+        animationManager.cancel("battleground-fade-in");
+      }
       const nextTextures: Texture[] = [];
       const prevTextures = activeTexturesRef.current;
       if (!root.destroyed) {
@@ -208,6 +219,7 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
       }
       buildNext(nextTextures);
       activeTexturesRef.current = nextTextures;
+      lastBuiltKeyRef.current = buildKey;
       for (const texture of prevTextures) {
         if (texture !== Texture.EMPTY) texture.destroy(true);
       }

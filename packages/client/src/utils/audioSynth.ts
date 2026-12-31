@@ -1197,6 +1197,13 @@ export function triggerSynthSound(
       break;
   }
 
+  if (voiceGain.activeChildren === 0) {
+    try {
+      voiceGain.node.disconnect();
+    } catch {
+      // Ignore cleanup errors on closed context
+    }
+  }
   return true;
 }
 
