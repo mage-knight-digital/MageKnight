@@ -1405,9 +1405,12 @@ pub(crate) fn execute_regenerate(
     }
 
     // Check bonus draw: mana color matches bonus_color OR strictly lowest fame.
-    // Gold can only be spent when allowed, and then stands in for the bonus color.
-    let is_bonus_color =
-        mana_color == ManaColor::Gold || mana_color.to_basic() == Some(bonus_color);
+    // Gold (when allowed or under GoldAsAnyColor) and Black Source dice under
+    // BlackAsAnyColor stand in for the bonus color; Black tokens never do.
+    let is_bonus_color = mana_color == ManaColor::Gold
+        || mana_color.to_basic() == Some(bonus_color)
+        || (matches!(source, RegenerateManaSource::SourceDie(ManaColor::Black))
+            && crate::mana::is_black_die_wild(state, player_idx));
     let is_lowest = has_strictly_lowest_fame(state, player_idx);
 
     if is_bonus_color || is_lowest {

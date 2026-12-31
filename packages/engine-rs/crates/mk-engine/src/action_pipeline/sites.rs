@@ -881,13 +881,8 @@ pub(super) fn apply_seal_graveyard(
         ));
     }
 
-    let plan = mana::validate_mana_sources_for_costs(
-        state,
-        player_idx,
-        &[mana_source.color],
-        std::slice::from_ref(mana_source),
-    )
-    .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
+    let plan = mana::validate_any_color_mana_source(state, player_idx, mana_source)
+        .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
 
     mana::consume_mana_payment_plan(state, player_idx, &plan)
         .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;

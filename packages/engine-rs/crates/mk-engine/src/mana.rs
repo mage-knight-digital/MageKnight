@@ -603,6 +603,17 @@ pub(crate) fn has_endless_mana(state: &GameState, player_idx: usize, color: Mana
     })
 }
 
+/// Whether a Black Source die may substitute for any basic mana color.
+pub(crate) fn is_black_die_wild(state: &GameState, player_idx: usize) -> bool {
+    is_rule_active(state, player_idx, RuleOverride::BlackAsAnyColor)
+}
+
+/// Whether a Gold Source die may substitute for any basic mana color.
+pub(crate) fn is_gold_die_wild(state: &GameState, player_idx: usize) -> bool {
+    is_gold_mana_allowed(state, player_idx)
+        || is_rule_active(state, player_idx, RuleOverride::GoldAsAnyColor)
+}
+
 /// Whether a Source die face is usable under current depletion, night rules
 /// (Night round, Dungeon/Tomb combat, or Necropolis/Graveyard), and rule
 /// overrides (`AllowGoldAtNight`, `AllowBlackAtDay`).
@@ -618,6 +629,55 @@ pub(crate) fn is_die_usable_for_payment(
         || (die.color == ManaColor::Black
             && state.time_of_day == TimeOfDay::Day
             && is_night_mana_rules(state, player_idx))
+}
+
+/// Whether a Source die may pay one mana of `target_color` under current
+/// depletion, day/night/dungeon/site rules, and rule overrides.
+///
+/// `BlackAsAnyColor` and `GoldAsAnyColor` apply strictly to Source dice paying
+/// the 4 basic colors (never tokens, endless mana, or Black/Gold-specific costs).
+pub(crate) fn is_die_usable_for_color(
+    die: &SourceDie,
+    state: &GameState,
+    player_idx: usize,
+    target_color: ManaColor,
+) -> bool {
+    match die.color {
+        ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White => {
+            die.color == target_color && !die.is_depleted
+        }
+        ManaColor::Gold => {
+            if target_color.is_basic() {
+                is_gold_die_wild(state, player_idx)
+                    && (!die.is_depleted
+                        || is_rule_active(state, player_idx, RuleOverride::AllowGoldAtNight)
+                        || is_rule_active(state, player_idx, RuleOverride::GoldAsAnyColor))
+            } else {
+                target_color == ManaColor::Gold && is_die_usable_for_payment(die, state, player_idx)
+            }
+        }
+        ManaColor::Black => {
+            if target_color.is_basic() {
+                is_black_die_wild(state, player_idx)
+            } else {
+                target_color == ManaColor::Black
+                    && is_die_usable_for_payment(die, state, player_idx)
+            }
+        }
+    }
+}
+
+/// Whether a Source die may pay any single-mana "any color" consumer
+/// (e.g. Seal Graveyard, Regenerate, Gold Magical Seal).
+pub(crate) fn is_die_usable_for_any_color(
+    die: &SourceDie,
+    state: &GameState,
+    player_idx: usize,
+) -> bool {
+    is_die_usable_for_payment(die, state, player_idx)
+        || (die.color == ManaColor::Black && is_black_die_wild(state, player_idx))
+        || (die.color == ManaColor::Gold
+            && is_rule_active(state, player_idx, RuleOverride::GoldAsAnyColor))
 }
 
 /// A concrete mana source selected to pay one unit of mana.
@@ -636,9 +696,11 @@ pub(crate) fn is_die_usable_for_payment(
 /// 3. Gold wild token (basic colors only, when Gold is allowed; restricted first)
 /// 4. Matching-color shared Source die (in the common Source pool)
 /// 5. Matching-color reserved Mana Steal die
-/// 6. Gold wild shared Source die (basic colors only, when Gold is allowed)
-/// 7. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed)
-/// 8. Matching-color crystal (permanent inventory preserved last)
+/// 6. Gold wild shared Source die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
+/// 7. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
+/// 8. Black wild shared Source die (basic colors only, when `BlackAsAnyColor` is active)
+/// 9. Black wild reserved Mana Steal die (basic colors only, when `BlackAsAnyColor` is active)
+/// 10. Matching-color crystal (permanent inventory preserved last)
 ///
 /// Keeping payment automatic avoids changing `LegalAction` / WebSocket schemas,
 /// preserves RL action encoding and trained checkpoints, and avoids multiplying
@@ -764,15 +826,16 @@ fn find_unused_token(
 fn find_unused_die<'a>(
     state: &'a GameState,
     player_idx: usize,
-    color: ManaColor,
+    die_color: ManaColor,
+    target_color: ManaColor,
     shared_budget: SourceDiceBudget,
     in_source_only: bool,
     used_die_ids: &[SourceDieId],
 ) -> Option<&'a SourceDie> {
     spendable_source_dice(state, player_idx, shared_budget).find(|die| {
-        die.color == color
+        die.color == die_color
             && is_in_source(state, die) == in_source_only
-            && is_die_usable_for_payment(die, state, player_idx)
+            && is_die_usable_for_color(die, state, player_idx, target_color)
             && !used_die_ids.contains(&die.id)
     })
 }
@@ -840,11 +903,13 @@ enum PaymentCategory {
     MatchingStolenDie,
     GoldSharedDie,
     GoldStolenDie,
+    BlackSharedDie,
+    BlackStolenDie,
     MatchingCrystal,
 }
 
 /// The single source of truth for automatic mana payment priority.
-const PAYMENT_PRIORITY: [PaymentCategory; 8] = [
+const PAYMENT_PRIORITY: [PaymentCategory; 10] = [
     PaymentCategory::Endless,
     PaymentCategory::MatchingToken,
     PaymentCategory::GoldToken,
@@ -852,6 +917,8 @@ const PAYMENT_PRIORITY: [PaymentCategory; 8] = [
     PaymentCategory::MatchingStolenDie,
     PaymentCategory::GoldSharedDie,
     PaymentCategory::GoldStolenDie,
+    PaymentCategory::BlackSharedDie,
+    PaymentCategory::BlackStolenDie,
     PaymentCategory::MatchingCrystal,
 ];
 
@@ -892,13 +959,17 @@ fn payment_candidates<'a, 's>(
     state: &'a GameState,
     player_idx: usize,
     needed: ManaColor,
-    gold_allowed: bool,
+    allow_wild: bool,
     search: &'s PaymentSearchState,
 ) -> impl Iterator<Item = (BorrowedManaPayment<'a>, bool)> + use<'a, 's> {
     let player = &state.players[player_idx];
-    let allow_gold_wild = needed.is_basic() && gold_allowed;
-    let allow_gold_die_wild =
-        allow_gold_wild && !is_gold_die_blocked_for_color(state, needed, &search.used_die_ids);
+    let allow_gold_token_wild = allow_wild && needed.is_basic() && is_gold_mana_allowed(state, player_idx);
+    let allow_gold_die_wild = allow_wild
+        && needed.is_basic()
+        && is_gold_die_wild(state, player_idx)
+        && !is_gold_die_blocked_for_color(state, needed, &search.used_die_ids);
+    let allow_black_die_wild =
+        allow_wild && needed.is_basic() && is_black_die_wild(state, player_idx);
     let shared_budget = search.shared_dice_budget;
 
     let token = move |color: ManaColor| {
@@ -913,6 +984,7 @@ fn payment_candidates<'a, 's>(
             state,
             player_idx,
             color,
+            needed,
             shared_budget,
             shared,
             &search.used_die_ids,
@@ -932,15 +1004,23 @@ fn payment_candidates<'a, 's>(
             PaymentCategory::Endless => has_endless_mana(state, player_idx, needed)
                 .then_some((BorrowedManaPayment::Endless(needed), false)),
             PaymentCategory::MatchingToken => token(needed),
-            PaymentCategory::GoldToken => allow_gold_wild.then(|| token(ManaColor::Gold)).flatten(),
+            PaymentCategory::GoldToken => allow_gold_token_wild
+                .then(|| token(ManaColor::Gold))
+                .flatten(),
             PaymentCategory::MatchingSharedDie => die(needed, true),
             PaymentCategory::MatchingStolenDie => die(needed, false),
-            PaymentCategory::GoldSharedDie => {
-                allow_gold_die_wild.then(|| die(ManaColor::Gold, true)).flatten()
-            }
-            PaymentCategory::GoldStolenDie => {
-                allow_gold_die_wild.then(|| die(ManaColor::Gold, false)).flatten()
-            }
+            PaymentCategory::GoldSharedDie => allow_gold_die_wild
+                .then(|| die(ManaColor::Gold, true))
+                .flatten(),
+            PaymentCategory::GoldStolenDie => allow_gold_die_wild
+                .then(|| die(ManaColor::Gold, false))
+                .flatten(),
+            PaymentCategory::BlackSharedDie => allow_black_die_wild
+                .then(|| die(ManaColor::Black, true))
+                .flatten(),
+            PaymentCategory::BlackStolenDie => allow_black_die_wild
+                .then(|| die(ManaColor::Black, false))
+                .flatten(),
             PaymentCategory::MatchingCrystal => to_basic_mana_color(needed)
                 .filter(|&basic| {
                     crystal_count(&player.crystals, basic)
@@ -993,13 +1073,14 @@ pub(crate) fn can_afford_for_current_mode(
 }
 
 /// Source dice the player may spend right now: within the shared Source budget
-/// (or a reserved Mana Steal die) and usable under depletion and night rules.
+/// (or a reserved Mana Steal die) and usable under depletion, night rules, and
+/// `BlackAsAnyColor` / `GoldAsAnyColor` overrides.
 pub(crate) fn usable_source_dice(
     state: &GameState,
     player_idx: usize,
 ) -> impl Iterator<Item = &SourceDie> {
     spendable_source_dice(state, player_idx, source_dice_budget(state, player_idx))
-        .filter(move |die| is_die_usable_for_payment(die, state, player_idx))
+        .filter(move |die| is_die_usable_for_any_color(die, state, player_idx))
 }
 
 /// Deduplicated single-mana sources spendable right now (endless mana/tokens,
@@ -1109,7 +1190,7 @@ fn search_mana_payment(
         return false;
     }
 
-    let candidates: Vec<_> = payment_candidates(state, player_idx, needed, gold_allowed, search)
+    let candidates: Vec<_> = payment_candidates(state, player_idx, needed, true, search)
         .map(|(candidate, uses_shared_die)| (candidate.into_owned(), uses_shared_die))
         .collect();
     for (candidate, uses_shared_die) in candidates {
@@ -1203,7 +1284,7 @@ pub(crate) fn mana_payment_options(
         return Vec::new();
     }
     let search = PaymentSearchState::new(state, player_idx, 0);
-    let options = payment_candidates(state, player_idx, color, gold_allowed, &search)
+    let options = payment_candidates(state, player_idx, color, true, &search)
         .map(|(source, _)| source.into_owned())
         .collect();
     options
@@ -1211,11 +1292,10 @@ pub(crate) fn mana_payment_options(
 
 /// Select the highest-priority mana source to pay a single `color`, short-circuiting
 /// on the first eligible source with zero heap allocations.
-fn select_borrowed_mana_payment_with_gold_wild(
+fn select_borrowed_mana_payment(
     state: &GameState,
     player_idx: usize,
     color: ManaColor,
-    allow_gold_wild: bool,
 ) -> Option<BorrowedManaPayment<'_>> {
     let gold_allowed = is_gold_mana_allowed(state, player_idx);
     if !is_color_spendable(color, gold_allowed, is_black_mana_allowed(state, player_idx)) {
@@ -1223,16 +1303,58 @@ fn select_borrowed_mana_payment_with_gold_wild(
     }
     // Capacity 0: no heap allocation.
     let search = PaymentSearchState::new(state, player_idx, 0);
-    let best = payment_candidates(
-        state,
-        player_idx,
-        color,
-        allow_gold_wild && gold_allowed,
-        &search,
-    )
-    .next()
-    .map(|(payment, _)| payment);
+    let best = payment_candidates(state, player_idx, color, true, &search)
+        .next()
+        .map(|(payment, _)| payment);
     best
+}
+
+/// Select the highest-priority direct mana source matching `color` exactly
+/// (no wild substitution for basic colors), honoring day/night rules and
+/// allowing wild Black/Gold Source dice under `BlackAsAnyColor` / `GoldAsAnyColor`
+/// to pay their own color slot (used by Gold Magical Seal).
+fn select_borrowed_direct_mana_payment(
+    state: &GameState,
+    player_idx: usize,
+    color: ManaColor,
+) -> Option<BorrowedManaPayment<'_>> {
+    let gold_allowed = is_gold_mana_allowed(state, player_idx);
+    let black_allowed = is_black_mana_allowed(state, player_idx);
+    if is_color_spendable(color, gold_allowed, black_allowed) {
+        // Capacity 0: no heap allocation.
+        let search = PaymentSearchState::new(state, player_idx, 0);
+        return payment_candidates(state, player_idx, color, false, &search)
+            .next()
+            .map(|(payment, _)| payment);
+    }
+    let die_wild = match color {
+        ManaColor::Black => is_black_die_wild(state, player_idx),
+        ManaColor::Gold => is_rule_active(state, player_idx, RuleOverride::GoldAsAnyColor),
+        _ => false,
+    };
+    if !die_wild {
+        return None;
+    }
+    // Capacity 0: no heap allocation.
+    let search = PaymentSearchState::new(state, player_idx, 0);
+    let shared_budget = search.shared_dice_budget;
+    let find_wild_die = |shared: bool| {
+        if shared && !shared_budget.can_spend(color) {
+            return None;
+        }
+        spendable_source_dice(state, player_idx, shared_budget)
+            .find(|die| {
+                die.color == color
+                    && is_in_source(state, die) == shared
+                    && is_die_usable_for_any_color(die, state, player_idx)
+                    && !search.used_die_ids.contains(&die.id)
+            })
+            .map(|die| BorrowedManaPayment::Die {
+                die_id: &die.id,
+                color: die.color,
+            })
+    };
+    find_wild_die(true).or_else(|| find_wild_die(false))
 }
 
 /// Select the highest-priority owned mana source to pay a single `color`.
@@ -1241,18 +1363,19 @@ pub(crate) fn select_mana_payment(
     player_idx: usize,
     color: ManaColor,
 ) -> Option<ManaPaymentSource> {
-    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, true)
-        .map(BorrowedManaPayment::into_owned)
+    select_borrowed_mana_payment(state, player_idx, color).map(BorrowedManaPayment::into_owned)
 }
 
 /// Select the highest-priority direct mana source matching `color` exactly
-/// (no Gold-as-wild substitution for basic colors), honoring day/night rules.
+/// (no wild substitution for basic colors), honoring day/night rules and
+/// allowing wild Black/Gold Source dice under `BlackAsAnyColor` / `GoldAsAnyColor`
+/// to pay their own color slot (used by Gold Magical Seal).
 pub(crate) fn select_direct_mana_payment(
     state: &GameState,
     player_idx: usize,
     color: ManaColor,
 ) -> Option<ManaPaymentSource> {
-    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, false)
+    select_borrowed_direct_mana_payment(state, player_idx, color)
         .map(BorrowedManaPayment::into_owned)
 }
 
@@ -1262,12 +1385,12 @@ pub(crate) fn has_direct_mana_source(
     player_idx: usize,
     color: ManaColor,
 ) -> bool {
-    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, false).is_some()
+    select_borrowed_direct_mana_payment(state, player_idx, color).is_some()
 }
 
 /// Check if a player can afford a single mana cost of `color` (zero heap allocations).
 pub(crate) fn can_afford_mana_cost(state: &GameState, player_idx: usize, color: ManaColor) -> bool {
-    select_borrowed_mana_payment_with_gold_wild(state, player_idx, color, true).is_some()
+    select_borrowed_mana_payment(state, player_idx, color).is_some()
 }
 
 /// Check if a player can afford all `costs` simultaneously.
@@ -1379,9 +1502,84 @@ pub(crate) fn consume_mana_costs(
     consume_mana_payment_plan(state, player_idx, &plan).ok()
 }
 
+fn validate_source_die(
+    state: &GameState,
+    player_idx: usize,
+    source: &ManaSourceInfo,
+    shared_budget: &mut SourceDiceBudget,
+    used_die_ids: &mut Vec<SourceDieId>,
+) -> Result<ManaPaymentSource, String> {
+    let die_id = source
+        .die_id
+        .as_deref()
+        .ok_or_else(|| "missing die_id for Source die payment".to_string())?;
+    let die = spendable_source_dice(state, player_idx, *shared_budget)
+        .find(|d| d.id.as_str() == die_id)
+        .ok_or_else(|| format!("Source die '{die_id}' is not spendable"))?;
+    if used_die_ids.contains(&die.id) {
+        return Err(format!("Source die '{die_id}' specified more than once"));
+    }
+    if die.color != source.color {
+        return Err(format!(
+            "Source die '{die_id}' color {:?} does not match {:?}",
+            die.color, source.color
+        ));
+    }
+    if !is_die_usable_for_any_color(die, state, player_idx) {
+        return Err(format!("Source die '{die_id}' is depleted"));
+    }
+    if is_in_source(state, die) {
+        *shared_budget = shared_budget
+            .spend(die.color)
+            .ok_or_else(|| "shared Source die budget exceeded".to_string())?;
+    }
+    used_die_ids.push(die.id.clone());
+    Ok(ManaPaymentSource::Die {
+        die_id: die.id.clone(),
+        color: die.color,
+    })
+}
+
+/// Validate a single mana source for an "any color" cost (e.g. Seal Graveyard),
+/// allowing wild Black/Gold Source dice under `BlackAsAnyColor` / `GoldAsAnyColor`
+/// without falsely rejecting them via literal-color or Friendly Mana checks.
+pub(crate) fn validate_any_color_mana_source(
+    state: &GameState,
+    player_idx: usize,
+    source: &ManaSourceInfo,
+) -> Result<Vec<ManaPaymentSource>, String> {
+    let wild_override_die = source.source_type == ManaSourceType::Die
+        && ((source.color == ManaColor::Gold
+            && !is_gold_mana_allowed(state, player_idx)
+            && is_rule_active(state, player_idx, RuleOverride::GoldAsAnyColor))
+            || (source.color == ManaColor::Black
+                && !is_black_mana_allowed(state, player_idx)
+                && is_black_die_wild(state, player_idx)));
+    if wild_override_die {
+        let mut shared_budget = source_dice_budget(state, player_idx);
+        let mut used_die_ids = Vec::with_capacity(1);
+        return validate_source_die(
+            state,
+            player_idx,
+            source,
+            &mut shared_budget,
+            &mut used_die_ids,
+        )
+        .map(|payment| vec![payment]);
+    }
+    validate_mana_sources_for_costs(
+        state,
+        player_idx,
+        &[source.color],
+        std::slice::from_ref(source),
+    )
+}
+
 /// Validate that `sources` are distinct, currently spendable under day/night and
 /// Source die budget rules, and cover `costs` (with Gold wild covering basic
-/// colors when allowed). Returns a concrete plan for [`consume_mana_payment_plan`].
+/// colors when allowed or under `GoldAsAnyColor`, and Black Source dice covering
+/// basic colors under `BlackAsAnyColor`). Returns a concrete plan for
+/// [`consume_mana_payment_plan`].
 pub(crate) fn validate_mana_sources_for_costs(
     state: &GameState,
     player_idx: usize,
@@ -1398,6 +1596,8 @@ pub(crate) fn validate_mana_sources_for_costs(
 
     let gold_allowed = is_gold_mana_allowed(state, player_idx);
     let black_allowed = is_black_mana_allowed(state, player_idx);
+    let gold_die_wild = is_gold_die_wild(state, player_idx);
+    let black_die_wild = is_black_die_wild(state, player_idx);
     let player = &state.players[player_idx];
 
     let mut used_token_indices: Vec<usize> = Vec::with_capacity(sources.len());
@@ -1409,6 +1609,7 @@ pub(crate) fn validate_mana_sources_for_costs(
     let mut provided = [0usize; 6];
     let mut gold_tokens_used = 0usize;
     let mut gold_dice_used = 0usize;
+    let mut black_dice_used = 0usize;
     let color_slot = |c: ManaColor| match c {
         ManaColor::Red => 0,
         ManaColor::Blue => 1,
@@ -1419,10 +1620,13 @@ pub(crate) fn validate_mana_sources_for_costs(
     };
 
     for source in sources {
-        if source.color == ManaColor::Gold && !gold_allowed {
+        let is_wild_die = source.source_type == ManaSourceType::Die
+            && ((source.color == ManaColor::Gold && gold_die_wild)
+                || (source.color == ManaColor::Black && black_die_wild));
+        if source.color == ManaColor::Gold && !gold_allowed && !is_wild_die {
             return Err("Gold mana cannot be used under current night mana rules".into());
         }
-        if source.color == ManaColor::Black && !black_allowed {
+        if source.color == ManaColor::Black && !black_allowed && !is_wild_die {
             return Err("Black mana cannot be used during Day without an override".into());
         }
 
@@ -1457,38 +1661,19 @@ pub(crate) fn validate_mana_sources_for_costs(
                 plan.push(ManaPaymentSource::Crystal(basic));
             }
             ManaSourceType::Die => {
-                let die_id = source
-                    .die_id
-                    .as_deref()
-                    .ok_or_else(|| "missing die_id for Source die payment".to_string())?;
-                let die = spendable_source_dice(state, player_idx, shared_budget)
-                    .find(|d| d.id.as_str() == die_id)
-                    .ok_or_else(|| format!("Source die '{die_id}' is not spendable"))?;
-                if used_die_ids.contains(&die.id) {
-                    return Err(format!("Source die '{die_id}' specified more than once"));
-                }
-                if die.color != source.color {
-                    return Err(format!(
-                        "Source die '{die_id}' color {:?} does not match {:?}",
-                        die.color, source.color
-                    ));
-                }
-                if !is_die_usable_for_payment(die, state, player_idx) {
-                    return Err(format!("Source die '{die_id}' is depleted"));
-                }
-                if is_in_source(state, die) {
-                    shared_budget = shared_budget
-                        .spend(die.color)
-                        .ok_or_else(|| "shared Source die budget exceeded".to_string())?;
-                }
-                if die.color == ManaColor::Gold {
+                let payment = validate_source_die(
+                    state,
+                    player_idx,
+                    source,
+                    &mut shared_budget,
+                    &mut used_die_ids,
+                )?;
+                if source.color == ManaColor::Gold {
                     gold_dice_used += 1;
+                } else if source.color == ManaColor::Black {
+                    black_dice_used += 1;
                 }
-                used_die_ids.push(die.id.clone());
-                plan.push(ManaPaymentSource::Die {
-                    die_id: die.id.clone(),
-                    color: die.color,
-                });
+                plan.push(payment);
             }
         }
 
@@ -1506,12 +1691,17 @@ pub(crate) fn validate_mana_sources_for_costs(
         required[color_slot(cost)] += 1;
     }
 
-    // Black costs require exact Black sources; Gold cannot substitute for Black.
-    if provided[5] != required[5] {
+    // Black costs require exact Black sources; any surplus Black may only come
+    // from Black Source dice under BlackAsAnyColor and may only cover basic costs.
+    if provided[5] < required[5] {
+        return Err("Black mana sources do not match required Black cost".into());
+    }
+    let black_wild_surplus = provided[5] - required[5];
+    if black_wild_surplus > 0 && (!black_die_wild || black_wild_surplus > black_dice_used) {
         return Err("Black mana sources do not match required Black cost".into());
     }
 
-    // Check basic color coverage and remaining Gold wild budget.
+    // Check basic color coverage and remaining wild budget.
     const BASIC_COLORS: [ManaColor; 4] = [
         ManaColor::Red,
         ManaColor::Blue,
@@ -1531,12 +1721,16 @@ pub(crate) fn validate_mana_sources_for_costs(
         }
     }
 
-    // Explicit Gold costs plus basic shortfalls must equal provided Gold.
-    if provided[4] != required[4] + basic_shortfall {
+    // Explicit Gold costs must be covered by Gold; wild Gold + wild Black dice
+    // must exactly cover basic shortfalls.
+    let gold_surplus = provided[4]
+        .checked_sub(required[4])
+        .ok_or_else(|| "provided Gold mana does not match required cost".to_string())?;
+    if gold_surplus + black_wild_surplus != basic_shortfall {
         return Err("provided Gold mana does not match required cost".into());
     }
 
-    if gold_dice_used > 0 && blocked_shortfall > gold_tokens_used {
+    if gold_dice_used > 0 && blocked_shortfall > gold_tokens_used + black_wild_surplus {
         return Err(
             "Friendly Mana: cannot use Gold die while an unused matching-color die is in the Source"
                 .into(),
@@ -2010,5 +2204,179 @@ mod tests {
             &[gold_1_info, gold_2_info],
         )
         .is_err());
+    }
+
+    #[test]
+    fn wild_color_overrides_multi_cost_friendly_mana_and_isolation() {
+        const DIE_RED_1: &str = "die_red_1";
+        const DIE_GOLD_1: &str = "die_gold_1";
+        const DIE_GOLD_2: &str = "die_gold_2";
+        const DIE_BLACK_1: &str = "die_black_1";
+        const DIE_BLACK_2: &str = "die_black_2";
+
+        let die_info = |id: &str, color: ManaColor| ManaSourceInfo {
+            source_type: ManaSourceType::Die,
+            color,
+            die_id: Some(id.into()),
+        };
+        let push_rule = |state: &mut GameState, id: &str, rule: RuleOverride| {
+            let pid = state.players[0].id.clone();
+            state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+                id: mk_types::ids::ModifierId::from(id),
+                source: ModifierSource::Card {
+                    card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MANA_STORM),
+                    player_id: pid.clone(),
+                },
+                duration: mk_types::modifier::ModifierDuration::Turn,
+                scope: mk_types::modifier::ModifierScope::SelfScope,
+                effect: ModifierEffect::RuleOverride { rule },
+                created_at_round: state.round,
+                created_by_player_id: pid,
+            });
+        };
+
+        // 1. Friendly Mana + Day + BlackAsAnyColor + GoldAsAnyColor + [Red_1, Gold_1, Black_1].
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.time_of_day = TimeOfDay::Day;
+        state.scenario_config.friendly_mana = true;
+        state.source.dice = vec![
+            SourceDie { id: SourceDieId::from(DIE_RED_1), color: ManaColor::Red, is_depleted: false, taken_by_player_id: None },
+            SourceDie { id: SourceDieId::from(DIE_GOLD_1), color: ManaColor::Gold, is_depleted: false, taken_by_player_id: None },
+            SourceDie { id: SourceDieId::from(DIE_BLACK_1), color: ManaColor::Black, is_depleted: true, taken_by_player_id: None },
+        ];
+        push_rule(&mut state, "mod_black_wild", RuleOverride::BlackAsAnyColor);
+        push_rule(&mut state, "mod_gold_wild", RuleOverride::GoldAsAnyColor);
+        push_rule(&mut state, "mod_extra_1", RuleOverride::ExtraSourceDie);
+
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red],
+            &[die_info(DIE_GOLD_1, ManaColor::Gold)],
+        )
+        .is_err());
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red],
+            &[die_info(DIE_BLACK_1, ManaColor::Black)],
+        )
+        .is_ok());
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Blue],
+            &[die_info(DIE_BLACK_1, ManaColor::Black), die_info(DIE_GOLD_1, ManaColor::Gold)],
+        )
+        .is_ok());
+        // Wild Black die cannot satisfy an explicit Gold cost during Day.
+        assert!(validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Gold],
+            &[die_info(DIE_BLACK_1, ManaColor::Black)],
+        )
+        .is_err());
+
+        // 2. Night multi-cost [Red, Blue, Green, White] with 2 Gold + 2 Black Source dice.
+        let mut night = create_solo_game(42, Hero::Arythea);
+        night.time_of_day = TimeOfDay::Night;
+        night.source.dice = vec![
+            SourceDie { id: SourceDieId::from(DIE_GOLD_1), color: ManaColor::Gold, is_depleted: true, taken_by_player_id: None },
+            SourceDie { id: SourceDieId::from(DIE_GOLD_2), color: ManaColor::Gold, is_depleted: true, taken_by_player_id: None },
+            SourceDie { id: SourceDieId::from(DIE_BLACK_1), color: ManaColor::Black, is_depleted: false, taken_by_player_id: None },
+            SourceDie { id: SourceDieId::from(DIE_BLACK_2), color: ManaColor::Black, is_depleted: false, taken_by_player_id: None },
+        ];
+        push_rule(&mut night, "mod_black_wild", RuleOverride::BlackAsAnyColor);
+        push_rule(&mut night, "mod_gold_wild", RuleOverride::GoldAsAnyColor);
+        for i in 0..3 {
+            push_rule(&mut night, &format!("mod_extra_{i}"), RuleOverride::ExtraSourceDie);
+        }
+        assert!(validate_mana_sources_for_costs(
+            &night,
+            0,
+            &[ManaColor::Red, ManaColor::Blue, ManaColor::Green, ManaColor::White],
+            &[
+                die_info(DIE_GOLD_1, ManaColor::Gold),
+                die_info(DIE_GOLD_2, ManaColor::Gold),
+                die_info(DIE_BLACK_1, ManaColor::Black),
+                die_info(DIE_BLACK_2, ManaColor::Black),
+            ],
+        )
+        .is_ok());
+
+        // Token isolation at Night: Gold and Black tokens cannot pay basic costs.
+        night.players[0].pure_mana = vec![
+            ManaToken { color: ManaColor::Gold, source: ManaTokenSource::Effect, cannot_power_spells: false },
+            ManaToken { color: ManaColor::Black, source: ManaTokenSource::Effect, cannot_power_spells: false },
+        ];
+        assert!(validate_mana_sources_for_costs(
+            &night,
+            0,
+            &[ManaColor::Red],
+            &[ManaSourceInfo { source_type: ManaSourceType::Token, color: ManaColor::Gold, die_id: None }],
+        )
+        .is_err());
+        assert!(validate_mana_sources_for_costs(
+            &night,
+            0,
+            &[ManaColor::Red],
+            &[ManaSourceInfo { source_type: ManaSourceType::Token, color: ManaColor::Black, die_id: None }],
+        )
+        .is_err());
+
+        // 3. Synthetically depleted Gold die during Day without GoldAsAnyColor stays rejected.
+        let mut depleted_gold_day = create_solo_game(42, Hero::Arythea);
+        depleted_gold_day.time_of_day = TimeOfDay::Day;
+        depleted_gold_day.source.dice = vec![SourceDie {
+            id: SourceDieId::from(DIE_GOLD_1),
+            color: ManaColor::Gold,
+            is_depleted: true,
+            taken_by_player_id: None,
+        }];
+        assert!(usable_source_dice(&depleted_gold_day, 0).all(|d| d.id.as_str() != DIE_GOLD_1));
+        assert!(validate_mana_sources_for_costs(
+            &depleted_gold_day,
+            0,
+            &[ManaColor::Red],
+            &[die_info(DIE_GOLD_1, ManaColor::Gold)],
+        )
+        .is_err());
+
+        // 4. Day Dungeon night-mana-rules: Gold die allowed under GoldAsAnyColor, Gold token blocked.
+        let mut dungeon = create_solo_game(42, Hero::Arythea);
+        dungeon.time_of_day = TimeOfDay::Day;
+        dungeon.combat = Some(Box::new(CombatState {
+            night_mana_rules: true,
+            ..CombatState::default()
+        }));
+        dungeon.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Gold,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        dungeon.source.dice = vec![SourceDie {
+            id: SourceDieId::from(DIE_GOLD_1),
+            color: ManaColor::Gold,
+            is_depleted: false,
+            taken_by_player_id: None,
+        }];
+        push_rule(&mut dungeon, "mod_gold_wild", RuleOverride::GoldAsAnyColor);
+        assert!(is_night_mana_rules(&dungeon, 0));
+        assert!(!is_gold_mana_allowed(&dungeon, 0));
+        assert!(validate_mana_sources_for_costs(
+            &dungeon,
+            0,
+            &[ManaColor::Green],
+            &[ManaSourceInfo { source_type: ManaSourceType::Token, color: ManaColor::Gold, die_id: None }],
+        )
+        .is_err());
+        assert!(validate_mana_sources_for_costs(
+            &dungeon,
+            0,
+            &[ManaColor::Green],
+            &[die_info(DIE_GOLD_1, ManaColor::Gold)],
+        )
+        .is_ok());
     }
 }

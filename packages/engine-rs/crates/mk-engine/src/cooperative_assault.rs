@@ -3564,8 +3564,51 @@ mod tests {
         assert!(!is_rule_active(&state, 2, RuleOverride::BlackAsAnyColor));
         assert!(!is_rule_active(&state, 2, RuleOverride::GoldAsAnyColor));
 
-        // Participant 1 spends all 4 remaining Source dice (1 base + 3 ExtraSourceDie).
-        for die_id in [DIE_1, DIE_2, DIE_3, DIE_4] {
+        // Participant 2 cannot power a card using the rerolled depleted Black die (DIE_3).
+        state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        state.players[2].pure_mana.clear();
+        state.players[2].crystals = Crystals::default();
+        let swiftness_def = mk_data::cards::get_card(CARD_SWIFTNESS).unwrap();
+        let p2_uses_black = crate::card_payment::payments(
+            &state,
+            2,
+            crate::card_payment::cost(
+                &swiftness_def,
+                mk_types::pending::EffectMode::Powered,
+                Some(BasicManaColor::White),
+            )
+            .unwrap(),
+        )
+        .any(|payment| {
+            matches!(
+                payment,
+                mk_types::pending::CardManaPayment::Single(
+                    mk_types::pending::CardManaSource::Spend(info)
+                ) if info.source_type == ManaSourceType::Die && info.die_id.as_deref() == Some(DIE_3)
+            )
+        });
+        assert!(
+            !p2_uses_black,
+            "Participant 2 must not use depleted Black die DIE_3 without BlackAsAnyColor"
+        );
+
+        // Participant 1 actually powers a card using the rerolled depleted Black die (DIE_3).
+        state.players[1].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        state.players[1].pure_mana.clear();
+        state.players[1].crystals = Crystals::default();
+        play_card(&mut state, 1, 0, true, None).unwrap();
+        resolve_mana_source_choice_if_pending(&mut state, 1, |payment| {
+            matches!(
+                payment,
+                mk_types::pending::CardManaPayment::Single(
+                    mk_types::pending::CardManaSource::Spend(info)
+                ) if info.source_type == ManaSourceType::Die && info.die_id.as_deref() == Some(DIE_3)
+            )
+        });
+        assert_eq!(find_die(&state, DIE_3).taken_by_player_id.as_ref(), Some(&p1_id));
+
+        // Participant 1 spends the remaining 3 Source dice (3 remaining of 4 allowance).
+        for die_id in [DIE_1, DIE_2, DIE_4] {
             assert!(
                 mana::spend_source_die(&mut state, 1, die_id),
                 "Participant 1 should be able to spend {die_id} with Mana Storm powered allowance"
@@ -3577,9 +3620,6 @@ mod tests {
         // FAQ S14: Participant 2 still has a 1-die budget, but 0 shared dice remain in Source.
         assert_eq!(mana::source_dice_remaining(&state, 2), 1);
         assert_eq!(mana::spendable_source_dice(&state, 2, mana::source_dice_budget(&state, 2)).count(), 0);
-        state.players[2].hand = vec![CardId::from(CARD_SWIFTNESS)];
-        state.players[2].pure_mana.clear();
-        state.players[2].crystals = Crystals::default();
         assert_eq!(
             play_card(&mut state, 2, 0, true, None).unwrap_err(),
             CardPlayError::ManaSourceRequired
