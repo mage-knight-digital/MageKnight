@@ -319,8 +319,15 @@ function traceChamferedRect(
     .closePath();
 }
 
-const ENTRY_DELAY_MS = 200;
-const ENTRY_DURATION_MS = 300;
+import {
+  computeEnemyArrivalStaggerMs,
+  ENEMY_CARD_ARRIVAL_DELAY_BASE_MS,
+  ENEMY_CARD_ARRIVAL_DURATION_MS,
+  ENEMY_CARD_ARRIVAL_LIFT_PX,
+} from "./combatTransitions";
+
+const ENTRY_DELAY_MS = ENEMY_CARD_ARRIVAL_DELAY_BASE_MS;
+const ENTRY_DURATION_MS = ENEMY_CARD_ARRIVAL_DURATION_MS;
 
 export type EnemyTraitIconKind =
   | "fortified"
@@ -398,6 +405,10 @@ interface PixiEnemyCardProps {
   hoveredEnemyId?: string | null;
   /** Optional imperative hover channel to update Band 1 Nameplate inspect glow with zero React re-renders. */
   hoveredCardBridgeRef?: MutableRefObject<((instanceId: string | null) => void) | null>;
+  /** Stable key for the current combat encounter so mid-combat rebuilds never replay card arrivals. */
+  combatSessionKey?: string;
+  /** Skip arrival animation when entering via Undo, replay scrub, or mid-progress reload. */
+  skipEntryAnimation?: boolean;
 }
 
 interface NamePlateHoverRecord {
@@ -1884,6 +1895,8 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   onEnemyHover,
   hoveredEnemyId = null,
   hoveredCardBridgeRef,
+  combatSessionKey,
+  skipEntryAnimation = false,
 }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
@@ -1927,6 +1940,13 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   });
 
   const arrivedRef = useRef<Set<string>>(new Set());
+  const seenSessionKeyRef = useRef<string | undefined>(combatSessionKey);
+  useEffect(() => {
+    if (seenSessionKeyRef.current !== combatSessionKey) {
+      seenSessionKeyRef.current = combatSessionKey;
+      arrivedRef.current.clear();
+    }
+  }, [combatSessionKey]);
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
   );
@@ -2196,7 +2216,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     const activeFortifiedTexture = isValidIconTexture(fortifiedIconTexture)
       ? fortifiedIconTexture
       : null;
-    for (const data of enemies) {
+    const staggerMs = computeEnemyArrivalStaggerMs(enemies.length);
+    for (let cardIndex = 0; cardIndex < enemies.length; cardIndex++) {
+      const data = enemies[cardIndex]!;
       const id = data.enemy.instanceId;
       const { primaryMove } = splitEnemyCardMoves(data);
       const isBlockedPhaseSeal =
@@ -2305,18 +2327,25 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
         }
       }
 
-      if (arrived.has(id) || prefersReducedMotion()) continue;
+      if (arrived.has(id) || skipEntryAnimation || prefersReducedMotion()) {
+        arrived.add(id);
+        continue;
+      }
 
+      // Mark arrived SYNCHRONOUSLY on schedule (fixes mid-combat replay bug).
+      arrived.add(id);
+      const restY = card.y;
       card.alpha = 0;
+      card.y = restY + ENEMY_CARD_ARRIVAL_LIFT_PX;
       scheduleTimeout(() => {
         if (isDestroyedRef.current || card.destroyed || !card.parent) return;
-        arrived.add(id);
         animationManager.animate(`card-entry-${id}`, card, {
           endAlpha: 1,
+          endY: restY,
           duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, ENTRY_DELAY_MS);
+      }, ENTRY_DELAY_MS + cardIndex * staggerMs);
     }
 
     if (rebuiltAny) {
@@ -2339,6 +2368,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     fortifiedIconTexture,
     buildEnemyCard,
     applyNameplateHoverHighlight,
+    skipEntryAnimation,
   ]);
 
   return null;

@@ -45,7 +45,9 @@ export type SynthSoundEvent =
   | "levelUp"
   | "offerAcquire"
   | "marchLaunch"
-  | "pageTurn";
+  | "pageTurn"
+  | "combatEnter"
+  | "combatPhaseShift";
 
 export interface PlaySoundOptions {
   /** Optional mana color pitch offset for `manaInfuse`. */
@@ -1096,6 +1098,53 @@ export function triggerSynthSound(
         attackSec: 0.008,
         decaySec: 0.082,
         gain: 0.11,
+      });
+      break;
+
+    case "combatEnter":
+      // Twin-blade unsheathe sweep (2800 -> 1100Hz) + deep leather war-drum thump (115 -> 48Hz, ~260ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 2800,
+        endFreq: 1100,
+        q: 2.4,
+        attackSec: 0.006,
+        decaySec: 0.19,
+        gain: 0.19,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 115,
+        endFreq: 48,
+        attackSec: 0.005,
+        decaySec: 0.255,
+        gain: 0.32,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.015,
+        type: "triangle",
+        startFreq: 220,
+        endFreq: 110,
+        attackSec: 0.004,
+        decaySec: 0.14,
+        gain: 0.09,
+        filterType: "lowpass",
+        filterFreq: 680,
+      });
+      break;
+
+    case "combatPhaseShift":
+      // Crisp muted brass tick signaling phase advance (~90ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "triangle",
+        startFreq: 740,
+        endFreq: 520,
+        attackSec: 0.003,
+        decaySec: 0.087,
+        gain: 0.085,
+        filterType: "bandpass",
+        filterFreq: 1200,
+        filterQ: 2.2,
       });
       break;
   }

@@ -1,0 +1,148 @@
+/* ============================================================
+   Combat Entry Clash Herald (Pass 7 W2)
+   Strictly non-blocking (pointer-events: none, z-index: 350),
+   wrapped inside fixed inset:0 overflow:hidden so scale never
+   flashes viewport scrollbars.
+   ============================================================ */
+
+.combat-clash-herald-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.combat-clash-herald {
+  position: absolute;
+  left: 50%;
+  top: var(--clash-herald-top, 34vh);
+  width: min(460px, 86vw);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] {
+  animation: clash-herald-enter 190ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.combat-clash-herald[data-herald-phase="holding"] {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.combat-clash-herald[data-herald-phase="exiting"] {
+  animation: clash-herald-exit 200ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+.combat-clash-herald__crest {
+  width: clamp(68px, 9vw, 96px);
+  height: clamp(68px, 9vw, 96px);
+  object-fit: contain;
+  filter: drop-shadow(0 8px 18px rgb(6 9 16 / 0.72));
+}
+
+.combat-clash-herald__plaque {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: min(260px, 78vw);
+  padding: 0.65rem 2.2rem 0.72rem;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 14px 24px;
+  border-image-source: var(--ui-overlay-banner);
+  border-image-slice: 24 34 24 34 fill;
+  border-image-width: 14px 24px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 8px 22px rgb(6 9 16 / 0.74));
+}
+
+.combat-clash-herald__headline {
+  margin: 0;
+  font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
+  font-size: clamp(1.35rem, 2.8vw, 2.05rem);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: 0.08em;
+  color: var(--text-primary, #f6f1db);
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.85);
+  white-space: nowrap;
+}
+
+.combat-clash-herald__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.72rem;
+  border: 1px solid var(--brass-rim, rgb(154 129 80 / 0.62));
+  border-radius: 3px;
+  background: var(--plate-surface, #1b212e);
+  font-family: var(--font-ui, "Spectral", Georgia, serif);
+  font-size: max(12px, 0.85rem);
+  font-weight: 600;
+  color: var(--text-primary, #f6f1db);
+  box-shadow: var(--elev-2);
+}
+
+.combat-clash-herald__badge img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+@keyframes clash-herald-enter {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes clash-herald-exit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) translateY(-8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-clash-herald[data-herald-phase="entering"] {
+    animation: clash-herald-reduced-in 90ms linear both;
+  }
+  .combat-clash-herald[data-herald-phase="exiting"] {
+    animation: clash-herald-reduced-out 90ms linear both;
+  }
+}
+
+@keyframes clash-herald-reduced-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes clash-herald-reduced-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root[data-software-webgl="true"] .combat-clash-herald__crest,
+:root[data-software-webgl="true"] .combat-clash-herald__plaque {
+  filter: none;
+}

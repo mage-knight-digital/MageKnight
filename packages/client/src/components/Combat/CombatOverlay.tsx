@@ -39,6 +39,17 @@ import {
   estimatePhaseTrackBottom,
   getEnemyRow,
 } from "./combatLayout";
+import { CombatClashHerald } from "./CombatClashHerald";
+import {
+  COMBAT_PHASE_BOTTOM_CSS_VAR,
+  computeCombatSessionKey,
+  DEV_COMBAT_TRANSITION_CLASH,
+  getClashHeraldCopy,
+  shouldSuppressCombatEntry,
+  subscribeDevCombatTransitionPreview,
+} from "./combatTransitions";
+import { playSound } from "../../utils/audioManager";
+import { SESSION_MODE_REPLAY } from "../../rust/types";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import {
@@ -113,7 +124,7 @@ export const CombatOverlay = memo(function CombatOverlay({
   isOfferViewVisible = false,
 }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { state, sendAction, legalActions } = useGame();
+  const { state, sendAction, legalActions, events, sessionMode } = useGame();
   const cardInteraction = useContext(CardInteractionContext);
   const cardInteractionState = cardInteraction?.state ?? { type: CARD_INTERACTION_STATE_IDLE };
   const cardInteractionDispatch = cardInteraction?.dispatch;
@@ -553,16 +564,111 @@ export const CombatOverlay = memo(function CombatOverlay({
     return summary.totalDamage > 0 ? summary : null;
   }, [phase, combat]);
 
+  const isReplayMode = sessionMode === SESSION_MODE_REPLAY;
+  const combatSessionKey = useMemo(() => computeCombatSessionKey(combat), [combat]);
+  const [entryState, setEntryState] = useState<{
+    readonly sessionKey: string;
+    readonly skipEntry: boolean;
+    readonly showHerald: boolean;
+    readonly heraldSeq: number;
+    readonly headline: string;
+    readonly badge: string | null;
+  }>(() => {
+    const skip = shouldSuppressCombatEntry({ combat, events, isReplay: isReplayMode });
+    const copy = getClashHeraldCopy(combat);
+    return {
+      sessionKey: combatSessionKey,
+      skipEntry: skip,
+      showHerald: !skip,
+      heraldSeq: skip ? 0 : 1,
+      headline: copy.headline,
+      badge: copy.badge,
+    };
+  });
+
+  if (entryState.sessionKey !== combatSessionKey) {
+    const skip = shouldSuppressCombatEntry({ combat, events, isReplay: isReplayMode });
+    const copy = getClashHeraldCopy(combat);
+    setEntryState({
+      sessionKey: combatSessionKey,
+      skipEntry: skip,
+      showHerald: !skip,
+      heraldSeq: entryState.heraldSeq + (skip ? 0 : 1),
+      headline: copy.headline,
+      badge: copy.badge,
+    });
+  }
+
+  const lastPlayedEnterSeqRef = useRef(0);
+  useEffect(() => {
+    if (!entryState.showHerald || entryState.heraldSeq === 0) return;
+    if (lastPlayedEnterSeqRef.current === entryState.heraldSeq) return;
+    lastPlayedEnterSeqRef.current = entryState.heraldSeq;
+    playSound("combatEnter");
+  }, [entryState.showHerald, entryState.heraldSeq]);
+
+  const combatRef = useRef(combat);
+  useEffect(() => {
+    combatRef.current = combat;
+  }, [combat]);
+
+  // Listen for PlaytestTab's dev-only Clash Herald preview trigger.
+  useEffect(() => {
+    return subscribeDevCombatTransitionPreview((kind) => {
+      if (kind !== DEV_COMBAT_TRANSITION_CLASH) return;
+      const copy = getClashHeraldCopy(combatRef.current);
+      setEntryState((prev) => ({
+        ...prev,
+        showHerald: true,
+        heraldSeq: prev.heraldSeq + 1,
+        headline: copy.headline,
+        badge: copy.badge,
+      }));
+    });
+  }, []);
+
+  const handleDismissHerald = useCallback(() => {
+    setEntryState((prev) => (prev.showHerald ? { ...prev, showHerald: false } : prev));
+  }, []);
+
   const topHud = useTopHudGap(Boolean(interactiveCombat));
-  const interactiveTopY = (measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport)) + 8;
+  const phaseBottomY = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
+  const interactiveTopY = phaseBottomY + 8;
   const interactiveBannerStyle = {
     top: `${interactiveTopY}px`,
     left: `${topHud.gap.center}px`,
     maxWidth: `${topHud.gap.width}px`,
   };
 
+  // Publish measured PhaseTrack bottom so InteractiveCombatBanner never overlaps at 1280x600/960x640.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.style.setProperty(COMBAT_PHASE_BOTTOM_CSS_VAR, `${interactiveTopY + 4}px`);
+    return () => {
+      root.style.removeProperty(COMBAT_PHASE_BOTTOM_CSS_VAR);
+    };
+  }, [interactiveTopY]);
+
+  const heraldAnchorTopPx = Math.max(
+    phaseBottomY + 64,
+    Math.min(
+      viewport.height - 96,
+      Math.round((phaseBottomY + Math.min(enemyControlsBottomY, viewport.height * 0.72)) * 0.5),
+    ),
+  );
+
   return (
     <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
+      {entryState.showHerald && (
+        <CombatClashHerald
+          key={`herald-${entryState.heraldSeq}`}
+          headline={entryState.headline}
+          badge={entryState.badge}
+          anchorTopPx={heraldAnchorTopPx}
+          onDone={handleDismissHerald}
+        />
+      )}
       <PixiScreenEffects
         activeEffect={effect}
         effectKey={count}
@@ -654,6 +760,8 @@ export const CombatOverlay = memo(function CombatOverlay({
         effectKey={count}
         hoveredTarget={focusedTokenPreview}
         hoveredBridgeRef={hoveredTokenBridgeRef}
+        combatSessionKey={combatSessionKey}
+        skipEntryAnimation={entryState.skipEntry}
       />
       <PixiEnemyCard
         enemies={cards}
@@ -664,6 +772,8 @@ export const CombatOverlay = memo(function CombatOverlay({
         onEnemyHover={handleEnemyInspectHover}
         hoveredEnemyId={focusedDetailEnemyId}
         hoveredCardBridgeRef={hoveredCardBridgeRef}
+        combatSessionKey={combatSessionKey}
+        skipEntryAnimation={entryState.skipEntry}
       />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}

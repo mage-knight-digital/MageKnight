@@ -1,4 +1,4 @@
-import { memo, type CSSProperties, type Ref } from "react";
+import { memo, useEffect, useRef, type CSSProperties, type Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -7,6 +7,7 @@ import {
   formatCombatPhase,
   type CombatPhase,
 } from "@mage-knight/shared";
+import { playSound } from "../../utils/audioManager";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
 import { GameIcon } from "../Icons";
 import {
@@ -102,6 +103,14 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   trackRef,
 }: CombatPhaseTrackProps) {
   const { gap } = useTopHudGap(true);
+  const prevPhaseRef = useRef<CombatPhase>(phase);
+  useEffect(() => {
+    if (prevPhaseRef.current === phase) return;
+    prevPhaseRef.current = phase;
+    if (!isWon) {
+      playSound("combatPhaseShift");
+    }
+  }, [phase, isWon]);
   const steps = isGhostlyAttack
     ? PHASE_STEPS.filter((step) => step.phase !== COMBAT_PHASE_ATTACK)
     : PHASE_STEPS;
@@ -160,7 +169,11 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
         })}
       </ol>
       <div className="phase-track__sub">
-        <p className="phase-track__instruction" aria-live="polite">
+        <p
+          key={isWon ? "won" : phase}
+          className="phase-track__instruction phase-track__instruction--fade"
+          aria-live="polite"
+        >
           {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
           {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
         </p>

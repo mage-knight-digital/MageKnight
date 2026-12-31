@@ -108,6 +108,8 @@ const defaultAssignments: Record<SoundEvent, SoundAssignment> = {
   offerAcquire: { soundIds: [], volume: 1.0 },
   marchLaunch: { soundIds: [], volume: 1.0 },
   pageTurn: { soundIds: [], volume: 1.0 },
+  combatEnter: { soundIds: [], volume: 1.0 },
+  combatPhaseShift: { soundIds: [], volume: 1.0 },
 };
 
 function cloneAssignments(): Record<SoundEvent, SoundAssignment> {

@@ -58,7 +58,10 @@ import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
 import { adjustCameraForBottomClearance, syncCameraOnResize } from "./hooks/boardCameraFraming";
-import { applyCamera } from "./pixi/camera";
+import { clampCameraCenter, applyCamera } from "./pixi/camera";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
+import { CAMERA_MAX_ZOOM } from "./pixi/types";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
@@ -287,8 +290,16 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     heroPosition: null,
   });
 
+  const preCombatCameraRef = useRef<{
+    readonly centerX: number;
+    readonly centerY: number;
+    readonly zoom: number;
+  } | null>(null);
+  const prevInCombatRef = useRef(false);
+
   const handlePixiResize = useCallback(
     (width: number, height: number) => {
+      preCombatCameraRef.current = null;
       syncCameraOnResize(cameraRef.current, width, height);
       const app = appRef.current;
       const world = worldRef.current;
@@ -322,12 +333,21 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   const handlePointerDownWithTooltipDismiss = useCallback(
     (event: Parameters<typeof handlePointerDown>[0]) => {
+      preCombatCameraRef.current = null;
       handlePointerDown(event);
       if (event.button === 1 || event.button === 2) {
         tooltipBridgeRef.current?.leave();
       }
     },
     [handlePointerDown]
+  );
+
+  const handleWheelCancelRestore = useCallback(
+    (event: WheelEvent) => {
+      preCombatCameraRef.current = null;
+      handleWheel(event);
+    },
+    [handleWheel]
   );
 
   const isInitialized = usePixiAppLifecycle({
@@ -531,7 +551,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   usePixiDomInput({
     isInitialized,
     containerRef,
-    handleWheel,
+    handleWheel: handleWheelCancelRestore,
     handleKeyDown: handleGameKeyDown,
     handleKeyUp,
   });
@@ -651,6 +671,41 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     rustPvpRetreatActions,
     isInteractionBlocked: isOverlayActive || inCombat,
   });
+
+  // Board <-> Combat camera focus push (1.12x toward hero) & restore, cancelled on manual input/resize.
+  useEffect(() => {
+    const wasInCombat = prevInCombatRef.current;
+    prevInCombatRef.current = inCombat;
+    if (!isInitialized || !cameraReadyRef.current || wasInCombat === inCombat) return;
+    if (prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+      preCombatCameraRef.current = null;
+      return;
+    }
+
+    const camera = cameraRef.current;
+    if (inCombat) {
+      preCombatCameraRef.current = {
+        centerX: camera.center.x,
+        centerY: camera.center.y,
+        zoom: camera.zoom,
+      };
+      const targetZoom = Math.min(CAMERA_MAX_ZOOM, camera.zoom * 1.12);
+      camera.targetZoom = targetZoom;
+      if (playerPosition) {
+        const heroPx = hexToPixel(playerPosition);
+        camera.targetCenter.x = heroPx.x;
+        camera.targetCenter.y = heroPx.y;
+      }
+      clampCameraCenter(camera);
+    } else if (preCombatCameraRef.current) {
+      const saved = preCombatCameraRef.current;
+      preCombatCameraRef.current = null;
+      camera.targetZoom = saved.zoom;
+      camera.targetCenter.x = saved.centerX;
+      camera.targetCenter.y = saved.centerY;
+      clampCameraCenter(camera);
+    }
+  }, [isInitialized, inCombat, playerPosition, cameraRef, cameraReadyRef]);
 
   useEffect(() => {
     if (!isInitialized) return;

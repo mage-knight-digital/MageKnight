@@ -19,6 +19,13 @@ import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import { getEnemyRow, type EnemyRow } from "./combatLayout";
 import { CombatVfxPool, type CombatImpactElement } from "./combatVfx";
+import {
+  computeEnemyArrivalDropPx,
+  computeEnemyArrivalStaggerMs,
+  ENEMY_ARRIVAL_BASE_DELAY_MS,
+  ENEMY_ARRIVAL_DURATION_MS,
+  ENEMY_ARRIVAL_INITIAL_SCALE,
+} from "./combatTransitions";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
 
@@ -120,6 +127,10 @@ interface PixiEnemyTokensProps {
   hoveredTarget?: HoveredTokenPreview | null;
   /** Optional imperative hover channel to update rim highlights with zero React re-renders. */
   hoveredBridgeRef?: MutableRefObject<((target: HoveredTokenPreview | null) => void) | null>;
+  /** Stable key for the current combat encounter so mid-combat rebuilds never replay entry slams. */
+  combatSessionKey?: string;
+  /** Skip entry slam when entering via Undo, replay scrub, or mid-progress reload. */
+  skipEntryAnimation?: boolean;
 }
 
 interface RenderedTokenEntry {
@@ -158,6 +169,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   effectKey = 0,
   hoveredTarget = null,
   hoveredBridgeRef,
+  combatSessionKey,
+  skipEntryAnimation = false,
 }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const renderedTokensRef = useRef<Map<string, RenderedTokenEntry>>(new Map());
@@ -190,8 +203,15 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
   const [loadedTextureKey, setLoadedTextureKey] = useState<string | null>(null);
   const texturesLoaded = loadedTextureKey === textureKey;
-  // Track which enemies have already played their entry animation
+  // Track which enemies have already played their entry animation (scoped to combatSessionKey).
   const animatedEnemiesRef = useRef<Set<string>>(new Set());
+  const seenSessionKeyRef = useRef<string | undefined>(combatSessionKey);
+  useEffect(() => {
+    if (seenSessionKeyRef.current !== combatSessionKey) {
+      seenSessionKeyRef.current = combatSessionKey;
+      animatedEnemiesRef.current.clear();
+    }
+  }, [combatSessionKey]);
   const fxLayerRef = useRef<Container | null>(null);
   const vfxPoolRef = useRef<CombatVfxPool | null>(null);
   const lastRebuildEffectKeyRef = useRef<number>(0);
@@ -666,12 +686,18 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         }
       });
 
-      // Entry animation (slam in from above) - only for newly added enemies
-      const hasAnimated = animatedEnemiesRef.current.has(enemy.instanceId) || prefersReducedMotion();
+      // Entry animation (clamped war-table slam) - mark synchronously so mid-combat updates never replay.
+      const hasAnimated =
+        animatedEnemiesRef.current.has(enemy.instanceId) ||
+        skipEntryAnimation ||
+        prefersReducedMotion();
       if (!hasAnimated) {
+        animatedEnemiesRef.current.add(enemy.instanceId);
+        const dropPx = computeEnemyArrivalDropPx(radius);
+        const staggerMs = computeEnemyArrivalStaggerMs(enemies.length);
         tokenContainer.alpha = 0;
-        tokenContainer.scale.set(2);
-        tokenContainer.y = pos.y - 100;
+        tokenContainer.scale.set(ENEMY_ARRIVAL_INITIAL_SCALE);
+        tokenContainer.y = pos.y - dropPx;
 
         scheduleTimeout(() => {
           if (isDestroyedRef.current || tokenContainer.destroyed || !tokenContainer.parent) return;
@@ -679,12 +705,11 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
             endY: pos.y,
             endScale: 1,
             endAlpha: 1,
-            duration: 500,
+            duration: ENEMY_ARRIVAL_DURATION_MS,
             easing: Easing.easeOutBack,
           });
-        }, 100 + index * 150);
-
-        // Mark this enemy as animated
+        }, ENEMY_ARRIVAL_BASE_DELAY_MS + index * staggerMs);
+      } else {
         animatedEnemiesRef.current.add(enemy.instanceId);
       }
 
@@ -767,6 +792,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     texturesLoaded,
     viewport,
     applyHoveredRimHighlight,
+    skipEntryAnimation,
   ]);
 
   // Trigger all combat impact VFX & kinetic animations keyed on effectKey

@@ -78,6 +78,17 @@ import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/typ
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { buildSiteParleyModel, SiteParleyBar, SiteParleyTray } from "./SiteParley";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
+import {
+  COMBAT_EXIT_MODE_DISSOLVE,
+  COMBAT_EXIT_MODE_VICTORY,
+  CombatExitOverlay,
+  type CombatExitMode,
+} from "./Combat/CombatExitOverlay";
+import {
+  DEV_COMBAT_TRANSITION_VICTORY_EXIT,
+  didArriveViaUndo,
+  subscribeDevCombatTransitionPreview,
+} from "./Combat/combatTransitions";
 
 const loadCombatStage = () => import("./Combat/CombatStage");
 const LazyCombatStage = lazy(loadCombatStage);
@@ -135,7 +146,7 @@ export function GameView({
 }: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
-  const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
+  const { state, legalActions, sendAction, epoch, sessionMode, events } = useGame();
   const hasSignaledReadyRef = useRef(false);
   const signalReadyOnce = useCallback(() => {
     if (hasSignaledReadyRef.current) return;
@@ -162,6 +173,7 @@ export function GameView({
       void Assets.load(UI_ART.combatTraitChitPlate).catch(() => {});
       void Assets.load(UI_ART.combatEnemyRing).catch(() => {});
       void Assets.load(UI_ART.combatDefeatedSeal).catch(() => {});
+      void Assets.load(UI_ART.combatClashCrest).catch(() => {});
       void Assets.load(UI_ART.combatVignette).catch(() => {});
       if (isMultiplayer) {
         void loadPvpCombatOverlays().catch(() => {});
@@ -315,6 +327,46 @@ export function GameView({
   // Show combat overlay whenever state.combat is active, including during pending choice
   // resolution when combat actions may be temporarily paused while the player chooses.
   const activeCombat = state?.combat ?? null;
+
+  // Non-blocking Combat Exit Dissolve + Victory Crest when activeCombat transitions non-null -> null.
+  const [prevActiveCombat, setPrevActiveCombat] = useState(activeCombat);
+  const [exitOverlay, setExitOverlay] = useState<{
+    readonly id: number;
+    readonly mode: CombatExitMode;
+  } | null>(null);
+  const exitSeqRef = useRef(0);
+
+  if (prevActiveCombat !== activeCombat) {
+    setPrevActiveCombat(activeCombat);
+    if (prevActiveCombat && !activeCombat) {
+      const isUndo = didArriveViaUndo(events);
+      const isReplay = sessionMode === SESSION_MODE_REPLAY;
+      const mode: CombatExitMode =
+        prevActiveCombat.isCombatWon && !isUndo && !isReplay
+          ? COMBAT_EXIT_MODE_VICTORY
+          : COMBAT_EXIT_MODE_DISSOLVE;
+      setExitOverlay({ id: (exitOverlay?.id ?? 0) + 1, mode });
+    } else if (!prevActiveCombat && activeCombat && exitOverlay) {
+      // Rapid re-entry (e.g., Undo back into combat): cancel any lingering exit dissolve immediately.
+      setExitOverlay(null);
+    }
+  }
+
+  // Dev-only PlaytestTab preview trigger for Victory Exit crest dissolve.
+  useEffect(() => {
+    return subscribeDevCombatTransitionPreview((kind) => {
+      if (kind !== DEV_COMBAT_TRANSITION_VICTORY_EXIT) return;
+      exitSeqRef.current += 1;
+      setExitOverlay((prev) => ({
+        id: Math.max((prev?.id ?? 0) + 1, exitSeqRef.current),
+        mode: COMBAT_EXIT_MODE_VICTORY,
+      }));
+    });
+  }, []);
+
+  const handleDismissExitOverlay = useCallback(() => {
+    setExitOverlay(null);
+  }, []);
 
   const isParleyActive = Boolean(
     state &&
@@ -493,6 +545,13 @@ export function GameView({
             />
           </Suspense>
         </ChunkErrorBoundary>
+      )}
+      {exitOverlay && (
+        <CombatExitOverlay
+          key={`combat-exit-${exitOverlay.id}`}
+          mode={exitOverlay.mode}
+          onDone={handleDismissExitOverlay}
+        />
       )}
 
       <RoundBoard debugToggleRef={debugToggleRef} />

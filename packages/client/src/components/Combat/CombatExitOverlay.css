@@ -1,0 +1,133 @@
+/* ============================================================
+   Combat Exit Dissolve & Victory Crest (Pass 7 W2)
+   Strictly non-blocking (pointer-events: none on frame 0,
+   z-index: 350, overflow: hidden) so the tabletop underneath is
+   immediately interactive at t = 0ms.
+   ============================================================ */
+
+.combat-exit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.combat-exit-overlay__veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.combat-exit-overlay--dissolve .combat-exit-overlay__veil {
+  background: radial-gradient(
+    ellipse 86% 86% at 50% 48%,
+    rgb(18 24 38 / 0.42) 0%,
+    rgb(10 14 24 / 0.72) 100%
+  );
+  animation: combat-exit-dissolve 200ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+.combat-exit-overlay--victory .combat-exit-overlay__veil {
+  background:
+    radial-gradient(ellipse 68% 64% at 50% 44%, rgb(239 195 55 / 0.16) 0%, transparent 66%),
+    radial-gradient(ellipse 96% 96% at 50% 50%, transparent 52%, rgb(239 195 55 / 0.14) 100%);
+  animation: combat-exit-victory-veil 420ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-exit-overlay__center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  pointer-events: none;
+  animation: combat-exit-victory-crest 420ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.combat-exit-overlay__crest {
+  width: clamp(78px, 11vw, 116px);
+  height: clamp(78px, 11vw, 116px);
+  object-fit: contain;
+  filter: drop-shadow(0 8px 20px rgb(6 9 16 / 0.72));
+}
+
+.combat-exit-overlay__plaque {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: min(220px, 70vw);
+  padding: 0.5rem 2rem 0.56rem;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 12px 22px;
+  border-image-source: var(--ui-overlay-banner);
+  border-image-slice: 24 34 24 34 fill;
+  border-image-width: 12px 22px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 6px 18px rgb(6 9 16 / 0.7));
+}
+
+.combat-exit-overlay__label {
+  margin: 0;
+  font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
+  font-size: clamp(1.35rem, 2.8vw, 2rem);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: #fff2c6;
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.85);
+}
+
+@keyframes combat-exit-dissolve {
+  from { opacity: 0.88; }
+  to { opacity: 0; }
+}
+
+@keyframes combat-exit-victory-veil {
+  0% { opacity: 0; }
+  22% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes combat-exit-victory-crest {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  26% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  44% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.02) translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-exit-overlay--dissolve .combat-exit-overlay__veil,
+  .combat-exit-overlay--victory .combat-exit-overlay__veil,
+  .combat-exit-overlay__center {
+    animation: combat-exit-reduced 100ms linear both;
+  }
+}
+
+@keyframes combat-exit-reduced {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
+}
+
+:root[data-software-webgl="true"] .combat-exit-overlay__crest,
+:root[data-software-webgl="true"] .combat-exit-overlay__plaque {
+  filter: none;
+}

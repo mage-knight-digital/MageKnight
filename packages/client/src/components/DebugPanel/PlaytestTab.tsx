@@ -32,6 +32,11 @@ import {
   dispatchDevWorldVfxPreview,
   type DevWorldVfxPreviewKind,
 } from "../../utils/devWorldVfxPreview";
+import {
+  DEV_COMBAT_TRANSITION_CLASH,
+  DEV_COMBAT_TRANSITION_VICTORY_EXIT,
+  dispatchDevCombatTransitionPreview,
+} from "../Combat/combatTransitions";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import type { DebugFeedbackState } from "./debugReport";
 
@@ -502,6 +507,22 @@ export function PlaytestTab() {
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_CLASH)}
+            data-testid="playtest-preview-clash-herald"
+          >
+            Clash Herald
+          </button>
+          <button
+            type="button"
+            disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_VICTORY_EXIT)}
+            data-testid="playtest-preview-victory-exit"
+          >
+            Victory Exit
+          </button>
         </div>
       </div>
 

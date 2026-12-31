@@ -30,6 +30,8 @@ export const SOUND_EVENT_LABELS: Record<SoundEvent, string> = {
   offerAcquire: "Offer Acquire",
   marchLaunch: "March Launch",
   pageTurn: "Page Turn",
+  combatEnter: "Combat Enter",
+  combatPhaseShift: "Combat Phase Shift",
 };
 
 export const CATEGORY_LABELS: Record<TrackCategory, string> = {

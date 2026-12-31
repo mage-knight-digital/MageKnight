@@ -1,6 +1,6 @@
 .interactive-combat-banner {
   position: fixed;
-  top: 5.5em;
+  top: var(--combat-phase-bottom, 5.5em);
   left: 50%;
   z-index: 165;
   box-sizing: border-box;
@@ -64,7 +64,7 @@
 
 .interactive-combat-badge {
   position: fixed;
-  top: 5.2em;
+  top: var(--combat-phase-bottom, 5.2em);
   left: 50%;
   z-index: 155;
   box-sizing: border-box;

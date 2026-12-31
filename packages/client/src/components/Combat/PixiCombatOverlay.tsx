@@ -5,7 +5,7 @@
  * enemies, the hand and the played cards stay crisp and un-tinted above it.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Assets, Sprite, Texture } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
@@ -46,7 +46,9 @@ const SHADE_STOPS: readonly (readonly [at: number, alpha: number])[] = [
   [1, 0.92],
 ];
 
-const FADE_IN_MS = 400;
+const FADE_IN_MS = 280;
+const FADE_IN_SW_MS = 160;
+const UNFURL_INITIAL_SCALE = 1.04;
 
 function createSolidBackdrop(viewport: Viewport, shade: string): Texture {
   const canvas = document.createElement("canvas");
@@ -148,6 +150,28 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
   const { state } = useGame();
   const viewport = useViewport();
   const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
+  const hasRevealedRef = useRef(false);
+  const activeTexturesRef = useRef<Texture[]>([]);
+
+  useEffect(() => {
+    const root = rootContainerRef.current;
+    const animationManager = animManagerRef.current;
+    return () => {
+      animationManager?.cancel("battleground-fade-in");
+      if (root && !root.destroyed) {
+        for (const child of root.removeChildren()) {
+          child.destroy({ children: true });
+        }
+        root.alpha = 1;
+        root.scale.set(1);
+        root.position.set(0, 0);
+      }
+      for (const texture of activeTexturesRef.current) {
+        if (texture !== Texture.EMPTY) texture.destroy(true);
+      }
+      activeTexturesRef.current = [];
+    };
+  }, [rootContainerRef, animManagerRef]);
 
   useEffect(() => {
     if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
@@ -170,35 +194,58 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
 
     let isActive = true;
     const shade = BATTLEGROUND_SHADES[timeOfDay];
-    const canvasTextures: Texture[] = [];
 
-    const clearRoot = () => {
-      animationManager.cancel("battleground-fade-in");
+    const replaceContents = (buildNext: (nextTextures: Texture[]) => void) => {
+      const nextTextures: Texture[] = [];
+      const prevTextures = activeTexturesRef.current;
       if (!root.destroyed) {
         for (const child of root.removeChildren()) {
           child.destroy({ children: true });
         }
         root.alpha = 1;
+        root.scale.set(1);
+        root.position.set(0, 0);
       }
-      for (const texture of canvasTextures) {
+      buildNext(nextTextures);
+      activeTexturesRef.current = nextTextures;
+      for (const texture of prevTextures) {
         if (texture !== Texture.EMPTY) texture.destroy(true);
       }
-      canvasTextures.length = 0;
     };
 
-    const fillShade = (texture: Texture) => {
+    const appendShade = (nextTextures: Texture[], texture: Texture) => {
       const sprite = new Sprite(texture);
       sprite.width = viewport.width;
       sprite.height = viewport.height;
       root.addChild(sprite);
-      canvasTextures.push(texture);
+      nextTextures.push(texture);
     };
 
     const reveal = () => {
-      if (prefersReducedMotion() || isSoftwareWebGLRenderer()) return;
+      // Only animate initial combat entry — never replay fade/unfurl on viewport resize.
+      if (hasRevealedRef.current) return;
+      hasRevealedRef.current = true;
+      if (prefersReducedMotion()) return;
+      if (isSoftwareWebGLRenderer()) {
+        root.alpha = 0;
+        animationManager.animate("battleground-fade-in", root, {
+          endAlpha: 1,
+          duration: FADE_IN_SW_MS,
+          easing: Easing.easeOutQuad,
+        });
+        return;
+      }
       root.alpha = 0;
+      root.scale.set(UNFURL_INITIAL_SCALE);
+      root.position.set(
+        -(viewport.width * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
+        -(viewport.height * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
+      );
       animationManager.animate("battleground-fade-in", root, {
         endAlpha: 1,
+        endScale: 1,
+        endX: 0,
+        endY: 0,
         duration: FADE_IN_MS,
         easing: Easing.easeOutQuad,
       });
@@ -208,7 +255,6 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
       try {
         const vignette = await Assets.load<Texture>(UI_ART.combatVignette);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
-        clearRoot();
         const rendererResolution =
           app?.renderer?.resolution ??
           (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
@@ -219,20 +265,23 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
           shade,
           rendererResolution,
         );
-        if (composited) {
-          fillShade(composited);
-        } else {
-          const backdrop = new Sprite(vignette);
-          backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
-          fitCover(backdrop, vignette, viewport);
-          root.addChild(backdrop);
-          fillShade(createShade(viewport, shade));
-        }
+        replaceContents((nextTextures) => {
+          if (composited) {
+            appendShade(nextTextures, composited);
+          } else {
+            const backdrop = new Sprite(vignette);
+            backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
+            fitCover(backdrop, vignette, viewport);
+            root.addChild(backdrop);
+            appendShade(nextTextures, createShade(viewport, shade));
+          }
+        });
       } catch (error: unknown) {
         console.warn("The battleground art could not be loaded", error);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
-        clearRoot();
-        fillShade(createSolidBackdrop(viewport, shade));
+        replaceContents((nextTextures) => {
+          appendShade(nextTextures, createSolidBackdrop(viewport, shade));
+        });
       }
       reveal();
     };
@@ -240,7 +289,6 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
 
     return () => {
       isActive = false;
-      clearRoot();
     };
   }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
 
