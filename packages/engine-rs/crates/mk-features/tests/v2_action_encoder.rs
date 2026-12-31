@@ -594,6 +594,21 @@ fn assert_step_v2_valid(
                                 assert_primary_type(EntityType::Unit);
                                 assert_eq!(p as usize, expected);
                             }
+                            ChoiceResolution::EnergyFlowSpendRivalUnit {
+                                rival_player_id, ..
+                            } => {
+                                if *choice_index == 0 {
+                                    assert_eq!(p, -1);
+                                    assert_eq!(s, -1);
+                                } else {
+                                    assert_primary_type(EntityType::OtherPlayer);
+                                    assert_eq!(
+                                        p as usize,
+                                        check_map.other_player_by_id[rival_player_id.as_str()]
+                                    );
+                                    assert_eq!(s, -1);
+                                }
+                            }
                             ChoiceResolution::MazeUnitSelect {
                                 hex_coord,
                                 eligible_unit_indices,
@@ -2625,4 +2640,67 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
     }
 
     assert_eq!(total_scenarios_run, 10);
+}
+
+#[test]
+fn energy_flow_spend_rival_unit_points_to_other_player_or_none_on_skip() {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    let rival_id = state.players[1].id.clone();
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("rival_u0"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 2],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id.clone(),
+            eligible_unit_indices: vec![0],
+            remaining_rival_ids: Vec::new(),
+            max_level: 2,
+        },
+    }));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let (_obs, map) = mk_features::v2::state_encoder::encode_state_v2(&state, 0);
+    let act_feats =
+        mk_features::v2::action_encoder::encode_actions_v2(&state, 0, &legal.actions, &map);
+
+    let skip_idx = legal
+        .actions
+        .iter()
+        .position(|a| *a == LegalAction::ResolveChoice { choice_index: 0 })
+        .unwrap();
+    let spend_idx = legal
+        .actions
+        .iter()
+        .position(|a| *a == LegalAction::ResolveChoice { choice_index: 1 })
+        .unwrap();
+
+    assert_eq!(act_feats.target_entity_idx[skip_idx], -1);
+    assert_eq!(act_feats.secondary_entity_idx[skip_idx], -1);
+    assert_eq!(
+        act_feats.target_entity_idx[spend_idx],
+        map.other_player_by_id[rival_id.as_str()] as i32
+    );
+    assert_eq!(act_feats.secondary_entity_idx[spend_idx], -1);
 }

@@ -1,6 +1,6 @@
 //! Shared, index-preserving descriptions of pending choices.
 
-use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
+use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, Hero, ManaColor};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::legal_action::{GhostlyAttackDecision, VolkareAttackDecision};
@@ -19,6 +19,7 @@ pub enum ChoiceUnitAction {
     Select,
     ReadyWithBudget { remaining_levels: u32 },
     OfferSelect,
+    SpendRival { rival_hero: Hero, wounded: bool },
 }
 
 /// Typed enemy-targeting action for a choice option.
@@ -1143,6 +1144,27 @@ pub fn describe_choice_resolution_semantics(
                 unit_id: u.unit_id.clone(),
                 action: ChoiceUnitAction::Select,
             }),
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id,
+            eligible_unit_indices,
+            ..
+        } => {
+            if choice_index == 0 {
+                Some(Sem::Skip)
+            } else {
+                let rival = state.players.iter().find(|p| p.id == *rival_player_id)?;
+                eligible_unit_indices
+                    .get(choice_index - 1)
+                    .and_then(|&idx| rival.units.get(idx))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::SpendRival {
+                            rival_hero: rival.hero,
+                            wounded: u.wounded,
+                        },
+                    })
+            }
+        }
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
             remaining_levels,
@@ -1668,6 +1690,16 @@ pub(crate) fn describe_choice_resolution(
             }
             ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
                 format!("Ready {} (budget: {})", unit_id, remaining_levels)
+            }
+            ChoiceUnitAction::SpendRival {
+                rival_hero,
+                wounded,
+            } => {
+                if wounded {
+                    format!("Spend {unit_id} ({rival_hero:?}) [wounded]")
+                } else {
+                    format!("Spend {unit_id} ({rival_hero:?})")
+                }
             }
         }),
         Sem::PeacefulMomentUnit { unit_id, is_heal } => Some(if is_heal {

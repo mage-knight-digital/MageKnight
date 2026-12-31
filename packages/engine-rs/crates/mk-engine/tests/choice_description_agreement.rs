@@ -27,7 +27,7 @@ use mk_data::skills::{
     SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
-use mk_data::units::UNIT_MAGIC_FAMILIARS;
+use mk_data::units::{UNIT_MAGIC_FAMILIARS, UNIT_UTEM_GUARDSMEN};
 
 const FAMILIARS_INSTANCE: &str = "test_familiars";
 
@@ -1117,4 +1117,61 @@ fn wolfs_howl_armor_and_attack_target_choices_agree_with_events() {
 
     let after_armor = assert_choice_agrees(&p0_combat_state, 0, "Armor -1: Prowlers");
     assert_choice_agrees(&after_armor, 1, "Attack -1: Diggers");
+}
+
+#[test]
+fn energy_flow_spend_rival_unit_labels_agree_with_events() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("p1_healthy"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("p1_wounded"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let rival_id = state.players[1].id.clone();
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 3],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id,
+            eligible_unit_indices: vec![0, 1],
+            remaining_rival_ids: Vec::new(),
+            max_level: 2,
+        },
+    }));
+
+    assert_choice_agrees(&state, 0, "Skip");
+    let spent_healthy =
+        assert_choice_agrees(&state, 1, &format!("Spend {UNIT_UTEM_GUARDSMEN} (Tovak)"));
+    assert_eq!(spent_healthy.players[1].units[0].state, UnitState::Spent);
+    let spent_wounded = assert_choice_agrees(
+        &state,
+        2,
+        &format!("Spend {UNIT_UTEM_GUARDSMEN} (Tovak) [wounded]"),
+    );
+    assert_eq!(spent_wounded.players[1].units[1].state, UnitState::Spent);
+    assert!(spent_wounded.players[1].units[1].wounded);
 }

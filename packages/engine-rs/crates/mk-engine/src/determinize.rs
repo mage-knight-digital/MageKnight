@@ -359,6 +359,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice
         | ChoiceResolution::EnergyFlowTarget { .. }
+        | ChoiceResolution::EnergyFlowSpendRivalUnit { .. }
         | ChoiceResolution::ManaBoltTokenSelect { .. }
         | ChoiceResolution::SacrificePairSelect { .. }
         | ChoiceResolution::ManaClaimDieSelect { .. }

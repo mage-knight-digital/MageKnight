@@ -435,6 +435,14 @@ pub enum ChoiceResolution {
         eligible_unit_indices: Vec<usize>,
         heal: bool,
     },
+    /// Energy Flow / Energy Steal: optionally spend one ready rival unit (level <= max_level).
+    /// Index 0 = Skip this rival; indices 1..=N correspond to `eligible_unit_indices[index - 1]`.
+    EnergyFlowSpendRivalUnit {
+        rival_player_id: PlayerId,
+        eligible_unit_indices: Vec<usize>,
+        remaining_rival_ids: Vec<PlayerId>,
+        max_level: u8,
+    },
     /// Mana Bolt: consume a token and apply the corresponding attack.
     ManaBoltTokenSelect {
         /// (token_color, combat_type, element, attack_value) per option.

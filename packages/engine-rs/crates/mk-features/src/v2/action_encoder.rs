@@ -1225,6 +1225,20 @@ fn resolve_choice_resolution_pointers(
             eligible_unit_indices.get(choice_index).copied(),
             index_map,
         )),
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id, ..
+        } => {
+            if choice_index == 0 {
+                ActionEntityPointers::none()
+            } else {
+                ActionEntityPointers::primary_only(
+                    index_map
+                        .other_player_by_id
+                        .get(rival_player_id.as_str())
+                        .copied(),
+                )
+            }
+        }
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
             ..

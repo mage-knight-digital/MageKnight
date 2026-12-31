@@ -18,12 +18,12 @@ use crate::undo::UndoStack;
 // Spell effect handlers
 // =============================================================================
 
-/// Energy Flow: ready a spent unit (any level). If heal=true, also heal if wounded.
+/// Energy Flow / Energy Steal: ready one of the caster's spent units (any level), optionally
+/// healing one wound on it (`heal == true`). If a unit was readied, sequentially offer to spend
+/// one ready unit in each other active player's unit area (level <= II basic, level <= III powered).
 pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: bool) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find spent units (all levels)
-    let eligible: Vec<usize> = player
+    let max_level = energy_flow_rival_max_level(heal);
+    let eligible: Vec<usize> = state.players[player_idx]
         .units
         .iter()
         .enumerate()
@@ -41,21 +41,121 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
     resolve_eligible_noop_choice(
         eligible,
         |unit_idx| {
-            let player = &mut state.players[player_idx];
-            player.units[unit_idx].state = UnitState::Ready;
-            if heal && player.units[unit_idx].heal_one_wound() {
-                let iid = player.units[unit_idx].instance_id.clone();
-                if !player.units_healed_this_turn.contains(&iid) {
-                    player.units_healed_this_turn.push(iid);
-                }
+            ready_caster_unit_for_energy_flow(state, player_idx, unit_idx, heal);
+            let rivals = energy_flow_rival_order(state, player_idx);
+            match next_energy_flow_rival_choice(state, &rivals, max_level) {
+                Some((options, resolution)) => ResolveResult::NeedsChoiceWith(options, resolution),
+                None => ResolveResult::Applied,
             }
-            ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::EnergyFlowTarget {
             eligible_unit_indices,
             heal,
         },
     )
+}
+
+pub(super) fn energy_flow_rival_max_level(heal: bool) -> u8 {
+    if heal { 3 } else { 2 }
+}
+
+/// Ready the caster's selected Energy Flow unit and, on Energy Steal (`heal == true`),
+/// heal one wound and record it in `units_healed_this_turn`.
+pub(super) fn ready_caster_unit_for_energy_flow(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_idx: usize,
+    heal: bool,
+) {
+    let player = &mut state.players[player_idx];
+    if let Some(unit) = player.units.get_mut(unit_idx) {
+        unit.state = UnitState::Ready;
+        if heal && unit.heal_one_wound() {
+            let iid = unit.instance_id.clone();
+            if !player.units_healed_this_turn.contains(&iid) {
+                player.units_healed_this_turn.push(iid);
+            }
+        }
+    }
+}
+
+/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
+/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
+/// whose `turn_order` omits some or all players.
+pub(super) fn energy_flow_rival_order(
+    state: &GameState,
+    caster_idx: usize,
+) -> Vec<mk_types::ids::PlayerId> {
+    let caster_id = &state.players[caster_idx].id;
+    let active_rival_ids: std::collections::BTreeSet<&mk_types::ids::PlayerId> =
+        crate::end_turn::active_players(state)
+            .map(|p| &p.id)
+            .filter(|id| *id != caster_id)
+            .collect();
+    if active_rival_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ordered = Vec::with_capacity(active_rival_ids.len());
+    let mut seen = std::collections::BTreeSet::new();
+
+    if let Some(caster_pos) = state.turn_order.iter().position(|id| id == caster_id) {
+        for idx in crate::cooperative_assault::round_order_participants(
+            state,
+            caster_pos + 1,
+            |id| active_rival_ids.contains(id),
+        ) {
+            let id = &state.players[idx].id;
+            if seen.insert(id) {
+                ordered.push(id.clone());
+            }
+        }
+    }
+
+    for player in crate::end_turn::active_players(state) {
+        if player.id != *caster_id && seen.insert(&player.id) {
+            ordered.push(player.id.clone());
+        }
+    }
+
+    ordered
+}
+
+/// Advance through `remaining_rival_ids` to the next active rival holding at least one
+/// ready unit with `level <= max_level`, building `[Skip, ...eligible_units]` options.
+pub(super) fn next_energy_flow_rival_choice(
+    state: &GameState,
+    remaining_rival_ids: &[mk_types::ids::PlayerId],
+    max_level: u8,
+) -> Option<(Vec<CardEffect>, ChoiceResolution)> {
+    for (idx, rival_id) in remaining_rival_ids.iter().enumerate() {
+        let Some(rival) = state
+            .players
+            .iter()
+            .find(|p| &p.id == rival_id && !p.flags.contains(PlayerFlags::ELIMINATED))
+        else {
+            continue;
+        };
+        let eligible_unit_indices: Vec<usize> = rival
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.state == UnitState::Ready && u.level <= max_level)
+            .map(|(i, _)| i)
+            .collect();
+        if eligible_unit_indices.is_empty() {
+            continue;
+        }
+        let options = vec![CardEffect::Noop; 1 + eligible_unit_indices.len()];
+        let resolution = ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id.clone(),
+            eligible_unit_indices,
+            remaining_rival_ids: remaining_rival_ids[idx + 1..].to_vec(),
+            max_level,
+        };
+        return Some((options, resolution));
+    }
+    None
 }
 
 /// Basic colors Mana Bolt can be paid with right now, filtered by `is_payable`.
