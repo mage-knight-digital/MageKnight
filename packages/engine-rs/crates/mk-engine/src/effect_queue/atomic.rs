@@ -593,11 +593,12 @@ pub(crate) fn apply_non_enemy_spell_wound(
         return 0;
     }
     let player_id = state.players[player_idx].id.clone();
+    let is_turn_owner = crate::legal_actions::turn_owner_player_id(state) == Some(&player_id);
     let in_pve_combat = state.combat.as_deref().is_some_and(|combat| {
         if !combat.cooperative_participants.is_empty() {
             combat.cooperative_participants.contains(&player_id)
         } else {
-            crate::legal_actions::turn_owner_player_id(state) == Some(&player_id)
+            is_turn_owner
         }
     });
     let in_pvp_combat = state
@@ -634,7 +635,9 @@ pub(crate) fn apply_non_enemy_spell_wound(
 
     let wounds_to_hand = if in_pve_combat {
         state.combat.as_deref_mut().map(|combat| {
-            combat.wounds_this_combat += applied;
+            if is_turn_owner {
+                combat.wounds_this_combat += applied;
+            }
             combat.wounds_added_to_hand_this_combat = true;
             let entry = combat
                 .wounds_to_hand_by_player

@@ -638,6 +638,92 @@ fn mana_meltdown_4p_mix_weighted_rng_optional_choice_and_undo_policy() {
 }
 
 #[test]
+fn mana_meltdown_processes_rivals_in_cyclic_turn_order() {
+    use mk_data::scenarios::{full_conquest_4p, SCENARIO_FULL_CONQUEST_4P};
+    use mk_engine::setup::create_multiplayer_game;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    // Find a deterministic seed where cyclic order [P3, P1] produces a strictly different
+    // crystal-loss outcome from ascending order [P1, P3] (P3 has 3R+1B, P1 has 1R+1B).
+    let (seed, expected_p3_red, expected_p1_red) = (1u32..=100)
+        .find_map(|seed| {
+            let base = create_multiplayer_game(
+                seed,
+                &heroes,
+                full_conquest_4p(),
+                SCENARIO_FULL_CONQUEST_4P,
+            );
+            let mut cyc_rng = base.rng.clone();
+            let cyc_p3 = cyc_rng.random_index(4).unwrap();
+            let cyc_p1 = cyc_rng.random_index(2).unwrap();
+            let mut asc_rng = base.rng.clone();
+            let asc_p1 = asc_rng.random_index(2).unwrap();
+            let asc_p3 = asc_rng.random_index(4).unwrap();
+            let cyc_p3_red = if cyc_p3 < 3 { 2 } else { 3 };
+            let cyc_p1_red = if cyc_p1 == 0 { 0 } else { 1 };
+            let asc_p3_red = if asc_p3 < 3 { 2 } else { 3 };
+            let asc_p1_red = if asc_p1 == 0 { 0 } else { 1 };
+            (cyc_p3_red != asc_p3_red || cyc_p1_red != asc_p1_red)
+                .then_some((seed, cyc_p3_red, cyc_p1_red))
+        })
+        .expect("must find a seed distinguishing cyclic vs ascending RNG draw order");
+
+    let mut state = create_multiplayer_game(
+        seed,
+        &heroes,
+        full_conquest_4p(),
+        SCENARIO_FULL_CONQUEST_4P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.turn_order = vec![
+        state.players[0].id.clone(),
+        state.players[1].id.clone(),
+        state.players[2].id.clone(),
+        state.players[3].id.clone(),
+    ];
+    // Caster is P2: cyclic order after P2 is [P3, P0, P1] (NOT ascending [P0, P1, P3]).
+    state.current_player_index = 2;
+    state.players[2].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    state.players[2].pure_mana = vec![make_token(ManaColor::Red, false)];
+    state.players[2].crystals = Default::default();
+    state.players[0].crystals = Default::default();
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.red = 1;
+    state.players[1].crystals.blue = 1;
+    state.players[3].crystals = Default::default();
+    state.players[3].crystals.red = 3;
+    state.players[3].crystals.blue = 1;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        2,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        epoch,
+    )
+    .expect("Mana Meltdown basic by P2 must succeed");
+
+    assert_eq!(
+        state.players[3].crystals.red, expected_p3_red,
+        "P3 must receive the FIRST RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[1].crystals.red, expected_p1_red,
+        "P1 must receive the SECOND RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1
+    );
+}
+
+#[test]
 fn mana_radiance_multiplayer_zero_crystals_hits_all_active_players_and_emits_events() {
     use mk_data::scenarios::{full_conquest_3p, SCENARIO_FULL_CONQUEST_3P};
     use mk_engine::setup::create_multiplayer_game;

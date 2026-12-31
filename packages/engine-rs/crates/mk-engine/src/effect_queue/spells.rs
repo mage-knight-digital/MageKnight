@@ -78,13 +78,10 @@ pub(super) fn ready_caster_unit_for_energy_flow(
     }
 }
 
-/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
-/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
-/// whose `turn_order` omits some or all players.
-pub(super) fn energy_flow_rival_order(
-    state: &GameState,
-    caster_idx: usize,
-) -> Vec<mk_types::ids::PlayerId> {
+/// Collect active (non-eliminated) rival player indices in deterministic cyclic `turn_order`
+/// starting after `caster_idx`, reusing `cooperative_assault::round_order_participants`.
+/// Falls back to ascending `player_idx` for synthetic states whose `turn_order` omits players.
+fn active_rival_indices_in_turn_order(state: &GameState, caster_idx: usize) -> Vec<usize> {
     let caster_id = &state.players[caster_idx].id;
     let active_rival_ids: std::collections::BTreeSet<&mk_types::ids::PlayerId> =
         crate::end_turn::active_players(state)
@@ -104,20 +101,35 @@ pub(super) fn energy_flow_rival_order(
             caster_pos + 1,
             |id| active_rival_ids.contains(id),
         ) {
-            let id = &state.players[idx].id;
-            if seen.insert(id) {
-                ordered.push(id.clone());
+            if seen.insert(idx) {
+                ordered.push(idx);
             }
         }
     }
 
-    for player in crate::end_turn::active_players(state) {
-        if player.id != *caster_id && seen.insert(&player.id) {
-            ordered.push(player.id.clone());
+    for (idx, player) in state.players.iter().enumerate() {
+        if idx != caster_idx
+            && !player.flags.contains(PlayerFlags::ELIMINATED)
+            && seen.insert(idx)
+        {
+            ordered.push(idx);
         }
     }
 
     ordered
+}
+
+/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
+/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
+/// whose `turn_order` omits some or all players.
+pub(super) fn energy_flow_rival_order(
+    state: &GameState,
+    caster_idx: usize,
+) -> Vec<mk_types::ids::PlayerId> {
+    active_rival_indices_in_turn_order(state, caster_idx)
+        .into_iter()
+        .map(|idx| state.players[idx].id.clone())
+        .collect()
 }
 
 /// Advance through `remaining_rival_ids` to the next active rival holding at least one
@@ -618,34 +630,6 @@ pub(super) fn resolve_select_combat_enemy(
 // Spell resolvers (Batch 3)
 // =============================================================================
 
-/// Return active (non-eliminated) player indices in deterministic cyclic `turn_order`
-/// starting from `start_idx` (including `start_idx` if active), falling back to
-/// ascending `0..state.players.len()` for synthetic states missing `start_idx` in `turn_order`.
-fn active_player_indices_cyclic(state: &GameState, start_idx: usize) -> Vec<usize> {
-    let start_id = &state.players[start_idx].id;
-    let mut indices = Vec::with_capacity(state.players.len());
-    if let Some(pos) = state.turn_order.iter().position(|id| id == start_id) {
-        let len = state.turn_order.len();
-        for offset in 0..len {
-            let actor_id = &state.turn_order[(pos + offset) % len];
-            if let Some(idx) = state.players.iter().position(|p| &p.id == actor_id) {
-                if !state.players[idx].flags.contains(PlayerFlags::ELIMINATED)
-                    && !indices.contains(&idx)
-                {
-                    indices.push(idx);
-                }
-            }
-        }
-    } else {
-        for (idx, player) in state.players.iter().enumerate() {
-            if !player.flags.contains(PlayerFlags::ELIMINATED) {
-                indices.push(idx);
-            }
-        }
-    }
-    indices
-}
-
 /// Mana Meltdown basic: each active rival loses 1 random crystal (weighted by token count)
 /// or takes 1 Wound if they have 0 crystals; caster may gain 1 crystal lost this way
 /// (auto-gained when only 1 distinct color was lost; prompted `[lost..., Skip]` when 2+).
@@ -661,10 +645,7 @@ pub(super) fn apply_mana_meltdown(
         if crate::end_turn::active_player_count(state) <= 1 {
             return ResolveResult::Skipped;
         }
-        let rival_indices: Vec<usize> = active_player_indices_cyclic(state, player_idx)
-            .into_iter()
-            .filter(|&i| i != player_idx)
-            .collect();
+        let rival_indices = active_rival_indices_in_turn_order(state, player_idx);
         if rival_indices.is_empty() {
             return ResolveResult::Skipped;
         }
@@ -747,7 +728,12 @@ pub(super) fn resolve_mana_radiance(
     color: BasicManaColor,
     mut undo: Option<&mut UndoStack>,
 ) {
-    let wound_counts: Vec<(usize, u32)> = active_player_indices_cyclic(state, player_idx)
+    let mut active_indices = Vec::with_capacity(state.players.len());
+    if !state.players[player_idx].flags.contains(PlayerFlags::ELIMINATED) {
+        active_indices.push(player_idx);
+    }
+    active_indices.extend(active_rival_indices_in_turn_order(state, player_idx));
+    let wound_counts: Vec<(usize, u32)> = active_indices
         .into_iter()
         .map(|idx| (idx, u32::from(crystal_count(&state.players[idx].crystals, color))))
         .collect();

@@ -1093,6 +1093,87 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn mana_radiance_coop_combat_scopes_wounds_cloak_and_shared_total() {
+        use mk_data::scenarios::{full_conquest_3p, SCENARIO_FULL_CONQUEST_3P};
+        use mk_types::ids::ModifierId;
+
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            full_conquest_3p(),
+            SCENARIO_FULL_CONQUEST_3P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            state.players[1].id.clone(),
+            state.players[2].id.clone(),
+        ];
+        state.current_player_index = 0;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+
+        // P0 (active turn owner) and P2 are in cooperative combat; P1 is NOT participating.
+        let mut combat = CombatState::default();
+        combat.cooperative_participants = vec![p0_id.clone(), p2_id.clone()];
+        combat.active_cooperative_participant_idx = Some(0);
+        state.combat = Some(Box::new(combat));
+
+        for idx in 0..3 {
+            state.players[idx].hand.clear();
+            state.players[idx].crystals = Crystals::default();
+        }
+        state.players[0].crystals.red = 1;
+        state.players[1].crystals.red = 2;
+        state.players[2].crystals.red = 2;
+
+        // Give Cloak of Shielding (IgnoreNextWound) to both non-participant P1 and coop teammate P2.
+        for (mod_name, pid) in [("cloak_p1", &p1_id), ("cloak_p2", &p2_id)] {
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(mod_name),
+                source: ModifierSource::Skill {
+                    skill_id: SkillId::from("cloak"),
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::IgnoreNextWound,
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            });
+        }
+
+        super::spells::resolve_mana_radiance(&mut state, 0, BasicManaColor::Red, None);
+
+        // P0 (active turn owner): 1 wound, counted in both per-player map and shared total.
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        // P1 (non-participant): 2 wounds, Cloak NOT consumed, NOT tracked in combat.
+        assert_eq!(state.players[1].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+        assert!(
+            state.active_modifiers.iter().any(|m| m.id.as_str() == "cloak_p1"),
+            "non-participant Cloak must not be consumed"
+        );
+        // P2 (inactive coop participant): Cloak consumed (2 -> 1 wound), tracked per-player,
+        // NOT added to active turn owner's shared `combat.wounds_this_combat`.
+        assert_eq!(state.players[2].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id.as_str() == "cloak_p2"),
+            "coop participant Cloak must be consumed"
+        );
+
+        let combat = state.combat.as_ref().unwrap();
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p0_id).copied(), Some(1));
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p1_id), None);
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p2_id).copied(), Some(1));
+        assert_eq!(
+            combat.wounds_this_combat, 1,
+            "shared combat.wounds_this_combat must only count the active turn owner's wounds"
+        );
+    }
+
+    #[test]
     fn empty_queue_completes() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
