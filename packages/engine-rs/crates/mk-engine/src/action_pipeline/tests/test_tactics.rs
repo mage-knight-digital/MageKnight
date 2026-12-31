@@ -977,9 +977,11 @@ fn night_tactics_available_after_round_end() {
     state.players[0].deck.clear();
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
 
-    // Play the last card and end turn — hand+deck both empty triggers round end
+    // Play the last card and end turn; start-of-turn forfeit announces EoR and ends the round
     play_card(&mut state, 0, 0, false, None).unwrap();
     end_turn(&mut state, 0).unwrap();
+    assert_eq!(state.time_of_day, TimeOfDay::Day);
+    crate::end_turn::forfeit_turn(&mut state, 0).unwrap();
 
     // Should now be night → night tactics available
     assert_eq!(state.time_of_day, TimeOfDay::Night);
@@ -1717,7 +1719,10 @@ fn long_night_mid_draw_skip_with_empty_hand_ends_round() {
     )
     .unwrap();
 
-    // Hand + deck are both empty after declining Long Night → solo round ends!
+    // Hand + deck are both empty after declining Long Night; round ends on start-of-turn ForfeitTurn.
+    assert_eq!(state.round, start_round);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
     assert_eq!(state.round, start_round + 1);
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
 }
@@ -2432,6 +2437,7 @@ fn sparing_power_offered_on_turn_one_after_tactics_selection() {
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     play_card(&mut state, 0, 0, false, None).unwrap();
     end_turn(&mut state, 0).unwrap();
+    crate::end_turn::forfeit_turn(&mut state, 0).unwrap();
 
     assert_eq!(state.time_of_day, TimeOfDay::Night);
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);

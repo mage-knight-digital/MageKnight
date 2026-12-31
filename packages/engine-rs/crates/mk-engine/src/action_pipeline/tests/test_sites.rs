@@ -6402,22 +6402,29 @@ fn multiplayer_full_conquest_round_end_during_final_turns_ends_game_immediately(
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert_eq!(state.final_turns_remaining, Some(3));
 
-    // P0 empties hand & deck so finishing conquering turn auto-announces End of Round
-    // (leaving only P1 in players_with_final_turn).
+    // P0 empties hand & deck and ends turn: EndTurn must NOT auto-announce End of Round.
     state.players[0].hand.clear();
     state.players[0].deck.clear();
     end_turn_after_playing_card(&mut state, &mut undo, 0);
     assert!(!state.game_ended);
-    assert_eq!(state.end_of_round_announced_by, Some(state.players[0].id.clone()));
+    assert_eq!(state.end_of_round_announced_by, None);
     assert_eq!(state.current_player_index, 1);
     assert_eq!(state.final_turns_remaining, Some(2));
 
-    // When P1 ends their turn, the Round ends during final turns -> game ends immediately
-    // without granting P0 another turn or starting Round 2.
+    // P1 takes a regular turn (final_turns_remaining: 2 -> 1), advancing to P0.
     end_turn_after_playing_card(&mut state, &mut undo, 1);
+    assert!(!state.game_ended);
+    assert_eq!(state.end_of_round_announced_by, None);
+    assert_eq!(state.current_player_index, 0);
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // P0 forfeits at start of final turn -> game ends immediately with end_of_round_announced_by == None.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
     assert!(state.game_ended);
     assert_eq!(state.round, 1);
     assert_eq!(state.phase, GamePhase::End);
+    assert_eq!(state.end_of_round_announced_by, None);
     assert!(state.final_score_result.is_some());
 }
 
@@ -6580,8 +6587,10 @@ fn multiplayer_full_conquest_announced_round_ends_when_last_pending_player_is_sk
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert_eq!(state.final_turns_remaining, Some(3));
 
-    // P0 empties hand+deck (auto-announces End of Round leaving only P1 in players_with_final_turn)
+    // P0 already announced End of Round at turn start (leaving only P1 in players_with_final_turn)
     // and has The Right Moment extra turn pending.
+    state.end_of_round_announced_by = Some(state.players[0].id.clone());
+    state.players_with_final_turn = vec![state.players[1].id.clone()];
     state.players[0].hand.clear();
     state.players[0].deck.clear();
     state.players[0].tactic_state.extra_turn_pending = true;

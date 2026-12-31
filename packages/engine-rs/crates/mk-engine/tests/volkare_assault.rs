@@ -1730,8 +1730,12 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
         );
         assert!(state.players[0].play_area.is_empty());
         assert!(state.players[0].turn_move_history.is_empty());
-        // No-draw forfeit cleanup: hand remains empty (no cards drawn; solo round advances).
-        assert_eq!(state.round, 2, "solo round must finish once Banner removes the last wound");
+        // Mid-turn ForfeitTurn does not auto-announce EoR; start-of-turn ForfeitTurn announces EoR
+        // and finishes the solo round cleanly with empty hand.
+        assert_eq!(state.round, 1);
+        assert!(state.end_of_round_announced_by.is_none());
+        apply(&mut state, &mut undo, LegalAction::ForfeitTurn);
+        assert_eq!(state.round, 2, "solo round must finish on start-of-turn ForfeitTurn after Banner removes the last wound");
     }
 }
 

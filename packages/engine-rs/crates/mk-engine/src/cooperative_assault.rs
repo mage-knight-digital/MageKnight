@@ -4440,22 +4440,25 @@ mod tests {
         assert!(state.end_of_round_announced_by.is_none());
         assert_eq!(cooperative_end_turn_participant(&state), Some(0));
 
-        // 3) p0 finishes Step 8 -> p0 draws, then deferred EoR (from p1) + skipping p2 & p0
-        // exhausts players_with_final_turn and immediately triggers end_round (Round 2)!
+        // 3) p0 finishes Step 8 -> p0 draws; EndTurn must NOT auto-announce EoR for p1.
+        // Instead, flipped invitees p2 and p0 flip back (skipping their turn), and p1's next
+        // unflipped turn forces AnnounceEndOfRound!
         let p0_legal = enumerate_legal_actions(&state, 0);
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, p0_legal.epoch)
             .unwrap();
 
         assert!(state.pending_cooperative_assault_end_turn.is_none());
-        assert_eq!(
-            state.round, 2,
-            "After all Step 8 participants finish and both flipped invitees are skipped, round must end"
-        );
-        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert_eq!(state.round, 1, "Proposer emptying hand+deck during Step 8 must not end the round before turn-start announcement");
+        assert!(state.end_of_round_announced_by.is_none());
+        assert_eq!(state.current_player_index, 1);
+        assert!(!state.players[2].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+        assert!(!state.players[0].flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
+        let p1_next = enumerate_legal_actions(&state, 1);
+        assert_eq!(p1_next.actions, vec![LegalAction::AnnounceEndOfRound]);
 
-        // 4) When a non-participant (p2) still owes a final turn, Round 1 stays active after
-        // the last invitee (p1) finishes Step 8 so we can observe p1's Step 8 draw directly
-        // before any round reset combines hand/deck.
+        // 4) When a non-participant (p2) follows Step 8, Round 1 stays active with EoR == None,
+        // p1 draws its full hand at Step 8, p2 takes a regular turn, and p0's next unflipped
+        // turn forces AnnounceEndOfRound.
         let mut state_non_part = setup_coop_game_with_heroes(
             city_pos,
             2,
@@ -4478,7 +4481,7 @@ mod tests {
         finish_coop_combat_via_pipeline(&mut state_non_part, &mut undo_np, 0);
 
         // Proposer p0 empties hand+deck; last invitee p1 has empty hand and distinct deck cards;
-        // non-participant p2 still has cards and owes a final turn.
+        // non-participant p2 still has cards and takes a regular turn.
         state_non_part.players[0].hand.clear();
         state_non_part.players[0].deck.clear();
         state_non_part.players[1].hand.clear();
@@ -4495,16 +4498,40 @@ mod tests {
             .unwrap();
 
         assert!(state_non_part.pending_cooperative_assault_end_turn.is_none());
-        assert_eq!(state_non_part.round, 1, "Round 1 must stay active for non-participant p2's final turn");
-        assert_eq!(state_non_part.end_of_round_announced_by, Some(np0_id));
-        assert_eq!(state_non_part.players_with_final_turn, vec![np2_id]);
+        assert_eq!(state_non_part.round, 1, "Round 1 must stay active for non-participant p2's regular turn");
+        assert_eq!(state_non_part.end_of_round_announced_by, None);
+        assert!(state_non_part.players_with_final_turn.is_empty());
         assert_eq!(state_non_part.current_player_index, 2);
         assert_eq!(
             state_non_part.players[1].hand,
             vec![CardId::from(CARD_SWIFTNESS); 5],
-            "Last Step 8 invitee must draw its full hand before deferred EoR activates"
+            "Last Step 8 invitee must draw its full hand at Step 8"
         );
         assert!(state_non_part.players[1].deck.is_empty());
+
+        // Non-participant p2 takes a regular turn and draws cards.
+        let p2_card = state_non_part.players[2].hand[0].clone();
+        let np2_play = enumerate_legal_actions(&state_non_part, 2);
+        apply_legal_action(
+            &mut state_non_part,
+            &mut undo_np,
+            2,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: p2_card,
+            },
+            np2_play.epoch,
+        )
+        .unwrap();
+        let np2_end = enumerate_legal_actions(&state_non_part, 2);
+        apply_legal_action(&mut state_non_part, &mut undo_np, 2, &LegalAction::EndTurn, np2_end.epoch)
+            .unwrap();
+        assert_eq!(state_non_part.end_of_round_announced_by, None);
+
+        // Proposer p0's next unflipped turn forces AnnounceEndOfRound.
+        assert_eq!(state_non_part.current_player_index, 0);
+        let np0_next = enumerate_legal_actions(&state_non_part, 0);
+        assert_eq!(np0_next.actions, vec![LegalAction::AnnounceEndOfRound]);
     }
 
     #[test]

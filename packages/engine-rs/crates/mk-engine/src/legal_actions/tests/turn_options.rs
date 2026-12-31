@@ -579,11 +579,13 @@ fn solo_tactics_removed_at_round_end() {
 
     let dummy_tactic = state.dummy_player_tactic.clone().unwrap();
 
-    // Force round end: set hand to 1 card + empty deck → both empty after play
+    // Force round end: empty hand+deck, end turn, then start-of-turn forfeit announces EoR
+    // (Dummy takes its final turn, then Round 2 starts).
     state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].deck.clear();
     play_card(&mut state, 0, 0, false, None).unwrap();
     end_turn(&mut state, 0).unwrap();
+    crate::end_turn::forfeit_turn(&mut state, 0).unwrap();
 
     // Round ended — check tactic removal
     assert!(

@@ -4504,9 +4504,16 @@ fn wolfs_howl_center_lifecycle_mp_solo_round_end_and_undo() {
     apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
     });
-    // Playing last card with empty deck completes via EndTurn (auto-announcing End of Round).
+    // Playing last card with empty deck completes via EndTurn without auto-announcing EoR;
+    // P1 takes a regular turn, then P0 announces EoR at turn start.
     apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
         matches!(a, LegalAction::EndTurn)
+    });
+    assert_eq!(round_state.end_of_round_announced_by, None);
+    play_march_and_end_turn(&mut round_state, &mut round_undo, 1);
+    assert_eq!(round_state.round, 1);
+    apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
+        matches!(a, LegalAction::AnnounceEndOfRound)
     });
     assert_eq!(
         round_state.end_of_round_announced_by,

@@ -453,7 +453,8 @@ fn round_limit_ends_game() {
     state.round = state.scenario_config.total_rounds;
 
     crate::card_play::play_card(&mut state, 0, 0, false, None).unwrap();
-    let result = crate::end_turn::end_turn(&mut state, 0).unwrap();
+    crate::end_turn::end_turn(&mut state, 0).unwrap();
+    let result = crate::end_turn::forfeit_turn(&mut state, 0).unwrap();
 
     assert!(
         matches!(result, crate::end_turn::EndTurnResult::GameEnded),
@@ -490,6 +491,7 @@ fn tactic_removal_mode_drives_removal() {
 
     crate::card_play::play_card(&mut state, 0, 0, false, None).unwrap();
     crate::end_turn::end_turn(&mut state, 0).unwrap();
+    crate::end_turn::forfeit_turn(&mut state, 0).unwrap();
 
     assert!(
         state.removed_tactics.iter().any(|t| t.as_str() == TACTIC_EARLY_BIRD),

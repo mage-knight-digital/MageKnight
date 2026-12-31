@@ -208,7 +208,7 @@ fn solo_game_no_announce_end_of_round() {
 }
 
 #[test]
-fn multiplayer_check_round_end_auto_announce() {
+fn multiplayer_end_turn_does_not_auto_announce_announces_at_turn_start() {
     let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     let mut undo = UndoStack::new();
 
@@ -228,23 +228,55 @@ fn multiplayer_check_round_end_auto_announce() {
         epoch,
     ).unwrap();
 
-    // Empty first player's hand and deck to trigger auto-announce
+    // Empty first player's hand and deck and finish their regular turn
     let first_player_id = state.turn_order[0].clone();
     let first_player_idx = state.players.iter().position(|p| p.id == first_player_id).unwrap();
+    let second_player_id = state.turn_order[1].clone();
+    let second_player_idx = state.players.iter().position(|p| p.id == second_player_id).unwrap();
     state.players[first_player_idx].hand.clear();
     state.players[first_player_idx].deck.clear();
     state.players[first_player_idx].flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
 
-    // End turn triggers auto-announce
+    // EndTurn must NOT auto-announce End of Round (Rulebook Round Flow §4b & §3a-3b)
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state, &mut undo, first_player_idx,
         &LegalAction::EndTurn,
         epoch,
     ).unwrap();
+    assert!(state.end_of_round_announced_by.is_none());
+    assert!(state.players_with_final_turn.is_empty());
 
-    // Should auto-announce and populate final turn list
-    assert!(state.end_of_round_announced_by.is_some());
+    // Second player takes a full regular turn
+    let card_id = state.players[second_player_idx].hand[0].clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        second_player_idx,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, second_player_idx, &LegalAction::EndTurn, epoch).unwrap();
+
+    // First player's next turn forces AnnounceEndOfRound at turn start
+    let legal = enumerate_legal_actions_with_undo(&state, first_player_idx, &undo);
+    assert_eq!(legal.actions, vec![LegalAction::AnnounceEndOfRound]);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        first_player_idx,
+        &LegalAction::AnnounceEndOfRound,
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.end_of_round_announced_by, Some(first_player_id));
+    assert_eq!(state.players_with_final_turn, vec![second_player_id]);
 }
 
 #[test]

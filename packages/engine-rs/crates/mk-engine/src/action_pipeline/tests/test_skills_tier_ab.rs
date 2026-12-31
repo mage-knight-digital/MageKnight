@@ -5080,7 +5080,7 @@ fn puppet_master_post_combat_keep_with_empty_hand_and_deck() {
     assert!(!state.enemy_tokens.green_discard.contains(&token_id));
 
     // Multiplayer: after combat with empty hand & deck, player finishes their regular turn
-    // (Puppet Master + EndTurn, which auto-announces End of Round) rather than mid-turn announce/forfeit.
+    // (Puppet Master + EndTurn, without auto-announcing End of Round) rather than mid-turn announce/forfeit.
     let (mut mp_state, mut mp_undo) =
         setup_two_player_with_skill(Hero::Krang, SKILL_KRANG_PUPPET_MASTER);
     let mp_token = setup_hex_enemy_combat(&mut mp_state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
@@ -5113,7 +5113,7 @@ fn puppet_master_post_combat_keep_with_empty_hand_and_deck() {
 
     let epoch = mp_state.action_epoch;
     apply_legal_action(&mut mp_state, &mut mp_undo, 0, &LegalAction::EndTurn, epoch).unwrap();
-    assert_eq!(mp_state.end_of_round_announced_by, Some(mp_state.players[0].id.clone()));
+    assert_eq!(mp_state.end_of_round_announced_by, None);
     assert_eq!(mp_state.players[0].kept_enemy_tokens.len(), 1);
     assert_eq!(mp_state.players[0].kept_enemy_tokens[0].token_id, Some(mp_token));
 }

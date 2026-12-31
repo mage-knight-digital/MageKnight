@@ -401,15 +401,16 @@ pub fn enumerate_legal_actions_with_undo(
 
     // Must-forfeit / must-announce: hand AND deck both empty, not resting, not in combat.
     // Rulebook rules 3b/3d:
-    //   - Solo: forfeit immediately (advance_turn → check_round_end auto-announces → round ends)
-    //   - Multiplayer, no announcement yet: must announce end of round
-    //   - Multiplayer, announced by someone else: must forfeit turn
+    //   - Solo: forfeit at turn start (announces EoR, Dummy takes final turn, round ends)
+    //   - Multiplayer, no announcement yet: must announce end of round at turn start
+    //   - Multiplayer, announced by someone else (or turn start already left): must forfeit turn
     if utils::must_forfeit_or_announce(state, player) {
         let pvp_target_ids = sorted_eligible_pvp_target_ids(state, player_idx);
         let has_pvp_targets = !pvp_target_ids.is_empty();
 
         if crate::end_turn::active_player_count(state) == 1 {
-            // Solo or lone survivor: forfeit turn (triggers round end via check_round_end)
+            // Solo or lone survivor: start-of-turn forfeit announces EoR and ends the round
+            // (after Dummy's final turn when applicable)
             actions.push(LegalAction::ForfeitTurn);
         } else if turn_options::validate_announce_end_of_round(state, player_idx).is_ok() {
             // Multiplayer at start of turn, no announcement yet: must announce end of round

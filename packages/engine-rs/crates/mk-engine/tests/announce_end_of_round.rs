@@ -1101,16 +1101,15 @@ fn mid_turn_last_card_allows_spending_move_collecting_site_benefits_and_auto_ann
             "Mine crystal must be granted on regular EndTurn after playing last card"
         );
         assert_eq!(
-            state.end_of_round_announced_by.as_ref(),
-            Some(&state.players[1].id),
-            "EndTurn with empty hand+deck must auto-announce End of Round"
+            state.end_of_round_announced_by, None,
+            "EndTurn with empty hand+deck must not auto-announce End of Round"
         );
-        assert_eq!(state.players_with_final_turn, vec![state.players[0].id.clone()]);
+        assert!(state.players_with_final_turn.is_empty());
         assert_eq!(active_player_id(&state), Some(&state.players[0].id));
     }
 
     // 7b. Standing on Magical Glade: play last CARD_MARCH with a wound in discard -> EndTurn
-    // removes the discard wound and auto-announces End of Round.
+    // removes the discard wound and does not auto-announce End of Round.
     {
         let (mut state, mut undo) = setup_2p_player_turns(101, Hero::Arythea, Hero::Tovak);
         let glade = HexCoord::new(1, 0);
@@ -1160,8 +1159,8 @@ fn mid_turn_last_card_allows_spending_move_collecting_site_benefits_and_auto_ann
             "Magical Glade must remove wound on regular EndTurn after playing last card"
         );
         assert_eq!(
-            state.end_of_round_announced_by.as_ref(),
-            Some(&state.players[1].id)
+            state.end_of_round_announced_by, None,
+            "EndTurn with empty hand+deck must not auto-announce End of Round"
         );
     }
 }
@@ -1618,4 +1617,684 @@ fn partial_pvp_defender_card_play_and_mana_search_preserve_next_turn_announce_en
             Some(&state.players[0].id)
         );
     }
+}
+
+// =============================================================================
+// 9. Turn-Start-Only End-of-Round Announcement (#1746)
+// =============================================================================
+
+#[test]
+fn two_player_full_turn_cycle_after_last_card_end_turn() {
+    let (mut state, mut undo) = setup_2p_player_turns(1746, Hero::Arythea, Hero::Tovak);
+    let mine_coord = HexCoord::new(1, 0);
+    place_site_hex(
+        &mut state,
+        mine_coord,
+        Site {
+            site_type: SiteType::Mine,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: Some(BasicManaColor::Red),
+            deep_mine_colors: None,
+        },
+    );
+    state.players[1].position = Some(HexCoord::new(0, 0));
+    state.players[1].deck.clear();
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+
+    state.players[0].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+    // P1 plays last card, moves onto Red Mine, and ends turn.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::Move {
+            target: mine_coord,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.players[1].crystals.red, 1);
+    assert_eq!(
+        state.end_of_round_announced_by, None,
+        "EndTurn with empty hand+deck must not auto-announce End of Round"
+    );
+    assert!(state.players_with_final_turn.is_empty());
+    assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+
+    // P0 plays a regular turn and draws cards back up.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.end_of_round_announced_by, None);
+    assert_eq!(
+        state.players[0].hand.len(),
+        2,
+        "P0 must draw cards on their regular turn after P1 emptied hand+deck"
+    );
+
+    // P1's next turn forces AnnounceEndOfRound at turn start.
+    assert_eq!(active_player_id(&state), Some(&state.players[1].id));
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert_eq!(p1_legal.actions, vec![LegalAction::AnnounceEndOfRound]);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::AnnounceEndOfRound,
+        p1_legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.end_of_round_announced_by.as_ref(),
+        Some(&state.players[1].id)
+    );
+    assert_eq!(state.players_with_final_turn, vec![state.players[0].id.clone()]);
+    assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+
+    // P0 takes their second (final) turn -> Round 2 starts.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.round, 2);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+}
+
+#[test]
+fn sparing_power_stored_cards_survive_empty_hand_and_deck_end_turn_solo_and_2p() {
+    use mk_engine::setup::create_solo_game;
+
+    // Solo: stashed card survives empty hand+deck EndTurn and retains Glade turn-start mana.
+    {
+        let mut state = create_solo_game(1746, Hero::Arythea);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectTactic {
+                tactic_id: TacticId::from(TACTIC_SPARING_POWER),
+            },
+            epoch,
+        )
+        .unwrap();
+        // Resolve the immediate SparingPower prompt? Note: solo setup puts dummy in turn_order.
+        let glade = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            glade,
+            Site {
+                site_type: SiteType::MagicalGlade,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            },
+        );
+        state.players[0].position = Some(glade);
+        state.players[0].pending.active = None;
+        state.players[0].flags.remove(
+            PlayerFlags::BEFORE_TURN_TACTIC_PENDING | PlayerFlags::SPARING_POWER_USED_THIS_TURN,
+        );
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.players[0].tactic_state.sparing_power_stored = vec![CardId::from(CARD_RAGE)];
+        state.players[0].pure_mana.clear();
+
+        // Keep dummy deck rich enough not to announce during this turn cycle.
+        if let Some(ref mut dummy) = state.dummy_player {
+            dummy.deck = vec![CardId::from(CARD_MARCH); 16];
+        }
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.round, 1, "Solo round must not end with stashed Sparing Power");
+        assert_eq!(state.end_of_round_announced_by, None);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+        ));
+        assert!(
+            state.players[0]
+                .pure_mana
+                .iter()
+                .any(|t| t.color == ManaColor::Gold),
+            "Turn-start Magical Glade mana must be granted when Sparing Power has stored cards"
+        );
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::SparingPowerTake,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_RAGE),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+        assert_eq!(state.end_of_round_announced_by, None);
+    }
+
+    // 2P: stashed card survives empty hand+deck EndTurn and is offered on next turn.
+    {
+        let (mut state, mut undo) = setup_2p_player_turns(1747, Hero::Arythea, Hero::Tovak);
+        let glade = HexCoord::new(1, 0);
+        place_site_hex(
+            &mut state,
+            glade,
+            Site {
+                site_type: SiteType::MagicalGlade,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            },
+        );
+        state.players[1].position = Some(glade);
+        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+        state.players[1].flags.remove(
+            PlayerFlags::TACTIC_FLIPPED
+                | PlayerFlags::BEFORE_TURN_TACTIC_PENDING
+                | PlayerFlags::SPARING_POWER_USED_THIS_TURN,
+        );
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].deck.clear();
+        state.players[1].tactic_state.sparing_power_stored = vec![CardId::from(CARD_RAGE)];
+        state.players[1].pure_mana.clear();
+
+        // P1 empties hand+deck and ends turn.
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+        assert_eq!(state.end_of_round_announced_by, None);
+
+        // P0 takes a normal turn.
+        let p0_card = state.players[0].hand[0].clone();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: p0_card,
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(active_player_id(&state), Some(&state.players[1].id));
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+        ));
+        assert!(
+            state.players[1]
+                .pure_mana
+                .iter()
+                .any(|t| t.color == ManaColor::Gold),
+            "2P turn-start Magical Glade mana must be granted when Sparing Power has stored cards"
+        );
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ResolveTacticDecision {
+                data: TacticDecisionData::SparingPowerTake,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[1].hand, vec![CardId::from(CARD_RAGE)]);
+    }
+}
+
+#[test]
+fn solo_extra_turn_with_empty_hand_and_deck_executes_before_forfeit_round_end() {
+    use mk_engine::setup::create_solo_game;
+    use mk_types::modifier::{ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride};
+    use mk_types::ids::ModifierId;
+
+    // The Right Moment
+    {
+        let mut state = create_solo_game(1748, Hero::Arythea);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectTactic {
+                tactic_id: TacticId::from(TACTIC_THE_RIGHT_MOMENT),
+            },
+            epoch,
+        )
+        .unwrap();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.players[0].tactic_state.extra_turn_pending = true;
+        if let Some(ref mut dummy) = state.dummy_player {
+            dummy.deck = vec![CardId::from(CARD_MARCH); 16];
+        }
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.round, 1, "Extra turn must execute before round end");
+        assert_eq!(state.end_of_round_announced_by, None);
+        assert!(!state.players[0].tactic_state.extra_turn_pending);
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+
+        // Now start of extra turn with empty hand & deck -> ForfeitTurn announces EoR and ends round cleanly.
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert_eq!(legal.actions, vec![LegalAction::ForfeitTurn]);
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, legal.epoch)
+            .unwrap();
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    }
+
+    // Time Bending
+    {
+        let mut state = create_solo_game(1749, Hero::Arythea);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectTactic {
+                tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+            },
+            epoch,
+        )
+        .unwrap();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("tb_solo_1746"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        if let Some(ref mut dummy) = state.dummy_player {
+            dummy.deck = vec![CardId::from(CARD_MARCH); 16];
+        }
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.round, 1, "Time Bending extra turn must execute before round end");
+        assert_eq!(state.end_of_round_announced_by, None);
+        assert!(state.players[0].flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+    }
+}
+
+#[test]
+fn solo_start_of_turn_forfeit_announces_eor_runs_dummy_final_turn_and_ends_round() {
+    use mk_engine::setup::create_solo_game;
+
+    let mut state = create_solo_game(1750, Hero::Arythea);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+        },
+        epoch,
+    )
+    .unwrap();
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    assert!(state.dummy_player.as_ref().unwrap().deck.len() >= 10);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert_eq!(legal.actions, vec![LegalAction::ForfeitTurn]);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, legal.epoch)
+        .unwrap();
+
+    // Dummy must have taken one final turn before Round 2 started (and Round 2 resets dummy deck/turn index).
+    assert_eq!(state.round, 2, "Solo start-of-turn ForfeitTurn must end the round cleanly");
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert_eq!(state.end_of_round_announced_by, None);
+
+    // Also verify Dummy's final turn actually executed by using round limit (no round reset).
+    let mut state_end = create_solo_game(1751, Hero::Arythea);
+    let mut undo_end = UndoStack::new();
+    let epoch = state_end.action_epoch;
+    apply_legal_action(
+        &mut state_end,
+        &mut undo_end,
+        0,
+        &LegalAction::SelectTactic {
+            tactic_id: TacticId::from(TACTIC_EARLY_BIRD),
+        },
+        epoch,
+    )
+    .unwrap();
+    state_end.round = state_end.scenario_config.total_rounds;
+    state_end.players[0].hand.clear();
+    state_end.players[0].deck.clear();
+    let dummy_turn_idx_before = state_end.dummy_player.as_ref().unwrap().current_turn_index;
+    let legal = enumerate_legal_actions_with_undo(&state_end, 0, &undo_end);
+    assert_eq!(legal.actions, vec![LegalAction::ForfeitTurn]);
+    apply_legal_action(
+        &mut state_end,
+        &mut undo_end,
+        0,
+        &LegalAction::ForfeitTurn,
+        legal.epoch,
+    )
+    .unwrap();
+    assert!(state_end.game_ended);
+    assert_eq!(
+        state_end.end_of_round_announced_by.as_ref(),
+        Some(&state_end.players[0].id)
+    );
+    assert_eq!(
+        state_end.dummy_player.as_ref().unwrap().current_turn_index,
+        dummy_turn_idx_before + 1,
+        "Dummy must take its one final turn after human announces EoR via start-of-turn ForfeitTurn"
+    );
+}
+
+#[test]
+fn multiplayer_mid_turn_forfeit_after_healing_herbs_does_not_announce_eor() {
+    let (mut state, mut undo) = setup_2p_player_turns(1752, Hero::Arythea, Hero::Tovak);
+    state.players[1].deck.clear();
+    state.players[1].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[1].faction_tokens.push(OwnedFactionToken {
+        token_id: FactionTokenId::from(HEALING_HERBS),
+        acquired_this_turn: false,
+    });
+
+    // Use Healing Herbs to remove sole wound -> leaves turn start with empty hand & deck.
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    let use_herbs = legal
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::UseFactionToken { token_id, .. } if token_id.as_str() == HEALING_HERBS))
+        .cloned()
+        .expect("Healing Herbs must be usable at turn start with a Wound");
+    apply_legal_action(&mut state, &mut undo, 1, &use_herbs, legal.epoch).unwrap();
+
+    // If Healing Herbs opened a choice or immediately removed the wound, resolve any pending.
+    let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(state.players[1].hand.is_empty());
+    assert!(state.players[1].deck.is_empty());
+    assert!(legal.actions.contains(&LegalAction::ForfeitTurn));
+    assert!(!legal.actions.contains(&LegalAction::AnnounceEndOfRound));
+
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::ForfeitTurn, legal.epoch).unwrap();
+    assert_eq!(
+        state.end_of_round_announced_by, None,
+        "Mid-turn ForfeitTurn in multiplayer must not announce End of Round"
+    );
+    assert_eq!(active_player_id(&state), Some(&state.players[0].id));
+
+    // P0 takes a normal turn.
+    let p0_card = state.players[0].hand[0].clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: p0_card,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    // P1's next turn forces AnnounceEndOfRound at turn start.
+    assert_eq!(active_player_id(&state), Some(&state.players[1].id));
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert_eq!(p1_legal.actions, vec![LegalAction::AnnounceEndOfRound]);
+}
+
+#[test]
+fn scenario_end_time_efficiency_bonus_preserved_on_last_card_conquest() {
+    use mk_types::enums::CombatPhase;
+    use mk_types::scoring::ScoringModuleType;
+    use mk_types::ids::{CombatInstanceId, EnemyId};
+    use mk_types::state::{CombatEnemy, CombatEnemyOrigin, CombatState};
+
+    let mut state = create_multiplayer_game(
+        1753,
+        &[Hero::Arythea, Hero::Tovak],
+        full_cooperation_2p(),
+        SCENARIO_FULL_COOPERATION_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.scenario_config.city_tile_count = 1;
+    let city_coord = HexCoord::new(1, 0);
+    place_site_hex(
+        &mut state,
+        city_coord,
+        Site {
+            site_type: SiteType::City,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: Some(BasicManaColor::Blue),
+            mine_color: None,
+            deep_mine_colors: None,
+        },
+    );
+    state.players[0].position = Some(city_coord);
+    state.players[0].deck.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Attack,
+        enemies: vec![CombatEnemy {
+            instance_id: CombatInstanceId::from("enemy_0"),
+            enemy_id: EnemyId::from(mk_data::enemies::ENEMY_GUARDSMEN),
+            is_blocked: false,
+            is_defeated: true,
+            damage_assigned: false,
+            is_required_for_conquest: true,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![false],
+            attacks_damage_assigned: vec![false],
+            attacks_cancelled: vec![false],
+            origin: CombatEnemyOrigin::default(),
+        }],
+        combat_hex_coord: Some(city_coord),
+        is_at_fortified_site: true,
+        ..CombatState::default()
+    }));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.scenario_end_triggered);
+    assert_eq!(state.final_turns_remaining, Some(3));
+
+    // P0 finishes conquering turn with empty hand & deck (final_turns_remaining == 3 -> 2).
+    state.players[0].hand.clear();
+    state.players[0].deck.clear();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(
+        state.end_of_round_announced_by, None,
+        "Conquering last city on last card with final_turns_remaining >= 2 must not announce EoR"
+    );
+    assert_eq!(state.final_turns_remaining, Some(2));
+
+    // P1 takes a normal final turn (2 -> 1).
+    let p1_card = state.players[1].hand[0].clone();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: p1_card,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 1, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state.end_of_round_announced_by, None);
+    assert_eq!(state.final_turns_remaining, Some(1));
+
+    // P0 forfeits at start of final turn (1 -> 0) -> game ends with +5 Time Efficiency bonus intact.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitTurn, epoch).unwrap();
+    assert!(state.game_ended);
+    assert_eq!(
+        state.end_of_round_announced_by, None,
+        "Forfeiting on final turn with final_turns_remaining == 1 must preserve +5 bonus"
+    );
+    let score = state.final_score_result.as_ref().unwrap();
+    let has_time_eff_bonus = score.player_results.iter().any(|pr| {
+        pr.module_results.iter().any(|m| {
+            m.module_type == ScoringModuleType::TimeEfficiency
+                && m.breakdown
+                    .iter()
+                    .any(|b| b.points == 5 && b.description == "End of Round not announced")
+        })
+    });
+    assert!(
+        has_time_eff_bonus,
+        "Expected +5 End of Round not announced bonus, got {:?}",
+        score
+    );
 }
