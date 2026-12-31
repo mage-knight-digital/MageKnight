@@ -1,7 +1,8 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
 use mk_data::cards::{
-    BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
+    BANNER_CARD_IDS, CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
+    CARD_WOUND,
 };
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::{take_from_offer, take_from_offer_at};
@@ -974,19 +975,41 @@ pub(super) fn apply_assign_banner(
             unit_instance_id.as_str()
         )));
     }
+    if card_id.as_str() == CARD_BANNER_OF_COMMAND
+        && !commerce::can_assign_banner_of_command_to_unit(player, unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: Banner of Command can only be assigned to a unit recruited this turn (got '{}')",
+            unit_instance_id.as_str()
+        )));
+    }
     let replaces_existing = player
         .attached_banners
         .iter()
         .any(|b| b.unit_instance_id == *unit_instance_id);
+    if replaces_existing && !commerce::banner_replacement_keeps_command_limit(player, unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: replacing Banner of Command on unit '{}' would exceed command limit",
+            unit_instance_id.as_str()
+        )));
+    }
     if !replaces_existing && player.attached_banners.is_full() {
         return Err(ApplyError::InternalError(
             "AssignBanner: attached banner capacity reached".into(),
         ));
     }
 
+    let replaced_banner_of_command = player.attached_banners.iter().any(|b| {
+        b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+    });
+
     let player = &mut state.players[player_idx];
     // Rulebook 8a: assigning another Banner to the same Unit sends the previous Banner to discard.
     super::units::detach_banners_for_unit(player, unit_instance_id);
+    if replaced_banner_of_command {
+        commerce::maybe_bind_overflow_to_bonds_slot(player, unit_instance_id.clone());
+    }
 
     // Move banner directly from hand to attached_banners (kept out of play_area recycling).
     let card = player.hand.remove(hand_index);

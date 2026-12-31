@@ -385,6 +385,8 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::CallToArmsUnitSelect { .. }
         | ChoiceResolution::CallToArmsAbilitySelect { .. }
         | ChoiceResolution::FreeRecruitTarget { .. }
+        | ChoiceResolution::FreeRecruitDisband { .. }
+        | ChoiceResolution::BannerOfCommandAssign { .. }
         | ChoiceResolution::WingsOfNightTarget { .. }
         | ChoiceResolution::PossessEnemyTarget { .. }
         | ChoiceResolution::ReadyUnitsBudgetSelect { .. }

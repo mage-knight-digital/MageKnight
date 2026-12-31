@@ -4,7 +4,7 @@
 //! rules, healing/commerce/recruitment calculations, and full transaction
 //! validation shared between `legal_actions` and `action_pipeline`.
 
-use mk_data::cards::{get_spell_color, CARD_WOUND};
+use mk_data::cards::{get_spell_color, CARD_BANNER_OF_COMMAND, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
     acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
@@ -970,9 +970,38 @@ pub(crate) fn violates_hero_thug_exclusion(unit_id: &str, units_recruited: &[Uni
     false
 }
 
-/// Effective command slot count for `player` (includes Bonds of Loyalty +1 slot).
+/// Number of `CARD_BANNER_OF_COMMAND` banners currently attached to `player`'s units.
+pub(crate) fn attached_banner_of_command_count(player: &PlayerState) -> usize {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_COMMAND)
+        .count()
+}
+
+/// Whether `player` has an unattached `CARD_BANNER_OF_COMMAND` sitting in `play_area`
+/// (after playing its Basic effect this turn).
+pub(crate) fn has_unattached_banner_of_command_in_play_area(player: &PlayerState) -> bool {
+    player
+        .play_area
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND)
+}
+
+/// Normal (non-Bonds of Loyalty) command slots for `player` (level slots + attached Banner of Command).
+pub(crate) fn normal_command_slots(player: &PlayerState) -> usize {
+    get_level_stats(player.level).command_slots as usize + attached_banner_of_command_count(player)
+}
+
+/// Count of `player`'s units occupying normal (non-Bonds of Loyalty) command slots.
+pub(crate) fn normal_units_used(player: &PlayerState) -> usize {
+    let bonds_occupied = has_bonds_of_loyalty(player) && player.bonds_of_loyalty_unit_instance_id.is_some();
+    player.units.len().saturating_sub(usize::from(bonds_occupied))
+}
+
+/// Effective command slot count for `player` (includes attached Banner of Command and Bonds of Loyalty +1 slots).
 pub(crate) fn player_command_slots(player: &PlayerState) -> usize {
-    let mut command_slots = get_level_stats(player.level).command_slots as usize;
+    let mut command_slots = normal_command_slots(player);
     if has_bonds_of_loyalty(player) {
         command_slots += 1;
     }
@@ -1005,30 +1034,107 @@ pub(crate) fn recruit_slot_availability(player: &PlayerState) -> RecruitSlotAvai
             has_bonds_slot: false,
         };
     }
-    let normal_slots = get_level_stats(player.level).command_slots as usize;
+    let normal_slots = normal_command_slots(player);
     let has_bonds = has_bonds_of_loyalty(player);
     let bonds_occupied = has_bonds && player.bonds_of_loyalty_unit_instance_id.is_some();
     let has_bonds_slot = has_bonds && !bonds_occupied;
-    let normal_units_used = player.units.len().saturating_sub(usize::from(bonds_occupied));
-    let has_normal_slot = normal_units_used < normal_slots;
+    let has_normal_slot = normal_units_used(player) < normal_slots;
     RecruitSlotAvailability {
         has_normal_slot,
         has_bonds_slot,
     }
 }
 
+/// Like `recruit_slot_availability`, but also allows a `RecruitUnit` into the temporary
+/// slot offered by an unattached `CARD_BANNER_OF_COMMAND` in `play_area` (auto-binding it
+/// on recruitment when normal slots are full).
+pub(crate) fn recruit_slot_availability_with_play_area_banner(
+    player: &PlayerState,
+) -> RecruitSlotAvailability {
+    let mut slots = recruit_slot_availability(player);
+    if !slots.has_normal_slot
+        && !player.units.is_full()
+        && !player.attached_banners.is_full()
+        && has_unattached_banner_of_command_in_play_area(player)
+    {
+        slots.has_normal_slot = true;
+    }
+    slots
+}
+
 /// Bind `inst_id` to the Bonds of Loyalty slot when `player` has exceeded their
-/// normal level command slots and the Bonds slot is currently empty.
+/// normal command slots (level + attached Banner of Command) and the Bonds slot is currently empty.
 pub(crate) fn maybe_bind_overflow_to_bonds_slot(
     player: &mut PlayerState,
     inst_id: mk_types::ids::UnitInstanceId,
 ) {
-    if player.bonds_of_loyalty_unit_instance_id.is_none() && has_bonds_of_loyalty(player) {
-        let normal_slots = get_level_stats(player.level).command_slots as usize;
-        if player.units.len() > normal_slots {
-            player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
-        }
+    if player.bonds_of_loyalty_unit_instance_id.is_none()
+        && has_bonds_of_loyalty(player)
+        && player.units.len() > normal_command_slots(player)
+    {
+        player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
     }
+}
+
+/// Indices of `player.units` eligible to be disbanded first during `FreeRecruit` at Command limit:
+/// excludes the Bonds of Loyalty unit and any unit whose attached `CARD_BANNER_OF_COMMAND`
+/// provides the slot needed so that disbanding it would leave zero open slots.
+pub(crate) fn disbandable_unit_indices_for_free_recruit(player: &PlayerState) -> Vec<usize> {
+    let current_slots = player_command_slots(player);
+    let current_units = player.units.len();
+    player
+        .units
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, unit)| {
+            if player.bonds_of_loyalty_unit_instance_id.as_ref() == Some(&unit.instance_id) {
+                return None;
+            }
+            let lost_slots = player
+                .attached_banners
+                .iter()
+                .filter(|b| {
+                    b.unit_instance_id == unit.instance_id
+                        && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+                })
+                .count();
+            let slots_after = current_slots.saturating_sub(lost_slots);
+            (current_units.saturating_sub(1) < slots_after).then_some(idx)
+        })
+        .collect()
+}
+
+/// Whether `CARD_BANNER_OF_COMMAND` may be assigned to `unit_instance_id` (only units
+/// recruited during the current turn are eligible).
+pub(crate) fn can_assign_banner_of_command_to_unit(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    player
+        .units_recruited_this_turn
+        .iter()
+        .any(|id| id == unit_instance_id)
+}
+
+/// Whether replacing every banner currently attached to `unit_instance_id` leaves enough
+/// command slots for `player.units` (prevents displacing `CARD_BANNER_OF_COMMAND` at limit).
+pub(crate) fn banner_replacement_keeps_command_limit(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    let lost_slots = player
+        .attached_banners
+        .iter()
+        .filter(|b| {
+            b.unit_instance_id == *unit_instance_id
+                && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+        })
+        .count();
+    if lost_slots == 0 {
+        return true;
+    }
+    let slots_after = player_command_slots(player).saturating_sub(lost_slots);
+    player.units.len() <= slots_after
 }
 
 /// Check if a unit can be recruited at `recruit_site` and/or via an adjacent
@@ -1224,7 +1330,7 @@ pub(crate) fn validate_recruit_unit(
         return Err("RecruitUnit: site does not allow recruitment".into());
     }
 
-    let slots = recruit_slot_availability(player);
+    let slots = recruit_slot_availability_with_play_area_banner(player);
     if !slots.has_normal_slot && !slots.has_bonds_slot {
         return Err("RecruitUnit: command limit reached".into());
     }

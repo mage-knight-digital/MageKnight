@@ -95,8 +95,8 @@ pub(super) fn enumerate_unit_actions(
         site.and_then(|s| s.city_color)
     };
 
-    // Command limit check (normal slots + Bonds of Loyalty slot)
-    let slots = commerce::recruit_slot_availability(player);
+    // Command limit check (normal slots + Bonds of Loyalty slot + unattached play_area Banner of Command)
+    let slots = commerce::recruit_slot_availability_with_play_area_banner(player);
     if !slots.has_normal_slot && !slots.has_bonds_slot {
         return;
     }

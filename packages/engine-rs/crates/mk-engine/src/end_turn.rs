@@ -1098,6 +1098,7 @@ fn reset_player_turn_inner(
     player.units_healed_this_turn.clear();
     player.units_attacked_or_blocked_this_turn.clear();
     player.units_recruited_this_interaction.clear();
+    player.units_recruited_this_turn.clear();
     player.spell_colors_cast_this_turn.clear();
     player.spells_cast_by_color_this_turn.clear();
     if clear_hand_limit_bonus {

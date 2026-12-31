@@ -334,8 +334,9 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::MindRead { .. } => true,
         CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
         CardEffect::FreeRecruit => {
-            let has_command_slot = player.units.len() < crate::commerce::player_command_slots(player);
-            !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
+            let can_recruit = player.units.len() < crate::commerce::player_command_slots(player)
+                || !crate::commerce::disbandable_unit_indices_for_free_recruit(player).is_empty();
+            !free_recruit_unit_indices(&state.offers.units, can_recruit).is_empty()
         }
         CardEffect::WingsOfNight => {
             !super::spells::wings_of_night_eligible_enemies(state, player_idx).is_empty()

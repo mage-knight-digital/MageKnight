@@ -17,6 +17,8 @@ pub enum ChoiceUnitAction {
     Ready,
     Heal,
     Select,
+    Disband,
+    AssignBannerOfCommand,
     ReadyWithBudget { remaining_levels: u32 },
     OfferSelect,
     SpendRival { rival_hero: Hero, wounded: bool },
@@ -1202,6 +1204,30 @@ pub fn describe_choice_resolution_semantics(
                     })
             }
         }
+        ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| player.units.get(idx))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Disband,
+            }),
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => {
+            if choice_index == eligible_unit_instance_ids.len() {
+                Some(Sem::Skip)
+            } else {
+                eligible_unit_instance_ids
+                    .get(choice_index)
+                    .and_then(|iid| player.units.iter().find(|u| u.instance_id == *iid))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::AssignBannerOfCommand,
+                    })
+            }
+        }
         ChoiceResolution::CallToArmsUnitSelect {
             eligible_unit_indices,
         }
@@ -1706,6 +1732,10 @@ pub(crate) fn describe_choice_resolution(
             ChoiceUnitAction::Heal => format!("Heal {}", unit_id),
             ChoiceUnitAction::Select | ChoiceUnitAction::OfferSelect => {
                 format!("Select {}", unit_id)
+            }
+            ChoiceUnitAction::Disband => format!("Disband {}", unit_id),
+            ChoiceUnitAction::AssignBannerOfCommand => {
+                format!("Assign Banner of Command to {}", unit_id)
             }
             ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
                 format!("Ready {} (budget: {})", unit_id, remaining_levels)

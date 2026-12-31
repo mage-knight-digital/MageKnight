@@ -588,6 +588,9 @@ fn assert_step_v2_valid(
                             }
                             | ChoiceResolution::SelectUnitModifier {
                                 eligible_unit_indices,
+                            }
+                            | ChoiceResolution::FreeRecruitDisband {
+                                eligible_unit_indices,
                             } => {
                                 let unit_idx = eligible_unit_indices[*choice_index];
                                 let expected = check_map.unit_by_instance_id
@@ -641,7 +644,8 @@ fn assert_step_v2_valid(
                                 assert_primary_if_present(EntityType::HandCard);
                             }
                             ChoiceResolution::ReadyUnitsBudgetSelect { .. }
-                            | ChoiceResolution::PeacefulMomentConversion { .. } => {
+                            | ChoiceResolution::PeacefulMomentConversion { .. }
+                            | ChoiceResolution::BannerOfCommandAssign { .. } => {
                                 assert_primary_if_present(EntityType::Unit);
                             }
                             ChoiceResolution::CallToArmsUnitSelect { .. }

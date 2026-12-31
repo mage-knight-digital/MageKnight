@@ -658,6 +658,53 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::CallToArmsAbilitySelect { .. } => {
             return super::call_to_arms::resolve_choice(state, player_idx, choice_index, choice, undo);
         }
+        ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
+        } => {
+            if choice_index >= eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            let unit_idx = eligible_unit_indices[choice_index];
+            if !crate::commerce::disbandable_unit_indices_for_free_recruit(
+                &state.players[player_idx],
+            )
+            .contains(&unit_idx)
+            {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "FreeRecruitDisband: unit is no longer eligible to disband".into(),
+                ));
+            }
+            crate::action_pipeline::remove_player_unit(state, player_idx, unit_idx);
+            let eligible_offer_indices = free_recruit_unit_indices(&state.offers.units, true);
+            match eligible_offer_indices.len() {
+                0 => {
+                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                }
+                1 => {
+                    execute_free_recruit(state, player_idx, eligible_offer_indices[0]);
+                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                }
+                _ => {
+                    let options = vec![CardEffect::Noop; eligible_offer_indices.len()];
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                        PendingChoice {
+                            card_id: choice.card_id,
+                            skill_id: choice.skill_id,
+                            unit_instance_id: choice.unit_instance_id,
+                            options,
+                            continuation: choice.continuation,
+                            movement_bonus_applied: choice.movement_bonus_applied,
+                            resolution: ChoiceResolution::FreeRecruitTarget {
+                                eligible_unit_indices: eligible_offer_indices,
+                            },
+                        },
+                    ));
+                }
+            }
+            return Ok(());
+        }
         ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
                 let offer_idx = eligible_unit_indices[choice_index];
@@ -665,6 +712,25 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
                 return Ok(());
             }
+        }
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => {
+            if choice_index < eligible_unit_instance_ids.len() {
+                let target_id = &eligible_unit_instance_ids[choice_index];
+                if !crate::action_pipeline::attach_banner_of_command_from_play_area(
+                    &mut state.players[player_idx],
+                    target_id,
+                ) {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "BannerOfCommandAssign: failed to attach Banner of Command from play_area"
+                            .into(),
+                    ));
+                }
+            }
+            resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+            return Ok(());
         }
         ChoiceResolution::WingsOfNightTarget { .. } => {
             match super::spells::resolve_wings_of_night_choice(

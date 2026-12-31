@@ -72,7 +72,9 @@ pub(crate) fn free_recruit_unit_indices(
         return Vec::new();
     }
 
-    eligible_unit_offer_indices(unit_offer, |unit| !unit.restricted_from_free_recruit)
+    eligible_unit_offer_indices(unit_offer, |unit| {
+        !unit.restricted_from_free_recruit && unit.id != mk_data::units::UNIT_DELPHANA_MASTERS
+    })
 }
 
 /// Return untaken, undepleted basic-color source dice with their mana colors.

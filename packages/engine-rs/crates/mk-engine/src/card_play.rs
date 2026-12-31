@@ -2,7 +2,7 @@
 //!
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
-use mk_data::cards::{get_card, PoweredBy, CARD_WOUND};
+use mk_data::cards::{get_card, PoweredBy, CARD_BANNER_OF_COMMAND, CARD_WOUND};
 #[cfg(test)]
 use mk_data::skills::SKILL_ARYTHEA_POWER_OF_PAIN;
 use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
@@ -271,6 +271,21 @@ pub(crate) fn resolve_paid_card_with_continuation(
     }
     for nested_color in nested_mana_spent {
         check_mana_enhancement_trigger(state, player_idx, nested_color);
+    }
+
+    if mode == EffectMode::Basic
+        && card_id.as_str() == CARD_BANNER_OF_COMMAND
+        && matches!(outcome, continuation::ContinuationOutcome::Complete)
+        && state.players[player_idx].pending.active.is_none()
+        && crate::action_pipeline::maybe_offer_banner_of_command_assignment(
+            state,
+            player_idx,
+            Vec::new(),
+            None,
+            None,
+        )
+    {
+        return CardPlayResult::PendingChoice;
     }
 
     match outcome {

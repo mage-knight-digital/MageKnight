@@ -1,7 +1,7 @@
 //! Unit recruitment, activation, ability resolution, and combat enemy selection.
 
 use metrics::counter;
-use mk_data::cards::CARD_MYSTERIOUS_BOX;
+use mk_data::cards::{CARD_BANNER_OF_COMMAND, CARD_MYSTERIOUS_BOX};
 use mk_data::units::UNIT_ALTEM_MAGES;
 use mk_types::enums::*;
 use mk_types::pending::ActivePending;
@@ -72,12 +72,15 @@ pub(super) fn apply_recruit_unit(
 
     // Bonds of Loyalty: bind only when the player recruited into the Bonds slot.
     if plan.use_bonds_of_loyalty {
-        state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id);
+        state.players[player_idx].bonds_of_loyalty_unit_instance_id = Some(inst_id.clone());
     }
 
     state.players[player_idx]
         .units_recruited_this_interaction
         .push(unit_id.clone());
+    state.players[player_idx]
+        .units_recruited_this_turn
+        .push(inst_id.clone());
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN);
@@ -94,6 +97,26 @@ pub(super) fn apply_recruit_unit(
         if rep_change != 0 {
             crate::effect_queue::change_reputation(&mut state.players[player_idx], rep_change);
         }
+    }
+
+    // Banner of Command Basic played earlier this turn:
+    // - If recruiting into the temporary slot above normal command slots, auto-bind it to the new unit
+    //   so `normal_units_used <= normal_command_slots` always holds (preserving any open Bonds slot).
+    // - Otherwise, if an unattached Banner of Command remains in `play_area`, offer optional assignment.
+    if !plan.use_bonds_of_loyalty
+        && commerce::normal_units_used(&state.players[player_idx])
+            > commerce::normal_command_slots(&state.players[player_idx])
+    {
+        let attached =
+            attach_banner_of_command_from_play_area(&mut state.players[player_idx], &inst_id);
+        assert!(
+            attached,
+            "validated play_area Banner of Command must attach when recruiting above normal command slots"
+        );
+    } else if state.players[player_idx].pending.active.is_none()
+        && commerce::has_unattached_banner_of_command_in_play_area(&state.players[player_idx])
+    {
+        maybe_offer_banner_of_command_assignment(state, player_idx, Vec::new(), None, None);
     }
 
     apply_recruitment_bonuses(state, player_idx);
@@ -691,10 +714,116 @@ pub(super) fn detach_banners_for_unit(
     }
 }
 
+/// Move an unattached `CARD_BANNER_OF_COMMAND` from `player.play_area` onto
+/// `unit_instance_id` in `player.attached_banners` (detaching any existing banner
+/// on that unit to discard). Returns `false` if unavailable or ineligible.
+pub(crate) fn attach_banner_of_command_from_play_area(
+    player: &mut PlayerState,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) -> bool {
+    if !player.units.iter().any(|u| u.instance_id == *unit_instance_id) {
+        return false;
+    }
+    if player.attached_banners.iter().any(|b| {
+        b.banner_id.as_str() == CARD_BANNER_OF_COMMAND && b.unit_instance_id == *unit_instance_id
+    }) {
+        return false;
+    }
+    let replaces_existing = player
+        .attached_banners
+        .iter()
+        .any(|b| b.unit_instance_id == *unit_instance_id);
+    if !replaces_existing && player.attached_banners.is_full() {
+        return false;
+    }
+    let Some(play_area_idx) = player
+        .play_area
+        .iter()
+        .position(|c| c.as_str() == CARD_BANNER_OF_COMMAND)
+    else {
+        return false;
+    };
+
+    detach_banners_for_unit(player, unit_instance_id);
+    let card = player.play_area.remove(play_area_idx);
+    player.attached_banners.push(BannerAttachment {
+        banner_id: card,
+        unit_instance_id: unit_instance_id.clone(),
+        is_used_this_round: false,
+    });
+    true
+}
+
+/// Units recruited this turn eligible to receive an unattached `CARD_BANNER_OF_COMMAND`
+/// from `play_area`.
+pub(crate) fn banner_of_command_play_area_eligible_units(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<mk_types::ids::UnitInstanceId> {
+    let player = &state.players[player_idx];
+    if !commerce::has_unattached_banner_of_command_in_play_area(player) {
+        return Vec::new();
+    }
+    let banners_full = player.attached_banners.is_full();
+    player
+        .units
+        .iter()
+        .filter(|unit| {
+            commerce::can_assign_banner_of_command_to_unit(player, &unit.instance_id)
+                && crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                    state,
+                    player_idx,
+                    unit.instance_id.as_str(),
+                )
+                && !player.attached_banners.iter().any(|b| {
+                    b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+                        && b.unit_instance_id == unit.instance_id
+                })
+                && (player
+                    .attached_banners
+                    .iter()
+                    .any(|b| b.unit_instance_id == unit.instance_id)
+                    || !banners_full)
+        })
+        .map(|unit| unit.instance_id.clone())
+        .collect()
+}
+
+/// Install an optional `BannerOfCommandAssign` choice when `CARD_BANNER_OF_COMMAND`
+/// is in `play_area` and at least one unit recruited this turn is eligible.
+/// Returns `true` if a choice was installed.
+pub(crate) fn maybe_offer_banner_of_command_assignment(
+    state: &mut GameState,
+    player_idx: usize,
+    continuation: Vec<mk_types::pending::ContinuationEntry>,
+    skill_id: Option<mk_types::ids::SkillId>,
+    unit_instance_id: Option<mk_types::ids::UnitInstanceId>,
+) -> bool {
+    let eligible_unit_instance_ids = banner_of_command_play_area_eligible_units(state, player_idx);
+    if eligible_unit_instance_ids.is_empty() {
+        return false;
+    }
+    let options = vec![mk_types::effect::CardEffect::Noop; eligible_unit_instance_ids.len() + 1];
+    state.players[player_idx].pending.active = Some(ActivePending::Choice(
+        mk_types::pending::PendingChoice {
+            card_id: Some(mk_types::ids::CardId::from(CARD_BANNER_OF_COMMAND)),
+            skill_id,
+            unit_instance_id,
+            options,
+            continuation,
+            movement_bonus_applied: false,
+            resolution: mk_types::pending::ChoiceResolution::BannerOfCommandAssign {
+                eligible_unit_instance_ids,
+            },
+        },
+    ));
+    true
+}
+
 /// Remove a destroyed or disbanded unit and reconcile unit-bound state
-/// (Bonds of Loyalty, attached banners returned to discard, and `OneUnit`
-/// modifier indices).
-pub(super) fn remove_player_unit(state: &mut GameState, player_idx: usize, unit_idx: usize) {
+/// (Bonds of Loyalty, attached banners returned to discard, `units_recruited_this_turn`,
+/// and `OneUnit` modifier indices).
+pub(crate) fn remove_player_unit(state: &mut GameState, player_idx: usize, unit_idx: usize) {
     let owner_id = {
         let player = &mut state.players[player_idx];
         let removed = player.units.remove(unit_idx);
@@ -705,6 +834,9 @@ pub(super) fn remove_player_unit(state: &mut GameState, player_idx: usize, unit_
         {
             player.bonds_of_loyalty_unit_instance_id = None;
         }
+        player
+            .units_recruited_this_turn
+            .retain(|id| id != &removed.instance_id);
         detach_banners_for_unit(player, &removed.instance_id);
         player.id.clone()
     };
