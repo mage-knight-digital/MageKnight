@@ -4,7 +4,7 @@
 use arrayvec::ArrayVec;
 use mk_data::cards::{
     CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY, CARD_FROST_BRIDGE,
-    CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_RUBY_RING, CARD_WOUND,
+    CARD_INTO_THE_HEAT, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_RAGE, CARD_RUBY_RING, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
@@ -34,7 +34,8 @@ use mk_types::ids::{
 };
 use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
-    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, TerrainOrAll,
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
+    TerrainOrAll,
 };
 use mk_types::state::{
     BannerAttachment, ElementalValues, GameState, HexEnemy, HexState, MysteriousBoxState,
@@ -1320,4 +1321,65 @@ fn pvp_forced_retreat_transfers_ownable_mage_tower_in_conquer_and_hold_only() {
         vec![std_p1],
         "Non-ownable Mage Tower shield token must not transfer on PvP forced retreat"
     );
+}
+
+#[test]
+fn pvp_attacker_can_assign_damage_to_defender_unit_under_units_cannot_absorb_damage() {
+    const DEFENDER_UNIT: &str = "def_peasants";
+    const MOD_NO_ABSORB: &str = "mod_pvp_into_the_heat";
+
+    let (mut state, mut undo) = setup_pvp_3p_or_2p(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        PvpDefenderAttendance::Full,
+        None,
+    );
+    give_unit(&mut state, 1, DEFENDER_UNIT, UNIT_PEASANTS, 1, UnitState::Ready, false);
+    let def_pid = state.players[1].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_NO_ABSORB),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_INTO_THE_HEAT),
+            player_id: def_pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::UnitsCannotAbsorbDamage,
+        },
+        created_at_round: state.round,
+        created_by_player_id: def_pid,
+    });
+    enter_assign_damage(
+        &mut state,
+        PvpCombatPhase::Melee,
+        0,
+        ElementalValues {
+            physical: 3,
+            ..Default::default()
+        },
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignPvpDamageToUnit { unit_instance_id }
+                if unit_instance_id.as_str() == DEFENDER_UNIT
+        )),
+        "PvP attacker must still be able to target defender's unit under UnitsCannotAbsorbDamage, got {:?}",
+        legal.actions
+    );
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignPvpDamageToUnit {
+            unit_instance_id: UnitInstanceId::from(DEFENDER_UNIT),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[1].units[0].wounded);
 }
