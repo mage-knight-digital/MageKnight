@@ -639,7 +639,7 @@ pub fn evaluate_move_entry(
                     }
                     // Owner present with PvP allowed: enters PvP without drawing garrison tokens.
                 } else if hex.enemies.is_empty()
-                    && !crate::legal_actions::sites::pile_has_tokens(
+                    && !crate::site_entry::pile_has_tokens(
                         state,
                         owned_site_garrison_color(site.site_type),
                         1,

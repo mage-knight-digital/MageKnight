@@ -15,7 +15,7 @@ use mk_types::pending::{ActivePending, DeferredPending, SiteReward};
 use mk_types::state::*;
 
 use crate::undo::UndoStack;
-use crate::{combat, commerce, mana};
+use crate::{combat, commerce, mana, site_entry};
 
 use super::{ApplyError, ApplyResult};
 
@@ -26,22 +26,50 @@ use super::{ApplyError, ApplyResult};
 // Site interactions
 // =============================================================================
 
+fn draw_and_place_hex_enemies(
+    state: &mut GameState,
+    hex_key: &str,
+    colors: impl IntoIterator<Item = EnemyColor>,
+    action_name: &str,
+) -> Result<Vec<EnemyTokenId>, ApplyError> {
+    let mut drawn = Vec::new();
+    let mut hex_enemies = Vec::new();
+    for color in colors {
+        let token = state
+            .enemy_tokens
+            .draw_token(color, &mut state.rng)
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "{action_name}: no {color:?} enemy tokens available"
+                ))
+            })?;
+        let enemy_id_str = enemy_id_from_token(&token);
+        let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
+            ApplyError::InternalError(format!("{action_name}: unknown enemy {enemy_id_str}"))
+        })?;
+        hex_enemies.push(HexEnemy {
+            token_id: token.clone(),
+            color: def.color,
+            is_revealed: true,
+        });
+        drawn.push(token);
+    }
+    let hex = state
+        .map
+        .hexes
+        .get_mut(hex_key)
+        .ok_or_else(|| ApplyError::InternalError(format!("{action_name}: hex missing")))?;
+    hex.enemies.extend(hex_enemies);
+    Ok(drawn)
+}
+
 pub(super) fn apply_begin_interaction(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "BeginInteraction: cannot interact while sharing a non-exempt hex".into(),
-        ));
-    }
+    let site_type = commerce::validate_begin_interaction(state, player_idx)
+        .map_err(ApplyError::InternalError)?;
     let player_id = state.players[player_idx].id.clone();
-    let site_type = crate::movement::player_site_type(state, player_idx).or_else(|| {
-        state.players[player_idx]
-            .position
-            .and_then(|pos| crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos))
-            .map(|_| SiteType::VolkaresCamp)
-    });
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::IS_INTERACTING);
@@ -51,14 +79,10 @@ pub(super) fn apply_begin_interaction(
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
-        events: if let Some(st) = site_type {
-            vec![GameEvent::SiteInteractionStarted {
-                player_id,
-                site_type: st,
-            }]
-        } else {
-            Vec::new()
-        },
+        events: vec![GameEvent::SiteInteractionStarted {
+            player_id,
+            site_type,
+        }],
     })
 }
 
@@ -67,357 +91,180 @@ pub(super) fn apply_enter_site(
     player_idx: usize,
     undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "EnterSite: cannot enter site while sharing a non-exempt hex".into(),
-        ));
-    }
-    let player_pos = state.players[player_idx]
-        .position
-        .ok_or_else(|| ApplyError::InternalError("EnterSite: player has no position".into()))?;
+    let plan = site_entry::plan_enter_site(state, player_idx)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    let hex_key = player_pos.key();
-    let hex_state = state
-        .map
-        .hexes
-        .get(&hex_key)
-        .ok_or_else(|| ApplyError::InternalError("EnterSite: hex not found".into()))?;
-
-    let site = hex_state
-        .site
-        .as_ref()
-        .ok_or_else(|| ApplyError::InternalError("EnterSite: no site on hex".into()))?;
-
-    let site_type = site.site_type;
-
-    if crate::liberation::is_location_unliberated(state, player_pos) {
-        crate::liberation::enter(state, player_idx, player_pos)
-            .map_err(|e| ApplyError::InternalError(format!("EnterSite: liberation failed: {e:?}")))?;
-        state.players[player_idx].flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-        undo_stack.set_checkpoint();
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        });
-    }
-
-    if matches!(site_type, SiteType::Maze | SiteType::Labyrinth) {
-        let hex_key = player_pos.key();
-        let path_shields = state.map.maze_path_shields.get(&hex_key);
-        let player_id = &state.players[player_idx].id;
-        if path_shields.is_some_and(|m| m.values().any(|owner| owner == player_id)) {
-            return Err(ApplyError::InternalError(
-                "EnterSite: player already has a shield on this Maze/Labyrinth".into(),
-            ));
-        }
-        if path_shields.is_some_and(|m| m.len() >= MazePath::ALL.len()) {
-            return Err(ApplyError::InternalError(
-                "EnterSite: all paths in this Maze/Labyrinth are already conquered".into(),
-            ));
-        }
-        let enemies_cfg = mk_data::sites::adventure_site_enemies(site_type)
-            .ok_or_else(|| ApplyError::InternalError("EnterSite: missing Maze enemy config".into()))?;
-        if !crate::legal_actions::sites::pile_has_tokens(state, enemies_cfg.color, enemies_cfg.count) {
-            return Err(ApplyError::InternalError(
-                "EnterSite: no enemy tokens available for Maze/Labyrinth".into(),
-            ));
-        }
-
-        state.players[player_idx]
-            .flags
-            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-
-        let ready_unwounded: Vec<usize> = state.players[player_idx]
-            .units
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| u.state == UnitState::Ready && !u.wounded)
-            .map(|(i, _)| i)
-            .collect();
-
-        if !ready_unwounded.is_empty() {
-            let mut eligible_unit_indices = Vec::with_capacity(1 + ready_unwounded.len());
-            eligible_unit_indices.push(None);
-            eligible_unit_indices.extend(ready_unwounded.into_iter().map(Some));
-            let options = vec![mk_types::effect::CardEffect::Noop; eligible_unit_indices.len()];
-            state.players[player_idx].pending.active = Some(ActivePending::Choice(
-                mk_types::pending::PendingChoice {
-                    card_id: None,
-                    skill_id: None,
-                    unit_instance_id: None,
-                    options,
-                    continuation: Vec::new(),
-                    movement_bonus_applied: false,
-                    resolution: mk_types::pending::ChoiceResolution::MazeUnitSelect {
-                        hex_coord: player_pos,
-                        site_type,
-                        eligible_unit_indices,
-                    },
-                },
-            ));
-        } else {
-            let baseline = state.players[player_idx].move_points;
-            state.players[player_idx].maze_entry = Some(MazeEntryState {
-                hex_coord: player_pos,
-                site_type,
-                chosen_unit_instance_id: None,
-                baseline_move_points: baseline,
+    let (player_pos, enemy_tokens, options) = match plan {
+        site_entry::SiteEntryPlan::Liberation { coord } => {
+            crate::liberation::enter(state, player_idx, coord).map_err(|e| {
+                ApplyError::InternalError(format!("EnterSite: liberation failed: {e:?}"))
+            })?;
+            state.players[player_idx]
+                .flags
+                .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+            undo_stack.set_checkpoint();
+            return Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
             });
         }
+        site_entry::SiteEntryPlan::MazeOrLabyrinth { coord, site_type } => {
+            state.players[player_idx]
+                .flags
+                .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: Vec::new(),
-        });
-    }
+            let ready_unwounded: Vec<usize> = state.players[player_idx]
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.state == UnitState::Ready && !u.wounded)
+                .map(|(i, _)| i)
+                .collect();
 
-    // Determine enemy tokens for combat
-    let enemy_tokens: Vec<EnemyTokenId>;
-
-    if site_type == SiteType::AncientRuins {
-        // Ancient Ruins: enemies persist on the hex until defeated.
-        // If enemies already exist from a previous retreat, use those.
-        // Only draw fresh enemies on first entry.
-        let hex_has_enemies = !hex_state.enemies.is_empty();
-
-        if hex_has_enemies {
-            // Re-entry: fight the same enemies still on the hex
-            enemy_tokens = hex_state.enemies.iter().map(|e| e.token_id.clone()).collect();
-        } else {
-            // First entry: draw enemies from the ruins token's color list
-            let ruins_token_id = hex_state
-                .ruins_token
-                .as_ref()
-                .map(|t| t.token_id.clone())
-                .ok_or_else(|| ApplyError::InternalError("EnterSite: no ruins token on hex".into()))?;
-
-            let enemy_token = match mk_data::ruins_tokens::get_ruins_token(ruins_token_id.as_str()) {
-                Some(mk_data::ruins_tokens::RuinsTokenDef::Enemy(e)) => *e,
-                _ => {
-                    return Err(ApplyError::InternalError(
-                        "EnterSite: ruins token is not an enemy token".into(),
-                    ));
-                }
-            };
-
-            // Draw one enemy per color from the token definition
-            let mut drawn = Vec::new();
-            for &color in enemy_token.enemy_colors {
-                let token = state
-                    .enemy_tokens
-                    .draw_token(color, &mut state.rng)
-                    .ok_or_else(|| {
-                        ApplyError::InternalError(format!(
-                            "EnterSite: no {:?} enemy tokens available for ruins",
-                            color
-                        ))
-                    })?;
-                drawn.push(token);
-            }
-
-            // Place drawn tokens onto hex
-            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-            for token in &drawn {
-                let enemy_id_str = enemy_id_from_token(token);
-                let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
-                    ApplyError::InternalError(format!("EnterSite: unknown enemy {}", enemy_id_str))
-                })?;
-                hex.enemies.push(HexEnemy {
-                    token_id: token.clone(),
-                    color: def.color,
-                    is_revealed: true,
+            if !ready_unwounded.is_empty() {
+                let mut eligible_unit_indices = Vec::with_capacity(1 + ready_unwounded.len());
+                eligible_unit_indices.push(None);
+                eligible_unit_indices.extend(ready_unwounded.into_iter().map(Some));
+                let options = vec![mk_types::effect::CardEffect::Noop; eligible_unit_indices.len()];
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                    mk_types::pending::PendingChoice {
+                        card_id: None,
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution: mk_types::pending::ChoiceResolution::MazeUnitSelect {
+                            hex_coord: coord,
+                            site_type,
+                            eligible_unit_indices,
+                        },
+                    },
+                ));
+            } else {
+                let baseline = state.players[player_idx].move_points;
+                state.players[player_idx].maze_entry = Some(MazeEntryState {
+                    hex_coord: coord,
+                    site_type,
+                    chosen_unit_instance_id: None,
+                    baseline_move_points: baseline,
                 });
             }
 
-            enemy_tokens = drawn;
+            return Ok(ApplyResult {
+                needs_reenumeration: true,
+                game_ended: false,
+                events: Vec::new(),
+            });
         }
-
-        // Enter combat (ruins: units allowed, no fortification, no night mana rules)
-        let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
-            .iter()
-            .map(|token| combat::CombatEnemyEntry::map_token(player_pos, token.clone(), false))
-            .collect();
-        combat::execute_enter_combat_entries(
-            state,
-            player_idx,
-            &entries,
-            false,
-            Some(player_pos),
-            combat::EnterCombatOptions {
+        site_entry::SiteEntryPlan::AncientRuins { coord, draw_colors } => {
+            let hex_key = coord.key();
+            let tokens = match draw_colors {
+                Some(colors) => draw_and_place_hex_enemies(
+                    state,
+                    &hex_key,
+                    colors.iter().copied(),
+                    "EnterSite",
+                )?,
+                None => state.map.hexes[&hex_key]
+                    .enemies
+                    .iter()
+                    .map(|e| e.token_id.clone())
+                    .collect(),
+            };
+            let options = combat::EnterCombatOptions {
                 combat_context: CombatContext::AncientRuins,
                 ..Default::default()
-            },
-        )
-        .map_err(|e| {
-            ApplyError::InternalError(format!("EnterSite: enter_combat failed: {:?}", e))
-        })?;
-
-        state.players[player_idx]
-            .flags
-            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-        undo_stack.set_checkpoint();
-
-        return Ok(ApplyResult {
-            needs_reenumeration: true,
-            game_ended: false,
-            events: vec![],
-        });
-    } else if mk_data::sites::draws_fresh_enemies(site_type) {
-        if state.scenario_config.forbid_conquered_dungeon_reentry && site.is_conquered {
-            return Err(ApplyError::InternalError(
-                "EnterSite: conquered dungeon/tomb cannot be re-entered".into(),
-            ));
+            };
+            (coord, tokens, options)
         }
-
-        // Secret Dungeon/Tomb with a pre-drawn face-down token: reveal and fight it
-        // instead of drawing an extra enemy.
-        if site.is_secret && !hex_state.enemies.is_empty() {
-            let hex = state
-                .map
-                .hexes
-                .get_mut(&hex_key)
-                .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-            for enemy in &mut hex.enemies {
-                enemy.is_revealed = true;
-            }
-            enemy_tokens = hex.enemies.iter().map(|e| e.token_id.clone()).collect();
-        } else {
-            // Standard Dungeon/Tomb: always draw fresh enemies
-            let config = mk_data::sites::adventure_site_enemies(site_type)
-                .ok_or_else(|| ApplyError::InternalError("EnterSite: not an adventure site".into()))?;
-
-            let mut drawn = Vec::new();
-            for _ in 0..config.count {
-                let token = state
-                    .enemy_tokens
-                    .draw_token(config.color, &mut state.rng)
-                    .ok_or_else(|| {
-                        ApplyError::InternalError("EnterSite: no enemy tokens available".into())
-                    })?;
-                drawn.push(token);
-            }
-
-            // Place drawn tokens onto hex
-            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-            for token in &drawn {
-                let enemy_id_str = enemy_id_from_token(token);
-                let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
-                    ApplyError::InternalError(format!("EnterSite: unknown enemy {}", enemy_id_str))
-                })?;
-                hex.enemies.push(HexEnemy {
-                    token_id: token.clone(),
-                    color: def.color,
-                    is_revealed: true,
-                });
-            }
-
-            enemy_tokens = drawn;
+        site_entry::SiteEntryPlan::DungeonOrTomb { coord, draw } => {
+            let hex_key = coord.key();
+            let tokens = match draw {
+                Some((color, count)) => draw_and_place_hex_enemies(
+                    state,
+                    &hex_key,
+                    std::iter::repeat_n(color, count as usize),
+                    "EnterSite",
+                )?,
+                None => {
+                    let hex = state
+                        .map
+                        .hexes
+                        .get_mut(&hex_key)
+                        .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
+                    for enemy in &mut hex.enemies {
+                        enemy.is_revealed = true;
+                    }
+                    hex.enemies.iter().map(|e| e.token_id.clone()).collect()
+                }
+            };
+            let options = combat::EnterCombatOptions {
+                units_allowed: false,
+                night_mana_rules: true,
+                discard_enemies_on_failure: true,
+                ..Default::default()
+            };
+            (coord, tokens, options)
         }
-    } else if site_type == SiteType::Mine {
-        if !state.scenario_config.mines_require_liberation
-            || site.is_conquered
-            || hex_state.enemies.is_empty()
-        {
-            return Err(ApplyError::InternalError(
-                "EnterSite: mine is not an occupied unliberated mine".into(),
-            ));
-        }
-
-        let existing: Vec<HexEnemy> = hex_state.enemies.iter().cloned().collect();
-        let mut resolved_enemies = ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
-        for mut enemy in existing {
-            if enemy.token_id.as_str() == SUBSTITUTE_BROWN_TOKEN_ID {
-                if let Some(drawn_token) =
-                    state.enemy_tokens.draw_token(EnemyColor::Brown, &mut state.rng)
-                {
-                    enemy.token_id = drawn_token;
+        site_entry::SiteEntryPlan::MineLiberation { coord } => {
+            let hex_key = coord.key();
+            let existing: Vec<HexEnemy> = state.map.hexes[&hex_key].enemies.iter().cloned().collect();
+            let mut resolved_enemies = ArrayVec::<HexEnemy, MAX_HEX_ENEMIES>::new();
+            for mut enemy in existing {
+                if enemy.token_id.as_str() == SUBSTITUTE_BROWN_TOKEN_ID {
+                    if let Some(drawn_token) =
+                        state.enemy_tokens.draw_token(EnemyColor::Brown, &mut state.rng)
+                    {
+                        enemy.token_id = drawn_token;
+                        enemy.is_revealed = true;
+                        resolved_enemies.push(enemy);
+                    }
+                } else {
                     enemy.is_revealed = true;
                     resolved_enemies.push(enemy);
                 }
-            } else {
-                enemy.is_revealed = true;
-                resolved_enemies.push(enemy);
             }
-        }
-
-        if resolved_enemies.is_empty() {
-            return Err(ApplyError::InternalError(
-                "EnterSite: no mine guardians available to fight".into(),
-            ));
-        }
-
-        let hex = state
-            .map
-            .hexes
-            .get_mut(&hex_key)
-            .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-        hex.enemies = resolved_enemies.clone();
-
-        enemy_tokens = resolved_enemies.iter().map(|e| e.token_id.clone()).collect();
-    } else {
-        // MonsterDen/SpawningGrounds: use existing hex enemies, or draw if none
-        if !hex_state.enemies.is_empty() {
-            enemy_tokens = hex_state.enemies.iter().map(|e| e.token_id.clone()).collect();
-        } else {
-            let config = mk_data::sites::adventure_site_enemies(site_type).ok_or_else(|| {
-                ApplyError::InternalError("EnterSite: not an adventure site".into())
-            })?;
-
-            let mut drawn = Vec::new();
-            for _ in 0..config.count {
-                let token = state
-                    .enemy_tokens
-                    .draw_token(config.color, &mut state.rng)
-                    .ok_or_else(|| {
-                            ApplyError::InternalError(
-                                "EnterSite: no enemy tokens available".into(),
-                            )
-                        })?;
-                drawn.push(token);
+            if resolved_enemies.is_empty() {
+                return Err(ApplyError::InternalError(
+                    "EnterSite: no mine guardians available to fight".into(),
+                ));
             }
-
-            // Place drawn tokens onto hex
-            let hex = state.map.hexes.get_mut(&hex_key).ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?;
-            for token in &drawn {
-                let enemy_id_str = enemy_id_from_token(token);
-                let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
-                    ApplyError::InternalError(format!("EnterSite: unknown enemy {}", enemy_id_str))
-                })?;
-                hex.enemies.push(HexEnemy {
-                    token_id: token.clone(),
-                    color: def.color,
-                    is_revealed: true,
-                });
-            }
-
-            enemy_tokens = drawn;
+            let tokens = resolved_enemies.iter().map(|e| e.token_id.clone()).collect();
+            state
+                .map
+                .hexes
+                .get_mut(&hex_key)
+                .ok_or_else(|| ApplyError::InternalError("EnterSite: hex missing".into()))?
+                .enemies = resolved_enemies;
+            let options = combat::EnterCombatOptions {
+                units_allowed: true,
+                night_mana_rules: true,
+                discard_enemies_on_failure: false,
+                ..Default::default()
+            };
+            (coord, tokens, options)
         }
-    }
-
-    // Determine combat options based on site type
-    let options = match site_type {
-        // Dungeon/Tomb: "Whether you defeat the enemy or not, discard it afterwards"
-        SiteType::Dungeon | SiteType::Tomb => combat::EnterCombatOptions {
-            units_allowed: false,
-            night_mana_rules: true,
-            discard_enemies_on_failure: true,
-            ..Default::default()
-        },
-        // Mine (Mine Liberation): Night mana rules apply, units ARE allowed, surviving guardians stay.
-        SiteType::Mine => combat::EnterCombatOptions {
-            units_allowed: true,
-            night_mana_rules: true,
-            discard_enemies_on_failure: false,
-            ..Default::default()
-        },
-        _ => Default::default(),
+        site_entry::SiteEntryPlan::MonsterDenOrSpawningGrounds { coord, draw } => {
+            let hex_key = coord.key();
+            let tokens = match draw {
+                Some((color, count)) => draw_and_place_hex_enemies(
+                    state,
+                    &hex_key,
+                    std::iter::repeat_n(color, count as usize),
+                    "EnterSite",
+                )?,
+                None => state.map.hexes[&hex_key]
+                    .enemies
+                    .iter()
+                    .map(|e| e.token_id.clone())
+                    .collect(),
+            };
+            (coord, tokens, combat::EnterCombatOptions::default())
+        }
     };
 
-    let is_fortified = mk_data::sites::is_fortified(site_type);
-
-    // Enter combat
     let entries: Vec<combat::CombatEnemyEntry> = enemy_tokens
         .iter()
         .map(|token| combat::CombatEnemyEntry::map_token(player_pos, token.clone(), false))
@@ -426,7 +273,7 @@ pub(super) fn apply_enter_site(
         state,
         player_idx,
         &entries,
-        is_fortified,
+        false,
         Some(player_pos),
         options,
     )
@@ -824,48 +671,15 @@ pub(super) fn apply_burn_monastery(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "BurnMonastery: cannot burn monastery while sharing a non-exempt hex".into(),
-        ));
-    }
-    let player_pos = state.players[player_idx]
-        .position
-        .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no position".into()))?;
+    let player_pos = site_entry::validate_burn_monastery(state, player_idx)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    // Deduct reputation (capped at MIN_REPUTATION)
-    let player = &mut state.players[player_idx];
-    player.reputation = (player.reputation as i32 - BURN_MONASTERY_REP_PENALTY)
-        .max(i32::from(MIN_REPUTATION)) as i8;
-
-    // Draw 1 violet enemy token
-    let token = state
-        .enemy_tokens
-        .draw_token(EnemyColor::Violet, &mut state.rng)
-        .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no violet tokens".into()))?;
-
-    // Place token onto hex
     let hex_key = player_pos.key();
-    let hex = state
-        .map
-        .hexes
-        .get_mut(&hex_key)
-        .ok_or_else(|| ApplyError::InternalError("BurnMonastery: hex not found".into()))?;
-
-    let enemy_id_str = enemy_id_from_token(&token);
-    let def = mk_data::enemies::get_enemy(&enemy_id_str).ok_or_else(|| {
-        ApplyError::InternalError(format!("BurnMonastery: unknown enemy {}", enemy_id_str))
-    })?;
-    hex.enemies.push(HexEnemy {
-        token_id: token.clone(),
-        color: def.color,
-        is_revealed: true,
-    });
-
-    // Interaction is over — player is now in combat, not shopping
-    state.players[player_idx]
-        .flags
-        .remove(PlayerFlags::IS_INTERACTING);
+    let drawn = draw_and_place_hex_enemies(state, &hex_key, [EnemyColor::Violet], "BurnMonastery")?;
+    let token = drawn
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApplyError::InternalError("BurnMonastery: no violet tokens".into()))?;
 
     // Enter combat: units NOT allowed, combat_context = BurnMonastery
     let options = combat::EnterCombatOptions {
@@ -887,7 +701,11 @@ pub(super) fn apply_burn_monastery(
     )
     .map_err(|e| ApplyError::InternalError(format!("BurnMonastery: enter_combat failed: {:?}", e)))?;
 
+    // Deduct reputation (capped at MIN_REPUTATION) and update turn/interaction flags
     let player = &mut state.players[player_idx];
+    player.reputation = (player.reputation as i32 - BURN_MONASTERY_REP_PENALTY)
+        .max(i32::from(MIN_REPUTATION)) as i8;
+    player.flags.remove(PlayerFlags::IS_INTERACTING);
     player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
 
@@ -1661,53 +1479,11 @@ pub(super) fn apply_pursue_stragglers(
     player_idx: usize,
     target: PursuitTarget,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.combat.is_some() {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: already in combat".into(),
-        ));
-    }
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: cannot pursue while sharing a non-exempt hex".into(),
-        ));
-    }
-    let player = &state.players[player_idx];
-    if player.flags.intersects(
-        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
-            | PlayerFlags::IS_RESTING
-            | PlayerFlags::HAS_RESTED_THIS_TURN
-            | PlayerFlags::KNOCKED_OUT,
-    ) {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: cannot pursue in current state".into(),
-        ));
-    }
-    let pos = player
-        .position
-        .ok_or_else(|| ApplyError::InternalError("PursueStragglers: no position".into()))?;
-    let Some(camp) = crate::volkare::conquered_volkare_camp_at_or_adjacent(state, pos) else {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: not at or adjacent to a conquered Volkare's Camp".into(),
-        ));
-    };
-    if camp.pursued_hexes.contains_key(&pos.key()) {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: hex has already been pursued".into(),
-        ));
-    }
+    let plan = site_entry::validate_pursue_stragglers(state, player_idx, target)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    let colors = crate::legal_actions::sites::pursuit_target_colors(target);
-    if !colors
-        .iter()
-        .all(|&color| crate::legal_actions::sites::pile_has_tokens(state, color, 1))
-    {
-        return Err(ApplyError::InternalError(
-            "PursueStragglers: insufficient enemy tokens in pile".into(),
-        ));
-    }
-
-    let mut entries = Vec::with_capacity(colors.len());
-    for &color in colors {
+    let mut entries = Vec::with_capacity(plan.colors.len());
+    for &color in plan.colors {
         let token_id = state
             .enemy_tokens
             .draw_token(color, &mut state.rng)
@@ -1719,10 +1495,6 @@ pub(super) fn apply_pursue_stragglers(
         entries.push(combat::CombatEnemyEntry::encounter_only(token_id, false));
     }
 
-    state.players[player_idx]
-        .flags
-        .remove(PlayerFlags::IS_INTERACTING);
-
     let options = combat::EnterCombatOptions {
         units_allowed: true,
         night_mana_rules: false,
@@ -1730,12 +1502,20 @@ pub(super) fn apply_pursue_stragglers(
         combat_context: CombatContext::VolkarePursuit,
         ..Default::default()
     };
-    combat::execute_enter_combat_entries(state, player_idx, &entries, false, Some(pos), options)
-        .map_err(|e| {
-            ApplyError::InternalError(format!("PursueStragglers: enter_combat failed: {e:?}"))
-        })?;
+    combat::execute_enter_combat_entries(
+        state,
+        player_idx,
+        &entries,
+        false,
+        Some(plan.coord),
+        options,
+    )
+    .map_err(|e| {
+        ApplyError::InternalError(format!("PursueStragglers: enter_combat failed: {e:?}"))
+    })?;
 
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::IS_INTERACTING);
     player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
 
@@ -2243,67 +2023,11 @@ pub(super) fn apply_perform_incantation(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    if !state.scenario_config.incantation_enabled {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: incantation not enabled".into(),
-        ));
-    }
-    if state.time_of_day != TimeOfDay::Night {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: only allowed during Night".into(),
-        ));
-    }
-    if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: cannot perform incantation while sharing a non-exempt hex".into(),
-        ));
-    }
-    if state.combat.is_some()
-        || state.players[player_idx].flags.intersects(
-            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
-                | PlayerFlags::IS_RESTING
-                | PlayerFlags::HAS_RESTED_THIS_TURN
-                | PlayerFlags::KNOCKED_OUT,
-        )
-    {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: cannot perform in current state".into(),
-        ));
-    }
-    let player_id = state.players[player_idx].id.clone();
-    if state.night_incantation_players.contains(&player_id) {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: already performed an Incantation this Night".into(),
-        ));
-    }
-    let player_pos = state.players[player_idx]
-        .position
-        .ok_or_else(|| ApplyError::InternalError("PerformIncantation: no position".into()))?;
-    let hex = state
-        .map
-        .hexes
-        .get(&player_pos.key())
-        .ok_or_else(|| ApplyError::InternalError("PerformIncantation: hex not found".into()))?;
-    if hex
-        .site
-        .as_ref()
-        .is_some_and(|s| mk_data::sites::is_inhabited(s.site_type))
-    {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: cannot perform on an inhabited space".into(),
-        ));
-    }
+    let plan = site_entry::validate_perform_incantation(state, player_idx)
+        .map_err(|msg| ApplyError::InternalError(msg.into()))?;
 
-    let marked_glades = crate::legal_actions::sites::count_marked_magical_glades(state, &player_id);
-    if marked_glades == 0 {
-        return Err(ApplyError::InternalError(
-            "PerformIncantation: player has no marked Magical Glades".into(),
-        ));
-    }
-
-    let draw_colors = crate::legal_actions::sites::incantation_draw_plan(state, marked_glades);
-    let mut entries = Vec::with_capacity(draw_colors.len());
-    for color in draw_colors {
+    let mut entries = Vec::with_capacity(plan.draw_colors.len());
+    for color in plan.draw_colors {
         if let Some(token_id) = state.enemy_tokens.draw_token(color, &mut state.rng) {
             entries.push(combat::CombatEnemyEntry::incantation(token_id, color));
         }
@@ -2313,11 +2037,6 @@ pub(super) fn apply_perform_incantation(
             "PerformIncantation: no enemy tokens available to draw".into(),
         ));
     }
-
-    state.night_incantation_players.insert(player_id);
-    state.players[player_idx]
-        .flags
-        .remove(PlayerFlags::IS_INTERACTING);
 
     let options = combat::EnterCombatOptions {
         units_allowed: true,
@@ -2332,12 +2051,15 @@ pub(super) fn apply_perform_incantation(
         player_idx,
         &entries,
         false,
-        Some(player_pos),
+        Some(plan.coord),
         options,
     )
     .map_err(|e| ApplyError::InternalError(format!("PerformIncantation: enter_combat failed: {:?}", e)))?;
 
+    let player_id = state.players[player_idx].id.clone();
+    state.night_incantation_players.insert(player_id);
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::IS_INTERACTING);
     player.flags.insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
     player.flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
 

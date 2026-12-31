@@ -560,17 +560,17 @@ fn incantation_draw_plan_follows_night_arrival_schedule() {
 
     state.round = 1; // Night 1
     assert_eq!(
-        crate::legal_actions::sites::incantation_draw_plan(&state, 2),
+        crate::site_entry::incantation_draw_plan(&state, 2),
         vec![EnemyColor::Brown, EnemyColor::Brown]
     );
     state.round = 3; // Night 2
     assert_eq!(
-        crate::legal_actions::sites::incantation_draw_plan(&state, 2),
+        crate::site_entry::incantation_draw_plan(&state, 2),
         vec![EnemyColor::Red, EnemyColor::Red]
     );
     state.round = 5; // Night 3 (Epic pairs)
     assert_eq!(
-        crate::legal_actions::sites::incantation_draw_plan(&state, 1),
+        crate::site_entry::incantation_draw_plan(&state, 1),
         vec![EnemyColor::Brown, EnemyColor::Red]
     );
 }

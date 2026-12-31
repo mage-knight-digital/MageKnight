@@ -1064,31 +1064,31 @@ fn begin_interaction_emits_site_interaction_started_only_on_site_hex() {
         );
     }
 
-    // On a non-site hex -> no SiteInteractionStarted; falls back to ActionTaken.
+    // On a bare non-site hex without an adjacent conquered camp -> rejected cleanly without
+    // mutating interaction flags or keeping a speculative undo snapshot.
     {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         let pos = state.players[0].position.unwrap();
         state.map.hexes.get_mut(&pos.key()).unwrap().site = None;
-        let player_id = state.players[0].id.clone();
         let mut undo = UndoStack::new();
         let epoch = state.action_epoch;
 
-        let res = apply_legal_action(
+        let err = apply_legal_action(
             &mut state,
             &mut undo,
             0,
             &LegalAction::BeginInteraction,
             epoch,
         )
-        .unwrap();
-        assert!(state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
-        assert_eq!(
-            res.events,
-            vec![GameEvent::ActionTaken {
-                player_id,
-                action_type: "BeginInteraction".to_string(),
-                detail: None,
-            }]
+        .expect_err("BeginInteraction on bare non-site hex must be rejected");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
         );
+        assert_eq!(undo.depth(), 0);
+        assert_eq!(state.action_epoch, epoch);
     }
 }

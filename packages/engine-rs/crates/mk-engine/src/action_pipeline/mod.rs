@@ -224,26 +224,50 @@ fn dispatch_action(
         )));
     }
 
-    if matches!(
-        action,
-        LegalAction::EnterSite
-            | LegalAction::AltarTribute { .. }
-            | LegalAction::BeginInteraction
-            | LegalAction::BurnMonastery
-            | LegalAction::PerformIncantation
-            | LegalAction::PursueStragglers { .. }
-            | LegalAction::DeclareRest
-    ) {
-        if matches!(action, LegalAction::DeclareRest) {
-            // WHY: Validate DeclareRest preconditions before Pursuit mutates move_points,
-            // pursuing_enemies, or UndoStack. Unlike site actions, resting on a shared hex
-            // is allowed when no eligible PvP target requires combat (e.g. co-op ally hex).
+    // WHY: Validate action preconditions before Pursuit mutates move_points,
+    // pursuing_enemies, or UndoStack. Unlike site actions, resting on a shared hex
+    // is allowed when no eligible PvP target requires combat (e.g. co-op ally hex).
+    let runs_pursuit_end_of_movement = match action {
+        LegalAction::DeclareRest => {
             validate_declare_rest(state, player_idx)?;
-        } else if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
-            return Err(ApplyError::InternalError(format!(
-                "{action:?}: cannot perform while sharing a non-exempt hex"
-            )));
+            true
         }
+        LegalAction::EnterSite => {
+            crate::site_entry::plan_enter_site(state, player_idx)
+                .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+            true
+        }
+        LegalAction::BeginInteraction => {
+            crate::commerce::validate_begin_interaction(state, player_idx)
+                .map_err(ApplyError::InternalError)?;
+            true
+        }
+        LegalAction::BurnMonastery => {
+            crate::site_entry::validate_burn_monastery(state, player_idx)
+                .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+            true
+        }
+        LegalAction::PerformIncantation => {
+            crate::site_entry::validate_perform_incantation(state, player_idx)
+                .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+            true
+        }
+        LegalAction::PursueStragglers { target } => {
+            crate::site_entry::validate_pursue_stragglers(state, player_idx, *target)
+                .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+            true
+        }
+        LegalAction::AltarTribute { .. } => {
+            if crate::pvp::is_sharing_non_exempt_hex(state, player_idx) {
+                return Err(ApplyError::InternalError(format!(
+                    "{action:?}: cannot perform while sharing a non-exempt hex"
+                )));
+            }
+            true
+        }
+        _ => false,
+    };
+    if runs_pursuit_end_of_movement {
         match crate::pursuit::resolve_pursuit_end_of_movement(
             state,
             player_idx,
