@@ -867,9 +867,11 @@ pub fn evaluate_pvp_block(
 fn clear_pvp_participant_accumulators(state: &mut GameState, aggressor_idx: usize, defender_idx: usize) {
     if let Some(agg) = state.players.get_mut(aggressor_idx) {
         agg.combat_accumulator = CombatAccumulator::default();
+        crate::combat::clear_attack_defeat_trackers(agg);
     }
     if let Some(def) = state.players.get_mut(defender_idx) {
         def.combat_accumulator = CombatAccumulator::default();
+        crate::combat::clear_attack_defeat_trackers(def);
     }
 }
 
@@ -3215,6 +3217,7 @@ pub fn apply_pvp_end_combat_phase(
             let attacker_acc = &mut state.players[attacker_idx].combat_accumulator;
             attacker_acc.attack = Default::default();
             attacker_acc.assigned_attack = Default::default();
+            crate::combat::clear_attack_defeat_trackers(&mut state.players[attacker_idx]);
 
             let consecutive_passes = {
                 let pvp = state.pvp_combat.as_deref_mut().expect("validated above");

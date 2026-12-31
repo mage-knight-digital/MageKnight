@@ -1469,3 +1469,51 @@ fn attack_with_defeat_bonus_pvp_resolve_attack_clears_stale_tracker() {
     assert_eq!(state.players[1].reputation, 0);
     assert_eq!(state.players[1].fame, 0);
 }
+
+#[test]
+fn attack_with_defeat_bonus_pvp_pass_and_finish_clear_trackers() {
+    use mk_types::enums::{AttackElement, CombatType};
+    use mk_types::pending::{AttackDefeatFameTracker, DeferredPending};
+
+    let (mut state, mut undo) =
+        setup_pvp_in_ranged_siege(15, false, PvpDefenderAttendance::Full);
+    let make_tracker = || {
+        let mut trackers = ArrayVec::new();
+        trackers.push(AttackDefeatFameTracker {
+            source_card_id: Some(CardId::from(mk_data::cards::CARD_CHIVALRY)),
+            attack_type: CombatType::Ranged,
+            element: AttackElement::Physical,
+            amount: 2,
+            remaining: 2,
+            fame: 0,
+            reputation_per_defeat: Some(1),
+            fame_per_defeat: Some(1),
+            armor_reduction_per_defeat: None,
+        });
+        DeferredPending::AttackDefeatFame(trackers)
+    };
+
+    // Pass without resolving clears the passing attacker's tracker.
+    state.players[1].pending.deferred.push(make_tracker());
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(
+        !state.players[1].pending.deferred.iter().any(|d| {
+            matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+        }),
+        "PvP pass must clear the passing attacker's AttackDefeatFame tracker"
+    );
+
+    // finish_pvp_combat clears trackers for BOTH participants.
+    state.players[0].pending.deferred.push(make_tracker());
+    state.players[1].pending.deferred.push(make_tracker());
+    mk_engine::pvp::finish_pvp_combat(&mut state);
+    for idx in [0, 1] {
+        assert!(
+            !state.players[idx].pending.deferred.iter().any(|d| {
+                matches!(d, DeferredPending::AttackDefeatFame(t) if !t.is_empty())
+            }),
+            "finish_pvp_combat must clear player {idx}'s AttackDefeatFame tracker"
+        );
+    }
+}
