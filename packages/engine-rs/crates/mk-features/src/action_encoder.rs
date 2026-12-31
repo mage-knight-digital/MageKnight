@@ -1952,7 +1952,7 @@ fn enrich_choice_resolution_semantics(
                     MysteriousBoxOptionMode::Skip => unreachable!("handled above"),
                 },
                 ChoiceCardTargetKind::Boost
-                | ChoiceCardTargetKind::DiscardThenContinue
+                | ChoiceCardTargetKind::DiscardThenContinue { .. }
                 | ChoiceCardTargetKind::ShapeshiftTransform
                 | ChoiceCardTargetKind::DiscardForCrystal
                 | ChoiceCardTargetKind::BloodBasicAa

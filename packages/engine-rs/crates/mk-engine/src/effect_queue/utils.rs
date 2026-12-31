@@ -14,18 +14,15 @@ use crate::undo::UndoStack;
 pub(crate) use super::card_queries::{
     colored_card_offer_entries, eligible_action_hand_indices, eligible_colored_hand_cards,
     eligible_hand_card_indices, hand_card_effect_choices, hand_indices_matching_offer_spells,
-    is_action_card, ColoredHandCardScope,
+    has_eligible_discard_for_attack_card, is_action_card, is_eligible_discard_for_attack_card,
+    ColoredHandCardScope,
 };
 
 use super::{
     ResolveResult, MAX_CRYSTALS_PER_COLOR,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HandCardDestination {
-    Discard,
-    Removed,
-}
+pub(crate) use mk_types::enums::HandCardDestination;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CrystalGainEligibility {
@@ -126,6 +123,26 @@ pub(crate) fn resolve_choice_options<T>(
         }
         _ => ResolveResult::NeedsChoiceWith(options, resolution_for_many(choice_data)),
     }
+}
+
+/// Remove the card at `hand_idx` from `player.hand` and place it in `destination`.
+/// Discarding sets `PlayerFlags::DISCARDED_CARD_THIS_TURN`; throwing away does not.
+pub(crate) fn move_hand_card_to_destination(
+    player: &mut PlayerState,
+    hand_idx: usize,
+    destination: HandCardDestination,
+) -> CardId {
+    let card_id = player.hand.remove(hand_idx);
+    match destination {
+        HandCardDestination::Discard => {
+            player.discard.push(card_id.clone());
+            player.flags.insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+        }
+        HandCardDestination::Removed => {
+            player.removed_cards.push(card_id.clone());
+        }
+    }
+    card_id
 }
 
 pub(crate) fn select_colored_hand_card(
@@ -443,11 +460,15 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             max_discards: *max_discards,
             discard_filter: *discard_filter,
         },
-        CardEffect::DiscardForAttack { attacks_by_color } => CardEffect::DiscardForAttack {
+        CardEffect::DiscardForAttack {
+            attacks_by_color,
+            destination,
+        } => CardEffect::DiscardForAttack {
             attacks_by_color: attacks_by_color
                 .iter()
                 .map(|(color, attack)| (*color, boost_card_effect(attack, bonus)))
                 .collect(),
+            destination: *destination,
         },
 
         // Non-qualifying effects (Heal, Mana, Draw, Fame, Reputation, Crystal, modifiers, etc.)

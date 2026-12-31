@@ -2420,6 +2420,7 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
                 element: Element::Fire,
             },
         )],
+        destination: HandCardDestination::Removed,
     };
     assert!(!is_move_only(&discard_for_melee_attack));
     assert!(!is_influence_only(&discard_for_melee_attack));
@@ -4249,4 +4250,72 @@ fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
             );
         }
     }
+}
+
+#[test]
+fn ritual_attack_requires_another_matching_action_card() {
+    use mk_data::cards::{CARD_FIREBALL, CARD_RITUAL_ATTACK, CARD_RUBY_RING};
+
+    for (label, extra_cards, expected_playable) in [
+        ("solo", vec![], false),
+        ("with wound", vec![CARD_WOUND], false),
+        ("with spell", vec![CARD_FIREBALL], false),
+        ("with artifact", vec![CARD_RUBY_RING], false),
+        ("with second ritual attack", vec![CARD_RITUAL_ATTACK], true),
+        ("with action card", vec![CARD_RAGE], true),
+    ] {
+        let (mut state, _undo) = setup_card_combat(CARD_RITUAL_ATTACK, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        for card_id in extra_cards {
+            state.players[0].hand.push(CardId::from(card_id));
+        }
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let has_basic = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        let has_powered = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        assert_eq!(
+            has_basic, expected_playable,
+            "basic playability mismatch for case '{label}'"
+        );
+        assert_eq!(
+            has_powered, expected_playable,
+            "powered playability mismatch for case '{label}'"
+        );
+    }
+
+    // Concentration + Ritual Attack must reject when no third matching Action card remains.
+    let (mut state, _undo) = setup_card_combat(CARD_CONCENTRATION, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand.push(CardId::from(CARD_RITUAL_ATTACK));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        }),
+        "Concentration powered must not offer Ritual Attack when no other Action card remains"
+    );
+
+    // Adding a matching Action card enables Concentration + Ritual Attack.
+    state.players[0].hand.push(CardId::from(CARD_RAGE));
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        }),
+        "Concentration powered must offer Ritual Attack when another matching Action card remains"
+    );
 }

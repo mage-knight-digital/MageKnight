@@ -130,9 +130,10 @@ pub(super) fn resolve_one(
             source_card_id,
         ),
         CardEffect::Decompose { mode } => apply_decompose(state, player_idx, *mode, source_card_id),
-        CardEffect::DiscardForAttack { attacks_by_color } => {
-            apply_discard_for_attack(state, player_idx, attacks_by_color)
-        }
+        CardEffect::DiscardForAttack {
+            attacks_by_color,
+            destination,
+        } => apply_discard_for_attack(state, player_idx, attacks_by_color, *destination),
         CardEffect::DiscardCardsForAttack {
             attack_per_card,
             combat_type,

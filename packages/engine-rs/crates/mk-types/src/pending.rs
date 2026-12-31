@@ -284,9 +284,13 @@ pub enum ChoiceResolution {
     BorrowedSkill,
     /// Crystallize: consume a matching mana token before gaining the crystal.
     CrystallizeConsume,
-    /// Discard a card before enqueueing the then_effect.
-    /// `eligible_indices` are the hand indices eligible for discard.
-    DiscardThenContinue { eligible_indices: Vec<usize> },
+    /// Discard or throw away a card before enqueueing the then_effect.
+    /// `eligible_indices` are the hand indices eligible for removal.
+    DiscardThenContinue {
+        eligible_indices: Vec<usize>,
+        #[serde(default)]
+        destination: HandCardDestination,
+    },
     /// ManaDrawPowered step 1: choose which Source die to take (depleted dice included).
     /// One entry per distinguishable die (same color and depletion are interchangeable).
     ManaDrawDieSelect {

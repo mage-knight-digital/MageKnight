@@ -52,15 +52,16 @@ pub(super) fn apply_maximal_effect(
     ResolveResult::PendingSet
 }
 
-/// Apply DiscardForAttack effect — discard an action card, then gain attack based on card color.
+/// Apply DiscardForAttack effect — discard or throw away an action card, then gain attack based on card color.
 ///
 /// Finds eligible hand cards (BasicAction or AdvancedAction), presents as choice.
 /// Each choice option is the attack effect for the card's color.
-/// 0 eligible → skip. 1 eligible → auto-discard + resolve. N → NeedsChoice.
+/// 0 eligible → skip. 1 eligible → auto-resolve. N → NeedsChoice.
 pub(super) fn apply_discard_for_attack(
     state: &mut GameState,
     player_idx: usize,
     attacks_by_color: &[(BasicManaColor, CardEffect)],
+    destination: HandCardDestination,
 ) -> ResolveResult {
     if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
@@ -71,12 +72,7 @@ pub(super) fn apply_discard_for_attack(
     // Find eligible hand cards and their color-based attack effects
     let (eligible_indices, options) = hand_card_effect_choices(
         &player.hand,
-        |card_id| {
-            is_action_card(card_id)
-                && mk_data::cards::get_card_color(card_id.as_str()).is_some_and(|color| {
-                    attacks_by_color.iter().any(|(attack_color, _)| *attack_color == color)
-                })
-        },
+        |card_id| is_eligible_discard_for_attack_card(card_id, attacks_by_color),
         |card_id| {
             mk_data::cards::get_card_color(card_id.as_str())
                 .and_then(|color| {
@@ -93,13 +89,14 @@ pub(super) fn apply_discard_for_attack(
         eligible_indices,
         options,
         |hand_idx, attack_effect| {
-            // Auto-discard the only eligible card
             let player = &mut state.players[player_idx];
-            let discarded = player.hand.remove(hand_idx);
-            player.discard.push(discarded);
+            move_hand_card_to_destination(player, hand_idx, destination);
             ResolveResult::Decomposed(vec![attack_effect])
         },
-        |eligible_indices| ChoiceResolution::DiscardThenContinue { eligible_indices },
+        |eligible_indices| ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        },
     )
 }
 
@@ -508,14 +505,13 @@ pub(super) fn apply_discard_cost(
             |idx, effect| {
                 // Auto-discard the only eligible card
                 let player = &mut state.players[player_idx];
-                let discarded = player.hand.remove(idx);
-                player.discard.push(discarded);
-                player
-                    .flags
-                    .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                move_hand_card_to_destination(player, idx, HandCardDestination::Discard);
                 ResolveResult::Decomposed(vec![effect])
             },
-            |eligible_indices| ChoiceResolution::DiscardThenContinue { eligible_indices },
+            |eligible_indices| ChoiceResolution::DiscardThenContinue {
+                eligible_indices,
+                destination: HandCardDestination::Discard,
+            },
         )
     } else {
         // Multi-card discard: not yet implemented, skip for Phase 2

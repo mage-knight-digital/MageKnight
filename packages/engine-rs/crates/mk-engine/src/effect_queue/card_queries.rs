@@ -53,6 +53,32 @@ pub(crate) fn is_action_card(card_id: &CardId) -> bool {
     })
 }
 
+/// Check whether `card_id` is an Action card whose basic mana color appears in `attacks_by_color`.
+pub(crate) fn is_eligible_discard_for_attack_card(
+    card_id: &CardId,
+    attacks_by_color: &[(BasicManaColor, CardEffect)],
+) -> bool {
+    is_action_card(card_id)
+        && mk_data::cards::get_card_color(card_id.as_str()).is_some_and(|color| {
+            attacks_by_color
+                .iter()
+                .any(|(attack_color, _)| *attack_color == color)
+        })
+}
+
+/// Check whether `hand` contains an Action card matching `attacks_by_color`,
+/// optionally excluding `excluded_hand_index`.
+pub(crate) fn has_eligible_discard_for_attack_card(
+    hand: &[CardId],
+    excluded_hand_index: Option<usize>,
+    attacks_by_color: &[(BasicManaColor, CardEffect)],
+) -> bool {
+    hand.iter().enumerate().any(|(idx, card_id)| {
+        excluded_hand_index != Some(idx)
+            && is_eligible_discard_for_attack_card(card_id, attacks_by_color)
+    })
+}
+
 /// Check whether a card ID refers to a Spell, Basic Action, or Advanced Action
 /// matching `color`. Excludes colored Artifacts (e.g. Ring artifacts).
 pub(crate) fn is_spell_or_action_of_color(card_id: &CardId, color: BasicManaColor) -> bool {

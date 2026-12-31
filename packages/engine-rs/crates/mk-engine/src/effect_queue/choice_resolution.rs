@@ -116,17 +116,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 }
             }
         }
-        ChoiceResolution::DiscardThenContinue { eligible_indices } => {
-            // Discard the card at the eligible index corresponding to the choice
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        } => {
             if choice_index < eligible_indices.len() {
                 let hand_idx = eligible_indices[choice_index];
                 let player = &mut state.players[player_idx];
                 if hand_idx < player.hand.len() {
-                    let discarded = player.hand.remove(hand_idx);
-                    player.discard.push(discarded);
-                    player
-                        .flags
-                        .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                    move_hand_card_to_destination(player, hand_idx, *destination);
                 }
             }
         }

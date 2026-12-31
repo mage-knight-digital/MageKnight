@@ -1,6 +1,8 @@
 //! Shared, index-preserving descriptions of pending choices.
 
-use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, Hero, ManaColor};
+use mk_types::enums::{
+    AttackElement, BasicManaColor, CombatType, Element, HandCardDestination, Hero, ManaColor,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::legal_action::{GhostlyAttackDecision, VolkareAttackDecision};
@@ -46,7 +48,9 @@ pub enum MysteriousBoxOptionMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceCardTargetKind {
     Boost,
-    DiscardThenContinue,
+    DiscardThenContinue {
+        destination: HandCardDestination,
+    },
     ShapeshiftTransform,
     DiscardForCrystal,
     InvocationDiscard {
@@ -372,8 +376,11 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow;
     match active {
         ActivePending::Choice(choice) => match choice.resolution {
-            ChoiceResolution::DiscardThenContinue { .. }
-            | ChoiceResolution::MagicTalentDiscardSelect { .. } => {
+            ChoiceResolution::DiscardThenContinue { destination, .. } => match destination {
+                HandCardDestination::Discard => Cow::Borrowed("Choose a card to discard"),
+                HandCardDestination::Removed => Cow::Borrowed("Choose a card to throw away"),
+            },
+            ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                 Cow::Borrowed("Choose a card to discard")
             }
             ChoiceResolution::MindReadRivalDiscard { color, .. } => Cow::Owned(format!(
@@ -1341,12 +1348,17 @@ pub fn describe_choice_resolution_semantics(
                 card_id: card_id.clone(),
                 kind: ChoiceCardTargetKind::Boost,
             }),
-        ChoiceResolution::DiscardThenContinue { eligible_indices } => eligible_indices
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        } => eligible_indices
             .get(choice_index)
             .and_then(|&idx| player.hand.get(idx))
             .map(|card_id| Sem::CardTarget {
                 card_id: card_id.clone(),
-                kind: ChoiceCardTargetKind::DiscardThenContinue,
+                kind: ChoiceCardTargetKind::DiscardThenContinue {
+                    destination: *destination,
+                },
             }),
         ChoiceResolution::MindReadRivalDiscard {
             eligible_hand_indices,
@@ -1788,8 +1800,12 @@ pub(crate) fn describe_choice_resolution(
         }
         Sem::CardTarget { card_id, kind } => match kind {
             ChoiceCardTargetKind::Boost => Some(format!("Boost {}", card_id)),
-            ChoiceCardTargetKind::DiscardThenContinue => {
-                Some(format!("Discard {}", card_display_name(&card_id)))
+            ChoiceCardTargetKind::DiscardThenContinue { destination } => {
+                let verb = match destination {
+                    HandCardDestination::Discard => "Discard",
+                    HandCardDestination::Removed => "Throw away",
+                };
+                Some(format!("{verb} {}", card_display_name(&card_id)))
             }
             ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
             ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),

@@ -1549,3 +1549,12 @@ impl std::fmt::Display for PvpBlockReason {
         }
     }
 }
+
+/// Where a hand card goes when consumed by an effect (discard pile vs. permanently removed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandCardDestination {
+    #[default]
+    Discard,
+    Removed,
+}

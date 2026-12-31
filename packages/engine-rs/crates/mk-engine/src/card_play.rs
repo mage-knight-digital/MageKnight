@@ -1311,13 +1311,21 @@ mod tests {
             }));
             give_mana(&mut state, ManaColor::Green);
             play_card(&mut state, 0, 0, true, None).unwrap();
-            // Pick Ritual Attack (index 0); Rage (Red) is auto-discarded -> Fire Attack 8.
+            // Pick Ritual Attack (index 0); Rage (Red) is auto-thrown-away -> Fire Attack 8.
             resolve_pending_choice(&mut state, 0, 0).unwrap();
             assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
             assert_eq!(
                 state.players[0].combat_accumulator.attack.normal_elements.fire,
                 8
             );
+            assert_eq!(
+                state.players[0].removed_cards,
+                vec![CardId::from(CARD_RAGE)]
+            );
+            assert!(state.players[0].discard.is_empty());
+            assert!(!state.players[0]
+                .flags
+                .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
         }
 
         // 3. Pure Magic: powered 7 + boost 2 = 9 (pay Green -> Move 9).

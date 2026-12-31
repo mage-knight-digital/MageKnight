@@ -3253,6 +3253,7 @@ mod tests {
             continuation: Vec::new(),
             resolution: ChoiceResolution::DiscardThenContinue {
                 eligible_indices: vec![0],
+                destination: mk_types::enums::HandCardDestination::Discard,
             },
             movement_bonus_applied: false,
         }));
@@ -3267,6 +3268,7 @@ mod tests {
             continuation: Vec::new(),
             resolution: ChoiceResolution::DiscardThenContinue {
                 eligible_indices: vec![0],
+                destination: mk_types::enums::HandCardDestination::Discard,
             },
             movement_bonus_applied: false,
         }));

@@ -1933,6 +1933,7 @@ mod tests {
                 movement_bonus_applied: false,
                 resolution: mk_types::pending::ChoiceResolution::DiscardThenContinue {
                     eligible_indices: vec![0, 1],
+                    destination: mk_types::enums::HandCardDestination::Discard,
                 },
             },
         ));

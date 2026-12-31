@@ -173,6 +173,7 @@ fn discard_label_includes_the_selected_effect() {
         options: vec![CardEffect::GainHealing { amount: 3 }],
         resolution: ChoiceResolution::DiscardThenContinue {
             eligible_indices: vec![0],
+            destination: mk_types::enums::HandCardDestination::Discard,
         },
     }));
     let view = to_client_state(&state, &state.players[0].id);

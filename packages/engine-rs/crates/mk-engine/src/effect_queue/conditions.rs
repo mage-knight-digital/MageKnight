@@ -16,7 +16,7 @@ use crate::unit_eligibility::{
 use super::{
     eligible_action_hand_indices,
     eligible_crystal_gain_colors, eligible_hand_card_indices,
-    free_recruit_unit_indices, CrystalGainEligibility,
+    free_recruit_unit_indices, has_eligible_discard_for_attack_card, CrystalGainEligibility,
 };
 
 // =============================================================================
@@ -176,8 +176,19 @@ pub(crate) fn is_resolvable_with_context(
         | CardEffect::HandLimitBonus { .. }
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::Decompose { .. }
-        | CardEffect::DiscardForAttack { .. }
         | CardEffect::DiscardCardsForAttack { .. } => true,
+
+        // DiscardForAttack: requires combat and at least one other matching Action card in hand.
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => {
+            crate::pvp::is_in_any_combat(state)
+                && has_eligible_discard_for_attack_card(
+                    &player.hand,
+                    excluded_hand_index,
+                    attacks_by_color,
+                )
+        }
 
         // Pure Magic / Mana Bolt: the extra basic-color mana must be payable (Pure Magic S2,
         // Mana Bolt S1).
