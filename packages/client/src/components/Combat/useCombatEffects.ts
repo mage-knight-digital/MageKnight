@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   ELEMENT_COLD_FIRE,
@@ -19,6 +19,27 @@ import {
 const EFFECT_DURATION_MS = 650;
 const DEFEAT_SFX_STAGGER_MS = 55;
 const VICTORY_SFX_STAGGER_MS = 140;
+
+export const DEV_VFX_PREVIEW_BLOCK = "block" as const;
+export const DEV_VFX_PREVIEW_WOUND = "wound" as const;
+export const DEV_VFX_PREVIEW_DEFEAT = "defeat" as const;
+export const DEV_VFX_PREVIEW_VICTORY = "victory" as const;
+
+export type DevCombatVfxPreviewKind =
+  | CombatImpactElement
+  | typeof DEV_VFX_PREVIEW_BLOCK
+  | typeof DEV_VFX_PREVIEW_WOUND
+  | typeof DEV_VFX_PREVIEW_DEFEAT
+  | typeof DEV_VFX_PREVIEW_VICTORY;
+
+const previewListeners = new Set<(kind: DevCombatVfxPreviewKind) => void>();
+
+/** Dispatch a dev-only combat VFX preview onto the currently mounted CombatOverlay (called from PlaytestTab). */
+export function dispatchDevCombatVfxPreview(kind: DevCombatVfxPreviewKind): void {
+  for (const listener of previewListeners) {
+    listener(kind);
+  }
+}
 
 const ELEMENT_HIT_SOUNDS: Readonly<Record<CombatImpactElement, SoundEvent>> = {
   [ELEMENT_PHYSICAL]: "combatHitPhysical",
@@ -272,6 +293,107 @@ export function useCombatEffects(
   } else if (prevAccumulator !== accumulator) {
     setPrevAccumulator(accumulator);
   }
+
+  const combatRef = useRef(combat);
+  useEffect(() => {
+    combatRef.current = combat;
+  }, [combat]);
+
+  // Listener for PlaytestTab's dev-only Combat VFX Preview buttons (idle/no-op unless PlaytestTab dispatches).
+  useEffect(() => {
+    const onPreview = (kind: DevCombatVfxPreviewKind) => {
+      const activeCombat = combatRef.current;
+      const targetEnemy =
+        activeCombat.enemies.find((enemy) => !enemy.isDefeated) ?? activeCombat.enemies[0];
+      const allEnemies = activeCombat.enemies;
+
+      setCurrent((prev) => {
+        const nextCount = prev.count + 1;
+        if (kind === DEV_VFX_PREVIEW_BLOCK) {
+          return {
+            effect: EFFECT_BLOCK,
+            count: nextCount,
+            justDefeatedIds: EMPTY_IDS,
+            justBlockedIds: targetEnemy ? [targetEnemy.instanceId] : EMPTY_IDS,
+            justDamagedByIds: EMPTY_IDS,
+            fameDelta: 0,
+            woundDelta: 0,
+            justWonCombat: false,
+            impactElement: ELEMENT_PHYSICAL,
+            defeatedFameById: EMPTY_FAME_MAP,
+          };
+        }
+        if (kind === DEV_VFX_PREVIEW_WOUND) {
+          return {
+            effect: EFFECT_DAMAGE,
+            count: nextCount,
+            justDefeatedIds: EMPTY_IDS,
+            justBlockedIds: EMPTY_IDS,
+            justDamagedByIds: targetEnemy ? [targetEnemy.instanceId] : EMPTY_IDS,
+            fameDelta: 0,
+            woundDelta: 2,
+            justWonCombat: false,
+            impactElement: ELEMENT_PHYSICAL,
+            defeatedFameById: EMPTY_FAME_MAP,
+          };
+        }
+        if (kind === DEV_VFX_PREVIEW_VICTORY) {
+          return {
+            effect: EFFECT_ATTACK,
+            count: nextCount,
+            justDefeatedIds: EMPTY_IDS,
+            justBlockedIds: EMPTY_IDS,
+            justDamagedByIds: EMPTY_IDS,
+            fameDelta: 0,
+            woundDelta: 0,
+            justWonCombat: true,
+            impactElement: ELEMENT_PHYSICAL,
+            defeatedFameById: EMPTY_FAME_MAP,
+          };
+        }
+        if (kind === DEV_VFX_PREVIEW_DEFEAT) {
+          const ids = allEnemies.map((enemy) => enemy.instanceId);
+          const fameMap: Record<string, number> = {};
+          let totalFame = 0;
+          for (const enemy of allEnemies) {
+            fameMap[enemy.instanceId] = enemy.fame;
+            totalFame += enemy.fame;
+          }
+          return {
+            effect: EFFECT_ATTACK,
+            count: nextCount,
+            justDefeatedIds: ids,
+            justBlockedIds: EMPTY_IDS,
+            justDamagedByIds: EMPTY_IDS,
+            fameDelta: totalFame,
+            woundDelta: 0,
+            justWonCombat: false,
+            impactElement: ELEMENT_PHYSICAL,
+            defeatedFameById: fameMap,
+          };
+        }
+        // Elemental attack preview (Physical / Fire / Ice / Cold Fire / Siege)
+        const targetId = targetEnemy?.instanceId;
+        const fame = targetEnemy?.fame ?? 0;
+        return {
+          effect: EFFECT_ATTACK,
+          count: nextCount,
+          justDefeatedIds: targetId ? [targetId] : EMPTY_IDS,
+          justBlockedIds: EMPTY_IDS,
+          justDamagedByIds: EMPTY_IDS,
+          fameDelta: fame,
+          woundDelta: 0,
+          justWonCombat: false,
+          impactElement: kind,
+          defeatedFameById: targetId ? { [targetId]: fame } : EMPTY_FAME_MAP,
+        };
+      });
+    };
+    previewListeners.add(onPreview);
+    return () => {
+      previewListeners.delete(onPreview);
+    };
+  }, []);
 
   // Trigger procedural combat SFX cleanly once per diff count
   useEffect(() => {

@@ -572,7 +572,7 @@ export const CombatOverlay = memo(function CombatOverlay({
       />
       <CombatPhaseTrack
         phase={phase}
-        isWon={combat.isCombatWon}
+        isWon={combat.isCombatWon || justWonCombat}
         activeFighterLabel={activeFighterLabel}
         isAtFortifiedSite={combat.isAtFortifiedSite}
         isWallFortified={combat.isWallFortified}

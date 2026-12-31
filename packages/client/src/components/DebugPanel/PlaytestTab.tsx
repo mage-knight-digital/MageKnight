@@ -6,9 +6,39 @@
  */
 
 import { useState } from "react";
+import {
+  ELEMENT_COLD_FIRE,
+  ELEMENT_FIRE,
+  ELEMENT_ICE,
+  ELEMENT_PHYSICAL,
+} from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
+import { IMPACT_ELEMENT_SIEGE } from "../Combat/combatVfx";
+import {
+  DEV_VFX_PREVIEW_BLOCK,
+  DEV_VFX_PREVIEW_DEFEAT,
+  DEV_VFX_PREVIEW_VICTORY,
+  DEV_VFX_PREVIEW_WOUND,
+  dispatchDevCombatVfxPreview,
+  type DevCombatVfxPreviewKind,
+} from "../Combat/useCombatEffects";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import type { DebugFeedbackState } from "./debugReport";
+
+const COMBAT_VFX_PREVIEW_BUTTONS: readonly {
+  readonly kind: DevCombatVfxPreviewKind;
+  readonly label: string;
+}[] = [
+  { kind: ELEMENT_PHYSICAL, label: "Physical" },
+  { kind: ELEMENT_FIRE, label: "Fire" },
+  { kind: ELEMENT_ICE, label: "Ice" },
+  { kind: ELEMENT_COLD_FIRE, label: "Cold Fire" },
+  { kind: IMPACT_ELEMENT_SIEGE, label: "Siege" },
+  { kind: DEV_VFX_PREVIEW_BLOCK, label: "Block" },
+  { kind: DEV_VFX_PREVIEW_WOUND, label: "Wound" },
+  { kind: DEV_VFX_PREVIEW_DEFEAT, label: "Defeat (All)" },
+  { kind: DEV_VFX_PREVIEW_VICTORY, label: "Victory" },
+];
 
 const PRESET_EXPLORATION = "exploration" as const;
 const PRESET_EXPLORATION_TINY = "exploration_tiny" as const;
@@ -60,7 +90,8 @@ function parseCsvList(raw: string): string[] {
 }
 
 export function PlaytestTab() {
-  const { seed: activeSeed, epoch, launchDevFixture, devFixtureError } = useGame();
+  const { state, seed: activeSeed, epoch, launchDevFixture, devFixtureError } = useGame();
+  const isInCombat = Boolean(state?.combat);
 
   // Custom seed restart
   const [seedInput, setSeedInput] = useState("");
@@ -427,6 +458,28 @@ export function PlaytestTab() {
               Launch Combat Drill
             </button>
           </div>
+        </div>
+      </div>
+
+      <div className="debug-panel__section" data-testid="playtest-combat-vfx-section">
+        <h4>Combat VFX Preview</h4>
+        {!isInCombat && (
+          <p className="playtest-tab__hint">
+            Launch a Combat Drill above to preview effects on live enemies.
+          </p>
+        )}
+        <div className="playtest-tab__vfx-grid">
+          {COMBAT_VFX_PREVIEW_BUTTONS.map(({ kind, label }) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={!isInCombat}
+              onClick={() => dispatchDevCombatVfxPreview(kind)}
+              data-testid={`playtest-vfx-${kind}`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
     </div>
