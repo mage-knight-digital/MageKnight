@@ -267,7 +267,7 @@ pub(crate) fn can_use_influence_for_explore(state: &GameState, player_idx: usize
                 | PlayerFlags::MOVEMENT_ENDED_THIS_TURN
                 | PlayerFlags::HAS_COMBATTED_THIS_TURN,
         )
-        || crate::legal_actions::utils::must_slow_recover(player)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
     {
         return false;
     }

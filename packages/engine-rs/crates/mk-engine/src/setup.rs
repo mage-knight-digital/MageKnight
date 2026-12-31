@@ -3460,7 +3460,7 @@ mod tests {
             step.key(),
             HexState {
                 coord: step,
-                terrain: Terrain::Plains,
+                terrain: Terrain::Forest,
                 tile_id: TileId::StartingA,
                 site: None,
                 rampaging_enemies: ArrayVec::new(),
@@ -3502,7 +3502,7 @@ mod tests {
         );
 
         let move_res = crate::movement::execute_move(&mut night_state, 0, step).unwrap();
-        assert_eq!(move_res.cost, 3, "Plains must cost 3 Move points at Night");
+        assert_eq!(move_res.cost, 5, "Forest must cost 5 Move points at Night");
         assert!(
             !night_state.map.hexes[&keep_coord.key()].enemies[0].is_revealed,
             "Keep garrison must stay unrevealed when moving adjacent on Night Round 1"

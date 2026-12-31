@@ -140,7 +140,7 @@ pub(super) fn enumerate_motivation_skills(
 }
 
 /// Enumerate only card-drawing skills available to the player.
-/// Used when must_slow_recover is true — these are the only skills that
+/// Used when `all_wounds_blocks_turn` is true — these are the only skills that
 /// can provide a playable card to satisfy the minimum turn requirement.
 pub(super) fn enumerate_card_drawing_skills(
     state: &GameState,

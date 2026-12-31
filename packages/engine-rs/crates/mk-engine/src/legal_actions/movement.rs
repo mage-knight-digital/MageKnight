@@ -6,7 +6,7 @@ use mk_types::state::{GameState, PlayerFlags};
 use crate::card_play::is_rule_active;
 use crate::movement::{evaluate_move_step, find_adjacent_rampaging_hexes};
 
-use super::utils::must_slow_recover;
+use super::utils::all_wounds_blocks_turn;
 
 /// Enumerate ChallengeRampaging actions — adjacent hexes with rampaging enemies.
 ///
@@ -58,7 +58,7 @@ pub(super) fn enumerate_moves(
             .flags
             .contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
         || player.move_points == 0
-        || must_slow_recover(player)
+        || all_wounds_blocks_turn(state, player)
     {
         return;
     }

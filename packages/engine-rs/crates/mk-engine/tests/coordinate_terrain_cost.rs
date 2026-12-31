@@ -1433,12 +1433,14 @@ fn parameterized_cost_reduction_and_custom_source_card_id_propagate_to_modifier(
 }
 
 #[test]
-fn druidic_paths_powered_reduces_night_plains_from_3_to_2() {
+fn druidic_paths_powered_reduces_night_desert_from_3_to_2() {
     let origin = HexCoord::new(0, 0);
-    let target_plains = HexCoord::new(1, 0);
+    let target_desert = HexCoord::new(1, 0);
+    let target_plains = HexCoord::new(1, -1);
     let target_forest = HexCoord::new(0, 1);
     let mut state = setup_braevalar_state(&[
         (origin, Terrain::Plains),
+        (target_desert, Terrain::Desert),
         (target_plains, Terrain::Plains),
         (target_forest, Terrain::Forest),
     ]);
@@ -1449,7 +1451,8 @@ fn druidic_paths_powered_reduces_night_plains_from_3_to_2() {
         cannot_power_spells: false,
     });
 
-    assert_eq!(evaluate_move_entry(&state, 0, target_plains).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, target_desert).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&state, 0, target_plains).cost, Some(2));
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
@@ -1470,7 +1473,7 @@ fn druidic_paths_powered_reduces_night_plains_from_3_to_2() {
     assert!(legal
         .actions
         .contains(&LegalAction::ResolveTerrainCostReduction {
-            terrain: Terrain::Plains,
+            terrain: Terrain::Desert,
         }));
 
     let epoch = state.action_epoch;
@@ -1479,12 +1482,13 @@ fn druidic_paths_powered_reduces_night_plains_from_3_to_2() {
         &mut undo,
         0,
         &LegalAction::ResolveTerrainCostReduction {
-            terrain: Terrain::Plains,
+            terrain: Terrain::Desert,
         },
         epoch,
     )
     .unwrap();
 
+    assert_eq!(evaluate_move_entry(&state, 0, target_desert).cost, Some(2));
     assert_eq!(evaluate_move_entry(&state, 0, target_plains).cost, Some(2));
     assert_eq!(evaluate_move_entry(&state, 0, target_forest).cost, Some(5));
 }

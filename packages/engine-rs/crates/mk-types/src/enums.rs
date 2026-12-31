@@ -191,10 +191,10 @@ impl Terrain {
     /// Base movement cost at night. `None` means impassable.
     pub fn night_cost(self) -> Option<u8> {
         match self {
-            Self::Plains => Some(3),
-            Self::Hills => Some(4),
+            Self::Plains => Some(2),
+            Self::Hills => Some(3),
             Self::Forest => Some(5),
-            Self::Wasteland => Some(5),
+            Self::Wasteland => Some(4),
             Self::Desert => Some(3),
             Self::Swamp => Some(5),
             Self::Lake | Self::Mountain | Self::Ocean => None,

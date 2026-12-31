@@ -415,7 +415,7 @@ fn braevalar_real_solo_deck_pre_move_and_druidic_paths_basic_flow() {
 }
 
 #[test]
-fn druidic_paths_powered_multi_hex_day_forest_and_night_plains() {
+fn druidic_paths_powered_multi_hex_day_forest_and_night_desert() {
     // Part 1: Day Forest -> 2 consecutive Forest hexes (2 + 2 = 4 move total).
     let origin = HexCoord::new(0, 0);
     let forest_1 = HexCoord::new(1, 0);
@@ -510,9 +510,9 @@ fn druidic_paths_powered_multi_hex_day_forest_and_night_plains() {
     assert_eq!(state.players[0].position, Some(forest_2));
     assert_eq!(state.players[0].move_points, 0);
 
-    // Part 2: Night Plains -> 3 reduced to 2 across 2 consecutive Plains hexes (2 + 2 = 4).
-    let plains_1 = HexCoord::new(1, 0);
-    let plains_2 = HexCoord::new(2, 0);
+    // Part 2: Night Desert -> 3 reduced to 2 across 2 consecutive Desert hexes (2 + 2 = 4).
+    let desert_1 = HexCoord::new(1, 0);
+    let desert_2 = HexCoord::new(2, 0);
     let night_forest = HexCoord::new(0, 1);
 
     let (mut night_state, mut night_undo) = setup_solo_braevalar_in_turns(
@@ -520,13 +520,13 @@ fn druidic_paths_powered_multi_hex_day_forest_and_night_plains() {
         &[CARD_BRAEVALAR_DRUIDIC_PATHS],
         &[
             (origin, Terrain::Plains),
-            (plains_1, Terrain::Plains),
-            (plains_2, Terrain::Plains),
+            (desert_1, Terrain::Desert),
+            (desert_2, Terrain::Desert),
             (night_forest, Terrain::Forest),
         ],
     );
     give_blue_mana(&mut night_state, 0, 1);
-    assert_eq!(evaluate_move_entry(&night_state, 0, plains_1).cost, Some(3));
+    assert_eq!(evaluate_move_entry(&night_state, 0, desert_1).cost, Some(3));
     assert_eq!(
         evaluate_move_entry(&night_state, 0, night_forest).cost,
         Some(5)
@@ -553,40 +553,40 @@ fn druidic_paths_powered_multi_hex_day_forest_and_night_plains() {
         &mut night_undo,
         0,
         &LegalAction::ResolveTerrainCostReduction {
-            terrain: Terrain::Plains,
+            terrain: Terrain::Desert,
         },
     );
-    assert_eq!(evaluate_move_entry(&night_state, 0, plains_1).cost, Some(2));
-    assert_eq!(evaluate_move_entry(&night_state, 0, plains_2).cost, Some(2));
+    assert_eq!(evaluate_move_entry(&night_state, 0, desert_1).cost, Some(2));
+    assert_eq!(evaluate_move_entry(&night_state, 0, desert_2).cost, Some(2));
     assert_eq!(
         evaluate_move_entry(&night_state, 0, night_forest).cost,
         Some(5)
     );
 
-    assert_legal_move_cost(&night_state, &night_undo, 0, plains_1, 2);
+    assert_legal_move_cost(&night_state, &night_undo, 0, desert_1, 2);
     apply_checked(
         &mut night_state,
         &mut night_undo,
         0,
         &LegalAction::Move {
-            target: plains_1,
+            target: desert_1,
             cost: 2,
         },
     );
-    assert_eq!(night_state.players[0].position, Some(plains_1));
+    assert_eq!(night_state.players[0].position, Some(desert_1));
     assert_eq!(night_state.players[0].move_points, 2);
 
-    assert_legal_move_cost(&night_state, &night_undo, 0, plains_2, 2);
+    assert_legal_move_cost(&night_state, &night_undo, 0, desert_2, 2);
     apply_checked(
         &mut night_state,
         &mut night_undo,
         0,
         &LegalAction::Move {
-            target: plains_2,
+            target: desert_2,
             cost: 2,
         },
     );
-    assert_eq!(night_state.players[0].position, Some(plains_2));
+    assert_eq!(night_state.players[0].position, Some(desert_2));
     assert_eq!(night_state.players[0].move_points, 0);
 }
 

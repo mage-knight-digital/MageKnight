@@ -333,7 +333,8 @@ pub(crate) fn apply_underground_travel(
     if player.flags.contains(PlayerFlags::IS_RESTING)
         || player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
         || player.flags.contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN)
-        || crate::legal_actions::utils::must_slow_recover(player)
+        || player.flags.contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, player)
     {
         return Err(ApplyError::InternalError(
             "UndergroundTravel: player cannot move right now".into(),
