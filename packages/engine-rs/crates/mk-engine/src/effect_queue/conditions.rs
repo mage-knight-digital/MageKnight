@@ -338,8 +338,8 @@ pub(crate) fn is_resolvable_with_context(
                 || !crate::commerce::disbandable_unit_indices_for_free_recruit(player).is_empty();
             !free_recruit_unit_indices(&state.offers.units, can_recruit).is_empty()
         }
-        CardEffect::WingsOfNight => {
-            !super::spells::wings_of_night_eligible_enemies(state, player_idx).is_empty()
+        CardEffect::WingsOfNight | CardEffect::BannerOfFearPowered => {
+            !super::spells::skip_enemy_attack_eligible_enemies(state, player_idx).is_empty()
         }
         CardEffect::PossessEnemy => {
             if state.pvp_combat.is_some() {

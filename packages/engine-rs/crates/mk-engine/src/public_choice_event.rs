@@ -78,6 +78,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::ManaMeltdown { .. }
         | CardEffect::MindRead { .. }
         | CardEffect::WingsOfNight
+        | CardEffect::BannerOfFearPowered
         | CardEffect::PossessEnemy
         | CardEffect::Meditation { .. }
         | CardEffect::GrantWoundImmunity
@@ -342,6 +343,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::FreeRecruitDisband { .. }
                 | ChoiceResolution::BannerOfCommandAssign { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }
+                | ChoiceResolution::BannerOfFearTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }
                 | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
                 | ChoiceResolution::PvpBlockEffectTarget { .. } => {

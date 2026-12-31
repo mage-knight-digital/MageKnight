@@ -309,6 +309,125 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
     }
 }
 
+#[test]
+fn banner_of_fear_powered_up_to_three_done_cap_and_exclusions() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    const ENEMY_3: &str = "enemy_3";
+
+    let skipped_by_card = |state: &GameState, target: &str, card_id: &str| {
+        state.active_modifiers.iter().any(|m| {
+            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
+                && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == target)
+                && matches!(&m.source, ModifierSource::Card { card_id: cid, .. } if cid.as_str() == card_id)
+        })
+    };
+
+    // 1. Phase gating: rejected in Attack, offered in RangedSiege & Block.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let mut s = combat_block_state(
+            &[CARD_BANNER_OF_FEAR],
+            vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+        );
+        s.combat.as_mut().unwrap().phase = phase;
+        assert!(find_powered_play(&s, CARD_BANNER_OF_FEAR).is_some());
+    }
+    let mut s_attack = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+    );
+    s_attack.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(find_powered_play(&s_attack, CARD_BANNER_OF_FEAR).is_none());
+
+    // 2. Against 4 enemies: picks 3 with 0 move cost, stops automatically after 3rd (4th still attacks).
+    let four_enemies = || {
+        let mut s = combat_block_state(
+            &[CARD_BANNER_OF_FEAR],
+            vec![
+                make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_1, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_2, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_3, ENEMY_ORC_STONETHROWERS),
+            ],
+        );
+        s.players[0].move_points = 0;
+        s
+    };
+
+    let mut s_three = four_enemies();
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_three, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_three, &mut undo, &cast);
+    // Target 1: no Done option (4 enemies).
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 4);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    // Target 2: Done + 3 remaining.
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 4);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    // Target 3: Done + 2 remaining.
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 3);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    // Automatically stopped after 3rd target!
+    assert!(s_three.players[0].pending.active.is_none());
+    assert_eq!(s_three.players[0].move_points, 0);
+    for target in [ENEMY_0, ENEMY_1, ENEMY_2] {
+        assert!(skipped_by_card(&s_three, target, CARD_BANNER_OF_FEAR));
+    }
+    assert!(!skipped_by_card(&s_three, ENEMY_3, CARD_BANNER_OF_FEAR));
+
+    // 3. Against 4 enemies: picks 1 then chooses Done (index 0); other 3 still attack.
+    let mut s_early_done = four_enemies();
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_early_done, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_early_done, &mut undo, &cast);
+    apply_action(&mut s_early_done, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    apply_action(&mut s_early_done, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 }); // Done
+    assert!(s_early_done.players[0].pending.active.is_none());
+    assert!(skipped_by_card(&s_early_done, ENEMY_0, CARD_BANNER_OF_FEAR));
+    for target in [ENEMY_1, ENEMY_2, ENEMY_3] {
+        assert!(!skipped_by_card(&s_early_done, target, CARD_BANNER_OF_FEAR));
+    }
+
+    // 4. Arcane Immune + hidden summoner + already-skipped + already-cancelled exclusions:
+    //    only the single normal eligible enemy is prompted, and picking it ends immediately.
+    let mut hidden_summoner = make_enemy(ENEMY_1, ENEMY_ORC_SUMMONERS);
+    hidden_summoner.is_summoner_hidden = true;
+    let mut cancelled = make_enemy(ENEMY_2, ENEMY_ORC_STONETHROWERS);
+    cancelled.attacks_cancelled = vec![true];
+    let mut s_excl = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_SHADOW), // Arcane Immunity
+            hidden_summoner,
+            cancelled,
+            make_enemy(ENEMY_3, ENEMY_ORC_STONETHROWERS), // Only eligible enemy
+        ],
+    );
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_excl, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_excl, &mut undo, &cast);
+    let first_choices = enumerate_legal_actions(&s_excl, 0).actions;
+    assert_eq!(first_choices, vec![LegalAction::ResolveChoice { choice_index: 0 }]);
+    apply_action(&mut s_excl, &mut undo, &first_choices[0]);
+    assert!(s_excl.players[0].pending.active.is_none());
+    assert!(skipped_by_card(&s_excl, ENEMY_3, CARD_BANNER_OF_FEAR));
+    assert!(!skipped_by_card(&s_excl, ENEMY_0, CARD_BANNER_OF_FEAR));
+
+    // 5. Already skipped by Wings of Night: Banner of Fear Powered is not offered.
+    let mut s_won_skipped = combat_block_state(
+        &[CARD_WINGS_OF_WIND, CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+    );
+    let mut undo = UndoStack::new();
+    let won = find_powered_play(&s_won_skipped, CARD_WINGS_OF_WIND).unwrap();
+    apply_action(&mut s_won_skipped, &mut undo, &won);
+    apply_action(&mut s_won_skipped, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(
+        find_powered_play(&s_won_skipped, CARD_BANNER_OF_FEAR).is_none(),
+        "Banner of Fear powered must not be playable when the only enemy was already skipped by Wings of Night"
+    );
+}
+
 // =========================================================================
 // 3. MindRead basic & powered end-to-end with maxed crystal color
 // =========================================================================

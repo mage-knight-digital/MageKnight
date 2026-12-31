@@ -251,6 +251,7 @@ pub(super) fn resolve_one(
         CardEffect::CallToArms => apply_call_to_arms(state, player_idx),
         CardEffect::FreeRecruit => apply_free_recruit(state, player_idx),
         CardEffect::WingsOfNight => apply_wings_of_night(state, player_idx),
+        CardEffect::BannerOfFearPowered => apply_banner_of_fear_powered(state, player_idx),
         CardEffect::PossessEnemy => apply_possess_enemy(state, player_idx),
         CardEffect::Meditation { powered } => apply_meditation(state, player_idx, *powered, undo),
         CardEffect::ReadyUnitsBudget { total_levels } => {

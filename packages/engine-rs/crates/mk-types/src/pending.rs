@@ -610,6 +610,12 @@ pub enum ChoiceResolution {
         eligible_enemy_ids: Vec<String>,
         targets_so_far: u32,
     },
+    /// Banner of Fear (powered): iterative enemy targeting (skip up to `max_targets` attacks, 0 move cost).
+    BannerOfFearTarget {
+        eligible_enemy_ids: Vec<String>,
+        targets_so_far: u32,
+        max_targets: u32,
+    },
     /// Possess Enemy: select enemy to possess.
     PossessEnemyTarget {
         eligible_enemy_ids: Vec<String>,

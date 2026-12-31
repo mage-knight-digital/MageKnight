@@ -1313,6 +1313,11 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
+        }
+        | ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            ..
         } => {
             if *targets_so_far > 0 && choice_index == 0 {
                 Some(Sem::Done)

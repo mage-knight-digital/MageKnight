@@ -1002,6 +1002,7 @@ pub enum ClientPvpTargetPickerKind {
     BurningShieldWound,
     ShieldBashArmor,
     WingsOfNightTarget,
+    BannerOfFearTarget,
     PossessEnemyTarget,
 }
 

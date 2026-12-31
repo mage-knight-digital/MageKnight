@@ -744,6 +744,18 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 Some(unhandled) => choice = unhandled,
             }
         }
+        ChoiceResolution::BannerOfFearTarget { .. } => {
+            match super::spells::resolve_banner_of_fear_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
+        }
         ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => {
             if choice_index < eligible_enemy_ids.len() {
                 let enemy_id = eligible_enemy_ids[choice_index].clone();

@@ -574,6 +574,8 @@ pub enum CardEffect {
     FreeRecruit,
     /// Wings of Night: iterative enemy targeting (skip attack, scaling move cost).
     WingsOfNight,
+    /// Banner of Fear (powered): iterative enemy targeting (skip up to 3 attacks, 0 move cost).
+    BannerOfFearPowered,
     /// Possess Enemy: target enemy → skip attack + gain melee attack equal to enemy's attack.
     PossessEnemy,
     /// Meditation: basic (random 2 cards from discard) / powered (choose 2 from discard).
@@ -861,6 +863,9 @@ impl CardEffect {
             }),
             CardEffect::MindRead { .. } => Some("Gain crystal".to_string()),
             CardEffect::WingsOfNight => Some("Skip enemy attacks".to_string()),
+            CardEffect::BannerOfFearPowered => {
+                Some("Up to 3 enemies do not attack this combat".to_string())
+            }
             CardEffect::PossessEnemy => Some("Possess enemy".to_string()),
             CardEffect::Meditation { .. } => Some("Reclaim 2 cards from discard".to_string()),
             CardEffect::GrantWoundImmunity => Some("Wound immunity".to_string()),

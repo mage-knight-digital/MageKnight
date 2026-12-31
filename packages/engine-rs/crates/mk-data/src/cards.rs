@@ -4257,12 +4257,7 @@ fn banner_of_fear() -> CardDefinition {
         card_type: DeedCardType::Artifact,
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
-        powered_effect: CardEffect::SelectCombatEnemy {
-            template: SelectEnemyTemplate {
-                skip_attack: true,
-                ..SelectEnemyTemplate::new()
-            },
-        },
+        powered_effect: CardEffect::BannerOfFearPowered,
         sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -6376,12 +6371,7 @@ mod tests {
     #[test]
     fn banner_of_fear_powered_skip_attack() {
         let card = get_artifact_card(CARD_BANNER_OF_FEAR).unwrap();
-        match &card.powered_effect {
-            CardEffect::SelectCombatEnemy { template } => {
-                assert!(template.skip_attack);
-            }
-            _ => panic!("Expected SelectCombatEnemy"),
-        }
+        assert!(matches!(card.powered_effect, CardEffect::BannerOfFearPowered));
     }
 
     #[test]

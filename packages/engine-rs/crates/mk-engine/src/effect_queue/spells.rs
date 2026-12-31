@@ -1,6 +1,6 @@
 //! Spell card effect handlers.
 
-use mk_data::cards::{CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
+use mk_data::cards::{CARD_BANNER_OF_FEAR, CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -1121,43 +1121,67 @@ pub(super) fn execute_free_recruit(
     crate::action_pipeline::apply_recruitment_bonuses(state, player_idx);
 }
 
+#[derive(Clone, Copy)]
+struct SkipEnemyAttackConfig {
+    source_card_id: &'static str,
+    modifier_id: &'static str,
+    max_targets: Option<u32>,
+    scale_move_cost: bool,
+}
+
+const WINGS_OF_NIGHT_CONFIG: SkipEnemyAttackConfig = SkipEnemyAttackConfig {
+    source_card_id: CARD_WINGS_OF_WIND,
+    modifier_id: "wings_night",
+    max_targets: None,
+    scale_move_cost: true,
+};
+
+const BANNER_OF_FEAR_MAX_TARGETS: u32 = 3;
+
+const BANNER_OF_FEAR_CONFIG: SkipEnemyAttackConfig = SkipEnemyAttackConfig {
+    source_card_id: CARD_BANNER_OF_FEAR,
+    modifier_id: "banner_fear_powered",
+    max_targets: Some(BANNER_OF_FEAR_MAX_TARGETS),
+    scale_move_cost: false,
+};
+
+/// Return true if every attack of `enemy` is already prevented (blocked or cancelled).
+fn enemy_all_attacks_prevented(enemy: &CombatEnemy) -> bool {
+    let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
+        return false;
+    };
+    let count = mk_data::enemies::attack_count(def);
+    count == 0
+        || (0..count).all(|idx| crate::combat_resolution::attack_is_prevented(enemy, idx))
+}
+
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
-/// (or non-prevented contributing opponent units in PvP `Block`) not yet targeted by Wings of Night.
-pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
+/// (or non-prevented contributing opponent units in PvP `Block`) whose attacks
+/// have not already been skipped or cancelled/blocked.
+pub(crate) fn skip_enemy_attack_eligible_enemies(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<String> {
     if state.pvp_combat.is_some() {
         return crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx);
     }
     let Some(combat) = state.combat.as_ref() else {
         return Vec::new();
     };
-    let player_id = state.players[player_idx].id.as_str();
-
-    let already_targeted: Vec<&str> = state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
-                && matches!(
-                    &m.source,
-                    ModifierSource::Card { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND
-                )
-        })
-        .filter_map(|m| {
-            if let ModifierScope::OneEnemy { enemy_id } = &m.scope {
-                Some(enemy_id.as_str())
-            } else {
-                None
-            }
-        })
-        .collect();
+    let player_id = &state.players[player_idx].id;
 
     combat
         .enemies
         .iter()
         .filter(|e| {
             is_spell_targetable_enemy(e)
-                && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
-                && !already_targeted.contains(&e.instance_id.as_str())
+                && crate::combat_resolution::can_attack_player(
+                    combat,
+                    e,
+                    player_id,
+                    &state.active_modifiers,
+                )
+                && !enemy_all_attacks_prevented(e)
         })
         .map(|e| e.instance_id.to_string())
         .collect()
@@ -1165,48 +1189,68 @@ pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usi
 
 /// Wings of Night: iterative enemy targeting (skip attack for scaling move cost).
 pub(super) fn apply_wings_of_night(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    resolve_wings_of_night_step(state, player_idx, 0)
+    resolve_skip_enemy_attack_step(state, player_idx, 0, WINGS_OF_NIGHT_CONFIG)
 }
 
-/// Wings of Night step: find eligible enemies, present choice with "Done" option.
-fn resolve_wings_of_night_step(
+/// Banner of Fear (powered): iterative enemy targeting (skip up to 3 attacks, 0 move cost).
+pub(super) fn apply_banner_of_fear_powered(
+    state: &mut GameState,
+    player_idx: usize,
+) -> ResolveResult {
+    resolve_skip_enemy_attack_step(state, player_idx, 0, BANNER_OF_FEAR_CONFIG)
+}
+
+/// Shared iterative step for Wings of Night and Banner of Fear (powered).
+fn resolve_skip_enemy_attack_step(
     state: &mut GameState,
     player_idx: usize,
     targets_so_far: u32,
+    config: SkipEnemyAttackConfig,
 ) -> ResolveResult {
     if state.combat.is_none() && state.pvp_combat.is_none() {
         return ResolveResult::Skipped;
     }
 
-    // Move cost for the next target: 0, 1, 2, 3, ...
-    let move_cost = targets_so_far;
-    let player = &state.players[player_idx];
-    if targets_so_far > 0 && player.move_points < move_cost {
-        return ResolveResult::Applied; // Can't afford more targets
+    if config.max_targets.is_some_and(|max| targets_so_far >= max) {
+        return ResolveResult::Applied;
     }
 
-    let eligible_enemy_ids = wings_of_night_eligible_enemies(state, player_idx);
+    // Move cost for the next target: 0, 1, 2, 3, ... when `scale_move_cost` is set.
+    if config.scale_move_cost
+        && targets_so_far > 0
+        && state.players[player_idx].move_points < targets_so_far
+    {
+        return ResolveResult::Applied;
+    }
+
+    let eligible_enemy_ids = skip_enemy_attack_eligible_enemies(state, player_idx);
 
     if eligible_enemy_ids.is_empty() {
-        return ResolveResult::Applied; // No more valid targets
+        return ResolveResult::Applied;
     }
 
-    // Build options: "Done" (if targets_so_far > 0) + one per eligible enemy
-    let mut options = Vec::new();
+    // Build options: "Done" (if targets_so_far > 0) + one per eligible enemy.
+    let mut options =
+        Vec::with_capacity(eligible_enemy_ids.len() + usize::from(targets_so_far > 0));
     if targets_so_far > 0 {
         options.push(CardEffect::Noop); // "Done"
     }
-    for _ in &eligible_enemy_ids {
-        options.push(CardEffect::Noop);
-    }
+    options.resize(options.len() + eligible_enemy_ids.len(), CardEffect::Noop);
 
-    ResolveResult::NeedsChoiceWith(
-        options,
+    let resolution = if let Some(max_targets) = config.max_targets {
+        ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            max_targets,
+        }
+    } else {
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
-        },
-    )
+        }
+    };
+
+    ResolveResult::NeedsChoiceWith(options, resolution)
 }
 
 /// Resume a saved Wings of Night target selection (or "Done").
@@ -1219,20 +1263,66 @@ pub(super) fn resolve_wings_of_night_choice(
     choice: PendingChoice,
     undo: Option<&mut UndoStack>,
 ) -> Result<Option<PendingChoice>, ResolveChoiceError> {
-    let ChoiceResolution::WingsOfNightTarget {
-        ref eligible_enemy_ids,
-        targets_so_far,
-    } = choice.resolution
-    else {
+    if !matches!(choice.resolution, ChoiceResolution::WingsOfNightTarget { .. }) {
         return Err(ResolveChoiceError::InternalError(
             "unexpected Wings of Night choice".to_string(),
         ));
+    }
+    resolve_skip_enemy_attack_choice(state, player_idx, choice_index, choice, undo)
+}
+
+/// Resume a saved Banner of Fear (powered) target selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_banner_of_fear_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    if !matches!(choice.resolution, ChoiceResolution::BannerOfFearTarget { .. }) {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Banner of Fear choice".to_string(),
+        ));
+    }
+    resolve_skip_enemy_attack_choice(state, player_idx, choice_index, choice, undo)
+}
+
+fn resolve_skip_enemy_attack_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let (eligible_enemy_ids, targets_so_far, config) = match &choice.resolution {
+        ChoiceResolution::WingsOfNightTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+        } => (eligible_enemy_ids, *targets_so_far, WINGS_OF_NIGHT_CONFIG),
+        ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            max_targets,
+        } => (
+            eligible_enemy_ids,
+            *targets_so_far,
+            SkipEnemyAttackConfig {
+                max_targets: Some(*max_targets),
+                ..BANNER_OF_FEAR_CONFIG
+            },
+        ),
+        _ => {
+            return Err(ResolveChoiceError::InternalError(
+                "unexpected skip-enemy-attack choice".to_string(),
+            ));
+        }
     };
 
-    // Check if "Done" was selected (index 0 when targets_so_far > 0)
-    let done_offset = if targets_so_far > 0 { 1 } else { 0 };
+    // Check if "Done" was selected (index 0 when targets_so_far > 0).
+    let done_offset = usize::from(targets_so_far > 0);
     if targets_so_far > 0 && choice_index == 0 {
-        // Done — stop targeting
         resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
         return Ok(None);
     }
@@ -1242,13 +1332,13 @@ pub(super) fn resolve_wings_of_night_choice(
     };
 
     let source_card_id = choice.card_id;
-    // Deduct move cost
-    let move_cost = targets_so_far;
-    if move_cost > 0 {
-        state.players[player_idx].move_points =
-            state.players[player_idx].move_points.saturating_sub(move_cost);
+    // Deduct scaling move cost when applicable.
+    if config.scale_move_cost && targets_so_far > 0 {
+        state.players[player_idx].move_points = state.players[player_idx]
+            .move_points
+            .saturating_sub(targets_so_far);
     }
-    // Apply skip attack (PvP deducts contributing unit; PvE pushes EnemySkipAttack modifier)
+    // Apply skip attack (PvP deducts contributing unit; PvE pushes EnemySkipAttack modifier).
     if state.pvp_combat.is_some() {
         crate::pvp::deduct_pvp_unit_contribution(
             state,
@@ -1259,9 +1349,9 @@ pub(super) fn resolve_wings_of_night_choice(
         crate::modifiers::push_modifier(
             state,
             player_idx,
-            "wings_night",
+            config.modifier_id,
             ModifierSource::Card {
-                card_id: CardId::from(CARD_WINGS_OF_WIND),
+                card_id: CardId::from(config.source_card_id),
                 player_id,
             },
             ModifierDuration::Combat,
@@ -1269,9 +1359,9 @@ pub(super) fn resolve_wings_of_night_choice(
             ModifierEffect::EnemySkipAttack,
         );
     }
-    // Continue to next target
+    // Continue to next target if under max_targets and eligible targets remain.
     let next_targets = targets_so_far + 1;
-    match resolve_wings_of_night_step(state, player_idx, next_targets) {
+    match resolve_skip_enemy_attack_step(state, player_idx, next_targets, config) {
         ResolveResult::NeedsChoiceWith(options, resolution) => {
             state.players[player_idx].pending.active =
                 Some(ActivePending::Choice(PendingChoice {

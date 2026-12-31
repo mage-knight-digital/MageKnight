@@ -2,7 +2,7 @@ use super::*;
 use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
-    CARD_BOW_OF_STARSDAWN, CARD_CHILL,
+    CARD_BOW_OF_STARSDAWN, CARD_CHARM, CARD_CHILL,
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
     CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH,
@@ -4440,7 +4440,11 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
         let mut state = test_state();
 
-        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+        for effect in [
+            CardEffect::WingsOfNight,
+            CardEffect::BannerOfFearPowered,
+            CardEffect::PossessEnemy,
+        ] {
             // Outside combat: not resolvable.
             state.combat = None;
             assert!(!is_resolvable(&state, 0, &effect));
@@ -4497,7 +4501,11 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             ..CombatState::default()
         }));
 
-        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+        for effect in [
+            CardEffect::WingsOfNight,
+            CardEffect::BannerOfFearPowered,
+            CardEffect::PossessEnemy,
+        ] {
             assert!(
                 !is_resolvable(&state, 0, &effect),
                 "hidden summoner should not make {:?} resolvable",
@@ -4531,6 +4539,64 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         });
 
         assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
+        assert!(!is_resolvable(&state, 0, &CardEffect::BannerOfFearPowered));
+    }
+
+    #[test]
+    fn skip_enemy_attack_excludes_other_skip_modifier_and_cancelled_or_blocked_attacks() {
+        const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
+        const MULTI_ATTACK_ENEMY: &str = mk_data::enemies::ENEMY_HYDRA;
+        let mut state = test_state();
+        let mut cancelled_enemy = make_combat_enemy(TEST_ENEMY_INSTANCE_1, TARGETABLE_ENEMY, false);
+        cancelled_enemy.attacks_cancelled = vec![true];
+        let mut blocked_enemy = make_combat_enemy("enemy_2", TARGETABLE_ENEMY, false);
+        blocked_enemy.attacks_blocked = vec![true];
+        let mut mixed_enemy = make_combat_enemy("enemy_3", MULTI_ATTACK_ENEMY, false);
+        mixed_enemy.attacks_cancelled = vec![true, false, true];
+        mixed_enemy.attacks_blocked = vec![false, true, false];
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false),
+                cancelled_enemy,
+                blocked_enemy,
+                mixed_enemy,
+            ],
+            ..CombatState::default()
+        }));
+        let player_id = state.players[0].id.clone();
+        // Enemy 0 skipped by a different source (Charm / Possess).
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("possess_skip_0"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_CHARM),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_INSTANCE_0.to_string(),
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+
+        assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
+        assert!(!is_resolvable(&state, 0, &CardEffect::BannerOfFearPowered));
+
+        // Unblock 1 attack on the mixed multi-attack enemy -> becomes the sole eligible target.
+        state.combat.as_mut().unwrap().enemies[3].attacks_blocked[1] = false;
+        assert_eq!(
+            super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
+            vec!["enemy_3".to_string()]
+        );
+
+        // Enemy 1 uncancelled becomes eligible alongside enemy_3; enemy 0 and enemy 2 stay excluded.
+        state.combat.as_mut().unwrap().enemies[1].attacks_cancelled = vec![false];
+        assert_eq!(
+            super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
+            vec![TEST_ENEMY_INSTANCE_1.to_string(), "enemy_3".to_string()]
+        );
     }
 
     // =========================================================================

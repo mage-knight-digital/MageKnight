@@ -388,6 +388,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::FreeRecruitDisband { .. }
         | ChoiceResolution::BannerOfCommandAssign { .. }
         | ChoiceResolution::WingsOfNightTarget { .. }
+        | ChoiceResolution::BannerOfFearTarget { .. }
         | ChoiceResolution::PossessEnemyTarget { .. }
         | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }

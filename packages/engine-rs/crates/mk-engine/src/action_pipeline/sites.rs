@@ -1112,11 +1112,10 @@ pub(super) fn apply_use_banner_fear(
             .position(|b| {
                 b.banner_id.as_str() == CARD_BANNER_OF_FEAR
                     && b.unit_instance_id == *unit_instance_id
-                    && !b.is_used_this_round
             })
             .ok_or_else(|| {
                 ApplyError::InternalError(format!(
-                    "UseBannerFear: no unused fear banner on unit '{}'",
+                    "UseBannerFear: no fear banner on unit '{}'",
                     unit_instance_id.as_str()
                 ))
             })?;
@@ -1141,8 +1140,8 @@ pub(super) fn apply_use_banner_fear(
                 enemy_instance_id.as_str()
             )));
         }
+        let _ = banner_idx;
         let player = &mut state.players[player_idx];
-        player.attached_banners[banner_idx].is_used_this_round = true;
         player.units[unit_idx].state = UnitState::Spent;
         crate::pvp::deduct_pvp_unit_contribution(
             state,
@@ -1169,23 +1168,19 @@ pub(super) fn apply_use_banner_fear(
             ));
         }
     }
-    let (banner_idx, unit_idx) = {
+    let unit_idx = {
         let player = &state.players[player_idx];
-        let banner_idx = player
-            .attached_banners
-            .iter()
-            .position(|b| {
-                b.banner_id.as_str() == CARD_BANNER_OF_FEAR
-                    && b.unit_instance_id == *unit_instance_id
-                    && !b.is_used_this_round
-            })
-            .ok_or_else(|| {
-                ApplyError::InternalError(format!(
-                    "UseBannerFear: no unused fear banner on unit '{}'",
-                    unit_instance_id.as_str()
-                ))
-            })?;
-        let unit_idx = player
+        let has_banner = player.attached_banners.iter().any(|b| {
+            b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+                && b.unit_instance_id == *unit_instance_id
+        });
+        if !has_banner {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: no fear banner on unit '{}'",
+                unit_instance_id.as_str()
+            )));
+        }
+        player
             .units
             .iter()
             .position(|u| {
@@ -1198,8 +1193,7 @@ pub(super) fn apply_use_banner_fear(
                     "UseBannerFear: unit '{}' not ready, wounded, or not found",
                     unit_instance_id.as_str()
                 ))
-            })?;
-        (banner_idx, unit_idx)
+            })?
     };
 
     let enemy_idx = {
@@ -1270,10 +1264,8 @@ pub(super) fn apply_use_banner_fear(
         idx
     };
 
-    // Mark banner as used this round and spend the unit
-    let player = &mut state.players[player_idx];
-    player.attached_banners[banner_idx].is_used_this_round = true;
-    player.units[unit_idx].state = UnitState::Spent;
+    // Spend the unit (Banner of Fear has no once-per-round cap).
+    state.players[player_idx].units[unit_idx].state = UnitState::Spent;
 
     // Cancel the enemy attack
     let combat = state.combat.as_mut().ok_or_else(|| {

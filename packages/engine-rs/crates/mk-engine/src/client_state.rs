@@ -894,7 +894,23 @@ fn pending_pvp_target_picker(
                     targets_so_far,
                 },
             ..
+        })
+        | ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::BannerOfFearTarget {
+                    eligible_enemy_ids,
+                    targets_so_far,
+                    ..
+                },
+            ..
         }) => {
+            let kind = match &active {
+                ActivePending::Choice(PendingChoice {
+                    resolution: ChoiceResolution::BannerOfFearTarget { .. },
+                    ..
+                }) => ClientPvpTargetPickerKind::BannerOfFearTarget,
+                _ => ClientPvpTargetPickerKind::WingsOfNightTarget,
+            };
             let mut options = Vec::with_capacity(eligible_enemy_ids.len() + 1);
             let offset = if *targets_so_far > 0 {
                 options.push(ClientPvpTargetOption {
@@ -912,7 +928,7 @@ fn pending_pvp_target_picker(
                 options.push(pvp_target_option_from_id(idx + offset, id, opponent));
             }
             Some(ClientPvpTargetPickerData {
-                kind: ClientPvpTargetPickerKind::WingsOfNightTarget,
+                kind,
                 excluded_resistance: None,
                 excluded_unit_ids: Vec::new(),
                 armor_reduction: None,
@@ -4184,6 +4200,37 @@ mod tests {
         assert_eq!(won_picker.options[0].choice_index, 0);
         assert_eq!(won_picker.options[1].choice_index, 1);
         assert_eq!(won_picker.options[1].unit_instance_id, Some(fire_uid.clone()));
+
+        // 5b. BannerOfFearTarget with targets_so_far > 0 emits leading Done option.
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                mk_types::effect::CardEffect::Noop,
+                mk_types::effect::CardEffect::Noop,
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::BannerOfFearTarget {
+                eligible_enemy_ids: vec![fire_uid.as_str().to_string()],
+                targets_so_far: 1,
+                max_targets: 3,
+            },
+        }));
+        let bof_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(bof_picker.kind, ClientPvpTargetPickerKind::BannerOfFearTarget);
+        assert_eq!(bof_picker.targets_so_far, Some(1));
+        assert!(bof_picker.options[0].is_done);
+        assert_eq!(bof_picker.options[0].choice_index, 0);
+        assert_eq!(bof_picker.options[1].choice_index, 1);
+        assert_eq!(bof_picker.options[1].unit_instance_id, Some(fire_uid.clone()));
 
         // 6. PossessEnemyTarget.
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {

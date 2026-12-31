@@ -532,8 +532,8 @@ fn banner_fear_cancels_attack_and_grants_fame() {
 
     // Unit becomes spent
     assert_eq!(state.players[0].units[0].state, UnitState::Spent);
-    // Banner marked as used
-    assert!(state.players[0].attached_banners[0].is_used_this_round);
+    // Banner is NOT marked as used this round (no once-per-round cap; spending the unit is the only cost)
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
     // Enemy attack cancelled
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
     // +1 fame
@@ -896,7 +896,7 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
     // Attack is now cancelled
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
 
-    // Banner is now used — a second attempt should fail
+    // Attack is now cancelled (and unit is spent) — a second attempt on the same attack should fail
     let epoch2 = state.action_epoch;
     let result = apply_legal_action(
         &mut state, &mut undo, 0,
@@ -908,6 +908,76 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
         epoch2,
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn banner_fear_reusable_same_round_when_unit_readied() {
+    let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
+    let enemy0 = CombatInstanceId::from("enemy_0");
+    let enemy1 = CombatInstanceId::from("enemy_1");
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
+    let mut undo = UndoStack::new();
+
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let initial_fame = state.players[0].fame;
+
+    // First use in Block phase succeeds, spends unit, and leaves is_used_this_round == false.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid.clone(),
+            enemy_instance_id: enemy0.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+
+    // Ready the same unit again in the same round (e.g. ReadyUnit / Banner of Courage).
+    state.players[0].units[0].state = UnitState::Ready;
+
+    // Legal actions must offer UseBannerFear for the second enemy attack in the same round.
+    let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let second_action = LegalAction::UseBannerFear {
+        unit_instance_id: unit_iid.clone(),
+        enemy_instance_id: enemy1.clone(),
+        attack_index: 0,
+    };
+    assert!(
+        legal.actions.contains(&second_action),
+        "UseBannerFear must be re-enumerated once the unit is readied in the same round"
+    );
+
+    // Second use succeeds in the same round!
+    let epoch2 = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &second_action, epoch2).unwrap();
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(state.combat.as_ref().unwrap().enemies[1].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, initial_fame + 2);
 }
 
 #[test]

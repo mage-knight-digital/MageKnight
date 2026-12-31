@@ -627,6 +627,96 @@ fn prevent_attack_illusionists_wings_banner_fear_and_possess_enemy() {
 }
 
 #[test]
+fn banner_of_fear_powered_and_basic_reuse_in_pvp() {
+    // 1. Powered: NOT enumerated in PvP Attack sub-phase; IS enumerated in PvP Block.
+    //    With 2 contributing opponent units: skip 1 then Done leaves the 2nd attacking;
+    //    skipping both costs 0 move and ends cleanly with no stray choice.
+    let setup_two_units = || {
+        let (mut s, mut u) = setup_pvp(12, (Hero::Goldyx, Hero::Tovak), PvpDefenderAttendance::Full, false);
+        pass_to_melee(&mut s, &mut u);
+        give_unit(&mut s, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+        give_unit(&mut s, 0, U_B, UNIT_PEASANTS, UnitState::Ready, false);
+        s.players[1].hand.push(CardId::from(CARD_BANNER_OF_FEAR));
+        s.players[1].move_points = 0;
+        (s, u)
+    };
+
+    let (mut s_attack, u_attack) = setup_two_units();
+    // Attacker (P0) is in Attack sub-phase — give P0 Banner of Fear and assert pruned.
+    s_attack.players[0].hand.push(CardId::from(CARD_BANNER_OF_FEAR));
+    assert!(
+        !legal_actions(&s_attack, 0, &u_attack).iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+        )),
+        "Banner of Fear powered must not be enumerated in PvP Attack sub-phase"
+    );
+
+    // Branch A: skip 1 then Done.
+    let (mut s_done, mut u_done) = setup_two_units();
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ResolveAttack);
+    play_card_powered(&mut s_done, &mut u_done, 1, CARD_BANNER_OF_FEAR);
+    apply(&mut s_done, &mut u_done, 1, LegalAction::ResolveChoice { choice_index: 0 }); // skip U_A (0 move)
+    apply(&mut s_done, &mut u_done, 1, LegalAction::ResolveChoice { choice_index: 0 }); // Done
+    assert!(s_done.players[1].pending.active.is_none());
+    assert_eq!(s_done.players[1].move_points, 0);
+    assert_eq!(s_done.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 2);
+
+    // Branch B: skip both (0 move cost, ends cleanly with no stray choice).
+    let (mut s_both, mut u_both) = setup_two_units();
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ResolveAttack);
+    play_card_powered(&mut s_both, &mut u_both, 1, CARD_BANNER_OF_FEAR);
+    apply(&mut s_both, &mut u_both, 1, LegalAction::ResolveChoice { choice_index: 0 }); // skip U_A
+    apply(&mut s_both, &mut u_both, 1, LegalAction::ResolveChoice { choice_index: 1 }); // skip U_B (index 0 is Done)
+    assert!(s_both.players[1].pending.active.is_none());
+    assert_eq!(s_both.players[1].move_points, 0);
+    assert_eq!(s_both.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
+
+    // 2. Basic in PvP Block: leaves is_used_this_round == false and is reusable in the same round after readying.
+    let (mut s_basic, mut u_basic) = setup_two_units();
+    give_unit(&mut s_basic, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    s_basic.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: UnitInstanceId::from(U_A),
+        is_used_this_round: false,
+    });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ResolveAttack);
+    let fame_before = s_basic.players[1].fame;
+    apply(
+        &mut s_basic,
+        &mut u_basic,
+        1,
+        LegalAction::UseBannerFear {
+            unit_instance_id: UnitInstanceId::from(U_A),
+            enemy_instance_id: CombatInstanceId::from(U_A),
+            attack_index: 0,
+        },
+    );
+    assert!(!s_basic.players[1].attached_banners[0].is_used_this_round);
+    assert_eq!(s_basic.players[1].units[0].state, UnitState::Spent);
+    assert_eq!(s_basic.players[1].fame, fame_before + 1);
+
+    // Ready unit again in same round and cancel second contributing opponent unit.
+    s_basic.players[1].units[0].state = UnitState::Ready;
+    let second_fear = LegalAction::UseBannerFear {
+        unit_instance_id: UnitInstanceId::from(U_A),
+        enemy_instance_id: CombatInstanceId::from(U_B),
+        attack_index: 0,
+    };
+    assert!(legal_actions(&s_basic, 1, &u_basic).contains(&second_fear));
+    apply(&mut s_basic, &mut u_basic, 1, second_fear);
+    assert!(!s_basic.players[1].attached_banners[0].is_used_this_round);
+    assert_eq!(s_basic.players[1].fame, fame_before + 2);
+    assert_eq!(s_basic.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
+}
+
+#[test]
 fn mixed_element_attack_reduction_deducts_targeted_unit_element_only() {
     let (mut state, mut undo) = setup_pvp(11, (Hero::Tovak, Hero::Krang), PvpDefenderAttendance::Full, false);
     pass_to_melee(&mut state, &mut undo);
