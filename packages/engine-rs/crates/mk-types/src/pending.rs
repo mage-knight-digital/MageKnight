@@ -593,6 +593,18 @@ pub enum ChoiceResolution {
         /// Indices into the unit offer.
         eligible_unit_indices: Vec<usize>,
     },
+    /// Free Recruit disband-first: choose an existing non-Bonds unit whose removal
+    /// opens a command slot before recruiting from the offer.
+    FreeRecruitDisband {
+        /// Indices into `player.units` eligible to be disbanded.
+        eligible_unit_indices: Vec<usize>,
+    },
+    /// Banner of Command (Basic): optionally assign the played card from `play_area`
+    /// to a unit recruited this turn. The final option (`choice_index == eligible_unit_instance_ids.len()`) skips.
+    BannerOfCommandAssign {
+        /// Instance IDs of units recruited this turn eligible to receive Banner of Command.
+        eligible_unit_instance_ids: Vec<UnitInstanceId>,
+    },
     /// Wings of Night: iterative enemy targeting (skip attack for move cost).
     WingsOfNightTarget {
         eligible_enemy_ids: Vec<String>,

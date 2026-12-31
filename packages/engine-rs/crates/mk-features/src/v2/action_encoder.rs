@@ -1220,11 +1220,21 @@ fn resolve_choice_resolution_pointers(
         }
         | ChoiceResolution::SelectUnitModifier {
             eligible_unit_indices,
+        }
+        | ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
         } => ActionEntityPointers::primary_only(unit_ptr_by_player_idx(
             player,
             eligible_unit_indices.get(choice_index).copied(),
             index_map,
         )),
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => ActionEntityPointers::primary_only(
+            eligible_unit_instance_ids
+                .get(choice_index)
+                .and_then(|iid| index_map.unit_by_instance_id.get(iid.as_str()).copied()),
+        ),
         ChoiceResolution::EnergyFlowSpendRivalUnit {
             rival_player_id, ..
         } => {

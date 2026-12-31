@@ -473,7 +473,28 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
                 wound_count: u.wound_count(),
             })
             .collect(),
-        attached_banners: player.attached_banners.to_vec(),
+        attached_banners: player
+            .attached_banners
+            .iter()
+            .map(|b| {
+                // Banner of Command sits face down over its unit while Spent and face up while Ready.
+                let is_used_this_round =
+                    if b.banner_id.as_str() == mk_data::cards::CARD_BANNER_OF_COMMAND {
+                        player
+                            .units
+                            .iter()
+                            .find(|u| u.instance_id == b.unit_instance_id)
+                            .is_some_and(|u| u.state == UnitState::Spent)
+                    } else {
+                        b.is_used_this_round
+                    };
+                BannerAttachment {
+                    banner_id: b.banner_id.clone(),
+                    unit_instance_id: b.unit_instance_id.clone(),
+                    is_used_this_round,
+                }
+            })
+            .collect(),
         bonds_of_loyalty_unit_instance_id: player.bonds_of_loyalty_unit_instance_id.clone(),
 
         skills: player.skills.clone(),

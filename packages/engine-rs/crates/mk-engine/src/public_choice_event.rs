@@ -338,6 +338,8 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::MindStealSelect { .. }
                 | ChoiceResolution::CallToArmsUnitSelect { .. }
                 | ChoiceResolution::FreeRecruitTarget { .. }
+                | ChoiceResolution::FreeRecruitDisband { .. }
+                | ChoiceResolution::BannerOfCommandAssign { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }
                 | ChoiceResolution::ReadyUnitsBudgetSelect { .. }

@@ -1603,6 +1603,7 @@ fn encode_player_state(
         units_healed_this_turn,
         units_attacked_or_blocked_this_turn,
         units_recruited_this_interaction,
+        units_recruited_this_turn,
         spell_colors_cast_this_turn,
         spells_cast_by_color_this_turn,
         meditation_hand_limit_bonus,
@@ -1915,6 +1916,8 @@ fn encode_player_state(
     });
     let sorted_units_recruited = sorted_clone(units_recruited_this_interaction);
     enc.write_slice(&sorted_units_recruited, |e, id| e.write_str(id.as_str()));
+    let sorted_units_recruited_turn = sorted_clone(units_recruited_this_turn);
+    enc.write_slice(&sorted_units_recruited_turn, |e, id| e.write_str(id.as_str()));
     let sorted_spell_colors = sorted_unstable_copy(spell_colors_cast_this_turn);
     enc.write_slice(&sorted_spell_colors, |e, c| e.write_mana_color(*c));
     enc.write_usize(spells_cast_by_color_this_turn.len());

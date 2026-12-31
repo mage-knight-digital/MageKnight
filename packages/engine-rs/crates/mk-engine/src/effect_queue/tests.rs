@@ -166,6 +166,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             units_healed_this_turn: vec![],
             units_attacked_or_blocked_this_turn: vec![],
             units_recruited_this_interaction: vec![],
+            units_recruited_this_turn: vec![],
             spell_colors_cast_this_turn: vec![],
             spells_cast_by_color_this_turn: Default::default(),
             meditation_hand_limit_bonus: 0,
@@ -8572,12 +8573,21 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_FREE_RECRUIT_UNIT_ID)];
         assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        // Fill the 1 available level-1 command slot
+        // Fill the 1 available level-1 command slot with a disbandable unit -> still resolvable (disband-first)
         state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
+        assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
+
+        // If the only unit is bound to Bonds of Loyalty, it cannot be disbanded -> unresolvable
+        state.players[0].bonds_of_loyalty_unit_instance_id =
+            Some(mk_types::ids::UnitInstanceId::from("u0"));
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
+        state.players[0].bonds_of_loyalty_unit_instance_id = None;
         state.players[0].units.clear();
         state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
+        assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
+
+        state.offers.units = vec![UnitId::from(mk_data::units::UNIT_DELPHANA_MASTERS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
     }
 

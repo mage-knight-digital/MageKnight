@@ -1044,15 +1044,33 @@ pub(super) fn resolve_mind_steal_select_choice(
 }
 
 /// Free Recruit (Call to Glory / Banner of Command powered): recruit any unit from offer for free.
+/// If at Command limit, first prompt the player to disband an eligible non-Bonds unit whose
+/// removal actually opens a command slot.
 pub(super) fn apply_free_recruit(
     state: &mut GameState,
     player_idx: usize,
 ) -> ResolveResult {
-    // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
     let command_slots = crate::commerce::player_command_slots(player);
     let has_room = player.units.len() < command_slots;
-    let eligible_indices = free_recruit_unit_indices(&state.offers.units, has_room);
+    if !has_room {
+        if free_recruit_unit_indices(&state.offers.units, true).is_empty() {
+            return ResolveResult::Skipped;
+        }
+        let disbandable = crate::commerce::disbandable_unit_indices_for_free_recruit(player);
+        if disbandable.is_empty() {
+            return ResolveResult::Skipped;
+        }
+        let options = vec![CardEffect::Noop; disbandable.len()];
+        return ResolveResult::NeedsChoiceWith(
+            options,
+            ChoiceResolution::FreeRecruitDisband {
+                eligible_unit_indices: disbandable,
+            },
+        );
+    }
+
+    let eligible_indices = free_recruit_unit_indices(&state.offers.units, true);
     resolve_eligible_noop_choice(
         eligible_indices,
         |offer_index| {
@@ -1089,6 +1107,9 @@ pub(super) fn execute_free_recruit(
         used_ability_indices: Vec::new(),
         mana_token: None,
     });
+    state.players[player_idx]
+        .units_recruited_this_turn
+        .push(inst_id.clone());
     crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
     state.players[player_idx]
         .flags

@@ -188,6 +188,7 @@ fn create_placeholder_player(
         units_healed_this_turn: Vec::new(),
         units_attacked_or_blocked_this_turn: Vec::new(),
         units_recruited_this_interaction: Vec::new(),
+        units_recruited_this_turn: Vec::new(),
         spell_colors_cast_this_turn: Vec::new(),
         spells_cast_by_color_this_turn: BTreeMap::new(),
         meditation_hand_limit_bonus: 0,

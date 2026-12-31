@@ -531,6 +531,10 @@ pub struct PlayerState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units_attacked_or_blocked_this_turn: Vec<UnitInstanceId>,
     pub units_recruited_this_interaction: Vec<UnitId>,
+    /// Instance IDs of units recruited during the current turn (via RecruitUnit or FreeRecruit).
+    /// Cleared at turn end alongside `HAS_RECRUITED_UNIT_THIS_TURN`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units_recruited_this_turn: Vec<UnitInstanceId>,
     pub spell_colors_cast_this_turn: Vec<ManaColor>,
     pub spells_cast_by_color_this_turn: BTreeMap<ManaColor, u32>,
     pub meditation_hand_limit_bonus: u32,
