@@ -136,9 +136,7 @@ pub(super) fn apply_roll_for_crystals(
             ManaColor::White => effects.push(CardEffect::GainCrystal {
                 color: Some(BasicManaColor::White),
             }),
-            ManaColor::Gold => effects.push(CardEffect::GainCrystal {
-                color: Some(BasicManaColor::White), // Gold → White crystal
-            }),
+            ManaColor::Gold => effects.push(CardEffect::GainCrystal { color: None }),
             ManaColor::Black => effects.push(CardEffect::GainFame { amount: 1 }),
         }
     }

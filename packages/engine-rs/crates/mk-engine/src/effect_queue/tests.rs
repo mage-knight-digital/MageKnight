@@ -7190,28 +7190,275 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(final_wounds >= initial_wounds);
     }
 
+    fn find_crystal_roll_seed(predicate: impl Fn(ManaColor, ManaColor) -> bool) -> (u32, ManaColor, ManaColor) {
+        for seed in 1u32..10_000 {
+            let mut rng = RngState::new(seed);
+            let d1 = ManaColor::roll(&mut rng);
+            let d2 = ManaColor::roll(&mut rng);
+            if predicate(d1, d2) {
+                return (seed, d1, d2);
+            }
+        }
+        panic!("could not find seed matching crystal roll predicate");
+    }
+
+    fn assert_four_basic_crystal_options(options: &[CardEffect]) {
+        let colors: Vec<Option<BasicManaColor>> = options
+            .iter()
+            .map(|opt| match opt {
+                CardEffect::GainCrystal { color } => *color,
+                other => panic!("expected GainCrystal option, got {:?}", other),
+            })
+            .collect();
+        assert_eq!(
+            colors,
+            vec![
+                Some(BasicManaColor::Red),
+                Some(BasicManaColor::Blue),
+                Some(BasicManaColor::Green),
+                Some(BasicManaColor::White),
+            ]
+        );
+    }
+
+    fn install_pending_choice(
+        state: &mut GameState,
+        player_idx: usize,
+        options: Vec<CardEffect>,
+        continuation: Vec<QueuedEffect>,
+        resolution: ChoiceResolution,
+    ) {
+        let continuation = continuation
+            .into_iter()
+            .map(|q| ContinuationEntry {
+                effect: q.effect,
+                source_card_id: q.source_card_id,
+            })
+            .collect();
+        state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation,
+            resolution,
+            movement_bonus_applied: false,
+        }));
+    }
+
+    fn crystal_tuple(state: &GameState, player_idx: usize) -> (u8, u8, u8, u8) {
+        let c = &state.players[player_idx].crystals;
+        (c.red, c.blue, c.green, c.white)
+    }
+
+    fn add_basic_crystal(counts: &mut (u8, u8, u8, u8), color: ManaColor) {
+        match color {
+            ManaColor::Red => counts.0 += 1,
+            ManaColor::Blue => counts.1 += 1,
+            ManaColor::Green => counts.2 += 1,
+            ManaColor::White => counts.3 += 1,
+            _ => panic!("expected basic mana color, got {:?}", color),
+        }
+    }
+
     #[test]
-    fn roll_for_crystals_grants_crystals() {
+    fn roll_for_crystals_no_gold_completes_with_exact_gains() {
+        let (seed, d1, d2) = find_crystal_roll_seed(|a, b| a != ManaColor::Gold && b != ManaColor::Gold);
         let mut state = test_state();
-        state.rng = mk_types::rng::RngState::new(42);
+        state.rng = RngState::new(seed);
         let initial_fame = state.players[0].fame;
-        let initial_crystals = state.players[0].crystals.red
-            + state.players[0].crystals.blue
-            + state.players[0].crystals.green
-            + state.players[0].crystals.white;
+        let mut expected_crystals = crystal_tuple(&state, 0);
+        let mut expected_fame = initial_fame;
+        for die in [d1, d2] {
+            if die == ManaColor::Black {
+                expected_fame += 1;
+            } else {
+                add_basic_crystal(&mut expected_crystals, die);
+            }
+        }
+
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        let final_crystals = state.players[0].crystals.red
-            + state.players[0].crystals.blue
-            + state.players[0].crystals.green
-            + state.players[0].crystals.white;
-        let final_fame = state.players[0].fame;
-        // Should have gained 2 items (crystals or fame)
-        let crystal_gain = final_crystals - initial_crystals;
-        let fame_gain = final_fame - initial_fame;
-        assert_eq!(crystal_gain as i32 + fame_gain, 2);
+        assert_eq!(crystal_tuple(&state, 0), expected_crystals);
+        assert_eq!(state.players[0].fame, expected_fame);
+        let final_crystals = crystal_tuple(&state, 0);
+        let crystal_gain = (final_crystals.0 + final_crystals.1 + final_crystals.2 + final_crystals.3) as i32;
+        assert_eq!(crystal_gain + (state.players[0].fame - initial_fame), 2);
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_first_preserves_continuation_and_allows_non_white() {
+        let (seed, _d1, d2) = find_crystal_roll_seed(|a, b| {
+            a == ManaColor::Gold && matches!(b, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
+        });
+        let second_basic = match d2 {
+            ManaColor::Red => BasicManaColor::Red,
+            ManaColor::Blue => BasicManaColor::Blue,
+            ManaColor::Green => BasicManaColor::Green,
+            ManaColor::White => BasicManaColor::White,
+            _ => unreachable!(),
+        };
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold roll must pause for crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainCrystal { color: Some(c) } if c == second_basic
+        ));
+        // Second die must not have resolved before the first choice.
+        assert_eq!(crystal_tuple(&state, 0), (0, 0, 0, 0));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Pick Red (index 0, non-White).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+
+        let mut expected = (1, 0, 0, 0);
+        add_basic_crystal(&mut expected, d2);
+        assert_eq!(crystal_tuple(&state, 0), expected);
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_second_applies_first_then_pauses() {
+        let (seed, d1, _d2) = find_crystal_roll_seed(|a, b| {
+            matches!(a, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
+                && b == ManaColor::Gold
+        });
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Second Gold roll must pause for crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert!(continuation.is_empty());
+
+        let mut expected_before_choice = (0, 0, 0, 0);
+        add_basic_crystal(&mut expected_before_choice, d1);
+        assert_eq!(crystal_tuple(&state, 0), expected_before_choice);
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Pick Green (index 2, non-White).
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+
+        let mut expected_after = expected_before_choice;
+        expected_after.2 += 1;
+        assert_eq!(crystal_tuple(&state, 0), expected_after);
+    }
+
+    #[test]
+    fn roll_for_crystals_double_gold_two_sequential_choices() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Gold);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Double Gold roll must pause for first crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainCrystal { color: None }
+        ));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Choice #1: Red (index 0).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(crystal_tuple(&state, 0), (1, 0, 0, 0));
+
+        let Some(ActivePending::Choice(second)) = &state.players[0].pending.active else {
+            panic!("Resolving first Gold must open second Gold choice");
+        };
+        assert!(matches!(second.resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&second.options);
+        assert!(second.continuation.is_empty());
+
+        // Choice #2: Blue (index 1).
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(crystal_tuple(&state, 0), (1, 1, 0, 0));
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_plus_black_awards_fame_and_crosses_level() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Black);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        state.players[0].level = 1;
+        state.players[0].fame = 2; // 1 below Level 2 threshold (3)
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold + Black roll must pause for crystal color choice");
+        };
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainFame { amount: 1 }
+        ));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(crystal_tuple(&state, 0), (1, 0, 0, 0));
+        assert_eq!(state.players[0].fame, 3);
+
+        crate::end_turn::process_level_ups_pub(&mut state, 0);
+        assert_eq!(state.players[0].level, 2);
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_overflow_keeps_choice_and_grants_mana_token() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Black);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        state.players[0].crystals.red = MAX_CRYSTALS_PER_COLOR;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold roll must pause for crystal color choice even at crystal cap");
+        };
+        assert_four_basic_crystal_options(&options);
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Choose Red while already at MAX_CRYSTALS_PER_COLOR.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.red, MAX_CRYSTALS_PER_COLOR);
+        assert_eq!(
+            state.players[0].pure_mana,
+            vec![ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Crystal,
+                cannot_power_spells: false,
+            }]
+        );
+        assert_eq!(state.players[0].fame, 1);
     }
 
     fn count_roll_wounds(rng: &RngState, die_count: u32) -> usize {
