@@ -172,6 +172,31 @@ impl SearchRewardConfig {
         }
     }
 
+    /// Validate that all reward weights are finite so edge rewards never poison backups.
+    pub fn validate(&self) -> Result<(), SearchError> {
+        for (field, val) in [
+            ("game_score_delta_scale", self.game_score_delta_scale),
+            ("fame_delta_scale", self.fame_delta_scale),
+            ("achievement_delta_scale", self.achievement_delta_scale),
+            ("objective_delta_scale", self.objective_delta_scale),
+            ("wound_delta_penalty", self.wound_delta_penalty),
+            ("step_penalty", self.step_penalty),
+            ("scenario_trigger_bonus", self.scenario_trigger_bonus),
+            ("cards_remaining_bonus", self.cards_remaining_bonus),
+            ("terminal_end_bonus", self.terminal_end_bonus),
+            ("terminal_fame_scale", self.terminal_fame_scale),
+            ("wound_shaping_k", self.wound_shaping_k),
+        ] {
+            if !val.is_finite() {
+                return Err(SearchError::InvalidRewardConfig {
+                    field,
+                    reason: "must be finite",
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Returns `true` when any weight needs `calculate_solo_live_score()`.
     pub(crate) fn needs_live_score(&self) -> bool {
         self.game_score_delta_scale != 0.0
@@ -256,6 +281,14 @@ pub enum SearchError {
         field: &'static str,
         reason: &'static str,
     },
+    InvalidRewardConfig {
+        field: &'static str,
+        reason: &'static str,
+    },
+    UnsupportedRoot {
+        root_idx: usize,
+        reason: &'static str,
+    },
     NoPendingWave,
     ValuesLengthMismatch {
         expected: usize,
@@ -264,6 +297,10 @@ pub enum SearchError {
     LogitsLengthMismatch {
         expected: usize,
         actual: usize,
+    },
+    LogitsLengthOverflow {
+        num_leaves: usize,
+        max_actions: usize,
     },
     MaxActionsTooSmall {
         required: usize,
@@ -286,12 +323,27 @@ impl fmt::Display for SearchError {
             Self::InvalidConfig { field, reason } => {
                 write!(f, "invalid GumbelSearchConfig.{field}: {reason}")
             }
+            Self::InvalidRewardConfig { field, reason } => {
+                write!(f, "invalid SearchRewardConfig.{field}: {reason}")
+            }
+            Self::UnsupportedRoot { root_idx, reason } => {
+                write!(f, "unsupported SearchRootInput[{root_idx}]: {reason}")
+            }
             Self::NoPendingWave => write!(f, "submit_eval_results called with no pending EvalWave"),
             Self::ValuesLengthMismatch { expected, actual } => {
                 write!(f, "values length mismatch: expected {expected}, got {actual}")
             }
             Self::LogitsLengthMismatch { expected, actual } => {
                 write!(f, "logits length mismatch: expected {expected}, got {actual}")
+            }
+            Self::LogitsLengthOverflow {
+                num_leaves,
+                max_actions,
+            } => {
+                write!(
+                    f,
+                    "logits shape overflow: {num_leaves} * {max_actions} exceeds usize::MAX"
+                )
             }
             Self::MaxActionsTooSmall { required, provided } => {
                 write!(

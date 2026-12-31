@@ -726,6 +726,117 @@ fn empty_roots_and_invalid_config_errors() {
             ..
         })
     ));
+
+    let bad_reward = SearchRewardConfig {
+        game_score_delta_scale: f32::NAN,
+        ..SearchRewardConfig::official_score()
+    };
+    assert!(matches!(
+        SearchSession::try_new(&[], GumbelSearchConfig::default(), bad_reward, 0),
+        Err(SearchError::InvalidRewardConfig {
+            field: "game_score_delta_scale",
+            ..
+        })
+    ));
+
+    let (state, legal) = create_player_turn_state(13, Hero::Arythea);
+    let mut nonzero_player_legal = legal.clone();
+    nonzero_player_legal.player_idx = 1;
+    assert!(matches!(
+        SearchSession::try_new(
+            &[SearchRootInput {
+                state: &state,
+                legal_actions: &nonzero_player_legal,
+                end_on_combat_exit: false,
+            }],
+            GumbelSearchConfig::default(),
+            SearchRewardConfig::official_score(),
+            0,
+        ),
+        Err(SearchError::UnsupportedRoot { root_idx: 0, .. })
+    ));
+
+    let mut undo_legal = legal.clone();
+    undo_legal.actions.push(LegalAction::Undo);
+    assert!(matches!(
+        SearchSession::try_new(
+            &[SearchRootInput {
+                state: &state,
+                legal_actions: &undo_legal,
+                end_on_combat_exit: false,
+            }],
+            GumbelSearchConfig::default(),
+            SearchRewardConfig::official_score(),
+            0,
+        ),
+        Err(SearchError::UnsupportedRoot { root_idx: 0, .. })
+    ));
+}
+
+#[test]
+#[should_panic(expected = "cannot call finish() before next_eval_batch() returns None")]
+fn finish_before_draining_waves_panics() {
+    let (state, legal) = create_player_turn_state(14, Hero::Arythea);
+    let session = SearchSession::new(
+        &[SearchRootInput {
+            state: &state,
+            legal_actions: &legal,
+            end_on_combat_exit: false,
+        }],
+        GumbelSearchConfig::default(),
+        SearchRewardConfig::official_score(),
+        0,
+    );
+    let _ = session.finish();
+}
+
+#[test]
+fn submit_eval_results_rejects_shape_multiplication_overflow_without_consuming_wave() {
+    let (state1, legal1) = create_player_turn_state(15, Hero::Arythea);
+    let (state2, legal2) = create_player_turn_state(16, Hero::Tovak);
+    let cfg = GumbelSearchConfig {
+        num_simulations: 4,
+        num_worlds: 1,
+        max_considered_actions: 2,
+        ..GumbelSearchConfig::default()
+    };
+    let mut session = SearchSession::new(
+        &[
+            SearchRootInput {
+                state: &state1,
+                legal_actions: &legal1,
+                end_on_combat_exit: false,
+            },
+            SearchRootInput {
+                state: &state2,
+                legal_actions: &legal2,
+                end_on_combat_exit: false,
+            },
+        ],
+        cfg,
+        SearchRewardConfig::official_score(),
+        1,
+    );
+
+    let wave = session.next_eval_batch().expect("expected 2-leaf Wave 0");
+    assert_eq!(wave.len(), 2);
+    let overflow_max_actions = (usize::MAX / 2) + 1;
+    assert_eq!(
+        session.submit_eval_results(&[], overflow_max_actions, &[0.0, 0.0]),
+        Err(SearchError::LogitsLengthOverflow {
+            num_leaves: 2,
+            max_actions: overflow_max_actions,
+        })
+    );
+
+    // Pending wave must remain intact so caller can retry cleanly.
+    let (logits, max_a, values) = constant_eval(&wave, 0.0);
+    session
+        .submit_eval_results(&logits, max_a, &values)
+        .expect("retry after overflow error must succeed");
+    let res = drive_session(session, |w| constant_eval(w, 0.0));
+    assert_eq!(res.root_visit_counts[0].iter().sum::<u32>(), 4);
+    assert_eq!(res.root_visit_counts[1].iter().sum::<u32>(), 4);
 }
 
 #[test]

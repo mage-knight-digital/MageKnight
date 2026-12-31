@@ -344,7 +344,7 @@ pub(crate) fn step_lazy_edge(
     let action = &parent.legal_actions[action_idx];
     let epoch = child_state.action_epoch;
 
-    let (is_terminal, child_actions) =
+    let (is_terminal, natural_terminal, apply_failed, child_actions) =
         match apply_legal_action(&mut child_state, &mut undo, 0, action, epoch) {
             Ok(apply_res) => {
                 // Mirror `mk-env` SingleEnv::step: CombatDrill terminates on combat exit.
@@ -353,30 +353,49 @@ pub(crate) fn step_lazy_edge(
                     child_state.game_ended = true;
                 }
                 if apply_res.game_ended || child_state.game_ended {
-                    (true, Vec::new())
+                    (true, true, false, Vec::new())
                 } else {
                     // WHY: `undo` is a checkpoint tracker (`can_undo() == false`), so
                     // `enumerate_legal_actions_with_undo` never emits `LegalAction::Undo`.
                     let legal = enumerate_legal_actions_with_undo(&child_state, 0, &undo);
                     if legal.actions.is_empty() {
-                        (true, Vec::new())
+                        // Deadlock stops tree expansion without awarding natural-end bonuses.
+                        (true, false, false, Vec::new())
                     } else {
-                        (false, legal.actions)
+                        (false, false, false, legal.actions)
                     }
                 }
             }
-            Err(_) => (true, Vec::new()),
+            Err(_) => (true, false, true, Vec::new()),
         };
 
-    let child_snapshot = RewardSnapshot::capture(&child_state, reward_config, is_terminal);
-    let transition = compute_edge_transition(
-        &parent.snapshot,
-        &child_snapshot,
-        &child_state,
-        reward_config,
-        gamma_turn,
-        gamma_intra,
-    );
+    // WHY: On `apply_legal_action` error, `UndoTransaction::rollback_err` does not roll
+    // back partial `GameState` mutations; emit a neutral zero-reward non-boundary edge
+    // instead of computing spurious delta or natural-terminal bonuses.
+    let (child_snapshot, transition) = if apply_failed {
+        (
+            parent.snapshot,
+            EdgeTransition {
+                reward: 0.0,
+                is_turn_boundary: false,
+            },
+        )
+    } else {
+        let child_snapshot =
+            RewardSnapshot::capture(&child_state, reward_config, natural_terminal);
+        let transition = compute_edge_transition(
+            &parent.snapshot,
+            &child_snapshot,
+            &child_state,
+            reward_config,
+            gamma_turn,
+            gamma_intra,
+        );
+        (child_snapshot, transition)
+    };
+    // WHY: `turn_transposition_key_with_root` encodes exact `rng`, `player.deck`, shared
+    // `decks`, `tile_deck`, `enemy_tokens`, and `ruins_tokens` relative to this world's
+    // immutable `root_state`, so differing post-draw/reveal continuations never alias.
     let transposition_key = (!is_terminal)
         .then(|| turn_transposition_key_with_root(&child_state, root_state));
 
@@ -422,5 +441,50 @@ mod tests {
             edge.child = Some(0);
         }
         assert_eq!(tree.nodes[0].select_interior(&search_cfg, &ancestors), None);
+    }
+
+    #[test]
+    fn failed_action_edge_does_not_award_natural_terminal_bonuses() {
+        let state = create_solo_game(42, Hero::Arythea);
+        let reward_cfg = SearchRewardConfig {
+            terminal_end_bonus: 10.0,
+            terminal_fame_scale: 1.0,
+            cards_remaining_bonus: 2.0,
+            ..SearchRewardConfig::zero()
+        };
+        // Synthetic invalid action (`Undo` on empty checkpoint tracker) triggers `Err(_)`.
+        let tree = WorldTree::new(
+            state,
+            vec![LegalAction::Undo],
+            false,
+            &reward_cfg,
+        );
+        let stepped = step_lazy_edge(
+            tree.root_state(),
+            &tree.nodes[0],
+            0,
+            false,
+            &reward_cfg,
+            0.99,
+            1.0,
+        );
+        assert!(stepped.is_terminal);
+        assert_eq!(stepped.transition.reward, 0.0);
+        assert!(!stepped.transition.is_turn_boundary);
+    }
+
+    #[test]
+    fn transposition_key_distinguishes_differing_rng_and_hidden_deck_within_same_turn() {
+        let state_a = create_solo_game(42, Hero::Arythea);
+        let mut state_b = state_a.clone();
+        state_b.rng = mk_types::rng::RngState::new(999);
+        let mut state_c = state_a.clone();
+        state_c.players[0].deck.reverse();
+
+        let key_a = turn_transposition_key_with_root(&state_a, &state_a);
+        let key_b = turn_transposition_key_with_root(&state_b, &state_a);
+        let key_c = turn_transposition_key_with_root(&state_c, &state_a);
+        assert_ne!(key_a, key_b, "differing RNG must not alias in intra-turn transposition table");
+        assert_ne!(key_a, key_c, "differing remaining deck order must not alias");
     }
 }

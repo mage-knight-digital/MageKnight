@@ -214,19 +214,33 @@ pub fn qtransform_completed_by_mix_value(
     let v_mix_f64 = if sum_n == 0 {
         v_pi_f64
     } else {
-        let mut sum_visited_pi = 0.0_f64;
-        let mut weighted_q = 0.0_f64;
-        for a in 0..n {
-            if visit_counts[a] > 0 {
-                let q_a = value_sums[a] / f64::from(visit_counts[a]);
-                sum_visited_pi += pi[a];
-                weighted_q += pi[a] * q_a;
-            }
-        }
+        let sum_visited_pi: f64 = (0..n)
+            .filter(|&a| visit_counts[a] > 0)
+            .map(|a| pi[a])
+            .sum();
         if sum_visited_pi == 0.0 {
             v_pi_f64
         } else {
-            (v_pi_f64 + (sum_n as f64 / sum_visited_pi) * weighted_q) / (1.0 + sum_n as f64)
+            // WHY: Compute the prior-weighted mean over visited actions via a visited-subset
+            // softmax rather than `(sum_n / sum_visited_pi) * sum(pi * Q)`. Algebraically
+            // identical when `sum_visited_pi > 0`, while avoiding `f64` overflow/underflow
+            // when visited actions have subnormal priors (e.g. `logits = [0, -710]`).
+            let max_visited_logit = (0..n)
+                .filter(|&a| visit_counts[a] > 0)
+                .map(|a| logits_f64[a])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let mut visited_exp_sum = 0.0_f64;
+            let mut visited_weighted_q = 0.0_f64;
+            for a in 0..n {
+                if visit_counts[a] > 0 {
+                    let w = (logits_f64[a] - max_visited_logit).exp();
+                    let q_a = value_sums[a] / f64::from(visit_counts[a]);
+                    visited_exp_sum += w;
+                    visited_weighted_q += w * q_a;
+                }
+            }
+            let mean_visited_q = visited_weighted_q / visited_exp_sum;
+            (v_pi_f64 + (sum_n as f64) * mean_visited_q) / (1.0 + sum_n as f64)
         }
     };
 
@@ -517,6 +531,24 @@ mod tests {
         );
         assert_eq!(out_zero.sigma, vec![0.0, 0.0]);
         assert!((out_zero.v_mix - 42.0).abs() < 1e-5);
+
+        // Subnormal visited prior (`logits = [0, -710]`) must yield exact v_mix = 0.5 without overflow
+        let out_subnormal = qtransform_completed_by_mix_value(
+            &[0.0, -710.0],
+            &[0, 1],
+            &[0.0, 1.0],
+            0.0,
+            50.0,
+            1.0,
+            0.0,
+        );
+        assert!(
+            (out_subnormal.v_mix - 0.5).abs() < 1e-6,
+            "subnormal visited prior overflowed v_mix: got {}",
+            out_subnormal.v_mix
+        );
+        assert!(out_subnormal.sigma.iter().all(|s| s.is_finite()));
+        assert!((out_subnormal.pi_improved.iter().sum::<f32>() - 1.0).abs() < 1e-5);
     }
 
     #[test]

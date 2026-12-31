@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mk_engine::determinize::determinize_state;
 use mk_features::encode_step_v2;
+use mk_types::legal_action::LegalAction;
 use mk_types::rng::RngState;
 use rayon::prelude::*;
 
@@ -555,6 +556,14 @@ impl RootSearchState {
     }
 
     fn finalize(self, config: &GumbelSearchConfig) -> (i32, Vec<f32>, f32, f32, Vec<u32>) {
+        debug_assert!(
+            self.worlds.iter().all(|w| w
+                .nodes
+                .iter()
+                .all(|n| n.edges.iter().all(|e| e.virtual_visits == 0))),
+            "virtual_visits must return to 0 on every edge before finalize()"
+        );
+
         // Forced-action or zero-budget root.
         if self.root_logits.is_empty() {
             return match self.num_actions {
@@ -640,7 +649,8 @@ pub struct SearchSession {
 }
 
 impl SearchSession {
-    /// Create a new search session over `roots`, panicking if `config` is invalid.
+    /// Create a new search session over `roots`, panicking if `config`, `reward_config`,
+    /// or any `SearchRootInput` violates the single-player search contract.
     pub fn new(
         roots: &[SearchRootInput<'_>],
         config: GumbelSearchConfig,
@@ -648,10 +658,18 @@ impl SearchSession {
         search_seed: u64,
     ) -> Self {
         Self::try_new(roots, config, reward_config, search_seed)
-            .expect("invalid GumbelSearchConfig passed to SearchSession::new")
+            .expect("invalid input passed to SearchSession::new")
     }
 
-    /// Fallible constructor validating `config` before determinizing roots.
+    /// Fallible constructor validating `config`, `reward_config`, and solo root contracts
+    /// before determinizing roots.
+    ///
+    /// Enforces:
+    /// - Valid finite `GumbelSearchConfig` and `SearchRewardConfig`.
+    /// - Non-empty `state.players` and solo `legal_actions.player_idx == 0`
+    ///   (multi-player MaxN/Coop search is tracked in `#1679`).
+    /// - `legal_actions.actions` excludes `LegalAction::Undo` (search uses a fresh
+    ///   checkpoint tracker without caller undo history).
     pub fn try_new(
         roots: &[SearchRootInput<'_>],
         config: GumbelSearchConfig,
@@ -659,6 +677,32 @@ impl SearchSession {
         search_seed: u64,
     ) -> Result<Self, SearchError> {
         config.validate()?;
+        reward_config.validate()?;
+        for (root_idx, input) in roots.iter().enumerate() {
+            if input.state.players.is_empty() {
+                return Err(SearchError::UnsupportedRoot {
+                    root_idx,
+                    reason: "state.players must be non-empty",
+                });
+            }
+            if input.legal_actions.player_idx != 0 {
+                return Err(SearchError::UnsupportedRoot {
+                    root_idx,
+                    reason: "mk-search v1 only supports solo player_idx == 0 roots",
+                });
+            }
+            if input
+                .legal_actions
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::Undo))
+            {
+                return Err(SearchError::UnsupportedRoot {
+                    root_idx,
+                    reason: "root legal_actions must exclude LegalAction::Undo",
+                });
+            }
+        }
         let root_states: Vec<RootSearchState> = roots
             .par_iter()
             .enumerate()
@@ -848,7 +892,12 @@ impl SearchSession {
                 provided: max_actions,
             });
         }
-        let expected_logits_len = num_leaves * max_actions;
+        let expected_logits_len = num_leaves.checked_mul(max_actions).ok_or(
+            SearchError::LogitsLengthOverflow {
+                num_leaves,
+                max_actions,
+            },
+        )?;
         if logits.len() != expected_logits_len {
             return Err(SearchError::LogitsLengthMismatch {
                 expected: expected_logits_len,
@@ -925,11 +974,16 @@ impl SearchSession {
     ///
     /// # Panics
     ///
-    /// Panics if an `EvalWave` is still awaiting [`Self::submit_eval_results`].
+    /// Panics if an `EvalWave` is still awaiting [`Self::submit_eval_results`] or if
+    /// [`Self::next_eval_batch`] has not yet returned `None`.
     pub fn finish(self) -> SearchResult {
         assert!(
             self.pending_wave.is_none(),
             "cannot call finish() while an EvalWave is still awaiting submit_eval_results()"
+        );
+        assert!(
+            self.is_done(),
+            "cannot call finish() before next_eval_batch() returns None"
         );
 
         let n = self.roots.len();
