@@ -285,3 +285,23 @@ pub(crate) fn write_skill_static_stats(dst: &mut [f32], skill_id: &str) {
         write_headline(&mut dst[13..27], &extract_headline_values(eff));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mk_data::cards::ARTIFACT_IDS;
+
+    #[test]
+    fn artifact_sideways_slot_matches_rulebook_value_1() {
+        let expected = scale(1.0, 5.0);
+        for &id in ARTIFACT_IDS {
+            let mut full = [0.0f32; CARD_FULL_STATIC_DIM];
+            write_card_zone_stats(&mut full, id);
+            assert_eq!(full[17], expected, "zone static sideways slot != 1/5 for {id}");
+
+            let mut compact = [0.0f32; CARD_COMPACT_STATIC_DIM];
+            write_card_compact_stats(&mut compact, id);
+            assert_eq!(compact[17], expected, "compact static sideways slot != 1/5 for {id}");
+        }
+    }
+}

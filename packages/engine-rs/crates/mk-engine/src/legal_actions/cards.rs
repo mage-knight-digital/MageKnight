@@ -397,8 +397,9 @@ fn enumerate_hand_cards(
 
             let card_mode = mode.for_card(&card_def, card_id);
 
-            // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !card_mode.is_effect_dominated(
+            // Category 2: PlayCardBasic — allowed during rest (FAQ S3), suppressed when basic effect is Noop (e.g. unit-assigned banners).
+            if !matches!(&*basic_effect, CardEffect::Noop)
+                && !card_mode.is_effect_dominated(
                 &basic_effect,
                 card_def.basic_categories,
                 matches!(basic_effect, std::borrow::Cow::Owned(_)),
