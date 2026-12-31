@@ -5,8 +5,8 @@ Source: [Unofficial Mage Knight Wiki - Starting Deck](https://unofficialmageknig
 ## Starting Deck Composition
 
 Each hero starts with **16 Basic Action cards**:
-- 12 shared basic action cards (some duplicated)
-- 4 hero-specific cards (2 unique per hero replacing 2 shared cards)
+- 14 shared basic action cards (from the 12 unique shared cards below, 4 of which appear twice)
+- 2 hero-specific basic action cards (replacing 2 cards from the standard 16-card deck; base game only replaces 1 card for the 4 base heroes)
 
 ### Shared Basic Action Cards (Standard 16-card deck)
 
@@ -31,23 +31,23 @@ Each hero starts with **16 Basic Action cards**:
 
 ## Hero-Specific Basic Action Cards
 
-Each hero has **one unique basic action card** that replaces a shared card:
+Each hero has **two unique basic action cards** in *Ultimate Edition* that replace two cards from the standard 16-card deck (for the four base-game heroes: one base-game card plus one *Lost Legion* card; for the three expansion heroes: two hero-specific expansion cards):
 
 ### Base Game Heroes
 
 | Hero | Card | Color | Basic Effect | Powered Effect | Replaces |
 |------|------|-------|--------------|----------------|----------|
 | **Arythea** | Battle Versatility | Red | Attack 2, Block 2, or Ranged Attack 1 | Attack 4, Block 4, Fire Attack 3, Fire Block 3, Ranged Attack 3, or Siege Attack 2 | Rage |
-| **Goldyx** | Will Focus | Blue | Gain blue/white/red mana token, or gain a green crystal | Play another Action card. Get strong effect free +3 | Concentration |
-| **Norowas** | Noble Manners | Green | Influence 2. Fame +1 at end of turn if used during interaction | Influence 4. Fame +1 and Reputation +1 at end of turn if used during interaction | Promise |
-| **Tovak** | Cold Toughness | Blue | Ice Attack 2 or Ice Block 3 | Ice Block 5. +1 Ice Block per special ability, attack color, and resistance on blocked enemy | Determination |
+| **Goldyx** | Will Focus | Green | Gain blue/white/red mana token, or gain a green crystal | Play another Action card. Get strong effect free +3 | Concentration |
+| **Norowas** | Noble Manners | White | Influence 2. Fame +1 at end of turn if used during interaction | Influence 4. Fame +1 and Reputation +1 at end of turn if used during interaction | Promise |
+| **Tovak** | Cold Toughness | Blue | Attack 2 or Ice Block 3 | Ice Block 5. +1 Ice Block per special ability, attack color, and resistance on blocked enemy | Determination |
 
 ### Expansion Heroes (Lost Legion / Shades of Tezla)
 
 | Hero | Card | Color | Basic Effect | Powered Effect | Replaces |
 |------|------|-------|--------------|----------------|----------|
-| **Wolfhawk** | Swift Reflexes | Blue | Move 2, Ranged Attack 1, or reduce one enemy attack by 1 | Move 4, Ranged Attack 3, or reduce one enemy attack by 2 | Swiftness |
-| **Wolfhawk** | Tirelessness | Green | Move 2. Next Move card gives +1 Move this turn | Move 4. Each other Move card gives +1 Move this turn | March |
+| **Wolfhawk** | Swift Reflexes | White | Move 2, Ranged Attack 1, or reduce one enemy attack by 1 | Move 4, Ranged Attack 3, or reduce one enemy attack by 2 | Swiftness |
+| **Wolfhawk** | Tirelessness | Blue | Move 2. Next Move card gives +1 Move this turn | Move 4. Each other Move card gives +1 Move this turn | Stamina |
 | **Krang** | Savage Harvesting | Green | Move 2. May discard card when moving to gain crystal of same color | Move 4. Each space moved, may discard card to gain crystal of same color | March |
 | **Krang** | Ruthless Coercion | Red | Influence 2. May get -2 discount on Unit, but Reputation -1 if recruited | Influence 6. Reputation -1. May ready level I/II Units for 2 Influence per level | Threaten |
 | **Braevalar** | One With the Land | Green | Move 2, Heal 1, or Block 2 | Move 4, Heal 2, or Block = terrain Move cost (Fire Block day, Ice Block night) | March |
@@ -57,7 +57,7 @@ Each hero has **one unique basic action card** that replaces a shared card:
 
 | Hero | Card | Color | Basic Effect | Powered Effect | Replaces |
 |------|------|-------|--------------|----------------|----------|
-| **Goldyx** | Crystal Joy | White | Pay mana of any basic color, gain crystal of that color | End of turn: may discard non-Wound to take this back to hand | Crystallize |
+| **Goldyx** | Crystal Joy | Blue | Pay a mana of any basic color to gain a crystal of that color to your inventory. At the end of your turn, you may discard another non-Wound card to take this card back to your hand. | Gain a crystal of any basic color to your Inventory. At the end of the turn, you may discard another card including a Wound to take this card back to your hand. | Crystallize |
 | **Norowas** | Rejuvenate | Green | Heal 1, draw card, gain green mana, or ready level I/II Unit | Heal 2, draw 2, gain green crystal, or ready level I/II/III Unit | Tranquility |
 | **Tovak** | Instinct | Red | Move 2, Influence 2, Attack 2, or Block 2 | Move 4, Influence 4, Attack 4, or Block 4 | Improvisation |
 | **Arythea** | Mana Pull | White | Use extra Source die. If black, use as any color | Take 2 dice from Source, set to any color except gold, gain mana token of each color | Mana Draw |

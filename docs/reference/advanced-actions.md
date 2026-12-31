@@ -1,10 +1,10 @@
 # Mage Knight Advanced Action Cards Reference
 
-Source: Card images extracted to `docs/sprites/cards/advanced_actions_full/`
+Source: Card atlas scans at `packages/client/public/assets/atlas/cards/advanced_actions_1.jpg` and `advanced_actions_2.jpg` (grid metadata in `packages/client/public/assets/atlas.json`)
 
 Advanced Actions are powerful cards that can be acquired during the game. Each card has a basic effect (top text box) and a powered/strong effect (bottom text box).
 
-**Total: 44 Advanced Action Cards** (40 base game + 4 Ultimate Edition)
+**Total: 44 Advanced Action Cards** (28 base game + 12 Lost Legion + 4 Ultimate Edition)
 
 **Legend:**
 - **●** = Black dot (top-right corner)
@@ -23,8 +23,8 @@ Advanced Actions are powerful cards that can be acquired during the game. Each c
 | 03 | 68/377 | **Crushing Bolt** | Gain a green crystal to your Inventory. | Siege Attack 3. |
 | 04 | 69/377 | **Blood Rage** | Attack 2. You can take a Wound to increase this to Attack 5. | Attack 4. You can take a Wound to increase this to Attack 9. |
 | 05 | 70/377 | **Ice Shield** | Ice Block 3. | Ice Block 3. Reduce the Armor of one enemy blocked this way by 3. Armor cannot be reduced below 1. |
-| 06 | 71/377 | **Refreshing Walk** | Move 2. Heal 1 for each safe, non-city space you enter this turn. | Move 4. Heal 2 for each safe, non-city space you enter this turn. |
-| 07 | 72/377 | **Path Finding** | Move 3. For this turn, you may use plains, hills, and forest as if they were adjacent to each other even if separated by other terrain. | Move 5. This turn, all terrains adjacent to plains, hills, or forests are adjacent to each other. |
+| 06 | 71/377 | **Agility** | Move 2. During combat this turn, you may spend Move points to get Attack 1 for each. | Move 4. During combat this turn you may spend any amount of Move points: 1 to get Attack 1 and/or 2 to get Ranged Attack 1. |
+| 07 | 72/377 | **Refreshing Walk** | Move 2 and Heal 1. If played during combat, Move 2 only. | Move 4 and Heal 2. If played during combat, Move 4 only. |
 
 ---
 
@@ -32,14 +32,14 @@ Advanced Actions are powerful cards that can be acquired during the game. Each c
 
 | # | Card # | Name | Basic Effect | Powered Effect |
 |---|--------|------|--------------|----------------|
-| 08 | 73/377 | **Heroic Tale** | Influence 4. Fame +1 for each enemy you defeated this turn. | Influence 8. Fame +2 for each enemy you defeated this turn. |
-| 09 | 74/377 | **Agility** | Block 3. Counts twice against an attack with Swiftness. | Block 5. Counts twice against an attack with Swiftness. You may use this card even when you are paralyzed. |
-| 10 | 75/377 | **Block and Grab** | Block 4. You may take the blocked enemy's Attack card into your hand or discard pile this combat. | Block 6. You may assign the blocked enemy's attack to another enemy this combat. |
-| 11 | 76/377 | **Song of Wind** | Move 3. You do not provoke rampaging enemies this turn. | Move 5. You do not provoke rampaging enemies this turn. Ready a level I or II unit. |
-| 12 | 77/377 | **Intimidate** | Influence 4. One enemy does not attack this combat. | Influence 6. All enemies get -1 Attack this combat. (to a minimum of 1) |
-| 13 | 78/377 | **Crushing Blow** | Attack 3. If assigned to destroy an enemy, reduce the enemy's Armor by 2 first. (to a minimum of 1) | Attack 5. If assigned to destroy an enemy, reduce the enemy's Armor by 3 first. (to a minimum of 1) |
-| 14 | 79/377 | **Frost Bridge** | Move 2. For this turn, lake and swamp terrain costs 2 Movement. | Move 4. For this turn, lake and swamp terrain costs 1 Movement. At the end of your turn, if you are on lake or swamp, heal 1. |
-| 15 | 80/377 | **Pure Magic** | When you play this card, pay a mana of any basic color. You get any combination of Move 3, Influence 3, Attack 3, and/or Block 3. | When you play this card, pay a mana of any basic color. You get Move 2, Influence 2, Attack 2, and Block 2. |
+| 08 | 73/377 | **Intimidate** | Influence 4 or Attack 3. Reputation -1. | Influence 8 or Attack 7. Reputation -2. |
+| 09 | 74/377 | **Frost Bridge** | Move 2. The Move cost of swamps is reduced to 1 this turn. | Move 4. You are able to travel through lakes, and the Move cost of lakes and swamps is reduced to 1 this turn. |
+| 10 | 75/377 | **Song of Wind** | Move 2. The Move cost of plains, deserts, and wastelands is reduced by 1, to a minimum of 0 this turn. | Move 2. The Move cost of plains, deserts, and wastelands is reduced by 2, to a minimum of 0. You may pay a blue mana to be able to travel through lakes for Move cost 0 this turn. |
+| 11 | 76/377 | **Path Finding** | Move 2. The Move cost of all terrains is reduced by 1, to a minimum of 2, this turn. | Move 4. The Move cost of all terrains is reduced to 2 this turn. |
+| 12 | 77/377 | **Blood Ritual** | Take a Wound. Gain a red crystal to your Inventory and a mana token of any color (including non-basic). | Take a Wound. Gain three mana tokens of any colors (including non-basic). You may pay one mana of a basic color to gain a crystal of that color to your Inventory. |
+| 13 | 78/377 | **Pure Magic** | When you play this, pay a mana. If you paid green, Move 4. If you paid white, Influence 4. If you paid blue, Block 4. If you paid red, Attack 4. | When you play this, pay a mana. If you paid green, Move 7. If you paid white, Influence 7. If you paid blue, Block 7. If you paid red, Attack 7. |
+| 14 | 79/377 | **Heroic Tale** | Influence 3. Reputation +1 for each Unit you recruit this turn. | Influence 6. Fame +1 and Reputation +1 for each Unit you recruit this turn. |
+| 15 | 80/377 | **Regeneration** | Heal 1. Ready a Level I or II Unit you control. | Heal 2. Ready a Level I, II or III Unit you control. |
 
 ---
 
@@ -92,19 +92,20 @@ Advanced Actions are powerful cards that can be acquired during the game. Each c
 
 | # | Card # | Name | Basic Effect | Powered Effect |
 |---|--------|------|--------------|----------------|
-| 40 | UE266/377 | **Power of Crystals** | Attack 2, Block 2, Move 2, or Influence 2. Increase the chosen value by 1 for each crystal of the same color in your Inventory. | Attack 3, Block 3, Move 3, or Influence 3. Increase the chosen value by 2 for each crystal of the same color in your Inventory. |
-| 41 | UE268/377 | **Explosive Bolt** | Ranged Fire Attack 2. If this destroys an enemy, deal 2 damage to another enemy. | Ranged Fire Attack 4. If this destroys an enemy, deal 3 damage to all other enemies. |
-| 42 | UE267/377 | **Rush of Adrenaline** | Move 2. If you enter combat this turn, get Attack 2 or Block 2 once during this combat. | Move 4. If you enter combat this turn, get Attack 3 or Block 3 once during each phase of this combat. |
-| 43 | UE269/377 | **Chilling Stare** | One enemy does not attack this combat. If it has Fire Attack, gain Ice Block 2. | Ranged Ice Attack 3. Target does not attack this combat. If it has Fire Attack, this attack gets +3. |
+| 40 | UE266/377 | **Power of Crystals** | Gain a crystal to your Inventory of a basic color you do not already own. | *(Green or Blue mana)* Move 4, or Heal 2, or draw two cards. For each set of four different color crystals in your Inventory: Move 2, or Heal 1, or draw a card. |
+| 41 | UE268/377 | **Explosive Bolt** | Take a Wound. Gain a white and a red crystal to your Inventory. | *(White or Red mana)* Ranged Attack 3. For each enemy defeated by this attack, another enemy gets Armor -1 (to a minimum of 1). [Fire icon] |
+| 42 | UE267/377 | **Rush of Adrenaline** | For each of the first three Wounds you take to your hand this turn, draw a card. | *(Red or Green mana)* After taking the first Wound to your hand this turn, throw it away and draw a card. For each of the next three Wounds you take, draw a card. |
+| 43 | UE269/377 | **Chilling Stare** | Influence 3, or a chosen enemy attack loses all attack abilities (but not its color). [Ice icon] | *(Blue or White mana)* Influence 5, or a chosen enemy does not attack this turn. [Ice icon] |
 
 ---
 
 ## Notes
 
-- File # corresponds to extracted files: `docs/sprites/cards/advanced_actions_full/advanced_XX.jpg`
+- `#` corresponds to the atlas grid index (`row * 8 + col`) in `packages/client/public/assets/atlas.json` (`cards.advanced_actions`) / `packages/client/public/assets/atlas/cards/advanced_actions_{1,2}.jpg`
 - Cards 44-46 are blank slots, card 47 is card back
-- Cards 28-39 appear to be from expansions (card numbers 287-298)
-- Cards 40-43 are marked "UE" (Ultimate Edition)
+- Cards 28-39 are from the Lost Legion expansion (card numbers 287-298)
+- Cards 40-43 are marked "UE" (Ultimate Edition) and are dual-color cards powered by either listed mana color: **Power of Crystals** (Green/Blue), **Explosive Bolt** (White/Red), **Rush of Adrenaline** (Red/Green), **Chilling Stare** (Blue/White)
+- **Elemental icons:** `[Fire icon]` / `[Ice icon]` denote the printed red Fire / blue Ice pentagon icons (enemies with matching resistance are unaffected by non-attack effects). On the printed scans, the Ice icon appears on the powered effect of *Ice Shield* (#05) and *Shield Bash* (#31) and on both effects of *Chilling Stare* (#43); the Fire icon appears on the powered effect of *Explosive Bolt* (#41).
 
 ## Scaling Effects
 
@@ -113,5 +114,5 @@ Advanced Actions are powerful cards that can be acquired during the game. Each c
 | **Blood Rage** (#04) | +3 Attack if you take a Wound (basic), +5 Attack if you take a Wound (powered) |
 | **In Need** (#19) | +1/+2 Influence per Wound in hand and on Units |
 | **Counterattack** (#28) | +2/+3 Attack per enemy blocked this turn |
-| **Power of Crystals** (#40) | +1/+2 per crystal of matching color in Inventory |
+| **Power of Crystals** (#40) | +2 Move, +1 Heal, or +1 Draw per complete set of 4 different color crystals in Inventory (powered only) |
 | **Shield Bash** (#31) | Armor -1 per excess block point (powered only) |
