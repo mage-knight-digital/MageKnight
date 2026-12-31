@@ -351,7 +351,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <TableQuestion>
-      <div className="healing" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="healing wt-modal-in" role="dialog" aria-modal="true" aria-label={title}>
         <h2 className="healing__title">{title}</h2>
         <p className="healing__budget">
           {isAtSite

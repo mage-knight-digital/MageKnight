@@ -47,7 +47,10 @@ export type SynthSoundEvent =
   | "marchLaunch"
   | "pageTurn"
   | "combatEnter"
-  | "combatPhaseShift";
+  | "combatPhaseShift"
+  | "drawerOpen"
+  | "drawerClose"
+  | "roundAdvance";
 
 export interface PlaySoundOptions {
   /** Optional mana color pitch offset for `manaInfuse`. */
@@ -1145,6 +1148,51 @@ export function triggerSynthSound(
         filterType: "bandpass",
         filterFreq: 1200,
         filterQ: 2.2,
+      });
+      break;
+
+    case "drawerOpen":
+      // Filtered vellum rustle sweeping upward (~95ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 1100,
+        endFreq: 1600,
+        q: 1.3,
+        attackSec: 0.006,
+        decaySec: 0.089,
+        gain: 0.095,
+      });
+      break;
+
+    case "drawerClose":
+      // Lower vellum settle sweeping downward (~75ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 1200,
+        endFreq: 750,
+        q: 1.3,
+        attackSec: 0.005,
+        decaySec: 0.07,
+        gain: 0.085,
+      });
+      break;
+
+    case "roundAdvance":
+      // Soft antique bell chime fifth (C5 + G5) for same-sky round increments (~340ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 523.25,
+        attackSec: 0.006,
+        decaySec: 0.334,
+        gain: 0.1,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.035,
+        type: "sine",
+        startFreq: 783.99,
+        attackSec: 0.006,
+        decaySec: 0.305,
+        gain: 0.07,
       });
       break;
   }

@@ -89,6 +89,7 @@ import {
   didArriveViaUndo,
   subscribeDevCombatTransitionPreview,
 } from "./Combat/combatTransitions";
+import { playSound } from "../utils/audioManager";
 
 const loadCombatStage = () => import("./Combat/CombatStage");
 const LazyCombatStage = lazy(loadCombatStage);
@@ -388,8 +389,29 @@ export function GameView({
     [isParleyActive, state, myPlayer, legalActions],
   );
   const isParleyTrayVisible = isParleyActive && !isParleyTrayCollapsed && !isHealingOverlayOpen;
+  const [parleyTrayPhase, setParleyTrayPhase] = useState<"closed" | "open" | "exiting">(() =>
+    isParleyTrayVisible ? "open" : "closed",
+  );
+  const [prevParleyVisible, setPrevParleyVisible] = useState(isParleyTrayVisible);
+  if (prevParleyVisible !== isParleyTrayVisible) {
+    setPrevParleyVisible(isParleyTrayVisible);
+    if (isParleyTrayVisible) {
+      setParleyTrayPhase("open");
+    } else if (parleyTrayPhase === "open") {
+      setParleyTrayPhase("exiting");
+    }
+  }
+  useEffect(() => {
+    if (parleyTrayPhase !== "exiting") return;
+    const timer = window.setTimeout(() => setParleyTrayPhase("closed"), 160);
+    return () => window.clearTimeout(timer);
+  }, [parleyTrayPhase]);
   const handleToggleParleyTray = useCallback(() => {
-    setIsParleyTrayCollapsed((prev) => !prev);
+    setIsParleyTrayCollapsed((prev) => {
+      const nextCollapsed = !prev;
+      playSound(nextCollapsed ? "drawerClose" : "drawerOpen");
+      return nextCollapsed;
+    });
   }, []);
 
   // The whole table changes colour with the sky
@@ -565,11 +587,12 @@ export function GameView({
           onOpenOffer={handleOpenOffer}
         />
       )}
-      {parleyModel && isParleyTrayVisible && (
+      {parleyModel && parleyTrayPhase !== "closed" && (
         <SiteParleyTray
           model={parleyModel}
           epoch={epoch}
           isYielding={hasPending}
+          isExiting={parleyTrayPhase === "exiting"}
           onDispatch={sendAction}
           onOpenHealing={handleOpenHealing}
         />

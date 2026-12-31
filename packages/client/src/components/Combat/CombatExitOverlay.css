@@ -127,7 +127,11 @@
   to { opacity: 0; }
 }
 
-:root[data-software-webgl="true"] .combat-exit-overlay__crest,
+:root[data-software-webgl="true"] .combat-exit-overlay__crest {
+  filter: none;
+}
+
 :root[data-software-webgl="true"] .combat-exit-overlay__plaque {
   filter: none;
+  box-shadow: 0 10px 28px rgb(4 6 12 / 0.72);
 }

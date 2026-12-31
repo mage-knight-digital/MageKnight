@@ -133,6 +133,8 @@ export interface OfferViewProps {
   isRewardMode?: boolean;
 }
 
+const OFFER_EXIT_MS = 160;
+
 interface OfferDescription {
   readonly pane: OfferPane;
   readonly name: string;
@@ -180,7 +182,8 @@ function OfferTable({
   onClose,
   initialTab = OFFER_PANE_UNITS,
   isRewardMode = false,
-}: Omit<OfferViewProps, "isVisible">) {
+  isExiting = false,
+}: Omit<OfferViewProps, "isVisible"> & { readonly isExiting?: boolean }) {
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const viewport = useViewport();
@@ -484,11 +487,22 @@ function OfferTable({
     <>
       <div
         {...heldKeyboard}
-        className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
-        style={overlayStyle}
+        className={[
+          "offer-view",
+          isRewardMode && "offer-view--reward",
+          isExiting ? "wt-exit-fade" : "wt-scrim-in",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        style={{
+          ...overlayStyle,
+          ...(isExiting ? { pointerEvents: "none" } : undefined),
+        }}
         role="dialog"
         aria-label={dialogLabel}
         aria-modal={isRewardMode || undefined}
+        aria-hidden={isExiting || undefined}
+        data-exiting={isExiting ? "true" : undefined}
       >
       <button
         type="button"
@@ -627,8 +641,8 @@ function OfferTable({
       {showDisbandRow && cards.length > 0 && (
         <h3 className="offer-view__heading offer-view__heading--offer">Unit Offer</h3>
       )}
-      {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
-      <ul className="offer-view__row piece-row" key={pane} style={rowStyle}>
+      {/* Keyed by pane so a fresh row is dealt when the offer changes (opacity-only, zero Y overshoot). */}
+      <ul className="offer-view__row piece-row wt-tab-fade" key={pane} style={rowStyle}>
         {cards.map((card, index) => {
           const slotKey = `${card.id}-${index}`;
           const hasRecruitCallout =
@@ -786,5 +800,27 @@ function OfferTable({
 }
 
 export const OfferView = memo(function OfferView({ isVisible, ...props }: OfferViewProps) {
-  return isVisible ? <OfferTable {...props} /> : null;
+  const [phase, setPhase] = useState<"closed" | "open" | "exiting">(() =>
+    isVisible ? "open" : "closed",
+  );
+  const [prevVisible, setPrevVisible] = useState(isVisible);
+  if (prevVisible !== isVisible) {
+    setPrevVisible(isVisible);
+    if (isVisible) {
+      setPhase("open");
+    } else if (phase === "open") {
+      setPhase("exiting");
+    }
+  }
+  useEffect(() => {
+    if (phase === "open") {
+      playSound("drawerOpen");
+    } else if (phase === "exiting") {
+      playSound("drawerClose");
+      const timer = window.setTimeout(() => setPhase("closed"), OFFER_EXIT_MS);
+      return () => window.clearTimeout(timer);
+    }
+  }, [phase]);
+  if (phase === "closed") return null;
+  return <OfferTable {...props} isExiting={phase === "exiting"} />;
 });

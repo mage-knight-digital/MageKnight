@@ -107,13 +107,12 @@
 }
 
 .round-board__crest--pulse {
-  animation: round-board-crest-pulse 380ms var(--ease-out-expo);
+  animation: round-board-crest-flip 360ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 
-@keyframes round-board-crest-pulse {
-  0% { transform: scale(0.85); }
-  55% { transform: scale(1.12); }
-  100% { transform: scale(1); }
+@keyframes round-board-crest-flip {
+  0% { transform: scaleX(0.35) rotate(-18deg); opacity: 0.72; }
+  100% { transform: scaleX(1) rotate(0deg); opacity: 1; }
 }
 
 .round-board__meta {

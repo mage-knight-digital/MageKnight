@@ -53,6 +53,8 @@ export interface SiteParleyTrayProps {
   readonly model: SiteParleyModel;
   readonly epoch: number;
   readonly isYielding?: boolean;
+  /** True during the 160ms collapse fade-out (sets pointer-events: none immediately). */
+  readonly isExiting?: boolean;
   readonly onDispatch: (action: LegalAction, actionEpoch?: number) => void;
   readonly onOpenHealing: () => void;
 }
@@ -115,6 +117,7 @@ export const SiteParleyTray = memo(function SiteParleyTray({
   model,
   epoch,
   isYielding = false,
+  isExiting = false,
   onDispatch,
   onOpenHealing,
 }: SiteParleyTrayProps) {
@@ -294,11 +297,18 @@ export const SiteParleyTray = memo(function SiteParleyTray({
     <>
       <div
         ref={trayRef}
-        className={effectiveYielding ? "parley-tray parley-tray--yielding" : "parley-tray"}
-        style={trayStyle}
-        aria-hidden={effectiveYielding || undefined}
+        className={[
+          "parley-tray",
+          effectiveYielding && "parley-tray--yielding",
+          isExiting && "parley-tray--exiting",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        style={isExiting ? { ...trayStyle, pointerEvents: "none" } : trayStyle}
+        aria-hidden={effectiveYielding || isExiting || undefined}
         data-testid="site-parley-tray"
         data-yielding={effectiveYielding ? "true" : undefined}
+        data-exiting={isExiting ? "true" : undefined}
       >
         {model.services.length > 0 && (
           <div className="parley-tray__services" role="group" aria-label="Site services">
@@ -343,7 +353,11 @@ export const SiteParleyTray = memo(function SiteParleyTray({
             )}
 
             {visibleCards.length > 0 ? (
-              <ul className="parley-tray__row" data-testid="parley-offer-row">
+              <ul
+                key={activeTabId ?? "all"}
+                className="parley-tray__row wt-tab-fade"
+                data-testid="parley-offer-row"
+              >
                 {visibleCards.map((card) => (
                   <li
                     key={card.key}

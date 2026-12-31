@@ -10,8 +10,8 @@ export function HotseatPassScreen({ hero, onContinue }: HotseatPassScreenProps) 
   const heroName = hero ? HERO_NAMES[hero] : "Next player";
 
   return (
-    <div className="hotseat-pass" role="dialog" aria-modal="true" aria-labelledby="hotseat-pass-title">
-      <div className="hotseat-pass__panel">
+    <div className="hotseat-pass wt-scrim-in" role="dialog" aria-modal="true" aria-labelledby="hotseat-pass-title">
+      <div className="hotseat-pass__panel wt-modal-in">
         <h2 id="hotseat-pass-title" className="hotseat-pass__title">
           Pass to {heroName}
         </h2>

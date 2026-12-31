@@ -115,8 +115,8 @@ export function EnemyDetailPanel({ enemy, markedLevels = [], onClose }: EnemyDet
   }, [onClose]);
 
   return createPortal(
-    <div className="enemy-detail-backdrop" onClick={onClose}>
-      <div className="enemy-detail-shell" onClick={(e) => e.stopPropagation()}>
+    <div className="enemy-detail-backdrop wt-scrim-in" onClick={onClose}>
+      <div className="enemy-detail-shell wt-modal-in" onClick={(e) => e.stopPropagation()}>
         <div
           className="enemy-detail-panel"
           ref={scrollRef}

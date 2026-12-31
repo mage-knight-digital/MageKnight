@@ -28,6 +28,7 @@ import {
   DEV_WORLD_VFX_HERO_STEP,
   DEV_WORLD_VFX_LEVEL_UP,
   DEV_WORLD_VFX_NIGHT_TO_DAY,
+  DEV_WORLD_VFX_ROUND_HERALD,
   DEV_WORLD_VFX_TILE_REVEAL,
   dispatchDevWorldVfxPreview,
   type DevWorldVfxPreviewKind,
@@ -50,6 +51,7 @@ const WORLD_VFX_PREVIEW_BUTTONS: readonly {
   { kind: DEV_WORLD_VFX_HERO_STEP, label: "Hero Step Dust" },
   { kind: DEV_WORLD_VFX_TILE_REVEAL, label: "Tile Reveal" },
   { kind: DEV_WORLD_VFX_LEVEL_UP, label: "Level Up" },
+  { kind: DEV_WORLD_VFX_ROUND_HERALD, label: "Round Herald" },
 ];
 
 const COMBAT_VFX_PREVIEW_BUTTONS: readonly {

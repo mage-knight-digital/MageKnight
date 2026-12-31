@@ -1,0 +1,124 @@
+/* ============================================================
+   Round & Day <-> Night Herald Ribbon (Pass 7 W3)
+   Strictly non-blocking (pointer-events: none, z-index: 350),
+   wrapped in fixed inset:0 overflow:hidden, anchored safely
+   below max(RoundBoard.bottom, ManaSource.bottom).
+   ============================================================ */
+
+.round-herald-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.round-herald {
+  position: absolute;
+  left: 50%;
+  top: var(--round-herald-top, 24vh);
+  max-width: min(460px, calc(100vw - 48px));
+  transform: translate(-50%, 0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.56rem 1.85rem 0.62rem;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 12px 22px;
+  border-image-source: var(--ui-overlay-banner);
+  border-image-slice: 24 34 24 34 fill;
+  border-image-width: 12px 22px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 8px 20px rgb(6 9 16 / 0.72));
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+
+.round-herald[data-herald-phase="entering"] {
+  animation: round-herald-enter 220ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.round-herald[data-herald-phase="holding"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.round-herald[data-herald-phase="exiting"] {
+  animation: round-herald-exit 240ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+.round-herald__crest {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgb(6 9 16 / 0.7));
+}
+
+.round-herald__label {
+  margin: 0;
+  font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
+  font-size: clamp(1.1rem, 2.2vw, 1.55rem);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--text-primary, #f6f1db);
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.85);
+}
+
+.round-herald--night .round-herald__label {
+  color: #dce6fa;
+}
+
+@keyframes round-herald-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes round-herald-exit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .round-herald[data-herald-phase="entering"] {
+    animation: round-herald-reduced-in 90ms linear both;
+  }
+  .round-herald[data-herald-phase="exiting"] {
+    animation: round-herald-reduced-out 90ms linear both;
+  }
+}
+
+@keyframes round-herald-reduced-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes round-herald-reduced-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root[data-software-webgl="true"] .round-herald {
+  filter: none;
+  box-shadow: 0 10px 26px rgb(4 6 12 / 0.72);
+}
+
+:root[data-software-webgl="true"] .round-herald__crest {
+  filter: none;
+}
