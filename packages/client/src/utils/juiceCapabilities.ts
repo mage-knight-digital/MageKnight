@@ -50,7 +50,7 @@ export function shouldUseGlowHalos(): boolean {
 }
 
 /**
- * Whether subtle pointer hover micro-tilt and specular sheen sweeps should run.
+ * Whether hardware-GPU specular sheen sweeps on hovered hand cards should run.
  * Disabled on `prefers-reduced-motion: reduce` and software WebGL.
  */
 export function shouldUseHoverTilt(): boolean {

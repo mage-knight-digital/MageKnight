@@ -49,6 +49,9 @@ const SHIFT_DURATION_MS = 220;
 /** Fade effect pill & powered crystal in strictly during the final 30% of flight (never 3.8x mid-air). */
 export const DECORATION_REVEAL_START_PROGRESS = 0.7;
 
+const PLAYED_FLIGHT_LEAN_MAX_RAD = 0.085;
+const PLAYED_FLIGHT_LEAN_DIST_PX = 480;
+
 const EDGE_COLOR = 0x171d29;
 const PLAYED_CARD_EDGE_WIDTH = 1.5;
 const EMPTY_PLAY_AREA_ART: PlayAreaArtTextures = { matTexture: null, crystals: {} };
@@ -793,6 +796,12 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           decorations.alpha = isNewArrival ? 0 : 1;
         }
 
+        const flightDx = slot.x - container.x;
+        const flightLeanRad =
+          isNewArrival && Math.abs(flightDx) > 1
+            ? Math.max(-1, Math.min(1, flightDx / PLAYED_FLIGHT_LEAN_DIST_PX)) * PLAYED_FLIGHT_LEAN_MAX_RAD
+            : 0;
+
         animationManager.animate(`played-${card.key}`, container, {
           endX: slot.x,
           endY: slot.y,
@@ -801,9 +810,12 @@ export const PixiPlayArea = memo(function PixiPlayArea({
           duration: isNewArrival ? LAY_DOWN_DURATION_MS : SHIFT_DURATION_MS,
           easing: Easing.easeOutCubic,
           onUpdate:
-            isNewArrival && decorations
+            isNewArrival && (decorations || flightLeanRad !== 0)
               ? (easedProgress) => {
-                  if (decorations.destroyed) return;
+                  if (flightLeanRad !== 0 && !container.destroyed && easedProgress < 1) {
+                    container.rotation += Math.sin(easedProgress * Math.PI) * flightLeanRad;
+                  }
+                  if (!decorations || decorations.destroyed) return;
                   // Recover linear elapsed progress from easeOutCubic (1 - (1 - t)^3) so
                   // decorations stay strictly hidden for the first 70% of arrival flight.
                   const elapsedProgress = 1 - Math.cbrt(Math.max(0, 1 - easedProgress));
