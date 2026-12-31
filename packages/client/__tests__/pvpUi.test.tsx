@@ -466,6 +466,13 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
         sparingActions,
         <GameView />,
         async ({ host, dispatched, rerender }) => {
+          await act(async () => {
+            // GameView mounts PvpCombatOverlays behind React.lazy; await the dynamic
+            // import explicitly so Suspense never races React's act() flush on slow I/O.
+            await import("../src/components/Pvp/PvpCombatOverlays");
+            await Promise.resolve();
+            await Promise.resolve();
+          });
           expect(host.querySelectorAll('[data-testid="pvp-attendance-modal"]')).toHaveLength(1);
           expect(host.querySelectorAll(".table-question")).toHaveLength(1);
           expect(host.textContent).toContain("Put one more under it");
