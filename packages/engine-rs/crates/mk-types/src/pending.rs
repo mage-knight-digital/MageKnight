@@ -465,6 +465,8 @@ pub enum ChoiceResolution {
         effect: CardEffect,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         basic: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_color: Option<BasicManaColor>,
     },
 
     // === Advanced Action ChoiceResolutions ===

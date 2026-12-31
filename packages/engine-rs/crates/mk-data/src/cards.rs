@@ -3406,8 +3406,8 @@ fn mist_form() -> CardDefinition {
     }
 }
 
-/// Mana Claim basic: Claim a die from the source (burst or sustained).
-/// Mana Claim powered (Mana Curse): Same + curse other players (solo: no-op).
+/// Mana Claim basic: Claim a die from the source (burst: 3 tokens, or sustained: 1 token/turn from next turn).
+/// Mana Claim powered (Mana Curse): Same + curse other players who spend that color on their turn (1 wound/turn).
 fn mana_claim() -> CardDefinition {
     CardDefinition {
         id: CARD_MANA_CLAIM,

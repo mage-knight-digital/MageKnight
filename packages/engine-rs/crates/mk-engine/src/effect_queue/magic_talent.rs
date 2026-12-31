@@ -190,6 +190,7 @@ fn cast_offer_spell(
                 payments,
                 effect,
                 basic: mode == EffectMode::Basic,
+                target_color: None,
             },
         }));
         return CardPlayResult::PendingChoice;
@@ -203,6 +204,7 @@ fn cast_offer_spell(
             mode,
             effect,
             payment: payments.first(),
+            target_color: None,
         },
         continuation,
         undo,
@@ -324,6 +326,7 @@ pub(super) fn apply_magic_talent_powered(
                 offer_idx,
                 spell_id,
                 payment,
+                mana_color,
                 undo.as_deref_mut(),
             ) {
                 Some(consumed_color) => ResolveResult::AppliedWithManaSpent(consumed_color),
@@ -486,6 +489,7 @@ pub(super) fn resolve_choice(
                 offer_index,
                 spell_id,
                 payment,
+                mana_color,
                 undo.as_deref_mut(),
             ) {
                 crate::card_play::check_mana_enhancement_trigger(
@@ -518,9 +522,15 @@ fn gain_spell_with_payment(
     offer_index: usize,
     spell_id: CardId,
     payment: ManaPaymentSource,
+    mana_color: BasicManaColor,
     undo: Option<&mut UndoStack>,
 ) -> Option<ManaColor> {
-    let Ok(consumed) = mana::consume_mana_payment_plan(state, player_idx, &[payment]) else {
+    let Ok(consumed) = mana::consume_mana_payment_plan_for_costs(
+        state,
+        player_idx,
+        &[payment],
+        &[ManaColor::from(mana_color)],
+    ) else {
         return None;
     };
     if offer_index < state.offers.spells.len() {

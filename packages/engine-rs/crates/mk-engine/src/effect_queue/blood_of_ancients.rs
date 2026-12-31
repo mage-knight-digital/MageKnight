@@ -90,7 +90,14 @@ fn pay_basic_mana(
         &[ManaColor::from(color)],
         std::slice::from_ref(source),
     )
-    .and_then(|plan| crate::mana::consume_mana_payment_plan(state, player_idx, &plan))
+    .and_then(|plan| {
+        crate::mana::consume_mana_payment_plan_for_costs(
+            state,
+            player_idx,
+            &plan,
+            &[ManaColor::from(color)],
+        )
+    })
     .is_ok()
 }
 

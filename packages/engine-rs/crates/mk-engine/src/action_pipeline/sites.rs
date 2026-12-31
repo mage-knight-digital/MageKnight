@@ -799,7 +799,7 @@ pub(super) fn apply_altar_tribute(
     let plan = mana::validate_mana_sources_for_costs(state, player_idx, &costs, mana_sources)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
-    mana::consume_mana_payment_plan(state, player_idx, &plan)
+    mana::consume_mana_payment_plan_for_costs(state, player_idx, &plan, &costs)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
     // Grant fame

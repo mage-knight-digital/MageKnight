@@ -1330,7 +1330,7 @@ pub(crate) fn execute_regenerate(
     player_idx: usize,
     source: &mk_types::pending::RegenerateManaSource,
     bonus_color: BasicManaColor,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) -> Result<(), ApplyError> {
     use mk_types::pending::RegenerateManaSource;
 
@@ -1395,6 +1395,12 @@ pub(crate) fn execute_regenerate(
                 ));
             }
         }
+    }
+
+    // Regenerate's mana cost is untyped: basic colors trigger matching Mana Curse,
+    // while Gold/Black do not substitute for a specific basic color.
+    if let Some(basic) = mana_color.to_basic() {
+        crate::mana::check_mana_curse_trigger(state, player_idx, &[basic], undo.as_deref_mut());
     }
 
     // Remove first wound from hand
@@ -2307,6 +2313,10 @@ pub(crate) fn apply_polarization(
 
 
 /// Execute polarization: consume source mana, gain target mana.
+///
+/// Polarization converts a mana source into a token of `opt.target_color` without
+/// spending it yet, so `ManaCurse` does not trigger here — it triggers when the
+/// converted `target_color` token is actually spent (matching Gold-as-wild semantics).
 pub(crate) fn execute_polarization(
     state: &mut GameState,
     player_idx: usize,

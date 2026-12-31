@@ -251,7 +251,7 @@ pub(crate) fn apply_remove_magical_seal(
         })?
     };
 
-    mana::consume_mana_payment_plan(state, player_idx, &[payment])
+    mana::consume_mana_payment_plan_for_costs(state, player_idx, &[payment], &[mana_color])
         .map_err(|msg| ApplyError::InternalError(format!("RemoveMagicalSeal: {msg}")))?;
 
     let removed = state.magical_seals.remove(0);

@@ -3957,7 +3957,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn mana_claim_sustained_adds_modifier_and_immediate_token() {
+    fn mana_claim_sustained_adds_modifier_without_immediate_token_and_grants_next_turn() {
         let mut state = test_state();
         state.source.dice = vec![make_source_die("d0", ManaColor::Green)];
         let mut queue = EffectQueue::new();
@@ -3965,9 +3965,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let _result = queue.drain(&mut state, 0);
         // Mode choice pending; resolve with index 1 = sustained
         resolve_pending_choice(&mut state, 0, 1).unwrap();
-        // Should have 1 immediate token
-        assert_eq!(state.players[0].pure_mana.len(), 1);
-        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+        // Sustained starts on the next turn — no immediate token on casting turn
+        assert!(state.players[0].pure_mana.is_empty());
         // Should have ManaClaimSustained modifier
         assert!(state.active_modifiers.iter().any(|m| matches!(
             &m.effect,
@@ -3978,6 +3977,57 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             state.source.dice[0].taken_by_player_id,
             Some(PlayerId::from("p1"))
         );
+        // Starting the caster's next turn grants 1 Green token
+        crate::end_turn::start_player_turn(&mut state, 0);
+        assert_eq!(state.players[0].pure_mana.len(), 1);
+        assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    }
+
+    #[test]
+    fn mana_claim_invalid_mode_index_direct_leaves_die_unclaimed() {
+        let mut state = test_state();
+        state.source.dice = vec![make_source_die("d0", ManaColor::Red)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::ManaClaim { with_curse: true }, None);
+        let _result = queue.drain(&mut state, 0);
+        // Call mana_claim::resolve_choice directly to verify the defense-in-depth
+        // guard inside execute_mana_claim_mode rejects choice_index > 1 before mutating.
+        let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.take() else {
+            panic!("expected ManaClaimModeSelect choice");
+        };
+        assert!(super::mana_claim::resolve_choice(&mut state, 0, 2, choice, None).is_err());
+        assert!(state.source.dice[0].taken_by_player_id.is_none());
+        assert!(state.active_modifiers.is_empty());
+        assert!(state.players[0].pure_mana.is_empty());
+        assert!(state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn mana_claim_with_curse_pushes_mana_curse_for_burst_and_sustained() {
+        for mode_index in [0, 1] {
+            let mut state = test_state();
+            state.source.dice = vec![make_source_die("d0", ManaColor::Red)];
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ManaClaim { with_curse: true }, None);
+            let _result = queue.drain(&mut state, 0);
+            resolve_pending_choice(&mut state, 0, mode_index).unwrap();
+            assert!(
+                state.active_modifiers.iter().any(|m| {
+                    m.duration == ModifierDuration::Round
+                        && m.scope == ModifierScope::OtherPlayers
+                        && matches!(
+                            &m.effect,
+                            ModifierEffect::ManaCurse {
+                                color: BasicManaColor::Red,
+                                claimed_die_id,
+                                wounded_player_ids_this_turn,
+                            } if claimed_die_id.as_str() == "d0"
+                                && wounded_player_ids_this_turn.is_empty()
+                        )
+                }),
+                "mode_index={mode_index} must install Round/OtherPlayers ManaCurse modifier"
+            );
+        }
     }
 
     #[test]

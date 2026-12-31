@@ -1862,6 +1862,7 @@ mod choice_label_tests {
                 payments: vec![payment.clone()],
                 effect: CardEffect::Noop,
                 basic: true,
+                target_color: None,
             },
             vec![CardEffect::Noop],
         ));
