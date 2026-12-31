@@ -627,11 +627,10 @@ pub(super) fn apply_mind_read(
     )
 }
 
-/// Free Recruit (Call to Arms powered): recruit any unit from offer for free.
+/// Free Recruit (Call to Glory / Banner of Command powered): recruit any unit from offer for free.
 pub(super) fn apply_free_recruit(
     state: &mut GameState,
     player_idx: usize,
-    undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
@@ -641,19 +640,20 @@ pub(super) fn apply_free_recruit(
     resolve_eligible_noop_choice(
         eligible_indices,
         |offer_index| {
-            execute_free_recruit(state, player_idx, offer_index, undo.as_deref_mut());
+            execute_free_recruit(state, player_idx, offer_index);
             ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::FreeRecruitTarget { eligible_unit_indices },
     )
 }
 
-/// Execute free recruit: add unit to player, remove from offer, replenish.
+/// Execute free recruit: add unit to player and remove from offer.
+/// Unit offer is NOT replenished mid-round (rulebook Gain Effects 3b);
+/// it is replenished at the start of the next Round.
 pub(super) fn execute_free_recruit(
     state: &mut GameState,
     player_idx: usize,
     offer_index: usize,
-    undo: Option<&mut UndoStack>,
 ) {
     let unit_id = crate::volkare::remove_unit_offer_at(state, offer_index);
     let unit_def = mk_data::units::get_unit(unit_id.as_str());
@@ -677,14 +677,6 @@ pub(super) fn execute_free_recruit(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-    // Replenish offer from top of unit deck (index 0)
-    if !state.decks.unit_deck.is_empty() {
-        let next_unit = state.decks.unit_deck.remove(0);
-        crate::volkare::push_unit_offer(state, next_unit);
-        if let Some(stack) = undo {
-            stack.set_checkpoint();
-        }
-    }
 }
 
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
