@@ -166,6 +166,9 @@ describe("ReplayLoadScreen war-table archive & Main Menu navigation (Wave 1)", (
         root.render(<App />);
       });
       await act(async () => {
+        // App mounts ReplayModeShell behind React.lazy; await the dynamic import
+        // explicitly so Suspense never races React's act() flush on cold/slow I/O.
+        await import("../ReplayModeShell");
         await Promise.resolve();
         await Promise.resolve();
       });
