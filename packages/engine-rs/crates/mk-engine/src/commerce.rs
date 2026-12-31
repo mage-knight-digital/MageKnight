@@ -345,6 +345,22 @@ pub(crate) fn can_begin_interaction_at(
     camp_adjacent
 }
 
+/// Validate preconditions for `LegalAction::BeginInteraction` and return the
+/// effective site type for the `SiteInteractionStarted` event.
+pub(crate) fn validate_begin_interaction(
+    state: &GameState,
+    player_idx: usize,
+) -> Result<SiteType, String> {
+    let ctx = validate_commerce_context(state, player_idx, "BeginInteraction")?;
+    let player = &state.players[player_idx];
+    if !can_begin_interaction_at(state, player, ctx.coord, ctx.site) {
+        return Err("BeginInteraction: cannot begin interaction at this site".into());
+    }
+    let site_type = crate::movement::player_site_type(state, player_idx)
+        .unwrap_or(SiteType::VolkaresCamp);
+    Ok(site_type)
+}
+
 /// Common preconditions for all commerce and recruitment actions:
 /// not in combat, not resting, not at X-space reputation (-7), and standing on a site
 /// (or at/adjacent to a conquered Volkare's Camp).

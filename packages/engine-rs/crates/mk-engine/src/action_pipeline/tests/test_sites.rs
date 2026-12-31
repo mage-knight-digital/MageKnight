@@ -9949,3 +9949,749 @@ fn disband_unit_for_reward_does_not_replenish_unit_offer_mid_round() {
         "Regular unit deck must remain untouched after DisbandUnitForReward"
     );
 }
+
+// =========================================================================
+// Unified site_entry validation & atomicity regressions (#1757)
+// =========================================================================
+
+const RUINS_TOKEN_ENEMY_GREEN_BROWN: &str = "enemy_green_brown_artifact";
+const RUINS_TOKEN_ENEMY_VIOLET_VIOLET: &str = "enemy_violet_violet_spell_unit";
+const RUINS_TOKEN_ALTAR_BLUE: &str = "altar_blue";
+
+#[test]
+fn burn_monastery_empty_violet_pile_does_not_mutate_reputation() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_site(&mut state, SiteType::Monastery);
+    state.enemy_tokens.violet_draw.clear();
+    state.enemy_tokens.violet_discard.clear();
+    state.players[0].reputation = 2;
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+        .expect_err("BurnMonastery with empty violet pile must return Err");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        state.players[0].reputation, 2,
+        "Failed BurnMonastery must not deduct reputation"
+    );
+    assert_eq!(state.rng, rng_before, "Failed BurnMonastery must not advance RNG");
+    assert!(state.combat.is_none());
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+    );
+}
+
+#[test]
+fn spawning_grounds_single_brown_token_is_atomic_on_direct_apply() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::SpawningGrounds);
+    let only_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1));
+    state.enemy_tokens.brown_draw = vec![only_token.clone()];
+    state.enemy_tokens.brown_discard.clear();
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.contains(&LegalAction::EnterSite),
+        "EnterSite must not enumerate on SpawningGrounds with only 1 brown token"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Direct EnterSite on SpawningGrounds with 1 brown token must fail");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(
+        state.enemy_tokens.brown_draw,
+        vec![only_token],
+        "Failed SpawningGrounds EnterSite must not draw partial brown token"
+    );
+    assert!(state.enemy_tokens.brown_discard.is_empty());
+    assert_eq!(state.rng, rng_before, "Failed EnterSite must not advance RNG");
+    assert!(state.map.hexes[&coord.key()].enemies.is_empty());
+    assert!(state.combat.is_none());
+}
+
+#[test]
+fn ancient_ruins_direct_enter_rejects_conquered_and_unrevealed() {
+    // (a) Unrevealed enemy ruins token must be rejected directly without mutating piles.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_GREEN_BROWN, false);
+        let green_len = state.enemy_tokens.green_draw.len();
+        let brown_len = state.enemy_tokens.brown_draw.len();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("Unrevealed AncientRuins must reject direct EnterSite");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.enemy_tokens.green_draw.len(), green_len);
+        assert_eq!(state.enemy_tokens.brown_draw.len(), brown_len);
+        assert!(state.map.hexes[&coord.key()].enemies.is_empty());
+        assert!(state.combat.is_none());
+    }
+
+    // (b) Conquered AncientRuins must be rejected directly even with a revealed enemy token.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_GREEN_BROWN, true);
+        state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("Conquered AncientRuins must reject direct EnterSite");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(state.combat.is_none());
+    }
+}
+
+#[test]
+fn ancient_ruins_duplicate_color_single_token_is_atomic() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_VIOLET_VIOLET, true);
+    let only_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1));
+    state.enemy_tokens.violet_draw = vec![only_token.clone()];
+    state.enemy_tokens.violet_discard.clear();
+    let rng_before = state.rng;
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.contains(&LegalAction::EnterSite),
+        "EnterSite must not enumerate on double-Violet ruins with only 1 Violet token"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Direct EnterSite on double-Violet ruins with 1 Violet token must fail");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.enemy_tokens.violet_draw, vec![only_token]);
+    assert!(state.enemy_tokens.violet_discard.is_empty());
+    assert_eq!(state.rng, rng_before);
+    assert!(state.map.hexes[&coord.key()].enemies.is_empty());
+    assert!(state.combat.is_none());
+}
+
+#[test]
+fn monster_den_direct_enter_rejects_conquered_even_with_hex_enemies() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::MonsterDen);
+    {
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.site.as_mut().unwrap().is_conquered = true;
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1)),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+        .expect_err("Conquered MonsterDen must reject direct EnterSite");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert!(state.combat.is_none());
+}
+
+#[test]
+fn pursue_stragglers_knocked_out_parity() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = place_player_on_site(&mut state, SiteType::VolkaresCamp);
+    state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_conquered = true;
+    state.volkare_camp = Some(mk_types::state::VolkareCampState {
+        coord,
+        level: 5,
+        is_conquered: true,
+        pursued_hexes: std::collections::BTreeMap::new(),
+    });
+    state.players[0].flags.insert(PlayerFlags::KNOCKED_OUT);
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::PursueStragglers { .. })),
+        "KNOCKED_OUT player must not enumerate PursueStragglers"
+    );
+
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PursueStragglers {
+            target: PursuitTarget::Green,
+        },
+        epoch,
+    )
+    .expect_err("KNOCKED_OUT player must not execute PursueStragglers");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert!(state.combat.is_none());
+}
+
+#[test]
+fn begin_interaction_direct_apply_validates_commerce_preconditions() {
+    // At X-space (-7) on a Village: must be rejected without setting IS_INTERACTING.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_site(&mut state, SiteType::Village);
+    state.players[0].reputation = -7;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+        .expect_err("BeginInteraction at X-space reputation (-7) must fail");
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+    );
+    assert_eq!(undo.depth(), 0);
+}
+
+#[test]
+fn burn_monastery_direct_apply_enforces_all_preconditions_atomically() {
+    let base_monastery = || {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_site(&mut state, SiteType::Monastery);
+        state.enemy_tokens.violet_draw =
+            vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
+        state.players[0].reputation = 3;
+        state
+    };
+
+    // Flag guards: IS_RESTING, HAS_RESTED_THIS_TURN, HAS_TAKEN_ACTION_THIS_TURN, HAS_COMBATTED_THIS_TURN
+    for flag in [
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::HAS_COMBATTED_THIS_TURN,
+    ] {
+        let mut state = base_monastery();
+        state.players[0].flags.insert(flag);
+        let violet_before = state.enemy_tokens.violet_draw.clone();
+        let rng_before = state.rng;
+        let mut undo = UndoStack::new();
+        assert!(
+            !enumerate_legal_actions_with_undo(&state, 0, &undo)
+                .actions
+                .contains(&LegalAction::BurnMonastery),
+            "BurnMonastery must not enumerate with flag {flag:?}"
+        );
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+            .expect_err("BurnMonastery must fail directly with blocking flag");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.players[0].reputation, 3);
+        assert_eq!(state.enemy_tokens.violet_draw, violet_before);
+        assert_eq!(state.rng, rng_before);
+        assert!(state.combat.is_none());
+    }
+
+    // Active combat guard
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        place_player_on_site(&mut state, SiteType::Monastery);
+        state.enemy_tokens.violet_draw =
+            vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1))];
+        state.players[0].reputation = 3;
+        let violet_before = state.enemy_tokens.violet_draw.clone();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+            .expect_err("BurnMonastery must fail during active combat");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.players[0].reputation, 3);
+        assert_eq!(state.enemy_tokens.violet_draw, violet_before);
+    }
+
+    // Wrong site type (Village)
+    {
+        let mut state = base_monastery();
+        place_player_on_site(&mut state, SiteType::Village);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+            .expect_err("BurnMonastery must fail on non-Monastery site");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.players[0].reputation, 3);
+        assert_eq!(state.enemy_tokens.violet_draw.len(), 1);
+    }
+
+    // Already burned Monastery
+    {
+        let mut state = base_monastery();
+        let pos = state.players[0].position.unwrap();
+        state.map.hexes.get_mut(&pos.key()).unwrap().site.as_mut().unwrap().is_burned = true;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+            .expect_err("BurnMonastery must fail on already-burned Monastery");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.players[0].reputation, 3);
+        assert_eq!(state.enemy_tokens.violet_draw.len(), 1);
+    }
+}
+
+#[test]
+fn enter_site_direct_apply_enforces_outer_guards_and_rejects_non_enterable_site() {
+    // Outer flag guards on a valid Dungeon
+    for flag in [
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+    ] {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_site(&mut state, SiteType::Dungeon);
+        state.players[0].flags.insert(flag);
+        let brown_len = state.enemy_tokens.brown_draw.len();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("EnterSite must reject blocking player flag");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.enemy_tokens.brown_draw.len(), brown_len);
+        assert!(state.combat.is_none());
+    }
+
+    // Active combat guard on a Dungeon
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        place_player_on_site(&mut state, SiteType::Dungeon);
+        let brown_len = state.enemy_tokens.brown_draw.len();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("EnterSite must fail during active combat");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.enemy_tokens.brown_draw.len(), brown_len);
+    }
+
+    // Non-enterable Village with stray hex enemies (formerly fell into unsafe catch-all)
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_site(&mut state, SiteType::Village);
+        state.map.hexes.get_mut(&coord.key()).unwrap().enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1)),
+            color: EnemyColor::Brown,
+            is_revealed: true,
+        });
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("Village with stray enemies must not enter via catch-all");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(state.combat.is_none());
+    }
+
+    // AncientRuins with revealed Altar token must reject EnterSite
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_ruins(&mut state, RUINS_TOKEN_ALTAR_BLUE, true);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("Altar ruins token must reject EnterSite");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(state.combat.is_none());
+    }
+
+    // Positive control: AncientRuins re-entry with existing hex enemies still succeeds with empty piles
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_ruins(&mut state, RUINS_TOKEN_ENEMY_VIOLET_VIOLET, true);
+        state.enemy_tokens.violet_draw.clear();
+        state.enemy_tokens.violet_discard.clear();
+        let hex = state.map.hexes.get_mut(&coord.key()).unwrap();
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_MONKS, 1)),
+            color: EnemyColor::Violet,
+            is_revealed: true,
+        });
+        let mut undo = UndoStack::new();
+        assert!(
+            enumerate_legal_actions_with_undo(&state, 0, &undo)
+                .actions
+                .contains(&LegalAction::EnterSite),
+            "Re-entry on AncientRuins with existing hex enemies must enumerate even with empty piles"
+        );
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect("AncientRuins re-entry with existing enemies must succeed");
+        let combat = state.combat.as_ref().expect("combat started");
+        assert_eq!(combat.combat_context, CombatContext::AncientRuins);
+        assert_eq!(combat.enemies.len(), 1);
+    }
+}
+
+#[test]
+fn begin_interaction_direct_apply_enforces_commerce_guards_and_allows_camp_adjacent() {
+    // Non-inhabited site (Dungeon) -> rejected
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_site(&mut state, SiteType::Dungeon);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+                .expect_err("BeginInteraction must fail on non-inhabited Dungeon");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+        assert_eq!(undo.depth(), 0);
+    }
+
+    // Burned Monastery -> rejected
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let coord = place_player_on_site(&mut state, SiteType::Monastery);
+        state.map.hexes.get_mut(&coord.key()).unwrap().site.as_mut().unwrap().is_burned = true;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+                .expect_err("BeginInteraction must fail on burned Monastery");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(!state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+    }
+
+    // Blocking flags on a Village
+    for flag in [
+        PlayerFlags::IS_INTERACTING,
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::IS_RESTING,
+        PlayerFlags::HAS_RESTED_THIS_TURN,
+    ] {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_site(&mut state, SiteType::Village);
+        state.players[0].flags.insert(flag);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let err =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+                .expect_err("BeginInteraction must fail with blocking flag");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(undo.depth(), 0);
+    }
+
+    // Positive control: empty hex adjacent to conquered Volkare's Camp succeeds & emits VolkaresCamp
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let camp_coord = HexCoord { q: 50, r: 50 };
+        let adj_coord = HexCoord { q: 51, r: 50 };
+        state.map.hexes.insert(
+            camp_coord.key(),
+            HexState {
+                coord: camp_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::VolkaresCamp,
+                    owner: None,
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.map.hexes.insert(
+            adj_coord.key(),
+            HexState {
+                coord: adj_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.volkare_camp = Some(mk_types::state::VolkareCampState {
+            coord: camp_coord,
+            level: 5,
+            is_conquered: true,
+            pursued_hexes: std::collections::BTreeMap::new(),
+        });
+        state.players[0].position = Some(adj_coord);
+        let player_id = state.players[0].id.clone();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        let res =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+                .expect("BeginInteraction on empty hex adjacent to conquered Camp must succeed");
+        assert!(state.players[0].flags.contains(PlayerFlags::IS_INTERACTING));
+        assert_eq!(
+            res.events,
+            vec![mk_types::events::GameEvent::SiteInteractionStarted {
+                player_id,
+                site_type: SiteType::VolkaresCamp,
+            }]
+        );
+    }
+}
+
+#[test]
+fn perform_incantation_direct_apply_and_enumeration_parity() {
+    let setup_night_incantation = || {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.incantation_enabled = true;
+        state.time_of_day = TimeOfDay::Night;
+        state.round = 2;
+        let glade_coord = HexCoord { q: 98, r: 99 };
+        let player_id = state.players[0].id.clone();
+        state.map.hexes.insert(
+            glade_coord.key(),
+            HexState {
+                coord: glade_coord,
+                terrain: Terrain::Forest,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::MagicalGlade,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![player_id],
+            },
+        );
+        let plains_coord = HexCoord { q: 99, r: 99 };
+        state.map.hexes.insert(
+            plains_coord.key(),
+            HexState {
+                coord: plains_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: None,
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.players[0].position = Some(plains_coord);
+        state
+    };
+
+    // Baseline: legal when all preconditions hold
+    {
+        let state = setup_night_incantation();
+        assert!(
+            enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new())
+                .actions
+                .contains(&LegalAction::PerformIncantation)
+        );
+    }
+
+    // Blocked flags: KNOCKED_OUT, HAS_TAKEN_ACTION_THIS_TURN, IS_RESTING
+    for flag in [
+        PlayerFlags::KNOCKED_OUT,
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+        PlayerFlags::IS_RESTING,
+    ] {
+        let mut state = setup_night_incantation();
+        state.players[0].flags.insert(flag);
+        let mut undo = UndoStack::new();
+        assert!(
+            !enumerate_legal_actions_with_undo(&state, 0, &undo)
+                .actions
+                .contains(&LegalAction::PerformIncantation)
+        );
+        let epoch = state.action_epoch;
+        let err =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PerformIncantation, epoch)
+                .expect_err("PerformIncantation must reject blocking flag");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(state.night_incantation_players.is_empty());
+        assert!(state.combat.is_none());
+    }
+
+    // Empty brown pile on Night 1 -> not enumerated & rejected atomically
+    {
+        let mut state = setup_night_incantation();
+        state.enemy_tokens.brown_draw.clear();
+        state.enemy_tokens.brown_discard.clear();
+        let mut undo = UndoStack::new();
+        assert!(
+            !enumerate_legal_actions_with_undo(&state, 0, &undo)
+                .actions
+                .contains(&LegalAction::PerformIncantation)
+        );
+        let epoch = state.action_epoch;
+        let err =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PerformIncantation, epoch)
+                .expect_err("PerformIncantation must reject when no drawable tokens exist");
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert!(state.night_incantation_players.is_empty());
+        assert!(state.combat.is_none());
+    }
+}
+
+#[test]
+fn invalid_site_actions_reject_before_pursuit_mutates_state() {
+    let make_pursuit_state = |site_type: SiteType| {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.pursuit_variant = true;
+        let hero_hex = HexCoord { q: 10, r: 10 };
+        let mid_hex = HexCoord { q: 11, r: 10 };
+        let pursuer_hex = HexCoord { q: 12, r: 10 };
+        for (coord, site) in [
+            (
+                hero_hex,
+                Some(Site {
+                    site_type,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+            ),
+            (mid_hex, None),
+            (pursuer_hex, None),
+        ] {
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::StartingA,
+                    site,
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: Vec::new(),
+                },
+            );
+        }
+        state.players[0].position = Some(hero_hex);
+        state.players[0].move_points = 4;
+        state.pursuing_enemies.push(mk_types::state::PursuingEnemy {
+            id: 1,
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            enemy_id: EnemyId::from(ENEMY_PROWLERS),
+            color: EnemyColor::Gray,
+            target_player_id: state.players[0].id.clone(),
+            coord: pursuer_hex,
+            is_flipped: false,
+            rampaging_type: None,
+            from_setup_tile: false,
+        });
+        (state, pursuer_hex)
+    };
+
+    let assert_pursuit_untouched = |state: &GameState, pursuer_hex: HexCoord, label: &str| {
+        assert_eq!(state.players[0].move_points, 4, "{label}: move_points mutated");
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
+            "{label}: PURSUIT_RESOLVED_THIS_TURN set"
+        );
+        assert_eq!(
+            state.pursuing_enemies[0].coord, pursuer_hex,
+            "{label}: pursuer moved"
+        );
+        assert!(state.combat.is_none(), "{label}: entered combat");
+    };
+
+    // 1. Invalid BurnMonastery (empty violet pile)
+    {
+        let (mut state, pursuer_hex) = make_pursuit_state(SiteType::Monastery);
+        state.enemy_tokens.violet_draw.clear();
+        state.enemy_tokens.violet_discard.clear();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch)
+            .expect_err("invalid BurnMonastery must fail");
+        assert_pursuit_untouched(&state, pursuer_hex, "BurnMonastery");
+    }
+
+    // 2. Invalid EnterSite (SpawningGrounds with only 1 brown token)
+    {
+        let (mut state, pursuer_hex) = make_pursuit_state(SiteType::SpawningGrounds);
+        state.enemy_tokens.brown_draw =
+            vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_CRYPT_WORM, 1))];
+        state.enemy_tokens.brown_discard.clear();
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch)
+            .expect_err("invalid EnterSite must fail");
+        assert_pursuit_untouched(&state, pursuer_hex, "EnterSite");
+    }
+
+    // 3. Invalid BeginInteraction (X-space rep -7 at Village)
+    {
+        let (mut state, pursuer_hex) = make_pursuit_state(SiteType::Village);
+        state.players[0].reputation = -7;
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BeginInteraction, epoch)
+            .expect_err("invalid BeginInteraction must fail");
+        assert_pursuit_untouched(&state, pursuer_hex, "BeginInteraction");
+    }
+
+    // 4. Invalid PerformIncantation (incantation disabled / Day)
+    {
+        let (mut state, pursuer_hex) = make_pursuit_state(SiteType::Dungeon);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::PerformIncantation, epoch)
+            .expect_err("invalid PerformIncantation must fail");
+        assert_pursuit_untouched(&state, pursuer_hex, "PerformIncantation");
+    }
+
+    // 5. Invalid PursueStragglers (KNOCKED_OUT at conquered Volkare's Camp)
+    {
+        let (mut state, pursuer_hex) = make_pursuit_state(SiteType::VolkaresCamp);
+        let hero_hex = state.players[0].position.unwrap();
+        state.map.hexes.get_mut(&hero_hex.key()).unwrap().site.as_mut().unwrap().is_conquered =
+            true;
+        state.volkare_camp = Some(mk_types::state::VolkareCampState {
+            coord: hero_hex,
+            level: 5,
+            is_conquered: true,
+            pursued_hexes: std::collections::BTreeMap::new(),
+        });
+        state.players[0].flags.insert(PlayerFlags::KNOCKED_OUT);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PursueStragglers {
+                target: PursuitTarget::Green,
+            },
+            epoch,
+        )
+        .expect_err("invalid PursueStragglers must fail");
+        assert_pursuit_untouched(&state, pursuer_hex, "PursueStragglers");
+    }
+}

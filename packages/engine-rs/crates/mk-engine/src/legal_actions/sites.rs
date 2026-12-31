@@ -1,15 +1,14 @@
 //! Site interaction enumeration — EnterSite, InteractSite, BuySpell, LearnAA, BurnMonastery.
 
 use mk_data::sites::{
-    adventure_site_enemies, draws_fresh_enemies, is_adventure_site, CITY_AA_PURCHASE_COST,
-    CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST, MONASTERY_AA_PURCHASE_COST,
-    VOLKARE_CAMP_REGULAR_UNIT_COST,
+    CITY_AA_PURCHASE_COST, CITY_ARTIFACT_PURCHASE_COST, CITY_ELITE_UNIT_COST,
+    MONASTERY_AA_PURCHASE_COST, VOLKARE_CAMP_REGULAR_UNIT_COST,
 };
 use mk_types::enums::{BasicManaColor, MazePath, PursuitTarget, SiteType};
 use mk_types::legal_action::LegalAction;
 use mk_types::state::{GameState, PlayerFlags};
 
-use crate::commerce;
+use crate::{commerce, site_entry};
 
 #[cfg(test)]
 pub(crate) use crate::commerce::compute_effective_influence;
@@ -39,115 +38,33 @@ pub(super) fn enumerate_site_actions(
 
     // PursueStragglers — combat action at or adjacent to a conquered Volkare's Camp
     // (NOT blocked by X-space reputation -7; works on Camp, Village, and empty adjacent hexes).
-    if let Some(camp) = conquered_camp {
-        if !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-            && !camp.pursued_hexes.contains_key(&pos.key())
-        {
-            for target in [PursuitTarget::Green, PursuitTarget::Red, PursuitTarget::Both] {
-                if pursuit_target_colors(target)
-                    .iter()
-                    .all(|&color| pile_has_tokens(state, color, 1))
-                {
-                    actions.push(LegalAction::PursueStragglers { target });
-                }
+    if conquered_camp.is_some() {
+        for target in [PursuitTarget::Green, PursuitTarget::Red, PursuitTarget::Both] {
+            if site_entry::validate_pursue_stragglers(state, player_idx, target).is_ok() {
+                actions.push(LegalAction::PursueStragglers { target });
             }
         }
     }
 
     let site = hex_state.site.as_ref();
     if let Some(site) = site {
-
-    if !player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && crate::liberation::can_enter(state, pos)
-    {
-        actions.push(LegalAction::EnterSite);
-    }
-
-    // EnterSite — adventure sites
-    if is_adventure_site(site.site_type)
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-    {
-        // Dungeon/Tomb can be re-entered when conquered (for fame).
-        // Maze/Labyrinth allow entry only if player has no shield here and < 3 paths conquered.
-        // MonsterDen/SpawningGrounds cannot be entered when conquered.
-        let can_enter = if matches!(site.site_type, SiteType::Maze | SiteType::Labyrinth) {
-            let path_shields = state.map.maze_path_shields.get(&pos.key());
-            let player_already_has_shield =
-                path_shields.is_some_and(|m| m.values().any(|owner| owner == &player.id));
-            let open_paths =
-                MazePath::ALL.len().saturating_sub(path_shields.map_or(0, |m| m.len()));
-            !player_already_has_shield && open_paths > 0
-        } else if draws_fresh_enemies(site.site_type) {
-            // Dungeon/Tomb: normally always enterable (fresh draw); scenarios may forbid re-entry.
-            !(state.scenario_config.forbid_conquered_dungeon_reentry && site.is_conquered)
-        } else {
-            // MonsterDen/SpawningGrounds: only when not conquered
-            !site.is_conquered
-        };
-
-        // Must have enemies to draw from piles, or existing hex enemies for MonsterDen/SpawningGrounds/secret sites
-        if can_enter {
-            if draws_fresh_enemies(site.site_type) {
-                // Secret Dungeon/Tomb with a pre-drawn face-down enemy is enterable without drawing.
-                if site.is_secret && !hex_state.enemies.is_empty() {
-                    actions.push(LegalAction::EnterSite);
-                } else if let Some(enemies_config) = adventure_site_enemies(site.site_type) {
-                    let has_tokens =
-                        pile_has_tokens(state, enemies_config.color, enemies_config.count);
-                    if has_tokens {
-                        actions.push(LegalAction::EnterSite);
-                    }
-                }
-            } else {
-                // MonsterDen/SpawningGrounds: use existing hex enemies, or draw if none
-                if !hex_state.enemies.is_empty() {
-                    actions.push(LegalAction::EnterSite);
-                } else if let Some(enemies_config) = adventure_site_enemies(site.site_type) {
-                    let has_tokens =
-                        pile_has_tokens(state, enemies_config.color, enemies_config.count);
-                    if has_tokens {
-                        actions.push(LegalAction::EnterSite);
-                    }
-                }
-            }
-        }
-    }
-
-    // EnterSite — occupied unconquered Mines (Mine Liberation scenario; uninhabited, so -7 rep does not block)
-    if state.scenario_config.mines_require_liberation
-        && site.site_type == SiteType::Mine
-        && !site.is_conquered
-        && !hex_state.enemies.is_empty()
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-    {
-        let has_fightable_enemy = hex_state.enemies.iter().any(|e| {
-            e.token_id.as_str() != mk_data::enemy_piles::SUBSTITUTE_BROWN_TOKEN_ID
-                || pile_has_tokens(state, mk_types::enums::EnemyColor::Brown, 1)
-        });
-        if has_fightable_enemy {
+        if site_entry::plan_enter_site(state, player_idx).is_ok() {
             actions.push(LegalAction::EnterSite);
         }
-    }
 
-    // AncientRuins — altar tribute or enter site (enemy token)
-    // NOTE: AncientRuins are NOT blocked by X-space (rep -7) — they're adventure sites.
-    if site.site_type == SiteType::AncientRuins
-        && !site.is_conquered
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-    {
-        if let Some(ref ruins_token) = hex_state.ruins_token {
-            if ruins_token.is_revealed {
-                match mk_data::ruins_tokens::get_ruins_token(ruins_token.token_id.as_str()) {
-                    Some(mk_data::ruins_tokens::RuinsTokenDef::Altar(altar)) => {
-                        // Check if the player can afford the altar cost
+        // AncientRuins — altar tribute (enemy encounters handled by `plan_enter_site` above).
+        // NOTE: AncientRuins are NOT blocked by X-space (rep -7) — they're adventure sites.
+        if site.site_type == SiteType::AncientRuins
+            && !site.is_conquered
+            && !player
+                .flags
+                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        {
+            if let Some(ref ruins_token) = hex_state.ruins_token {
+                if ruins_token.is_revealed {
+                    if let Some(mk_data::ruins_tokens::RuinsTokenDef::Altar(altar)) =
+                        mk_data::ruins_tokens::get_ruins_token(ruins_token.token_id.as_str())
+                    {
                         let sources = collect_altar_mana_sources(state, player_idx, altar);
                         if !sources.is_empty() {
                             actions.push(LegalAction::AltarTribute {
@@ -155,43 +72,15 @@ pub(super) fn enumerate_site_actions(
                             });
                         }
                     }
-                    Some(mk_data::ruins_tokens::RuinsTokenDef::Enemy(enemy_token)) => {
-                        // If enemies are already on the hex from a previous retreat,
-                        // the player can re-enter to fight them (no fresh draw needed).
-                        if !hex_state.enemies.is_empty() {
-                            actions.push(LegalAction::EnterSite);
-                        } else {
-                            // First entry: check if all enemy colors have tokens available
-                            let can_fight = enemy_token.enemy_colors.iter().all(|&color| {
-                                pile_has_tokens(state, color, 1)
-                            });
-                            if can_fight {
-                                actions.push(LegalAction::EnterSite);
-                            }
-                        }
-                    }
-                    None => {}
                 }
             }
         }
-    }
 
-    // BurnMonastery — combat action at non-burned Monastery (not an inhabited-site
-    // interaction, so it does not require BeginInteraction and is not blocked by X-space).
-    if site.site_type == SiteType::Monastery
-        && !site.is_burned
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-        && !player
-            .flags
-            .contains(PlayerFlags::HAS_COMBATTED_THIS_TURN)
-    {
-        // Must have violet tokens to draw
-        if pile_has_tokens(state, mk_types::enums::EnemyColor::Violet, 1) {
+        // BurnMonastery — combat action at non-burned Monastery (not an inhabited-site
+        // interaction, so it does not require BeginInteraction and is not blocked by X-space).
+        if site_entry::validate_burn_monastery(state, player_idx).is_ok() {
             actions.push(LegalAction::BurnMonastery);
         }
-    }
 
     // Druid Nights: ActivateMagicalGlade — mark a Magical Glade with the player's Shield
     // token and end movement for the turn (keeps Actions including PerformIncantation legal).
@@ -424,128 +313,13 @@ pub(super) fn enumerate_maze_entry_actions(
     actions.push(LegalAction::AbandonMazeEntry);
 }
 
-/// Count how many Magical Glade hexes currently hold `player_id`'s Shield token.
-pub(crate) fn count_marked_magical_glades(
-    state: &GameState,
-    player_id: &mk_types::ids::PlayerId,
-) -> usize {
-    state
-        .map
-        .hexes
-        .values()
-        .filter(|hex| {
-            hex.site
-                .as_ref()
-                .is_some_and(|s| s.site_type == SiteType::MagicalGlade)
-                && hex.shield_tokens.contains(player_id)
-        })
-        .count()
-}
-
-/// Ordered enemy token colors to draw for a Druid Nights Incantation with `marked_glades`.
-pub(crate) fn incantation_draw_plan(
-    state: &GameState,
-    marked_glades: usize,
-) -> Vec<mk_types::enums::EnemyColor> {
-    use mk_types::enums::{EnemyColor, TimeOfDay};
-    let night_number = (1..=state.round)
-        .filter(|&r| {
-            state
-                .scenario_config
-                .day_night_sequence
-                .time_of_day_for_round(r)
-                == TimeOfDay::Night
-        })
-        .count();
-    let mut colors = Vec::new();
-    if state.scenario_config.epic_third_night_pair_incantation && night_number >= 3 {
-        for _ in 0..marked_glades {
-            colors.push(EnemyColor::Brown);
-            colors.push(EnemyColor::Red);
-        }
-    } else if night_number >= 2 {
-        colors.resize(marked_glades, EnemyColor::Red);
-    } else {
-        colors.resize(marked_glades, EnemyColor::Brown);
-    }
-    colors
-}
-
 /// Enumerate Druid Nights `PerformIncantation` on any non-inhabited hex (including empty terrain).
 pub(super) fn enumerate_incantation_action(
     state: &GameState,
     player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
-    if !state.scenario_config.incantation_enabled
-        || state.time_of_day != mk_types::enums::TimeOfDay::Night
-        || state.combat.is_some()
-        || crate::pvp::is_sharing_non_exempt_hex(state, player_idx)
-    {
-        return;
-    }
-    let player = &state.players[player_idx];
-    if player.flags.intersects(
-        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
-            | PlayerFlags::IS_RESTING
-            | PlayerFlags::HAS_RESTED_THIS_TURN
-            | PlayerFlags::KNOCKED_OUT,
-    ) {
-        return;
-    }
-    if state.night_incantation_players.contains(&player.id) {
-        return;
-    }
-    let Some(pos) = player.position else {
-        return;
-    };
-    let Some(hex_state) = state.map.hexes.get(&pos.key()) else {
-        return;
-    };
-    if hex_state
-        .site
-        .as_ref()
-        .is_some_and(|s| mk_data::sites::is_inhabited(s.site_type))
-    {
-        return;
-    }
-    let marked_glades = count_marked_magical_glades(state, &player.id);
-    if marked_glades == 0 {
-        return;
-    }
-    let has_drawable_token = incantation_draw_plan(state, marked_glades)
-        .into_iter()
-        .any(|color| pile_has_tokens(state, color, 1));
-    if has_drawable_token {
+    if site_entry::validate_perform_incantation(state, player_idx).is_ok() {
         actions.push(LegalAction::PerformIncantation);
     }
-}
-
-/// Enemy token colors drawn for a Hunting Stragglers `PursuitTarget` (#499).
-pub(crate) fn pursuit_target_colors(target: PursuitTarget) -> &'static [mk_types::enums::EnemyColor] {
-    use mk_types::enums::EnemyColor;
-    match target {
-        PursuitTarget::Green => &[EnemyColor::Green],
-        PursuitTarget::Red => &[EnemyColor::Red],
-        PursuitTarget::Both => &[EnemyColor::Green, EnemyColor::Red],
-    }
-}
-
-/// Check if a color pile has at least `count` tokens available.
-pub(crate) fn pile_has_tokens(
-    state: &GameState,
-    color: mk_types::enums::EnemyColor,
-    count: u32,
-) -> bool {
-    use mk_types::enums::EnemyColor;
-    let piles = &state.enemy_tokens;
-    let (draw, discard) = match color {
-        EnemyColor::Green => (&piles.green_draw, &piles.green_discard),
-        EnemyColor::Gray => (&piles.gray_draw, &piles.gray_discard),
-        EnemyColor::Brown => (&piles.brown_draw, &piles.brown_discard),
-        EnemyColor::Violet => (&piles.violet_draw, &piles.violet_discard),
-        EnemyColor::White => (&piles.white_draw, &piles.white_discard),
-        EnemyColor::Red => (&piles.red_draw, &piles.red_discard),
-    };
-    (draw.len() + discard.len()) >= count as usize
 }

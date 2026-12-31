@@ -41,6 +41,7 @@ pub mod pvp;
 mod public_choice_event;
 pub mod scoring;
 mod select_enemy;
+pub(crate) mod site_entry;
 mod skills;
 pub mod setup;
 pub mod state_key;
