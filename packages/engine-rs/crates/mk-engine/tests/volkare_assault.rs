@@ -1672,7 +1672,7 @@ fn forced_withdrawal_runs_on_forfeit_turn_when_hand_and_deck_empty() {
             CardId::from(CARD_MARCH),
         ];
         state.players[0]
-            .play_area
+            .removed_cards
             .push(CardId::from(CARD_BANNER_OF_PROTECTION));
         state.players[0]
             .flags

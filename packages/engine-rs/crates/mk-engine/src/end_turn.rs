@@ -5521,27 +5521,43 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        let mut state =
+            setup_playing_game(vec![CARD_MARCH, CARD_WOUND, CARD_BANNER_OF_PROTECTION]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
-        state.players[0]
-            .flags
-            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
         state.players[0].wounds_received_this_turn = WoundsReceived {
             hand: 1,
             discard: 1,
         };
         state.players[0].discard.push(CardId::from(CARD_WOUND));
-        state.players[0]
-            .play_area
-            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+                mana_color: None,
+            },
+            legal.epoch,
+        )
+        .unwrap();
+        assert!(
+            state.players[0]
+                .removed_cards
+                .iter()
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+            "Banner of Protection is destroyed immediately at cast time"
+        );
+        assert!(state.players[0].play_area.is_empty());
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
         // Pending BannerProtectionChoice
 
         let legal = enumerate_legal_actions(&state, 0);
-        let mut undo = UndoStack::new();
-
         let action = LegalAction::ResolveBannerProtection { remove_all: true };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
@@ -5550,16 +5566,17 @@ mod tests {
             !state.players[0]
                 .hand
                 .iter()
+                .chain(state.players[0].discard.iter())
                 .any(|c| c.as_str() == CARD_WOUND),
-            "Wounds should be removed from hand"
+            "Wounds should be removed from hand and discard"
         );
-        // banner_of_protection should be in removed_cards
+        // banner_of_protection stays in removed_cards
         assert!(
             state.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
-            "Banner should be destroyed (removed_cards)"
+            "Banner should remain destroyed (removed_cards)"
         );
     }
 
@@ -5570,36 +5587,51 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        let mut state =
+            setup_playing_game(vec![CARD_MARCH, CARD_WOUND, CARD_BANNER_OF_PROTECTION]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
-        state.players[0]
-            .flags
-            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
         state.players[0].wounds_received_this_turn = WoundsReceived {
             hand: 1,
             discard: 0,
         };
-        state.players[0]
-            .play_area
-            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+                mana_color: None,
+            },
+            legal.epoch,
+        )
+        .unwrap();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
 
         let legal = enumerate_legal_actions(&state, 0);
-        let mut undo = UndoStack::new();
-
         let action = LegalAction::ResolveBannerProtection { remove_all: false };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
-        // Wound stays in hand (drawn back from card flow)
-        // banner_of_protection NOT destroyed (goes through normal card flow → discard)
+        // Wound stays in hand/discard and Banner of Protection remains destroyed from cast time.
         assert!(
-            !state.players[0]
+            state.players[0]
+                .hand
+                .iter()
+                .chain(state.players[0].discard.iter())
+                .any(|c| c.as_str() == CARD_WOUND),
+            "Wound should be kept on decline"
+        );
+        assert!(
+            state.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
-            "Banner should NOT be destroyed on decline"
+            "Banner was already destroyed at cast time and must remain in removed_cards on decline"
         );
     }
 

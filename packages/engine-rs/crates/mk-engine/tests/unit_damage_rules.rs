@@ -5,12 +5,15 @@
 //! - Banner of Fortitude negates the wound/Poison/Paralyze but still carries over excess damage
 //! - EndCombatPhase is hidden and rejected while unassigned or partial damage remains
 
-use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_FORCE_OF_NATURE, CARD_MARCH, CARD_WOUND};
+use mk_data::cards::{
+    CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_PROTECTION, CARD_FORCE_OF_NATURE, CARD_MARCH,
+    CARD_WOUND,
+};
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CURSED_HAGS, ENEMY_DIGGERS,
-    ENEMY_FREEZERS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_HIGH_DRAGON, ENEMY_HYDRA,
-    ENEMY_IRONCLADS, ENEMY_LIGHTNING_DRAGON, ENEMY_MEDUSA, ENEMY_MUMMY, ENEMY_ORC_TRACKER,
-    ENEMY_PROWLERS, ENEMY_VAMPIRE, ENEMY_WEREWOLF,
+    ENEMY_FIRE_MAGES, ENEMY_FREEZERS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_HIGH_DRAGON,
+    ENEMY_HYDRA, ENEMY_IRONCLADS, ENEMY_LIGHTNING_DRAGON, ENEMY_MEDUSA, ENEMY_MUMMY,
+    ENEMY_ORC_TRACKER, ENEMY_PROWLERS, ENEMY_STORM_DRAGON, ENEMY_VAMPIRE, ENEMY_WEREWOLF,
 };
 use mk_data::units::{
     UNIT_ALTEM_MAGES, UNIT_DELPHANA_MASTERS, UNIT_FIRE_GOLEMS, UNIT_FIRE_MAGES,
@@ -1259,5 +1262,138 @@ fn multi_attack_enemy_damage_assigned_tracks_all_unprevented_attacks() {
     assert!(
         enemy.damage_assigned,
         "enemy.damage_assigned must become true once all unblocked attacks are assigned"
+    );
+}
+
+#[test]
+fn banner_of_protection_basic_pve_damage_and_resistance() {
+    // Peasants (Armor 3, no printed resistances) with Banner of Protection:
+    // effective Armor 4, resists Fire, Ice, and ColdFire (absorbing 4 damage unwounded
+    // and setting used_resistance_this_combat), while 4 Physical wounds normally.
+    let attach_protection = |state: &mut GameState| {
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+            is_used_this_round: false,
+        });
+    };
+
+    // Fire 4 (Fire Mages 6 Fire - 2 Attack modifier): absorbed unwounded (Armor 3 + 1).
+    const MOD_ATK_MINUS_2: &str = "test_atk_minus_2";
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_FIRE_MAGES]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    attach_protection(&mut state);
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ATK_MINUS_2),
+        source: ModifierSource::Skill {
+            skill_id: mk_types::ids::SkillId::from(MOD_ATK_MINUS_2),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::OneEnemy {
+            enemy_id: ENEMY_0.to_string(),
+        },
+        effect: ModifierEffect::EnemyStat {
+            stat: EnemyStat::Attack,
+            amount: -2,
+            minimum: 0,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(
+        !state.players[0].units[0].wounded,
+        "4 Fire must not wound Peasants with Banner of Protection (effective Armor 4)"
+    );
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+    // Ice 4 (Storm Dragon): absorbed unwounded.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_STORM_DRAGON]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    attach_protection(&mut state);
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded, "4 Ice must not wound Peasants with Banner of Protection");
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+    // ColdFire 4 (Corrupted Priests): absorbed unwounded.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_CORRUPTED_PRIESTS]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    attach_protection(&mut state);
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(!state.players[0].units[0].wounded, "4 ColdFire must not wound Peasants with Banner of Protection");
+    assert!(state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+    // Physical 4 (Prowlers): wounds normally (not resisted), absorbs all 4 damage.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_PROWLERS]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    attach_protection(&mut state);
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(state.players[0].units[0].wounded, "4 Physical must still wound Peasants with Banner of Protection");
+    assert!(!state.players[0].units[0].used_resistance_this_combat);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0]);
+
+    // Detaching Banner of Protection immediately removes ColdFire resistance.
+    let (mut state, mut undo) = setup_assign_damage_combat(&[ENEMY_CORRUPTED_PRIESTS]);
+    push_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+    attach_protection(&mut state);
+    state.players[0].attached_banners.clear();
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 0,
+            attack_index: 0,
+            unit_instance_id: UnitInstanceId::from(UNIT_0),
+        },
+    )
+    .unwrap();
+    assert!(
+        state.players[0].units[0].wounded,
+        "Detaching Banner of Protection must immediately remove ColdFire resistance"
     );
 }

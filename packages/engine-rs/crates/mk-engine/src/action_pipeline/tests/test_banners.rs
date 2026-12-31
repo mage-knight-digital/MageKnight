@@ -4056,3 +4056,127 @@ fn assign_banner_at_turn_start_offers_end_turn_and_declare_rest_and_undo_restore
     );
 }
 
+#[test]
+fn banner_of_protection_powered_playable_in_all_combat_phases_and_end_turn_flow() {
+    let banner_powered = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+        mana_color: None,
+    };
+
+    // Non-combat playability.
+    let non_combat = setup_playing_game(vec![CARD_BANNER_OF_PROTECTION]);
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&non_combat, 0, &undo);
+    assert!(
+        legal.actions.contains(&banner_powered),
+        "Banner of Protection powered must be playable outside combat"
+    );
+
+    // Enumerated in RangedSiege, Block, and Attack.
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+        state.combat.as_mut().unwrap().phase = phase;
+        let undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.contains(&banner_powered),
+            "Banner of Protection powered must be enumerated in combat phase {phase:?}"
+        );
+    }
+
+    // AssignDamage intentionally enumerates no card actions (pinned invariant).
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&banner_powered),
+            "AssignDamage preserves the no-card-play invariant"
+        );
+    }
+
+    // End-to-end: play powered during RangedSiege -> immediately moved to removed_cards,
+    // take a wound in AssignDamage, EndTurn offers BannerProtectionChoice, and declining
+    // keeps wounds AND leaves the banner in removed_cards.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let mut undo = UndoStack::new();
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0].armor = 2;
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &banner_powered, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .removed_cards
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+        "Banner of Protection must move immediately to removed_cards when played powered"
+    );
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Banner of Protection must not remain in play_area after powered play"
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE));
+
+    // Advance RangedSiege -> Block -> AssignDamage (auto-assigned to Hero) -> Attack -> end combat.
+    for _ in 0..4 {
+        if state.combat.is_none() {
+            break;
+        }
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert!(state.combat.is_none());
+    let wounds_before = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(wounds_before, 2, "Prowlers 4 Physical vs Hero Armor 2 must deal 2 wounds");
+
+    // EndTurn offers BannerProtectionChoice.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(mk_types::pending::ActivePending::BannerProtectionChoice)
+    ));
+
+    // Declining keeps wounds AND leaves Banner of Protection in removed_cards.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBannerProtection { remove_all: false },
+        epoch,
+    )
+    .unwrap();
+    let wounds_after = state.players[0]
+        .hand
+        .iter()
+        .chain(state.players[0].discard.iter())
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(wounds_after, wounds_before, "Declining must keep wounds");
+    assert!(
+        state.players[0]
+            .removed_cards
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+        "Banner of Protection must stay in removed_cards after declining wound removal"
+    );
+}
+

@@ -1,7 +1,7 @@
 //! Choice resolution handlers (circlet, maximal effect, level-up, end-turn effects, etc.).
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_WOUND};
+use mk_data::cards::CARD_WOUND;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -639,17 +639,6 @@ pub(super) fn apply_resolve_banner_protection(
             {
                 state.players[player_idx].discard.remove(idx);
             }
-        }
-
-        // Banner is destroyed after use — remove from play area
-        // (Banner of Protection artifact card goes to removed_cards)
-        if let Some(idx) = state.players[player_idx]
-            .play_area
-            .iter()
-            .position(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
-        {
-            let card = state.players[player_idx].play_area.remove(idx);
-            state.players[player_idx].removed_cards.push(card);
         }
     }
 

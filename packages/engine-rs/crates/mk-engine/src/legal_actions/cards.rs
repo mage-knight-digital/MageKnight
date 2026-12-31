@@ -828,7 +828,8 @@ enum EffectLeafClass {
     /// Always-useful resource/card-flow effects (`GainMana`, `DrawCards`, `CardBoost`).
     ResourceFlow,
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
-    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`).
+    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`,
+    /// `ActivateBannerProtection`).
     NeutralCombatUseful,
     /// Neutral for move/influence gating and not tactically useful on its own in combat
     /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, unit/banner/hand-limit effects).
@@ -1078,7 +1079,8 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::GainCrystal { .. }
         | CardEffect::ConvertManaToCrystal
         | CardEffect::ApplyModifier { .. }
-        | CardEffect::FamePerEnemyDefeated { .. } => {
+        | CardEffect::FamePerEnemyDefeated { .. }
+        | CardEffect::ActivateBannerProtection => {
             ClassifiedEffect::Leaf(EffectLeafClass::NeutralCombatUseful)
         }
 
@@ -1092,7 +1094,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::HealUnit { .. }
         | CardEffect::ReadyAllUnits
         | CardEffect::HealAllUnits
-        | CardEffect::ActivateBannerProtection
         | CardEffect::GrantWoundImmunity
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::EnergyFlow { .. }
