@@ -2912,12 +2912,16 @@ mod tests {
             .expect("must offer spell index 1")
             .clone();
 
+        let deck_top_before = session.state.players[0].deck.first().cloned();
         let snap3 = apply_wire_action_json(&mut session, &pick_spell_1, epoch2).unwrap();
         assert_eq!(snap3["epoch"].as_u64().unwrap(), epoch2 + 1);
         assert!(session.state.players[0].pending.active.is_none());
+        assert!(session.state.players[0]
+            .hand
+            .contains(&mk_types::ids::CardId::from(CARD_FLAME_WALL)));
         assert_eq!(
-            session.state.players[0].deck.first().map(|c| c.as_str()),
-            Some(CARD_FLAME_WALL)
+            session.state.players[0].deck.first().cloned(),
+            deck_top_before
         );
         assert!(session.state.players[0].crystals.red >= 1);
     }

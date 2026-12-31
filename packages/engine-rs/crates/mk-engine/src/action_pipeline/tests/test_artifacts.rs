@@ -31,7 +31,8 @@ fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
     apply_enumerated(&mut state, &mut undo, |action| matches!(action,
         LegalAction::ResolveBookOfWisdom { selection_index: 0 }));
     assert_eq!(state.players[0].fame, initial_fame + 1);
-    assert!(state.players[0].discard.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
+    assert!(state.players[0].hand.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
+    assert!(!state.players[0].discard.iter().any(|card| card.as_str() == CARD_REFRESHING_WALK));
 }
 
 #[test]
@@ -1098,6 +1099,34 @@ fn book_of_wisdom_preserves_internal_error_messages_on_invalid_phase_and_index()
             "ResolveBookOfWisdom: offer selection index out of range".to_string()
         )
     );
+
+    // SelectFromOffer: missing thrown card color when fallback lookup yields None
+    state.players[0].pending.active = Some(ActivePending::BookOfWisdom(
+        mk_types::pending::PendingBookOfWisdom {
+            source_card_id: CardId::from(CARD_BOOK_OF_WISDOM),
+            mode: EffectMode::Powered,
+            phase: BookOfWisdomPhase::SelectFromOffer,
+            thrown_card_color: None,
+            available_offer_cards: [CardId::from(CARD_WOUND)].into_iter().collect(),
+        },
+    ));
+    let before = serde_json::to_value(&state).unwrap();
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBookOfWisdom { selection_index: 0 },
+        epoch,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ApplyError::InternalError(
+            "ResolveBookOfWisdom: missing thrown card color".to_string()
+        )
+    );
+    assert_eq!(serde_json::to_value(&state).unwrap(), before);
 }
 
 #[test]

@@ -446,6 +446,7 @@ fn book_of_wisdom_powered_draws_deck_top_inserts_offer_top_and_sets_checkpoint()
             CardId::from(CARD_TREMOR),
         ];
         state.decks.spell_deck = initial_deck;
+        let player_deck_top_before = state.players[0].deck.first().cloned();
 
         let mut undo = UndoStack::new();
         apply_enumerated(
@@ -464,7 +465,9 @@ fn book_of_wisdom_powered_draws_deck_top_inserts_offer_top_and_sets_checkpoint()
         );
 
         assert!(!state.players[0].pending.has_active());
-        assert_eq!(state.players[0].deck[0], CardId::from(CARD_FIREBALL));
+        assert!(state.players[0].hand.contains(&CardId::from(CARD_FIREBALL)));
+        assert_eq!(state.players[0].deck.first().cloned(), player_deck_top_before);
+        assert_eq!(state.players[0].crystals.red, 1);
         assert_eq!(state.offers.spells, expected_offer);
         assert_eq!(state.decks.spell_deck, expected_deck);
         assert_eq!(undo.can_undo(), expect_undo_allowed);
