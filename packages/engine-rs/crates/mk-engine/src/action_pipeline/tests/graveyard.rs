@@ -426,6 +426,8 @@ fn graveyard_round_transition_tactics_selection_and_extra_turns() {
     state.time_of_day = TimeOfDay::Day;
 
     let result = crate::end_turn::end_turn(&mut state, 0).expect("r1 end_turn");
+    assert!(matches!(result, crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 0 }));
+    let result = crate::end_turn::forfeit_turn(&mut state, 0).expect("r1 forfeit_turn announces EoR");
     assert!(matches!(result, crate::end_turn::EndTurnResult::RoundEnded { .. }));
     assert_eq!(state.time_of_day, TimeOfDay::Night);
     assert_eq!(state.round_phase, RoundPhase::TacticsSelection);

@@ -104,8 +104,14 @@ fn end_round_via_end_turn(state: &mut GameState) {
         p.pending.active = None;
         p.pending.deferred.clear();
     }
-    state.end_of_round_announced_by = None;
-    state.players_with_final_turn.clear();
+    let first_id = state.turn_order[0].clone();
+    state.end_of_round_announced_by = Some(first_id.clone());
+    state.players_with_final_turn = state
+        .players
+        .iter()
+        .filter(|p| !p.flags.contains(PlayerFlags::ELIMINATED) && p.id != first_id)
+        .map(|p| p.id.clone())
+        .collect();
     state.round_phase = RoundPhase::PlayerTurns;
     state.current_player_index = 0;
 

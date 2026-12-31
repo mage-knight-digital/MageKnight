@@ -4495,6 +4495,10 @@ fn wolfs_howl_center_lifecycle_mp_solo_round_end_and_undo() {
     let (mut round_state, mut round_undo) =
         setup_two_player_with_skill(Hero::Wolfhawk, SKILL_WOLFHAWK_WOLFS_HOWL);
     round_state.source.dice.clear();
+    // P1 already announced EoR, so P0 activates Wolf's Howl on their final turn and
+    // the round transition itself must clear the active center placement.
+    round_state.end_of_round_announced_by = Some(round_state.players[1].id.clone());
+    round_state.players_with_final_turn = vec![round_state.players[0].id.clone()];
     round_state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     round_state.players[0].deck.clear();
     round_state.players[1].hand = vec![CardId::from(CARD_MARCH)];
@@ -4504,15 +4508,14 @@ fn wolfs_howl_center_lifecycle_mp_solo_round_end_and_undo() {
     apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
         matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
     });
-    // Playing last card with empty deck completes via EndTurn (auto-announcing End of Round).
+    assert_eq!(
+        round_state.interactive_skill_center.len(),
+        1,
+        "Wolf's Howl must remain active in the center immediately before final EndTurn"
+    );
     apply_enumerated_for(&mut round_state, &mut round_undo, 0, |a| {
         matches!(a, LegalAction::EndTurn)
     });
-    assert_eq!(
-        round_state.end_of_round_announced_by,
-        Some(round_state.players[0].id.clone())
-    );
-    play_march_and_end_turn(&mut round_state, &mut round_undo, 1);
     assert_eq!(round_state.round, 2);
     assert!(round_state.interactive_skill_center.is_empty());
     assert!(round_state.players[0].skill_flip_state.flipped_skills.is_empty());

@@ -560,6 +560,17 @@ pub(crate) fn finish_forfeit_turn_after_banner(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<EndTurnResult, EndTurnError> {
+    // In Solo (or lone survivor), forfeiting at turn start with empty hand & deck is
+    // the sole human End-of-Round announcement path (Rulebook Round Flow §4b & §3b).
+    // Defer when this is the final scenario turn so the +5 "End of Round not announced"
+    // Time Efficiency bonus is preserved.
+    let solo_just_announced = active_player_count(state) == 1
+        && state.end_of_round_announced_by.is_none()
+        && state.players[player_idx].hand.is_empty()
+        && state.players[player_idx].deck.is_empty()
+        && crate::legal_actions::turn_options::is_at_turn_start(state, player_idx)
+        && !(state.scenario_end_triggered && state.final_turns_remaining == Some(1));
+
     // Flush any cards played earlier this turn to discard so they never linger in
     // play_area if Forced Withdrawal added Wound(s) to hand.
     let player = &mut state.players[player_idx];
@@ -571,6 +582,28 @@ pub(crate) fn finish_forfeit_turn_after_banner(
     // Minimal turn cleanup (return dice, expire Turn modifiers, reset flags/mana) —
     // no site benefits and no card draw.
     cleanup_turn_without_draw(state, player_idx);
+
+    if solo_just_announced {
+        let player_id = state.players[player_idx].id.clone();
+        state.end_of_round_announced_by = Some(player_id);
+        if consume_final_turn(state) {
+            return Ok(EndTurnResult::GameEnded);
+        }
+        // Per the printed rulebook, let the Dummy take its one final turn when it
+        // hasn't already announced and scenario end hasn't triggered.
+        if !state.scenario_end_triggered
+            && state.dummy_player.is_some()
+            && !state.turn_order.is_empty()
+        {
+            let mut next_turn_idx =
+                (state.current_player_index as usize + 1) % state.turn_order.len();
+            advance_past_non_player_turns(state, &mut next_turn_idx, None);
+            if state.game_ended || state.turn_order.is_empty() {
+                return Ok(EndTurnResult::GameEnded);
+            }
+        }
+        return Ok(finish_round(state));
+    }
 
     // Advance to next player
     Ok(advance_turn(state, player_idx, false))
@@ -1148,7 +1181,7 @@ fn complete_player_end_turn(
         attack.phase == VolkareAttackPhase::InFullTurn && attack.target_player_idx == player_idx
     }) {
         // The skipped regular slot consumes the defender's final turn exactly once.
-        if check_round_end_for_participants(state, player_idx, &[finishing_id]) {
+        if check_round_end(state, player_idx) {
             let outcome = take_volkare_attack_outcome(state);
             let step = crate::volkare::on_volkare_attack_finished(state, outcome);
             if state.game_ended {
@@ -1170,7 +1203,7 @@ fn complete_player_end_turn(
     if is_current_step8_participant {
         // Restore any turn-start tactic pending that was stashed while this invitee
         // took their Step 8 window. Defer refreshing/clearing against Source/hand/deck
-        // until the player's own turn actually begins (`advance_turn_with_round_end_candidates`)
+        // until the player's own turn actually begins (`advance_turn`)
         // so a temporarily depleted Source during Step 8 doesn't prematurely drop ManaSteal
         // before earlier players reroll Source dice.
         state.players[player_idx]
@@ -1215,18 +1248,16 @@ fn complete_player_end_turn(
             return EndTurnResult::NextPlayer { next_player_idx };
         }
 
-        let mut step8 = state
+        let step8 = state
             .pending_cooperative_assault_end_turn
             .take()
             .expect("pending_cooperative_assault_end_turn verified present");
-        if player_idx == step8.proposer_idx && is_time_bending {
-            step8.proposer_time_bending = true;
-        }
-        let mut all_participants = step8.completed_participants;
-        all_participants.extend(step8.participant_order);
+        let proposer_idx = step8.proposer_idx;
+        let proposer_time_bending =
+            step8.proposer_time_bending || (player_idx == proposer_idx && is_time_bending);
 
         if let Some(defense_outcome) = step8.volkare_defense_outcome {
-            if check_round_end_for_participants(state, player_idx, &all_participants) {
+            if check_round_end(state, player_idx) {
                 let step = crate::volkare_coop::on_volkare_coop_finished(state, defense_outcome);
                 if state.game_ended {
                     return EndTurnResult::GameEnded;
@@ -1239,12 +1270,7 @@ fn complete_player_end_turn(
             return finish_volkare_coop_turn_and_advance(state, defense_outcome);
         }
 
-        return advance_turn_with_round_end_candidates(
-            state,
-            step8.proposer_idx,
-            step8.proposer_time_bending,
-            &all_participants,
-        );
+        return advance_turn(state, proposer_idx, proposer_time_bending);
     }
 
     advance_turn(state, player_idx, is_time_bending)
@@ -1479,40 +1505,15 @@ pub(crate) fn finish_round_after_tactic_removal(state: &mut GameState) -> EndTur
 }
 
 /// Determine next player or trigger round end.
-fn advance_turn(state: &mut GameState, current_player_idx: usize, is_time_bending: bool) -> EndTurnResult {
-    let candidate = state.players[current_player_idx].id.clone();
-    advance_turn_with_round_end_candidates(state, current_player_idx, is_time_bending, &[candidate])
-}
-
-/// Determine next player or trigger round end, checking `round_end_candidates`
-/// (in cyclic Round Order) for post-turn empty hand+deck auto-announcement.
-fn advance_turn_with_round_end_candidates(
+///
+/// End of Round is never auto-announced here (Rulebook Round Flow §4b & §3a–3b).
+/// Immediate extra turns (`The Right Moment` / `Time Bending`) run before
+/// `check_round_end` and `consume_final_turn` so they are never skipped.
+fn advance_turn(
     state: &mut GameState,
     current_player_idx: usize,
     is_time_bending: bool,
-    round_end_candidates: &[PlayerId],
 ) -> EndTurnResult {
-    let has_extra_turn =
-        state.players[current_player_idx].tactic_state.extra_turn_pending || is_time_bending;
-
-    // If this was the very last final turn of the game (and the player is not taking
-    // an immediate extra turn via The Right Moment / Time Bending), end immediately
-    // before `check_round_end` can auto-announce End of Round when the player empties
-    // their hand + deck on their final turn (which would spuriously cancel the
-    // +5 "End of Round not announced" time efficiency bonus).
-    if !has_extra_turn && state.scenario_end_triggered && state.final_turns_remaining == Some(1) {
-        finalize_game_end(state);
-        return EndTurnResult::GameEnded;
-    }
-
-    // Check if round should end
-    let should_end_round =
-        check_round_end_for_participants(state, current_player_idx, round_end_candidates);
-
-    if should_end_round {
-        return finish_round(state);
-    }
-
     // Extra turn check (The Right Moment tactic) — an immediate extra turn must not
     // consume another player's final turn in `final_turns_remaining`.
     if state.players[current_player_idx].tactic_state.extra_turn_pending {
@@ -1548,6 +1549,11 @@ fn advance_turn_with_round_end_candidates(
         return EndTurnResult::NextPlayer {
             next_player_idx: current_player_idx,
         };
+    }
+
+    // Check if an already-announced round should end.
+    if check_round_end(state, current_player_idx) {
+        return finish_round(state);
     }
 
     // Final turns countdown (scenario end was triggered, e.g. city conquered / city revealed)
@@ -1796,65 +1802,25 @@ pub(crate) fn maybe_offer_sparing_power(state: &mut GameState, player_idx: usize
     }
 }
 
-/// Check if the round should end after this player's (or Step 8 participants') turn.
+/// Check if an already-announced round should end after `current_player_idx`'s turn.
 ///
-/// In solo mode: round ends when the player's hand AND deck are both empty,
-/// or when end_of_round_announced_by is set and all final turns are done.
-/// In multiplayer: auto-announces when any candidate's hand+deck are empty,
-/// populating final turn list for all other players.
-fn check_round_end_for_participants(
-    state: &mut GameState,
-    current_player_idx: usize,
-    candidates: &[PlayerId],
-) -> bool {
-    let was_announced_before = state.end_of_round_announced_by.is_some();
-
-    // Auto-announce if any unflipped candidate's hand and deck are both empty.
-    // Rulebook 2d: a player whose Round Order token is flipped cannot declare End of Round
-    // on their flipped turn (they flip back on skip and announce on their next unflipped turn).
-    if !was_announced_before {
-        for candidate_id in candidates {
-            if let Some(player) = state.players.iter().find(|p| p.id == *candidate_id) {
-                if !player
-                    .flags
-                    .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-                    && player.hand.is_empty()
-                    && player.deck.is_empty()
-                {
-                    let announcer_id = player.id.clone();
-                    state.end_of_round_announced_by = Some(announcer_id.clone());
-                    // In multiplayer: other active players get their final turns.
-                    if active_player_count(state) > 1 {
-                        state.players_with_final_turn = active_players(state)
-                            .filter(|p| p.id != announcer_id)
-                            .map(|p| p.id.clone())
-                            .collect();
-                    }
-                    break;
-                }
-            }
-        }
+/// End of Round is never auto-announced at turn completion (Rulebook Round Flow §4b &
+/// A Player's Turn §1e/§3a–3b); it is announced solely at turn start (via
+/// `AnnounceEndOfRound` in multiplayer, start-of-turn `ForfeitTurn` in solo, or Dummy
+/// deck exhaustion).
+fn check_round_end(state: &mut GameState, current_player_idx: usize) -> bool {
+    if state.end_of_round_announced_by.is_none() {
+        return false;
     }
 
-    // If announced, check if all final turns are done
-    if state.end_of_round_announced_by.is_some() {
-        // With a single active player, the round ends immediately after announcement.
-        if active_player_count(state) == 1 {
-            return true;
-        }
-        // Only remove current_player_idx when EoR was already announced before this
-        // turn completed; if a Step 8 invitee just auto-announced, the proposer still
-        // receives their final turn.
-        if was_announced_before {
-            let player_id = state.players[current_player_idx].id.clone();
-            state.players_with_final_turn.retain(|id| *id != player_id);
-        }
-        if state.players_with_final_turn.is_empty() {
-            return true;
-        }
+    // With a single active player, the round ends after their final turn completes.
+    if active_player_count(state) == 1 {
+        return true;
     }
 
-    false
+    let player_id = state.players[current_player_idx].id.clone();
+    state.players_with_final_turn.retain(|id| *id != player_id);
+    state.players_with_final_turn.is_empty()
 }
 
 // =============================================================================
@@ -2888,8 +2854,20 @@ fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
 /// - Conquer and Hold (`mage_tower_turn_start_mana`): standing on or adjacent to a
 ///   self-owned conquered Mage Tower grants 1 Gold (Day) / Black (Night) token per
 ///   conquered Mage Tower owned by `player_idx` anywhere on the map (stacks with above).
+fn has_recoverable_sparing_power(player: &PlayerState) -> bool {
+    player.selected_tactic.as_ref().map(|t| t.as_str()) == Some(TACTIC_SPARING_POWER)
+        && !player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+        && !player
+            .flags
+            .contains(PlayerFlags::SPARING_POWER_USED_THIS_TURN)
+        && !player.tactic_state.sparing_power_stored.is_empty()
+}
+
 pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usize) {
-    if crate::legal_actions::utils::must_forfeit_or_announce(state, &state.players[player_idx]) {
+    let player = &state.players[player_idx];
+    if crate::legal_actions::utils::must_forfeit_or_announce(state, player)
+        && !has_recoverable_sparing_power(player)
+    {
         return;
     }
     if let Some(site_type) = player_site_type(state, player_idx) {
@@ -2955,8 +2933,11 @@ pub(crate) fn apply_turn_start_site_mana(state: &mut GameState, player_idx: usiz
 /// Plunder decision: if player starts turn at an unconquered, unburned Village.
 /// Only villages can be plundered (rulebook: "You can plunder a village").
 pub(crate) fn apply_plunder_decision(state: &mut GameState, player_idx: usize) {
-    // Don't set plunder if player already has a pending active or already plundered this turn.
+    // Don't set plunder if player already has a pending active, already plundered this
+    // turn, or has an empty deck (nothing to draw, pure downside, and would block
+    // AnnounceEndOfRound / ForfeitTurn / SparingPower).
     if state.players[player_idx].pending.has_active()
+        || state.players[player_idx].deck.is_empty()
         || state.players[player_idx]
             .flags
             .contains(PlayerFlags::HAS_PLUNDERED_THIS_TURN)
@@ -3341,7 +3322,13 @@ mod tests {
         play_card(&mut state, 0, 0, false, None).unwrap();
         // After play: hand=0, play_area=1, deck=0
 
+        // EndTurn must not auto-announce End of Round; start-of-turn forfeit announces and ends round.
         let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(result, EndTurnResult::NextPlayer { next_player_idx: 0 }));
+        assert_eq!(state.round, 1);
+        assert!(state.end_of_round_announced_by.is_none());
+
+        let result = forfeit_turn(&mut state, 0).unwrap();
         match result {
             EndTurnResult::RoundEnded { new_round, .. } => {
                 assert_eq!(new_round, 2);
@@ -3358,6 +3345,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert_eq!(state.time_of_day, TimeOfDay::Night);
     }
@@ -3370,6 +3358,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert_eq!(state.round, 2);
     }
@@ -3394,6 +3383,7 @@ mod tests {
         // hand=0, play_area=1 (march), deck=0, discard=8
 
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         // After round end: all 9 cards (8 discard + 1 play area) shuffled
         // Draw up to hand_limit (5)
@@ -3412,6 +3402,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         // All dice should be fresh (none taken)
         for die in &state.source.dice {
@@ -3431,6 +3422,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         // Now night: gold should be depleted, black available
         assert_eq!(state.time_of_day, TimeOfDay::Night);
@@ -3451,6 +3443,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
     }
@@ -3464,6 +3457,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         // Now should have night tactics
         assert_eq!(state.available_tactics[0].as_str(), TACTIC_FROM_THE_DUSK);
@@ -3476,6 +3470,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert!(state.end_of_round_announced_by.is_none());
         assert!(state.players_with_final_turn.is_empty());
@@ -3499,6 +3494,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         // Unit should be readied but still wounded
         assert_eq!(state.players[0].units[0].state, UnitState::Ready);
@@ -3513,6 +3509,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert!(state.players[0].selected_tactic.is_none());
     }
@@ -3561,7 +3558,8 @@ mod tests {
         assert_eq!(state.time_of_day, TimeOfDay::Day);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
-        end_turn(&mut state, 0).unwrap(); // triggers round end
+        end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap(); // start-of-turn forfeit announces EoR and ends round
 
         // Round 2, Night
         assert_eq!(state.round, 2);
@@ -3574,7 +3572,8 @@ mod tests {
         state.players[0].deck.clear(); // force empty for round end
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
-        end_turn(&mut state, 0).unwrap(); // triggers round end again
+        end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap(); // start-of-turn forfeit ends round again
 
         // Round 3, Day again
         assert_eq!(state.round, 3);
@@ -4218,11 +4217,12 @@ mod tests {
 
         assert_eq!(state.active_modifiers.len(), 2);
 
-        // Make hand+deck empty to trigger round end
+        // Make hand+deck empty, then forfeit at start of next turn to announce EoR and end round
         play_card(&mut state, 0, 0, false, None).unwrap();
         state.players[0].hand.clear();
         state.players[0].deck.clear();
-        let result = end_turn(&mut state, 0).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
         assert!(matches!(result, EndTurnResult::RoundEnded { .. }));
 
         // Round modifier should be expired, permanent remains
@@ -4309,10 +4309,11 @@ mod tests {
         state.scenario_end_triggered = true;
         state.final_turns_remaining = Some(2);
 
-        // Play a card and end turn — deck+hand empty triggers round end,
-        // and round end during final turns should end game immediately
+        // Play a card and end turn, then forfeit at start of next turn to announce EoR;
+        // round end during final turns should end game immediately
         play_card(&mut state, 0, 0, false, None).unwrap();
-        let result = end_turn(&mut state, 0).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
 
         assert!(
             matches!(result, EndTurnResult::GameEnded),
@@ -4380,7 +4381,8 @@ mod tests {
         state.round = state.scenario_config.total_rounds;
 
         play_card(&mut state, 0, 0, false, None).unwrap();
-        let result = end_turn(&mut state, 0).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
 
         assert!(matches!(result, EndTurnResult::GameEnded));
         assert!(state.game_ended);
@@ -4398,6 +4400,7 @@ mod tests {
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
+        forfeit_turn(&mut state, 0).unwrap();
 
         assert!(state.game_ended);
         assert_eq!(
@@ -4482,7 +4485,8 @@ mod tests {
         state.final_turns_remaining = Some(2);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
-        let result = end_turn(&mut state, 0).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
 
         assert!(matches!(result, EndTurnResult::GameEnded), "got {result:?}");
         assert!(state.game_ended);
@@ -4582,7 +4586,8 @@ mod tests {
         state.players[0].level = mk_data::levels::get_level_from_fame(10);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
-        let result = end_turn(&mut state, 0).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
 
         assert!(matches!(result, EndTurnResult::GameEnded));
         assert!(state.game_ended);
@@ -6691,7 +6696,9 @@ mod tests {
         state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
         state.current_player_index = 0;
 
-        // P0 empties hand & deck (auto-EoR on end_turn) while P1's token is flipped.
+        // P0 announced EoR at turn start while P1's token is flipped.
+        state.end_of_round_announced_by = Some(state.players[0].id.clone());
+        state.players_with_final_turn = vec![state.players[1].id.clone()];
         state.players[0].hand.clear();
         state.players[0].deck.clear();
         state.players[0]
@@ -7140,6 +7147,8 @@ mod tests {
             Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_EARLY_BIRD));
         state.players[1].selected_tactic =
             Some(mk_types::ids::TacticId::from(mk_data::tactics::TACTIC_THE_RIGHT_MOMENT));
+        state.end_of_round_announced_by = Some(p0_id.clone());
+        state.players_with_final_turn = vec![p1_id.clone()];
         state.players[0].hand.clear();
         state.players[0].deck.clear();
         state.players[0]
@@ -7894,6 +7903,7 @@ mod tests {
         state.round_phase = RoundPhase::PlayerTurns;
         state.players[0].hand.clear();
         state.players[0].deck.clear();
+        state.end_of_round_announced_by = Some(state.players[0].id.clone());
         state.players[0]
             .flags
             .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -7929,6 +7939,7 @@ mod tests {
         final_turns_state.round_phase = RoundPhase::PlayerTurns;
         final_turns_state.players[0].hand.clear();
         final_turns_state.players[0].deck.clear();
+        final_turns_state.end_of_round_announced_by = Some(final_turns_state.players[0].id.clone());
         final_turns_state.players[0]
             .flags
             .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -7989,6 +8000,7 @@ mod tests {
                     probe.players[0].pending.active = None;
                     probe.players[0].hand.clear();
                     probe.players[0].deck.clear();
+                    probe.end_of_round_announced_by = Some(probe.players[0].id.clone());
                     probe.players[0]
                         .flags
                         .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -8041,6 +8053,7 @@ mod tests {
 
             state.players[0].hand.clear();
             state.players[0].deck.clear();
+            state.end_of_round_announced_by = Some(state.players[0].id.clone());
             state.players[0]
                 .flags
                 .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -8159,6 +8172,7 @@ mod tests {
                 probe.players[0].pending.active = None;
                 probe.players[0].hand.clear();
                 probe.players[0].deck.clear();
+                probe.end_of_round_announced_by = Some(probe.players[0].id.clone());
                 probe.players[0]
                     .flags
                     .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -8202,6 +8216,7 @@ mod tests {
         state.players[0].pending.active = None;
         state.players[0].hand.clear();
         state.players[0].deck.clear();
+        state.end_of_round_announced_by = Some(state.players[0].id.clone());
         state.players[0]
             .flags
             .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -8303,6 +8318,7 @@ mod tests {
             state.players[0].pending.active = None;
             state.players[0].hand.clear();
             state.players[0].deck.clear();
+            state.end_of_round_announced_by = Some(state.players[0].id.clone());
             state.players[0]
                 .flags
                 .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);

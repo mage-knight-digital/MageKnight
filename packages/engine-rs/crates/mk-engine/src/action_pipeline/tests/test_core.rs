@@ -1274,7 +1274,8 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
     assert_eq!(state.players[0].hand.len(), base_hand_limit + 2);
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
 
-    // Case 2: Solo auto-EoR (hand and deck empty after Meditation with empty discard).
+    // Case 2: Solo empty hand & deck after Meditation with empty discard (EndTurn does not
+    // auto-announce; start-of-turn ForfeitTurn announces EoR and ends the round, carrying +2 over).
     let mut state = setup_meditation_test_state(vec![CARD_MEDITATION], vec![], vec![]);
     // Put 7 cards in play_area so next round's reshuffle has enough cards for 5 + 2 draw.
     state.players[0].play_area = vec![CardId::from(CARD_MARCH); 7];
@@ -1286,6 +1287,9 @@ fn meditation_hand_limit_bonus_carries_over_on_last_turn_into_next_round() {
 
     let start_round = state.round;
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.round, start_round);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::ForfeitTurn));
     assert_eq!(state.round, start_round + 1);
     assert_eq!(state.players[0].hand.len(), base_hand_limit + 2);
     assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);

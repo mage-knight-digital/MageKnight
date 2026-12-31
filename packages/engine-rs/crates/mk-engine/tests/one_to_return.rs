@@ -73,7 +73,23 @@ fn end_round_via_pipeline(state: &mut GameState) -> Vec<GameEvent> {
         p.hand.clear();
         p.deck.clear();
         p.discard.clear();
-        p.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        if active_indices.len() > 1 {
+            p.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        }
+    }
+
+    // Seed explicit EoR announcement so the remaining active players finish the round via EndTurn
+    // (or lone survivor finishes via start-of-turn ForfeitTurn).
+    if active_indices.len() > 1 {
+        let first_id = state.turn_order[state.current_player_index as usize].clone();
+        state.end_of_round_announced_by = Some(first_id.clone());
+        state.players_with_final_turn = active_indices
+            .iter()
+            .filter_map(|&idx| {
+                let id = &state.players[idx].id;
+                (id != &first_id).then(|| id.clone())
+            })
+            .collect();
     }
 
     let starting_round = state.round;
