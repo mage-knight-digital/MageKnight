@@ -176,7 +176,8 @@ pub(crate) fn is_resolvable_with_context(
         | CardEffect::HandLimitBonus { .. }
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::Decompose { .. }
-        | CardEffect::DiscardForAttack { .. } => true,
+        | CardEffect::DiscardForAttack { .. }
+        | CardEffect::DiscardCardsForAttack { .. } => true,
 
         // Pure Magic / Mana Bolt: the extra basic-color mana must be payable (Pure Magic S2,
         // Mana Bolt S1).

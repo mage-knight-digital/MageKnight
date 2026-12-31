@@ -892,6 +892,16 @@ pub enum SubsetSelectionKind {
         /// Hand indices that contain wounds (pool indices map to these).
         wound_hand_indices: Vec<usize>,
     },
+    /// Sword of Justice / Bow of Starsdawn basic: discard 0..N non-Wound hand cards
+    /// for a single combined attack.
+    DiscardCardsForAttack {
+        /// Hand indices that are non-Wound cards (pool indices map to these).
+        eligible_hand_indices: Vec<usize>,
+        attack_per_card: u32,
+        combat_type: CombatType,
+        element: Element,
+        source_card_id: Option<CardId>,
+    },
 }
 
 /// Auto-regressive subset selection state: pick items one at a time, then confirm.

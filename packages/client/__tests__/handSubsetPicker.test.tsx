@@ -1,10 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { CARD_MARCH, CARD_RAGE, TACTIC_MIDNIGHT_MEDITATION, TACTIC_RETHINK } from "@mage-knight/shared";
+import { CARD_MARCH, CARD_RAGE, CARD_WOUND, TACTIC_MIDNIGHT_MEDITATION, TACTIC_RETHINK } from "@mage-knight/shared";
 import { GameContext } from "../src/contexts/GameContext";
 import { OverlayProvider, useOverlay } from "../src/contexts/OverlayContext";
+import { DiscardCardsForAttackDecision } from "../src/components/Overlays/DiscardCardsForAttackDecision";
 import { RethinkDecision } from "../src/components/Overlays/RethinkDecision";
 import { MidnightMeditationDecision } from "../src/components/Overlays/MidnightMeditationDecision";
-import { ACTION_SUBSET_CONFIRM, type LegalAction } from "../src/rust";
+import { useCombatActions } from "../src/hooks/useCombatActions";
+import {
+  ACTION_SUBSET_CONFIRM,
+  PENDING_KIND_ATTACK_TARGETS,
+  PENDING_KIND_DISCARD_CARDS_FOR_ATTACK,
+  type LegalAction,
+} from "../src/rust";
 
 const SUBSET_SELECT = "SubsetSelect" as const;
 import { createMockGameContext, createWirePlayer, createWireState } from "./helpers/clientStateFixtures";
@@ -125,6 +132,97 @@ describe("HandSubsetPicker shared contract", () => {
       expect(dom.queryButton("midnight_meditation-card-1")?.getAttribute("aria-label")).toBe("March (Card 2)");
     } finally {
       dom.unmount();
+    }
+  });
+
+  it("excludes Wounds and maps pool indices for DiscardCardsForAttackDecision while preserving hand index", () => {
+    const dispatched: LegalAction[] = [];
+    const state = createWireState({
+      players: [
+        createWirePlayer({
+          hand: [CARD_MARCH, CARD_WOUND, CARD_RAGE],
+          pending: {
+            kind: PENDING_KIND_DISCARD_CARDS_FOR_ATTACK,
+            label: "Select cards to discard for attack",
+            options: [],
+            selected: [1],
+          },
+        }),
+      ],
+    });
+    const legalActions: LegalAction[] = [
+      { [SUBSET_SELECT]: { index: 0 } },
+      { [SUBSET_SELECT]: { index: 1 } },
+      ACTION_SUBSET_CONFIRM,
+    ];
+    const ctx = createMockGameContext(state, legalActions, (action) => {
+      dispatched.push(action);
+    });
+
+    const dom = mountInDom(
+      <GameContext.Provider value={ctx}>
+        <OverlayProvider>
+          <DiscardCardsForAttackDecision />
+        </OverlayProvider>
+      </GameContext.Provider>
+    );
+
+    try {
+      const overlay = dom.query(`[data-testid="${PENDING_KIND_DISCARD_CARDS_FOR_ATTACK}-overlay"]`);
+      expect(overlay).not.toBeNull();
+      const card0 = dom.queryButton(`${PENDING_KIND_DISCARD_CARDS_FOR_ATTACK}-card-0`);
+      const card1 = dom.queryButton(`${PENDING_KIND_DISCARD_CARDS_FOR_ATTACK}-card-1`);
+      const card2 = dom.queryButton(`${PENDING_KIND_DISCARD_CARDS_FOR_ATTACK}-card-2`);
+      expect(card0?.getAttribute("data-card-id")).toBe(CARD_MARCH);
+      expect(card0?.getAttribute("data-hand-index")).toBe("0");
+      expect(card1?.getAttribute("data-card-id")).toBe(CARD_RAGE);
+      expect(card1?.getAttribute("data-hand-index")).toBe("2");
+      expect(card1?.getAttribute("aria-pressed")).toBe("true");
+      expect(card2).toBeNull();
+
+      dom.clickButton(`${PENDING_KIND_DISCARD_CARDS_FOR_ATTACK}-card-0`);
+      expect(dispatched).toEqual([{ [SUBSET_SELECT]: { index: 0 } }]);
+    } finally {
+      dom.unmount();
+    }
+  });
+});
+
+function CombatTargetsSpy() {
+  const { isSelectingTargets } = useCombatActions();
+  return <span data-testid="selecting-targets">{String(isSelectingTargets)}</span>;
+}
+
+describe("useCombatActions isSelectingTargets isolation", () => {
+  it("reports false for discard_cards_for_attack and true for attack_targets or null pending", () => {
+    const legalActions: LegalAction[] = [
+      { [SUBSET_SELECT]: { index: 0 } },
+      ACTION_SUBSET_CONFIRM,
+    ];
+
+    for (const [kind, expected] of [
+      [PENDING_KIND_DISCARD_CARDS_FOR_ATTACK, "false"],
+      [PENDING_KIND_ATTACK_TARGETS, "true"],
+      [null, "true"],
+    ] as const) {
+      const state = createWireState({
+        players: [
+          createWirePlayer({
+            pending: kind === null ? null : { kind, label: kind, options: [], selected: [] },
+          }),
+        ],
+      });
+      const ctx = createMockGameContext(state, legalActions);
+      const dom = mountInDom(
+        <GameContext.Provider value={ctx}>
+          <CombatTargetsSpy />
+        </GameContext.Provider>
+      );
+      try {
+        expect(dom.query('[data-testid="selecting-targets"]')?.textContent).toBe(expected);
+      } finally {
+        dom.unmount();
+      }
     }
   });
 });

@@ -179,6 +179,9 @@ function describeSelection(kind: string | undefined, count: number | undefined):
       return "chose who to attack";
     case "rest_wound_discard":
       return count === 0 ? "kept their Wounds while resting" : "discarded Wounds while resting";
+    case "discard_cards_for_attack":
+      if (count === 0) return "kept their cards";
+      return count === 1 ? "discarded 1 card for attack" : `discarded ${count} cards for attack`;
     default:
       return "made a selection";
   }

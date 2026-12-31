@@ -989,6 +989,7 @@ pub(crate) fn settle_defeated_enemies(
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
+        combat.phase_defeats += non_summoned_count;
     }
     if !keepable_tokens.is_empty() {
         player.keepable_enemy_tokens.extend(keepable_tokens);

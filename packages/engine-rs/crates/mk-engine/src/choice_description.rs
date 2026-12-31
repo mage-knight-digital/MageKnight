@@ -460,6 +460,9 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => {
                 "Select wounds to discard"
             }
+            mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => {
+                "Select cards to discard for attack"
+            }
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "Select cards",
         }),
@@ -684,7 +687,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation
             | mk_types::pending::SubsetSelectionKind::AttackTargets { .. }
-            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => Vec::new(),
+            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. }
+            | mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => Vec::new(),
         },
         ActivePending::TomeOfAllSpells(tome) => match tome.phase {
             mk_types::pending::TomeOfAllSpellsPhase::SelectCard => player

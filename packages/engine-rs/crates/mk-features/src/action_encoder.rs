@@ -906,9 +906,15 @@ fn populate_action_features(
                             entities.card_id = CARD_VOCAB.encode(cid.as_str());
                         }
                     }
-                    SubsetSelectionKind::RestWoundDiscard { wound_hand_indices } => {
+                    SubsetSelectionKind::RestWoundDiscard {
+                        wound_hand_indices: hand_indices,
+                    }
+                    | SubsetSelectionKind::DiscardCardsForAttack {
+                        eligible_hand_indices: hand_indices,
+                        ..
+                    } => {
                         scalars[SLOT_HAS_CARD] = 1.0;
-                        if let Some(&hand_idx) = wound_hand_indices.get(*index) {
+                        if let Some(&hand_idx) = hand_indices.get(*index) {
                             if let Some(cid) = player.hand.get(hand_idx) {
                                 entities.card_id = CARD_VOCAB.encode(cid.as_str());
                             }
@@ -3508,6 +3514,24 @@ mod tests {
         let rw = encode_single_action(&state, 0, &LegalAction::SubsetSelect { index: 0 });
         assert_eq!(rw.card_id, CARD_VOCAB.encode(CARD_WOUND));
         assert_eq!(rw.scalars[SLOT_HAS_CARD], 1.0);
+
+        // 3b. DiscardCardsForAttack
+        state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
+            kind: SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: vec![0, 2],
+                attack_per_card: 3,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+                source_card_id: None,
+            },
+            pool_size: 2,
+            max_selections: 2,
+            min_selections: 0,
+            selected: vec![],
+        }));
+        let dc = encode_single_action(&state, 0, &LegalAction::SubsetSelect { index: 1 });
+        assert_eq!(dc.card_id, CARD_VOCAB.encode(CARD_RAGE));
+        assert_eq!(dc.scalars[SLOT_HAS_CARD], 1.0);
 
         // 4. ManaSearch
         const D0: &str = "ms_die_0";

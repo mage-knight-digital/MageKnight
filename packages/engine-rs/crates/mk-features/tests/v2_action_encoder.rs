@@ -471,7 +471,8 @@ fn assert_step_v2_valid(
                         }
                         SubsetSelectionKind::Rethink
                         | SubsetSelectionKind::MidnightMeditation
-                        | SubsetSelectionKind::RestWoundDiscard { .. } => {
+                        | SubsetSelectionKind::RestWoundDiscard { .. }
+                        | SubsetSelectionKind::DiscardCardsForAttack { .. } => {
                             assert_eq!(end - start, ss.selected.len());
                             for &t in &af.target_entity_indices[start..end] {
                                 assert_eq!(entities[t as usize].entity_type, EntityType::HandCard);
@@ -777,7 +778,8 @@ fn assert_step_v2_valid(
                         }
                         SubsetSelectionKind::Rethink
                         | SubsetSelectionKind::MidnightMeditation
-                        | SubsetSelectionKind::RestWoundDiscard { .. } => {
+                        | SubsetSelectionKind::RestWoundDiscard { .. }
+                        | SubsetSelectionKind::DiscardCardsForAttack { .. } => {
                             assert_primary_type(EntityType::HandCard);
                         }
                         SubsetSelectionKind::ManaSearch { .. } => assert_eq!(p, -1),
@@ -1169,6 +1171,31 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
     let sub_conf = resolve_action_entity_pointers(&LegalAction::SubsetConfirm, &state, 0, &idx_map);
     assert_eq!(sub_conf.primary as usize, idx_map.hand_by_index[2]);
     assert_eq!(sub_conf.targets, vec![idx_map.hand_by_index[2] as i32]);
+
+    // DiscardCardsForAttack SubsetSelect + SubsetConfirm
+    state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
+        kind: SubsetSelectionKind::DiscardCardsForAttack {
+            eligible_hand_indices: vec![0, 1],
+            attack_per_card: 2,
+            combat_type: CombatType::Ranged,
+            element: Element::Physical,
+            source_card_id: None,
+        },
+        pool_size: 2,
+        max_selections: 2,
+        min_selections: 0,
+        selected: vec![1],
+    }));
+    let dc_sel = resolve_action_entity_pointers(
+        &LegalAction::SubsetSelect { index: 1 },
+        &state,
+        0,
+        &idx_map,
+    );
+    assert_eq!(dc_sel.primary as usize, idx_map.hand_by_index[1]);
+    let dc_conf = resolve_action_entity_pointers(&LegalAction::SubsetConfirm, &state, 0, &idx_map);
+    assert_eq!(dc_conf.primary as usize, idx_map.hand_by_index[1]);
+    assert_eq!(dc_conf.targets, vec![idx_map.hand_by_index[1] as i32]);
 
     // 4. Degenerate empty actions -> CSR length 1 ([0])
     let empty_step = encode_step_v2(&state, 0, &[]);

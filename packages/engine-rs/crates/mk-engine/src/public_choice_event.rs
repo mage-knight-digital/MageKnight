@@ -65,6 +65,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::MaximalEffect { .. }
         | CardEffect::DiscardForAttack { .. }
+        | CardEffect::DiscardCardsForAttack { .. }
         | CardEffect::ManaBolt { .. }
         | CardEffect::ManaClaim { .. }
         | CardEffect::SelectUnitForModifier { .. }

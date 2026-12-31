@@ -36,6 +36,7 @@ const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
 const SUBSET_KIND_ATTACK_TARGETS: &str = "attack_targets";
 const SUBSET_KIND_REST_WOUND_DISCARD: &str = "rest_wound_discard";
+const SUBSET_KIND_DISCARD_CARDS_FOR_ATTACK: &str = "discard_cards_for_attack";
 
 /// Canonical snake_case label for a `SubsetSelectionKind` shared by client state
 /// projection (`pending.kind`) and pipeline event synthesis.
@@ -46,6 +47,7 @@ pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'stati
         SubsetSelectionKind::ManaSearch { .. } => SUBSET_KIND_MANA_SEARCH,
         SubsetSelectionKind::AttackTargets { .. } => SUBSET_KIND_ATTACK_TARGETS,
         SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD,
+        SubsetSelectionKind::DiscardCardsForAttack { .. } => SUBSET_KIND_DISCARD_CARDS_FOR_ATTACK,
     }
 }
 

@@ -133,6 +133,18 @@ pub(super) fn resolve_one(
         CardEffect::DiscardForAttack { attacks_by_color } => {
             apply_discard_for_attack(state, player_idx, attacks_by_color)
         }
+        CardEffect::DiscardCardsForAttack {
+            attack_per_card,
+            combat_type,
+            element,
+        } => apply_discard_cards_for_attack(
+            state,
+            player_idx,
+            *attack_per_card,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
         CardEffect::PureMagic { amount } => apply_pure_magic(state, player_idx, *amount),
         CardEffect::AttackWithDefeatBonus {
             amount,

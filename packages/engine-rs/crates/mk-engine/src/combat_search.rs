@@ -1496,10 +1496,16 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
             return false;
         }
         match c.phase {
-            CombatPhase::RangedSiege if c.is_volkare_combat() => !state
-                .active_modifiers
-                .iter()
-                .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. })),
+            CombatPhase::RangedSiege if c.is_volkare_combat() => !(c.phase_defeats > 0
+                && state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }))),
+            CombatPhase::Attack => !(c.phase_defeats > 0
+                && state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }))),
             CombatPhase::AssignDamage if c.is_volkare_combat() => !c.has_paralyze_damage_to_hero,
             _ => true,
         }
@@ -2018,6 +2024,7 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         | CardEffect::Sacrifice
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::DiscardForAttack { .. }
+        | CardEffect::DiscardCardsForAttack { .. }
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::MaximalEffect { .. }
         | CardEffect::CardBoost { .. }

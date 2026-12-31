@@ -2054,7 +2054,7 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
         declared_attack_type,
         has_paralyze_damage_to_hero,
         wounds_to_hand_by_player,
-        ranged_siege_defeats,
+        phase_defeats,
         city_color,
         secondary_city_color,
         defeat_order: _,
@@ -2179,7 +2179,7 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
         enc.write_str(player_id.as_str());
         enc.write_u32(*count);
     }
-    enc.write_u32(*ranged_siege_defeats);
+    enc.write_u32(*phase_defeats);
     enc.write_usize(faction_leader_attacked_in_phase.len());
     for (instance_id, player_id) in faction_leader_attacked_in_phase {
         enc.write_str(instance_id.as_str());

@@ -113,6 +113,7 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                     mk_types::pending::SubsetSelectionKind::Rethink
                     | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "meditation.select",
                     mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => "normal.turn.complete_rest",
+                    mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => "pending_choice.index",
                 }
             } else if in_combat {
                 // Lazy attack target selection: no pending yet, but in combat attack phase
@@ -922,6 +923,13 @@ mod tests {
             SubsetSelectionKind::Rethink,
             SubsetSelectionKind::RestWoundDiscard {
                 wound_hand_indices: vec![],
+            },
+            SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: vec![],
+                attack_per_card: 3,
+                combat_type: CombatType::Melee,
+                element: mk_types::enums::Element::Physical,
+                source_card_id: None,
             },
         ] {
             let mut s = base_state(false);

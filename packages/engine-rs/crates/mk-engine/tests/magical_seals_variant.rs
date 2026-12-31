@@ -146,7 +146,7 @@ fn make_combat_state(
         declared_attack_type: declared_target.map(|(_, ty)| ty),
         has_paralyze_damage_to_hero: false,
         wounds_to_hand_by_player: Default::default(),
-        ranged_siege_defeats: 0,
+        phase_defeats: 0,
         city_color: None,
         secondary_city_color: None,
         defeat_order: Vec::new(),

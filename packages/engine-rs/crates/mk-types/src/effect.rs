@@ -72,6 +72,7 @@ pub enum EffectType {
     DiscardWounds,
     DiscardCost,
     DiscardForAttack,
+    DiscardCardsForAttack,
     DiscardForBonus,
     DiscardForCrystal,
     PayMana,
@@ -444,6 +445,12 @@ pub enum CardEffect {
     DiscardForAttack {
         attacks_by_color: Vec<(BasicManaColor, CardEffect)>,
     },
+    /// Discard any number (0..N) of non-Wound cards for a single combined attack.
+    DiscardCardsForAttack {
+        attack_per_card: u32,
+        combat_type: CombatType,
+        element: Element,
+    },
     /// Pure Magic: pay a mana token, gain an effect based on its color.
     /// Green→Move, White→Influence, Blue→Block, Red→Attack.
     PureMagic {
@@ -781,6 +788,7 @@ impl CardEffect {
             CardEffect::DiscardForBonus { .. } => Some("Discard cards for bonus".to_string()),
             CardEffect::MaximalEffect { .. } => Some("Maximal Effect".to_string()),
             CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
+            CardEffect::DiscardCardsForAttack { .. } => Some("Discard cards for attack".to_string()),
             CardEffect::SelectCombatEnemy { template } => {
                 let mut parts = Vec::new();
                 if template.skip_attack {

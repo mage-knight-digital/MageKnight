@@ -1220,6 +1220,13 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                             .unwrap_or("???");
                         format!("Target {}", name)
                     }
+                    SubsetSelectionKind::DiscardCardsForAttack { eligible_hand_indices, .. } => {
+                        let name = eligible_hand_indices.get(*index)
+                            .and_then(|&hand_idx| player.hand.get(hand_idx))
+                            .map(|c| card_name(c.as_str()))
+                            .unwrap_or_else(|| "?".into());
+                        format!("Discard {}", name)
+                    }
                     _ => format!("Select #{}", index + 1),
                 }
             } else {
