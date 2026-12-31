@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useCallback } from "react";
+import { useRollingNumber } from "../../hooks/useRollingNumber";
 import type { ClientCombatState, ClientPlayer, ClientPvpCombatState } from "../../rust/types";
+import { playSound } from "../../utils/audioManager";
 import { getCombatTally, getPvpCombatTally, getResistanceNotes } from "../Combat/combatTally";
 import { ManaPiece } from "../ManaPiece";
 import {
@@ -10,6 +12,14 @@ import {
   type TableGlyphName,
 } from "../TableGlyph";
 
+const TALLY_TICK_THROTTLE_MS = 70;
+let lastTallyTickAt = -Infinity;
+
+/** Reset shared tallyTick audio throttle (for deterministic unit tests). */
+export function resetTallyTickThrottleForTests(): void {
+  lastTallyTickAt = -Infinity;
+}
+
 interface TallyEntryProps {
   readonly glyph: TableGlyphName;
   readonly label: string;
@@ -19,14 +29,31 @@ interface TallyEntryProps {
 }
 
 function TallyEntry({ glyph, label, points, detail }: TallyEntryProps) {
-  // Counts the changes, so the number lands anew every time it moves.
-  const [change, setChange] = useState({ points, count: 0 });
-  if (change.points !== points) setChange({ points, count: change.count + 1 });
+  const handleTick = useCallback((direction: "up" | "down") => {
+    if (direction !== "up") return;
+    const now = performance.now();
+    if (now - lastTallyTickAt >= TALLY_TICK_THROTTLE_MS) {
+      lastTallyTickAt = now;
+      playSound("tallyTick");
+    }
+  }, []);
+
+  const { value: displayedPoints, direction, pulseKey } = useRollingNumber(points, {
+    onTick: handleTick,
+  });
+
+  const pointsClassName = [
+    "turn-tally__points",
+    pulseKey > 0 && direction === "up" && "turn-tally__points--up",
+    pulseKey > 0 && direction === "down" && "turn-tally__points--down",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className={points > 0 ? "turn-tally__entry" : "turn-tally__entry turn-tally__entry--none"}>
-      <span key={change.count} className={change.count > 0 ? "turn-tally__points turn-tally__points--changed" : "turn-tally__points"}>
-        {points}
+      <span key={pulseKey} className={pointsClassName}>
+        {displayedPoints}
       </span>
       <span className="turn-tally__label">
         <TableGlyph name={glyph} />

@@ -21,6 +21,7 @@ import type { ClientPlayerUnit } from "../../rust/types";
 import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
 import type { UnitActivation } from "../../rust/legalActionUtils";
+import { playSound } from "../../utils/audioManager";
 import { CARD_FAN_BASE_SCALE, type CardFanViewMode } from "../../utils/cardFanLayout";
 import { useCombatEnemyControlsBottom } from "../../utils/combatLayoutSync";
 import { useSiteParleyBottom } from "../../utils/parleyLayoutSync";
@@ -366,6 +367,7 @@ export const UnitRow = memo(function UnitRow({
   const handleToggleUnit = useCallback(
     (unitInstanceId: string, canAct: boolean, isOpen: boolean) => {
       if (canAct) {
+        playSound("uiClick");
         onOpenChange(isOpen ? null : unitInstanceId);
       }
     },

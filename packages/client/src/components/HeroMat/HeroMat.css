@@ -397,6 +397,37 @@
 .hero-mat__piece--fame { padding: 0 0 0.15em; width: 1.6em; }
 .hero-mat__piece--negative { width: auto; min-width: 1.6em; padding: 0 0.2em 0.15em; color: #ffab91; }
 
+.hero-mat__fame-value,
+.hero-mat__rep-value {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.hero-mat__fame-value--up {
+  animation: hero-mat-fame-up 260ms var(--ease-out-expo);
+}
+.hero-mat__fame-value--down {
+  animation: hero-mat-fame-down 260ms var(--ease-out-expo);
+}
+.hero-mat__rep-value--up {
+  animation: hero-mat-rep-up 260ms var(--ease-out-expo);
+}
+.hero-mat__rep-value--down {
+  animation: hero-mat-rep-down 260ms var(--ease-out-expo);
+}
+
+@keyframes hero-mat-fame-up {
+  from { color: #ffe78a; text-shadow: 0 0 8px rgb(239 195 55 / 0.8), 0 1px 2px #10162a; }
+}
+@keyframes hero-mat-fame-down {
+  from { color: #ffab91; }
+}
+@keyframes hero-mat-rep-up {
+  from { color: #7ee3a2; }
+}
+@keyframes hero-mat-rep-down {
+  from { color: #f08a84; }
+}
+
 .hero-mat__next {
   font-size: max(12px, 0.85em);
   font-variant-numeric: tabular-nums lining-nums;
@@ -628,4 +659,8 @@
 @media (prefers-reduced-motion: reduce) {
   .hero-mat--arriving,
   .hero-mat__crystal-slot--spent::before { animation: none; }
+  .hero-mat__fame-value--up,
+  .hero-mat__fame-value--down,
+  .hero-mat__rep-value--up,
+  .hero-mat__rep-value--down { animation-duration: 180ms; }
 }

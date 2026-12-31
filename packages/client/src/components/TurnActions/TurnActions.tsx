@@ -44,6 +44,7 @@ import { DeckDiscardIndicator } from "../Hand/DeckDiscardIndicator";
 import type { OfferPane } from "../OfferView";
 import { computeEffectiveParleyInfluence, hasUnspentParleyPurchases } from "../SiteParley";
 import { TableGlyph, TABLE_GLYPH_HEAL, TABLE_GLYPH_REST, TABLE_GLYPH_UNDO } from "../TableGlyph";
+import { playSound } from "../../utils/audioManager";
 import { CombatMoves } from "./CombatMoves";
 import { FactionTokenControls } from "./FactionTokenControls";
 import { FreeMoves } from "./FreeMoves";
@@ -252,6 +253,7 @@ export function TurnSealButton({
       className={className}
       onClick={() => {
         if (!sealState.disabled && sealState.action) {
+          playSound("turnSeal");
           onDispatch(sealState.action, epoch);
         }
       }}
@@ -370,6 +372,7 @@ export const TurnActions = memo(function TurnActions({
       if ((e.ctrlKey || e.metaKey) && e.key === "z") {
         e.preventDefault();
         if (canUndo && isMyTurn && turnOptions.undoAction) {
+          playSound("uiUndo");
           sendAction(turnOptions.undoAction, epoch);
         }
       }
@@ -383,25 +386,36 @@ export const TurnActions = memo(function TurnActions({
 
   const handleUndo = () => {
     if (turnOptions.undoAction) {
+      playSound("uiUndo");
       sendAction(turnOptions.undoAction, epoch);
     }
   };
 
   const handleDeclareRest = () => {
     if (turnOptions.declareRestAction) {
+      playSound("uiClick");
       sendAction(turnOptions.declareRestAction, epoch);
     }
   };
 
   const handleEndMovement = () => {
     if (turnOptions.endMovementAction) {
+      playSound("uiClick");
       sendAction(turnOptions.endMovementAction, epoch);
     }
   };
 
   const handleAnnounceEndOfRound = () => {
     if (turnOptions.announceEndOfRoundAction) {
+      playSound("uiClick");
       sendAction(turnOptions.announceEndOfRoundAction, epoch);
+    }
+  };
+
+  const handleOpenHealing = () => {
+    if (onOpenHealing) {
+      playSound("uiClick");
+      onOpenHealing();
     }
   };
 
@@ -513,7 +527,7 @@ export const TurnActions = memo(function TurnActions({
           {!isSpectating && canOpenHealing && (
             <button
               className="turn-plate__btn"
-              onClick={onOpenHealing}
+              onClick={handleOpenHealing}
               type="button"
               title={
                 siteActions.canHealAtSite

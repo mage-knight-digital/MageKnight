@@ -11,7 +11,8 @@
 import { useState, useEffect } from "react";
 import {
   AVAILABLE_SOUNDS,
-  getSoundEvents,
+  getWavSoundEvents,
+  getSynthSoundEvents,
   getSoundAssignment,
   setSoundAssignment,
   setSoundVolume,
@@ -106,10 +107,10 @@ export function AudioTab() {
           </div>
         </div>
 
-        {/* Event assignments */}
+        {/* Event assignments (WAV-backed) */}
         <div className="debug-panel__subsection">
           <h5>Event Assignments</h5>
-          {getSoundEvents().map((event) => {
+          {getWavSoundEvents().map((event) => {
             const assignment = getSoundAssignment(event);
             return (
               <div key={event} className="debug-panel__sound-event">
@@ -122,6 +123,7 @@ export function AudioTab() {
                     onClick={() => playSound(event)}
                     className="debug-panel__sound-test-btn"
                     title="Test this event"
+                    data-testid={`audio-test-${event}`}
                   >
                     Test
                   </button>
@@ -143,6 +145,49 @@ export function AudioTab() {
                       </option>
                     ))}
                   </select>
+                  <label className="debug-panel__volume-label debug-panel__volume-label--small">
+                    Vol:
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(assignment.volume * 100)}
+                      onChange={(e) => {
+                        setSoundVolume(event, Number(e.target.value) / 100);
+                        forceUpdate();
+                      }}
+                      className="debug-panel__volume-slider"
+                    />
+                    <span>{Math.round(assignment.volume * 100)}%</span>
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Procedural Web Audio foley synth previews */}
+        <div className="debug-panel__subsection">
+          <h5>Procedural Foley Cues</h5>
+          {getSynthSoundEvents().map((event) => {
+            const assignment = getSoundAssignment(event);
+            return (
+              <div key={event} className="debug-panel__sound-event">
+                <div className="debug-panel__sound-event-header">
+                  <span className="debug-panel__sound-event-name">
+                    {SOUND_EVENT_LABELS[event]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => playSound(event)}
+                    className="debug-panel__sound-test-btn"
+                    title={`Preview procedural cue: ${SOUND_EVENT_LABELS[event]}`}
+                    data-testid={`audio-test-${event}`}
+                  >
+                    Test
+                  </button>
+                </div>
+                <div className="debug-panel__sound-event-controls">
                   <label className="debug-panel__volume-label debug-panel__volume-label--small">
                     Vol:
                     <input

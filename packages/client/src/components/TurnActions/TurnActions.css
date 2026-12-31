@@ -57,16 +57,27 @@
 .turn-tally__entry { display: flex; flex-direction: column; }
 
 .turn-tally__points {
+  display: inline-block;
+  transform-origin: 0 70%;
   font-size: 3em;
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
   line-height: 0.95;
 }
 
-.turn-tally__points--changed { animation: turn-tally-land 0.35s var(--ease-out-expo); }
+.turn-tally__points--up { animation: turn-tally-up 0.24s var(--ease-out-expo); }
+.turn-tally__points--down { animation: turn-tally-down 0.18s var(--ease-out-expo); }
 
-@keyframes turn-tally-land {
-  from { transform: scale(1.5); }
+@keyframes turn-tally-up {
+  from { transform: scale(1.24); color: #ffe799; }
+}
+
+@keyframes turn-tally-down {
+  from { transform: scale(0.92); opacity: 0.78; }
+}
+
+@keyframes turn-tally-up-reduced {
+  from { color: #ffe799; }
 }
 
 .turn-tally__label {
@@ -183,13 +194,21 @@
   border-radius: var(--radius-xs);
   box-shadow: var(--bevel-highlight), var(--elev-1);
   cursor: pointer;
-  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    color var(--dur-fast),
+    transform 65ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .turn-plate__btn:hover:enabled,
 .turn-plate__announce:hover {
   background: color-mix(in srgb, var(--table-lit) 78%, var(--table-line));
   border-color: var(--brass-trim);
+}
+.turn-plate__btn:active:enabled,
+.turn-plate__announce:active {
+  transform: translateY(1px) scale(0.98);
 }
 .turn-plate__btn:disabled {
   color: var(--text-faint);
@@ -230,7 +249,7 @@
   clip-path: var(--hex-clip);
   filter: drop-shadow(0 3px 8px rgb(0 0 0 / 0.62));
   cursor: pointer;
-  transition: filter 0.12s, transform 0.12s, background 0.12s;
+  transition: filter 0.12s, transform 65ms cubic-bezier(0.2, 0, 0, 1), background 0.12s;
 }
 
 .end-turn-seal:hover:enabled { filter: brightness(1.1) drop-shadow(0 4px 10px rgb(0 0 0 / 0.68)); }
@@ -316,8 +335,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .turn-tally__points--changed,
+  .turn-tally__points--up { animation: turn-tally-up-reduced 0.18s ease-out; }
+  .turn-tally__points--down,
   .end-turn-seal--intro-reveal { animation: none; }
+  .turn-plate__btn:active:enabled,
+  .turn-plate__announce:active,
+  .end-turn-seal:active:enabled { transform: none; }
 }
 
 :root[data-software-webgl="true"] .end-turn-seal,

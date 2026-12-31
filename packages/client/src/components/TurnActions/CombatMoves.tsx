@@ -1,6 +1,7 @@
 import { useCombatActions } from "../../hooks/useCombatActions";
 import { useGame } from "../../hooks/useGame";
 import type { LegalAction } from "../../rust/types";
+import { playSound } from "../../utils/audioManager";
 
 const ATTACK_WORDS: Record<string, string> = {
   ranged: "ranged attack",
@@ -63,7 +64,16 @@ export function CombatMoves({ phaseMove }: CombatMovesProps) {
   return (
     <div className="turn-plate__moves">
       {moves.map(({ id, label, action, testId }) => (
-        <button key={id} className="turn-plate__btn" type="button" data-testid={testId} onClick={() => sendAction(action, epoch)}>
+        <button
+          key={id}
+          className="turn-plate__btn"
+          type="button"
+          data-testid={testId}
+          onClick={() => {
+            playSound("uiClick");
+            sendAction(action, epoch);
+          }}
+        >
           {label}
         </button>
       ))}
