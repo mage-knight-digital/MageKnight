@@ -1457,13 +1457,11 @@ fn heroic_tale_basic_and_powered_apply_recruitment_bonus() {
                 ..
             }
         )),
-        "expected ReputationChanged(0 -> 1), got {:?}",
-        res.events
+        "expected ReputationChanged(0 -> 1) on basic Heroic Tale recruit"
     );
     assert!(
         !res.events.iter().any(|e| matches!(e, GameEvent::FameGained { .. })),
-        "Heroic Tale basic must not emit FameGained, got {:?}",
-        res.events
+        "Heroic Tale basic must not emit FameGained"
     );
 
     // Powered: Influence 6, +1 Rep, +1 Fame per recruit
@@ -1508,13 +1506,11 @@ fn heroic_tale_basic_and_powered_apply_recruitment_bonus() {
                 ..
             }
         )),
-        "expected ReputationChanged(0 -> 1), got {:?}",
-        res.events
+        "expected ReputationChanged(0 -> 1) on powered Heroic Tale recruit"
     );
     assert!(
         res.events.iter().any(|e| matches!(e, GameEvent::FameGained { amount: 1, .. })),
-        "expected FameGained(1), got {:?}",
-        res.events
+        "expected FameGained(1) on powered Heroic Tale recruit"
     );
 }
 
@@ -1719,8 +1715,7 @@ fn heroic_tale_clamps_reputation_and_awards_fame_crossing_level_threshold() {
         res.events
             .iter()
             .any(|e| matches!(e, GameEvent::FameGained { amount: 1, .. })),
-        "expected FameGained(1), got {:?}",
-        res.events
+        "expected FameGained(1) when reputation is clamped"
     );
 
     let epoch = state.action_epoch;
