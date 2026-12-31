@@ -4,9 +4,9 @@ Source: [Unofficial Mage Knight Wiki - Starting Deck](https://unofficialmageknig
 
 ## Starting Deck Composition
 
-Each hero starts with **16 Basic Action cards**:
-- 14 shared basic action cards (from the 12 unique shared cards below, 4 of which appear twice)
-- 2 hero-specific basic action cards (replacing 2 cards from the standard 16-card deck; base game only replaces 1 card for the 4 base heroes)
+Each hero starts with **16 Basic Action cards**, built from the 16-card standard deck below (12 unique card types, 4 of which appear twice):
+- **Ultimate Edition (all 7 heroes):** 14 shared cards remaining after 2 hero-specific replacements (which duplicates remain depends on which cards each hero replaces)
+- **Base game only (4 base heroes):** 15 shared cards remaining after 1 hero-specific replacement
 
 ### Shared Basic Action Cards (Standard 16-card deck)
 
