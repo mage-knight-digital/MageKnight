@@ -2,7 +2,7 @@
 // one non-Wound to the play area. The undo contract lives in engine-rs/AGENTS.md.
 use mk_data::{cards::CARD_WOUND, tactics::TACTIC_GREAT_START};
 use mk_engine::{
-    action_pipeline::apply_checked_action,
+    action_pipeline::{apply_checked_action, CheckedApplyError},
     legal_actions::enumerate_legal_actions_with_undo,
     setup::{create_solo_game, place_initial_tiles},
     undo::UndoStack,
@@ -45,12 +45,18 @@ fn sideways_move_conserves_cards_and_undo_replays() {
                 card_id: card_id.clone(),
                 sideways_as: SidewaysAs::Move,
             };
-            let (mut s, mut u) = (original.clone(), stack.clone());
-            // Duplicate copies may share one legal representative.
-            let Some(play)=menu.iter().find(|x|matches!(x,A::PlayCardSideways{card_id:id,sideways_as:SidewaysAs::Move,..} if id==card_id)) else{panic!("seed {seed} missing {action:?}");};
-            if play != &action {
+            if !menu.contains(&action) {
+                // A shared representative must actually point at another copy.
+                assert!(
+                    menu.iter().any(|other| matches!(other,
+                        A::PlayCardSideways { hand_index: i, card_id: id, sideways_as: SidewaysAs::Move }
+                        if *i != hand_index && id == card_id && p.hand.get(*i) == Some(card_id)
+                    )),
+                    "seed {seed} missing {action:?}"
+                );
                 continue;
             }
+            let (mut s, mut u) = (original.clone(), stack.clone());
             let e = original.action_epoch;
             apply_checked_action(&mut s, &mut u, 0, &action, e).unwrap();
             let after = &s.players[0];
@@ -92,7 +98,6 @@ fn sideways_move_conserves_cards_and_undo_replays() {
 fn wrong_card_same_epoch_is_atomic() {
     for seed in 110..126 {
         let (mut s, mut u) = start(seed);
-        let before = serde_json::to_vec(&s).unwrap();
         let depth = u.depth();
         let e = s.action_epoch;
         let invalid = A::PlayCardSideways {
@@ -101,11 +106,22 @@ fn wrong_card_same_epoch_is_atomic() {
             sideways_as: SidewaysAs::Move,
         };
         assert_ne!(s.players[0].hand[0].as_str(), CARD_WOUND);
-        assert!(apply_checked_action(&mut s, &mut u, 0, &invalid, e).is_err());
-        assert_eq!(depth, u.depth());
-        assert!(
-            before == serde_json::to_vec(&s).unwrap(),
-            "rejection mutated state, seed {seed}"
-        );
+        // First isolate the ID mismatch, then exercise the Wound rule with a matching ID.
+        for wound_in_hand in [false, true] {
+            if wound_in_hand {
+                s.players[0].hand[0] = CARD_WOUND.into();
+            }
+            let before = serde_json::to_vec(&s).unwrap();
+            let result = apply_checked_action(&mut s, &mut u, 0, &invalid, e);
+            assert!(
+                matches!(result, Err(CheckedApplyError::ActionNotLegal)),
+                "expected ActionNotLegal, seed {seed}, wound_in_hand={wound_in_hand}, got {result:?}"
+            );
+            assert_eq!(depth, u.depth());
+            assert!(
+                before == serde_json::to_vec(&s).unwrap(),
+                "rejection mutated state, seed {seed}, wound_in_hand={wound_in_hand}"
+            );
+        }
     }
 }

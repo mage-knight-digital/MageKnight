@@ -73,7 +73,7 @@ DONE scenario 7 38 90 0 end n=1 round=4 3 38 2
 
 
 class HandoffTests(unittest.TestCase):
-    baseline = '20270101T144218Z-2f4979cc-67x947ok'
+    baseline = '20270101T151005Z-2f4979cc-lwuzthjj'
     example = '20270101T045933Z-2f4979cc-05vv0l7c'
 
     def setUp(self):

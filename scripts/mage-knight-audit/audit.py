@@ -19,7 +19,7 @@ ASSETS = KIT / 'assets'
 DOMAINS = ('combat', 'conservation', 'effects', 'features', 'multiplayer', 'progression')
 PROBES = ASSETS / 'probes'
 SHARED = KIT / 'history'
-BASE = json.loads((SHARED / '20270101T144218Z-2f4979cc-67x947ok/run.json').read_text(encoding='utf-8'))
+BASE = json.loads((SHARED / '20270101T151005Z-2f4979cc-lwuzthjj/run.json').read_text(encoding='utf-8'))
 TOPICS = json.loads((ASSETS / 'topics.json').read_text(encoding='utf-8'))
 CHECKOUT = next((p for p in KIT.parents if (p / '.git').exists()), KIT)
 

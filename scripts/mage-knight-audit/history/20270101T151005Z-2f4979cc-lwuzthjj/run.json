@@ -1,7 +1,7 @@
 {
   "commit": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
   "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083 (bundled reference for other tests)",
-  "started": "20270101T144218Z",
+  "started": "20270101T151005Z",
   "tests": {
     "combat::altem_hags": {
       "outcome": "FAILED",
@@ -54,13 +54,13 @@
     "conservation::sideways_move_conserves_cards_and_undo_replays": {
       "outcome": "ok",
       "signature": null,
-      "source": "d74a3ee3a1f772f508b25520c6d45a3366804350415ab11a81963e3edc6bd6cf",
+      "source": "3574c9cf596db30d881c4d79d609028bb2d569436b6cf23ed7a63f9965c69fb7",
       "status": "passing"
     },
     "conservation::wrong_card_same_epoch_is_atomic": {
       "outcome": "ok",
       "signature": null,
-      "source": "d74a3ee3a1f772f508b25520c6d45a3366804350415ab11a81963e3edc6bd6cf",
+      "source": "3574c9cf596db30d881c4d79d609028bb2d569436b6cf23ed7a63f9965c69fb7",
       "status": "passing"
     },
     "effects::box_reads_real_deck": {
