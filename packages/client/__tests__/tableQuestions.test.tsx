@@ -658,7 +658,7 @@ describe("answering from the keyboard", () => {
 });
 
 describe("overlay, mat, and layout regressions", () => {
-  it("renders skip-only CrystalJoyReclaimDecision and dispatches Keep in play", () => {
+  it("renders skip-only CrystalJoyReclaimDecision and dispatches Skip reclaim", () => {
     const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
     const table = ask(
       <CrystalJoyReclaimDecision />,
@@ -666,7 +666,7 @@ describe("overlay, mat, and layout regressions", () => {
       [skip],
     );
     try {
-      table.press("Keep in play");
+      table.press("Skip reclaim");
       expect(table.sendAction).toHaveBeenCalledWith(skip);
     } finally {
       table.unmount();

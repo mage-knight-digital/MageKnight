@@ -51,7 +51,7 @@ export function CrystalJoyReclaimDecision() {
       question="Crystal Joy: discard a card from your hand to reclaim it"
       note="The chosen card goes to your discard pile and Crystal Joy returns to your hand."
       groups={[{ id: PENDING_KIND_CRYSTAL_JOY_RECLAIM, pieces }]}
-      decline={skipAction && { label: "Keep in play", onClick: () => sendAction(skipAction) }}
+      decline={skipAction && { label: "Skip reclaim", onClick: () => sendAction(skipAction) }}
     />
   );
 }
