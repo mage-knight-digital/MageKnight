@@ -4,7 +4,7 @@ use mk_data::cards::{
     action_card_colors, action_cards_match_for_upgrade, card_colors, card_has_color,
     CARD_BLOOD_OF_ANCIENTS, CARD_BOOK_OF_WISDOM, CARD_CHILL, CARD_CHILLING_STARE, CARD_DECOMPOSE,
     CARD_DRUIDIC_STAFF, CARD_EXPLOSIVE_BOLT, CARD_FIREBALL, CARD_MAGIC_TALENT, CARD_MARCH,
-    CARD_MIND_READ, CARD_OFFERING, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
+    CARD_MIND_READ, CARD_MIST_FORM, CARD_OFFERING, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
     CARD_RESTORATION, CARD_RITUAL_ATTACK, CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_STAMINA,
     CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING, CARD_WOUND,
 };
@@ -531,7 +531,7 @@ fn book_of_wisdom_powered_dual_color_uses_chosen_spell_color_and_skips_crystal_w
 fn tome_of_all_spells_with_dual_color_card_offers_spells_of_both_colors() {
     let mut state = solo_state(&[CARD_TOME_OF_ALL_SPELLS, CARD_POWER_OF_CRYSTALS]);
     state.offers.spells = vec![
-        CardId::from(CARD_CHILL),       // Blue
+        CardId::from(CARD_MIST_FORM),   // Blue (Movement, valid outside combat)
         CardId::from(CARD_RESTORATION), // Green
         CardId::from(CARD_FIREBALL),    // Red
     ];
@@ -559,7 +559,7 @@ fn tome_of_all_spells_with_dual_color_card_offers_spells_of_both_colors() {
     };
     assert_eq!(
         tome.available_spells,
-        vec![CardId::from(CARD_CHILL), CardId::from(CARD_RESTORATION)]
+        vec![CardId::from(CARD_MIST_FORM), CardId::from(CARD_RESTORATION)]
     );
 }
 
