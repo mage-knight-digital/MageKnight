@@ -331,6 +331,16 @@ fn maybe_add_volkare_solo_common_skill(state: &mut GameState) {
     }
 }
 
+/// Whether `skill_id` may be selected from `offers.common_skills` on level-up.
+///
+/// Only another hero's skill token may be taken (*Circlet of Proficiency* bypasses this).
+pub(crate) fn is_common_pool_skill_selectable_for_level_up(
+    hero: mk_types::enums::Hero,
+    skill_id: &SkillId,
+) -> bool {
+    !mk_data::skills::get_hero_skill_ids(hero).contains(&skill_id.as_str())
+}
+
 /// Step 1: Choose a skill from drawn pair or common pool.
 /// If from common pool, the AA is auto-resolved (forced lowest position).
 /// If from drawn pair, transitions to SelectAdvancedAction phase.
@@ -360,6 +370,17 @@ pub(super) fn apply_choose_level_up_skill(
                 "ChooseLevelUpSkill: common pool index {} out of range (len {})",
                 skill_index,
                 state.offers.common_skills.len()
+            )));
+        }
+        if !is_common_pool_skill_selectable_for_level_up(
+            state.players[player_idx].hero,
+            &state.offers.common_skills[skill_index],
+        ) {
+            state.players[player_idx].pending.active =
+                Some(mk_types::pending::ActivePending::LevelUpReward(reward));
+            return Err(ApplyError::InternalError(format!(
+                "ChooseLevelUpSkill: cannot take own hero skill '{}' from common pool",
+                state.offers.common_skills[skill_index]
             )));
         }
         let chosen_skill = state.offers.common_skills.remove(skill_index);
