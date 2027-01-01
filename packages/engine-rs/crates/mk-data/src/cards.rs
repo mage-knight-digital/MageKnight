@@ -3570,6 +3570,13 @@ fn space_bending() -> CardDefinition {
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::ExtendedExplore,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
                         rule: RuleOverride::IgnoreRampagingProvoke,
                     },
                     duration: ModifierDuration::Turn,
