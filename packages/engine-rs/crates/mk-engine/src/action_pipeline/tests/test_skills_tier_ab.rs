@@ -5816,7 +5816,8 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     .unwrap();
     assert_eq!(state.players[0].move_points, 4);
 
-    // 4. Tirelessness powered -> Attack preserves DrawCards(1).
+    // 4. Tirelessness powered -> Attack preserves MovementCardBonus { amount: 1, remaining: None }
+    //    and does not draw a card; a subsequent Rage shapeshifted to Move receives +1 Move.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5825,7 +5826,10 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     state.source.dice.clear();
     state.players[0].crystals.blue = 1;
     state.players[0].deck = vec![CardId::from(CARD_MARCH)];
-    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_TIRELESSNESS)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+        CardId::from(CARD_RAGE),
+    ];
     push_shapeshift_modifier(
         &mut state,
         CARD_WOLFHAWK_TIRELESSNESS,
@@ -5845,7 +5849,34 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
-    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: None,
+        }
+    )));
+    // Rage shapeshifted to Move receives +1 Move from Tirelessness's active modifier.
+    state.combat = None;
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_RAGE,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 3);
 
     // 5. Savage Harvesting powered -> Attack preserves SavageHarvesting modifier and Rep 0.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);

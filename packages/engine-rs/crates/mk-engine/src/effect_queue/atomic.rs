@@ -121,9 +121,16 @@ pub(super) fn apply_gain_move(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
+    source_card_id: Option<&CardId>,
 ) -> ResolveResult {
-    state.players[player_idx].move_points += amount;
-    if amount > 0 {
+    let bonus = if amount > 0 && source_card_id.is_some() {
+        crate::card_play::consume_movement_card_bonus(state, player_idx)
+    } else {
+        0
+    };
+    let total = amount + bonus;
+    state.players[player_idx].move_points += total;
+    if total > 0 {
         record_mana_overload_target(state, player_idx, ManaOverloadTarget::Move);
     }
     ResolveResult::Applied

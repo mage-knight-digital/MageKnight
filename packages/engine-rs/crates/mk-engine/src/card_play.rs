@@ -668,10 +668,49 @@ pub(crate) fn consume_attack_card_bonus(state: &mut GameState, player_idx: usize
     })
 }
 
-/// Consume one-shot bonus modifiers for sideways plays.
+/// Sum all positive `MovementCardBonus` modifiers applying to `player_idx` for a
+/// Move-providing card (normal, powered, choice, discard-for-bonus, or sideways).
+///
+/// Finite charges (`remaining: Some(n)` with `n > 0`) are decremented and removed
+/// when reaching zero; unlimited turn modifiers (`remaining: None`) persist.
+/// Modifiers with `amount <= 0` or `remaining: Some(0)` are left untouched.
+pub(crate) fn consume_movement_card_bonus(state: &mut GameState, player_idx: usize) -> u32 {
+    let pid = state.players[player_idx].id.clone();
+    let mut total = 0u32;
+    state.active_modifiers.retain_mut(|modifier| {
+        if !crate::modifiers::modifier_applies_to_player(modifier, &pid) {
+            return true;
+        }
+        let ModifierEffect::MovementCardBonus { amount, remaining } = &mut modifier.effect else {
+            return true;
+        };
+        if *amount <= 0 {
+            return true;
+        }
+        match remaining {
+            None => {
+                total = total.saturating_add(*amount as u32);
+                true
+            }
+            Some(0) => true,
+            Some(n) => {
+                total = total.saturating_add(*amount as u32);
+                if *n == 1 {
+                    false
+                } else {
+                    *n -= 1;
+                    true
+                }
+            }
+        }
+    });
+    total
+}
+
+/// Consume bonus modifiers for sideways plays.
 ///
 /// - `AttackBlockCardBonus` (from Ambush, Deadly Aim): consumed on sideways Attack or Block
-/// - `MovementCardBonus` (from Path Finding etc.): consumed on sideways Move
+/// - `MovementCardBonus` (from Tirelessness, Path Finding, etc.): applied on sideways Move
 ///
 /// Returns the bonus amount to add to the sideways value.
 fn consume_sideways_bonus(
@@ -689,12 +728,7 @@ fn consume_sideways_bonus(
             };
             (*block_bonus > 0).then_some(*block_bonus as u32)
         }),
-        SidewaysAs::Move => consume_first_player_bonus(state, &pid, |effect| {
-            let ModifierEffect::MovementCardBonus { amount, .. } = effect else {
-                return None;
-            };
-            Some((*amount).max(0) as u32)
-        }),
+        SidewaysAs::Move => consume_movement_card_bonus(state, player_idx),
         SidewaysAs::Influence => 0, // no bonus modifiers for influence
     }
 }
@@ -801,7 +835,8 @@ mod tests {
         CARD_MAXIMAL_EFFECT, CARD_MIST_FORM, CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING,
         CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_PURE_MAGIC, CARD_RAGE, CARD_REFRESHING_WALK,
         CARD_RESTORATION, CARD_RITUAL_ATTACK, CARD_RUBY_RING, CARD_STAMINA, CARD_STOUT_RESOLVE,
-        CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
+        CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES,
+        CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
     };
     use mk_data::enemies::{
         ENEMY_CRYSTAL_SPRITES, ENEMY_HYDRA, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_WAR_BEASTS,
@@ -2937,7 +2972,12 @@ mod tests {
         });
     }
 
-    fn push_movement_bonus(state: &mut GameState, player_idx: usize, amount: i32) {
+    fn push_movement_bonus(
+        state: &mut GameState,
+        player_idx: usize,
+        amount: i32,
+        remaining: Option<u32>,
+    ) {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
         let pid = state.players[player_idx].id.clone();
@@ -2949,10 +2989,7 @@ mod tests {
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
-            effect: ModifierEffect::MovementCardBonus {
-                amount,
-                remaining: None,
-            },
+            effect: ModifierEffect::MovementCardBonus { amount, remaining },
             created_at_round: state.round,
             created_by_player_id: pid,
         });
@@ -3028,16 +3065,146 @@ mod tests {
     fn sideways_move_consumes_movement_bonus() {
         let mut state = setup_game(vec![CARD_MARCH]);
         state.round_phase = RoundPhase::PlayerTurns;
-        push_movement_bonus(&mut state, 0, 2);
+        push_movement_bonus(&mut state, 0, 2, Some(1));
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
 
         // Base 1 + movement_bonus 2 = 3
         assert_eq!(state.players[0].move_points, 3);
-        // Modifier consumed
+        // Finite one-shot modifier consumed
         assert!(!state.active_modifiers.iter().any(|m|
             matches!(&m.effect, ModifierEffect::MovementCardBonus { .. })
         ));
+    }
+
+    #[test]
+    fn sideways_move_preserves_unlimited_movement_bonus() {
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 2, None);
+
+        play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
+        assert_eq!(state.players[0].move_points, 3);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+
+        play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+    }
+
+    #[test]
+    fn movement_bonus_stacks_and_decrements_finite_remaining() {
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 1, Some(2));
+        push_movement_bonus(&mut state, 0, 2, None);
+
+        // 1st Move: 2 + (1 + 2) = 5; finite modifier decrements 2 -> 1.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 5);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 1,
+                remaining: Some(1),
+            }
+        )));
+
+        // 2nd Move: 2 + (1 + 2) = 5 (total 10); finite modifier removed.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 10);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                remaining: Some(_),
+                ..
+            }
+        )));
+
+        // 3rd Move: 2 + 2 = 4 (total 14); unlimited modifier persists.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 14);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+    }
+
+    #[test]
+    fn movement_bonus_ignores_zero_amount_zero_remaining_and_other_player() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::*;
+
+        let mut state = setup_game(vec![CARD_MARCH]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 0, Some(1));
+        push_movement_bonus(&mut state, 0, 3, Some(0));
+        let other_pid = mk_types::ids::PlayerId::from("other_player");
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("other_player_move_bonus"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+                player_id: other_pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::MovementCardBonus {
+                amount: 5,
+                remaining: Some(1),
+            },
+            created_at_round: state.round,
+            created_by_player_id: other_pid,
+        });
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 2);
+        assert_eq!(
+            state
+                .active_modifiers
+                .iter()
+                .filter(|m| matches!(&m.effect, ModifierEffect::MovementCardBonus { .. }))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn gain_move_skips_bonus_when_zero_or_no_source_card() {
+        let mut state = setup_game(vec![CARD_MARCH]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 1, Some(1));
+
+        let mut queue = crate::effect_queue::EffectQueue::new();
+        queue.push(
+            CardEffect::GainMove { amount: 0 },
+            Some(CardId::from(CARD_MARCH)),
+        );
+        queue.push(CardEffect::GainMove { amount: 2 }, None);
+        queue.drain_with_undo(&mut state, 0, None);
+
+        assert_eq!(state.players[0].move_points, 2);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 1,
+                remaining: Some(1),
+            }
+        )));
     }
 
     // =========================================================================
@@ -3340,6 +3507,24 @@ mod tests {
     // =========================================================================
     // Free-powered artifacts (no mana required)
     // =========================================================================
+
+    #[test]
+    fn tirelessness_basic_buffs_only_next_move_card() {
+        let mut state = setup_game(vec![CARD_WOLFHAWK_TIRELESSNESS, CARD_MARCH, CARD_STAMINA]);
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        // Tirelessness Basic: Move 2, next Move-providing card gets +1 this turn.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 2);
+
+        // March Basic: 2 + 1 bonus = 3 (total 5).
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 5);
+
+        // Stamina Basic: bonus already consumed -> +2 (total 7).
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 7);
+    }
 
     #[test]
     fn artifact_free_powered_play_without_mana() {

@@ -40,7 +40,9 @@ pub(super) fn resolve_one(
 ) -> ResolveResult {
     match effect {
         // === Atomic effects ===
-        CardEffect::GainMove { amount } => apply_gain_move(state, player_idx, *amount),
+        CardEffect::GainMove { amount } => {
+            apply_gain_move(state, player_idx, *amount, source_card_id)
+        }
         CardEffect::GainInfluence { amount } => apply_gain_influence(state, player_idx, *amount),
         CardEffect::GainAttack {
             amount,
