@@ -323,6 +323,88 @@ fn magic_talent_basic_matches_and_casts_secondary_color_spell_in_offer() {
 }
 
 #[test]
+fn magic_talent_manual_discard_select_resolves_secondary_color_spell() {
+    // Hand has 2 eligible discards: Power of Crystals (Green primary / Blue secondary)
+    // and Stamina (Blue). Only Chill (Blue) is in the offer.
+    let mut state = solo_state(&[CARD_MAGIC_TALENT, CARD_POWER_OF_CRYSTALS, CARD_STAMINA]);
+    state.offers.spells = vec![CardId::from(CARD_CHILL)];
+    enter_pve_attack(&mut state);
+    give_token(&mut state, 0, ManaColor::Blue);
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+        },
+    );
+
+    let Some(ActivePending::Choice(choice)) = state.players[0].pending.active.as_ref() else {
+        panic!("expected MagicTalentDiscardSelect");
+    };
+    let ChoiceResolution::MagicTalentDiscardSelect {
+        eligible_hand_indices,
+    } = &choice.resolution
+    else {
+        panic!("expected MagicTalentDiscardSelect, got {:?}", choice.resolution);
+    };
+    // Index 0 in eligible_hand_indices is Power of Crystals (hand index 1).
+    let poc_pos = eligible_hand_indices
+        .iter()
+        .position(|&idx| state.players[0].hand[idx] == CardId::from(CARD_POWER_OF_CRYSTALS))
+        .expect("Power of Crystals must be offered in MagicTalentDiscardSelect");
+    resolve_pending_choice(&mut state, 0, poc_pos).unwrap();
+
+    assert!(
+        state.players[0]
+            .discard
+            .contains(&CardId::from(CARD_POWER_OF_CRYSTALS))
+    );
+    assert!(
+        state.players[0].pending.has_active() || !state.active_modifiers.is_empty(),
+        "manually selecting Power of Crystals must match secondary Blue and cast Chill"
+    );
+}
+
+#[test]
+fn blood_basic_aa_select_choice_description_agrees_for_dual_color_secondary_match() {
+    // Two White-matching AAs in offer: Promise (single White) and Explosive Bolt (Red/White).
+    // Verify client choice label agrees with the card gained at each index.
+    let mut state = solo_state(&[CARD_BLOOD_OF_ANCIENTS]);
+    state.offers.advanced_actions = vec![
+        CardId::from(CARD_PROMISE),
+        CardId::from(CARD_EXPLOSIVE_BOLT),
+    ];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_TRAINING)];
+    give_token(&mut state, 0, ManaColor::White);
+
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
+        },
+    );
+
+    let client = mk_engine::client_state::to_client_state(&state, &state.players[0].id);
+    let options = &client.players[0].pending.as_ref().unwrap().options;
+    assert_eq!(options, &vec!["Gain Promise", "Gain Explosive Bolt"]);
+
+    resolve_pending_choice(&mut state, 0, 1).unwrap();
+    assert!(
+        state.players[0]
+            .hand
+            .contains(&CardId::from(CARD_EXPLOSIVE_BOLT))
+    );
+}
+
+#[test]
 fn training_throwing_white_card_matches_explosive_bolt_in_offer() {
     let mut state = solo_state(&[CARD_TRAINING, CARD_PROMISE]);
     state.offers.advanced_actions = vec![CardId::from(CARD_EXPLOSIVE_BOLT)];

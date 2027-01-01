@@ -4609,5 +4609,117 @@ mod tests {
                 "pvp_effective_exclude_resistance for {card_id}"
             );
         }
+
+        // Verify enumeration (`pvp_select_enemy_eligible_ids`) and application
+        // (`apply_pvp_select_enemy_effects`) reject resistant rival units on secondary colors.
+        use mk_data::units::{UNIT_FIRE_MAGES, UNIT_ICE_MAGES};
+        use mk_types::enums::{
+            Hero, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, RoundPhase, UnitState,
+        };
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::pending::SelectEnemyTemplate;
+        use mk_types::state::{PlayerUnit, PvpCombatState};
+
+        const FIRE_MAGE_INST: &str = "opp_fire_mage";
+        const ICE_MAGE_INST: &str = "opp_ice_mage";
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[1].units.clear();
+        state.players[1].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(FIRE_MAGE_INST),
+            unit_id: UnitId::from(UNIT_FIRE_MAGES),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.players[1].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(ICE_MAGE_INST),
+            unit_id: UnitId::from(UNIT_ICE_MAGES),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        state.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1.clone(),
+            defender_idx: 1,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::Attack,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+        }));
+        let template = SelectEnemyTemplate {
+            armor_change: -1,
+            ..SelectEnemyTemplate::new()
+        };
+
+        // Power of Crystals (Green primary / Blue secondary) excludes Ice-resistant units.
+        let poc_eligible = crate::pvp::pvp_select_enemy_eligible_ids(
+            &state,
+            0,
+            &template,
+            Some(CARD_POWER_OF_CRYSTALS),
+            None,
+        );
+        assert_eq!(poc_eligible, vec![FIRE_MAGE_INST.to_string()]);
+
+        // Explosive Bolt (Red primary / White secondary) excludes Fire-resistant units.
+        let eb_eligible = crate::pvp::pvp_select_enemy_eligible_ids(
+            &state,
+            0,
+            &template,
+            Some(CARD_EXPLOSIVE_BOLT),
+            None,
+        );
+        assert_eq!(eb_eligible, vec![ICE_MAGE_INST.to_string()]);
+
+        // Application-time modifier records the same effective Ice resistance exclusion.
+        let poc_id = Some(CardId::from(CARD_POWER_OF_CRYSTALS));
+        crate::pvp::apply_pvp_select_enemy_effects(
+            &mut state,
+            0,
+            &None,
+            poc_id.as_ref(),
+            None,
+            FIRE_MAGE_INST,
+            &template,
+        )
+        .unwrap();
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::EnemyStat {
+                exclude_resistance: Some(ResistanceElement::Ice),
+                ..
+            }
+        )));
     }
 }
