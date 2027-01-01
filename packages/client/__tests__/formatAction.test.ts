@@ -36,6 +36,24 @@ describe("formatAction", () => {
     expect(
       formatAction({ LearnAdvancedAction: { card_id: "ice_bolt", offer_index: 1 } })
     ).toBe("Learn AA: Ice Bolt");
+    expect(
+      formatAction({
+        BuyLearningAdvancedAction: {
+          card_id: "agility",
+          offer_index: 0,
+          destination: "discard",
+        },
+      })
+    ).toBe("Learn AA (Discard): Agility");
+    expect(
+      formatAction({
+        BuyLearningAdvancedAction: {
+          card_id: "agility",
+          offer_index: 0,
+          destination: "hand",
+        },
+      })
+    ).toBe("Learn AA (Hand): Agility");
   });
 
   it("formats movement, level-up, unit variants, and fallback variants", () => {

@@ -59,7 +59,8 @@ pub(super) fn enumerate_pending(
                 mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
             );
             let allow_inf_explore =
-                crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
+                crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+                    || crate::commerce::has_active_learning_discount(state, player_idx);
             for (i, option) in choice.options.iter().enumerate() {
                 if is_mysterious_box {
                     // Positional contract: 0 = basic, 1 = powered, 2 = skip (never dominated).

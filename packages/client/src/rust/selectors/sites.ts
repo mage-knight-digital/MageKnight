@@ -10,6 +10,7 @@ import type {
   ClientGameState,
   ClientPlayer,
   ClientSite,
+  LearningDestination,
   LegalAction,
   ManaSourceInfo,
   PursuitTarget,
@@ -36,6 +37,12 @@ export interface SiteActionInfo {
   buySpellActions: { cardId: string; offerIndex: number; manaColor: string; action: LegalAction }[];
   learnAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
   buyCityAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
+  learningAAActions: {
+    cardId: string;
+    offerIndex: number;
+    destination: LearningDestination;
+    action: LegalAction;
+  }[];
   canBurnMonastery: boolean;
   burnAction?: LegalAction;
   activateGladeActions: { replacePlayer: string | null; action: LegalAction }[];
@@ -69,6 +76,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     buySpellActions: [],
     learnAAActions: [],
     buyCityAAActions: [],
+    learningAAActions: [],
     canBurnMonastery: false,
     activateGladeActions: [],
     sealGraveyardActions: [],
@@ -155,6 +163,13 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
       info.buyCityAAActions.push({
         cardId: action.BuyCityAdvancedAction.card_id,
         offerIndex: action.BuyCityAdvancedAction.offer_index,
+        action,
+      });
+    } else if ("BuyLearningAdvancedAction" in action) {
+      info.learningAAActions.push({
+        cardId: action.BuyLearningAdvancedAction.card_id,
+        offerIndex: action.BuyLearningAdvancedAction.offer_index,
+        destination: action.BuyLearningAdvancedAction.destination,
         action,
       });
     } else if ("RecruitUnit" in action) {

@@ -496,6 +496,7 @@ pub fn enumerate_legal_actions_with_undo(
     enumerate_explores(state, player_idx, &mut actions);
     enumerate_challenges(state, player_idx, &mut actions);
     enumerate_site_actions(state, player_idx, &mut actions);
+    crate::commerce::enumerate_learning_advanced_actions(state, player_idx, &mut actions);
     enumerate_incantation_action(state, player_idx, &mut actions);
     enumerate_unit_actions(state, player_idx, &mut actions);
     enumerate_pvp_initiations(state, player_idx, &mut actions);

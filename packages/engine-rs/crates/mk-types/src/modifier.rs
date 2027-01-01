@@ -435,6 +435,7 @@ pub enum BurningShieldMode {
 
 /// Learning discount destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LearningDestination {
     Hand,
@@ -667,6 +668,15 @@ impl ModifierEffect {
                 "+1 {} Block per enemy ability, resistance, or attack color",
                 element.label()
             )),
+            ModifierEffect::LearningDiscount { cost, destination } => {
+                let dest = match destination {
+                    LearningDestination::Hand => "hand",
+                    LearningDestination::Discard => "discard pile",
+                };
+                Some(format!(
+                    "Pay {cost} Influence to gain an Advanced Action to {dest}"
+                ))
+            }
             _ => None,
         }
     }

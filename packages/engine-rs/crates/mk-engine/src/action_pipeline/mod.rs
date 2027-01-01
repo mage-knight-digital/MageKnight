@@ -815,6 +815,17 @@ fn dispatch_action(
         LegalAction::BuyCityAdvancedActionFromDeck => {
             sites::apply_buy_city_aa_from_deck(state, player_idx)
         }
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            offer_index,
+            destination,
+        } => sites::apply_buy_learning_advanced_action(
+            state,
+            player_idx,
+            card_id,
+            *offer_index,
+            *destination,
+        ),
         LegalAction::AddEliteToOffer => sites::apply_add_elite_to_offer(state, player_idx),
         LegalAction::AddRegularUnitToOffer => {
             sites::apply_add_regular_unit_to_offer(state, player_idx)
@@ -962,6 +973,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::BuyLearningAdvancedAction { .. }
         | LegalAction::AddEliteToOffer
         | LegalAction::AddRegularUnitToOffer
         | LegalAction::UseFactionToken { .. }
@@ -1098,6 +1110,7 @@ fn action_commits_turn(state: &GameState, player_idx: usize, action: &LegalActio
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::BuyLearningAdvancedAction { .. }
         | LegalAction::AddEliteToOffer
         | LegalAction::AddRegularUnitToOffer
         | LegalAction::UseFactionToken { .. }

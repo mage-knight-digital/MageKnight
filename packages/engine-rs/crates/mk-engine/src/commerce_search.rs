@@ -578,6 +578,7 @@ fn action_priority(action: &LegalAction) -> u32 {
         LegalAction::RecruitUnit { .. } => 5,
         LegalAction::BuyCityAdvancedAction { .. } => 5,
         LegalAction::BuyCityAdvancedActionFromDeck => 5,
+        LegalAction::BuyLearningAdvancedAction { .. } => 5,
         LegalAction::BuyArtifact => 5,
         LegalAction::AddEliteToOffer | LegalAction::AddRegularUnitToOffer => 6,
         // Choices/selections
@@ -610,6 +611,7 @@ fn action_weight(action: &LegalAction) -> u32 {
         LegalAction::RecruitUnit { .. } => 15,
         LegalAction::BuyCityAdvancedAction { .. } => 15,
         LegalAction::BuyCityAdvancedActionFromDeck => 15,
+        LegalAction::BuyLearningAdvancedAction { .. } => 15,
         LegalAction::BuyArtifact => 15,
         LegalAction::AddEliteToOffer | LegalAction::AddRegularUnitToOffer => 10,
         // Card plays for influence

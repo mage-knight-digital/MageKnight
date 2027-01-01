@@ -18,7 +18,7 @@ use mk_types::enums::{BasicManaColor, GamePhase, RecruitSite, RoundPhase, SiteTy
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, ModifierId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::modifier::{LearningDestination, ModifierEffect, RuleOverride};
 use mk_types::state::{
     GameState, PlayerFlags, PlayerState, PlayerUnit, Site, VolkareCoopPhase,
 };
@@ -759,6 +759,116 @@ pub(crate) fn validate_buy_city_advanced_action(
     Ok(OfferCardPurchasePlan {
         offer_index,
         influence_cost: CITY_AA_PURCHASE_COST,
+    })
+}
+
+/// Validated plan for `BuyLearningAdvancedAction`.
+pub(crate) struct LearningPurchasePlan {
+    pub(crate) offer_index: usize,
+    pub(crate) influence_cost: u32,
+    pub(crate) destination: LearningDestination,
+    pub(crate) modifier_id: ModifierId,
+}
+
+/// Whether `player_idx` currently has any active `LearningDiscount` modifier.
+pub(crate) fn has_active_learning_discount(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, ModifierEffect::LearningDiscount { .. })
+            && crate::modifiers::modifier_applies_to_player(m, player_id)
+    })
+}
+
+fn can_use_learning_discount_now(state: &GameState, player_idx: usize) -> Result<(), String> {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+    {
+        return Err("BuyLearningAA: not during player turns".into());
+    }
+    if !crate::legal_actions::is_active_player(state, player_idx) {
+        return Err("BuyLearningAA: not active player".into());
+    }
+    if crate::pvp::is_in_any_combat(state) {
+        return Err("BuyLearningAA: cannot buy during combat".into());
+    }
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::IS_RESTING | PlayerFlags::HAS_RESTED_THIS_TURN | PlayerFlags::KNOCKED_OUT,
+    ) {
+        return Err("BuyLearningAA: cannot buy while resting or knocked out".into());
+    }
+    if player.maze_entry.is_some() {
+        return Err("BuyLearningAA: cannot buy during maze entry".into());
+    }
+    Ok(())
+}
+
+/// Enumerate deduplicated `BuyLearningAdvancedAction` actions for `player_idx`.
+pub(crate) fn enumerate_learning_advanced_actions(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    if state.offers.advanced_actions.is_empty()
+        || can_use_learning_discount_now(state, player_idx).is_err()
+    {
+        return;
+    }
+    let raw_influence = state.players[player_idx].influence_points;
+    for destination in [LearningDestination::Discard, LearningDestination::Hand] {
+        if crate::modifiers::find_learning_discount_modifier(
+            state,
+            player_idx,
+            destination,
+            Some(raw_influence),
+        )
+        .is_some()
+        {
+            for (offer_index, card_id) in state.offers.advanced_actions.iter().enumerate() {
+                actions.push(LegalAction::BuyLearningAdvancedAction {
+                    card_id: card_id.clone(),
+                    offer_index,
+                    destination,
+                });
+            }
+        }
+    }
+}
+
+/// Validate `BuyLearningAdvancedAction` before mutating state or undo stack.
+pub(crate) fn validate_buy_learning_advanced_action(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+    destination: LearningDestination,
+) -> Result<LearningPurchasePlan, String> {
+    can_use_learning_discount_now(state, player_idx)?;
+
+    if state.offers.advanced_actions.get(offer_index) != Some(card_id) {
+        return Err(format!(
+            "BuyLearningAA: card '{}' not found in advanced action offer at index {}",
+            card_id.as_str(),
+            offer_index
+        ));
+    }
+
+    let raw_influence = state.players[player_idx].influence_points;
+    let Some((modifier_id, influence_cost)) = crate::modifiers::find_learning_discount_modifier(
+        state,
+        player_idx,
+        destination,
+        Some(raw_influence),
+    ) else {
+        return Err("BuyLearningAA: no affordable matching LearningDiscount modifier active".into());
+    };
+
+    Ok(LearningPurchasePlan {
+        offer_index,
+        influence_cost,
+        destination,
+        modifier_id,
     })
 }
 

@@ -252,6 +252,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::LearnAdvancedAction { .. } => "normal.site.buy_aa",
         LegalAction::BuyArtifact => "normal.site.buy_artifact",
         LegalAction::BuyCityAdvancedAction { .. } => "normal.site.buy_city_aa",
+        // WHY: Reuse existing SOURCE_VOCAB entry to keep FEATURE_VOCABULARY_VERSION = 30.
+        LegalAction::BuyLearningAdvancedAction { .. } => "normal.site.buy_city_aa",
         LegalAction::BuyCityAdvancedActionFromDeck => "normal.site.buy_city_aa_deck",
         LegalAction::AddEliteToOffer => "normal.site.add_elite_to_offer",
         LegalAction::AddRegularUnitToOffer => crate::vocab::SOURCE_ADD_REGULAR_UNIT_TO_OFFER,
@@ -681,6 +683,16 @@ mod tests {
                 offer_index: 0,
             },
             LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Discard,
+            },
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Hand,
+            },
             LegalAction::AddEliteToOffer,
             LegalAction::AddRegularUnitToOffer,
             LegalAction::PursueStragglers {

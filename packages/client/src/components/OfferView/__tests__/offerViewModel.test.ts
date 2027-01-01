@@ -402,5 +402,85 @@ describe("offerViewModel", () => {
       cards[1]?.onAcquire?.();
       expect(sent).toEqual([bondsOnlyPeasants]);
     });
+
+    it("surfaces LearningDiscount Discard/Hand labels on non-site hexes and coexists with Green City", () => {
+      const player = createMinimalPlayer({ pending: null });
+      const learnDiscard: LegalAction = {
+        BuyLearningAdvancedAction: {
+          card_id: "agility",
+          offer_index: 0,
+          destination: "discard",
+        },
+      };
+      const learnHand: LegalAction = {
+        BuyLearningAdvancedAction: {
+          card_id: "ambush",
+          offer_index: 1,
+          destination: "hand",
+        },
+      };
+      const state = createMinimalState({
+        players: [player],
+        offers: {
+          units: [],
+          spells: [],
+          advancedActions: ["agility", "ambush"],
+          monasteryAdvancedActions: [],
+        },
+      });
+      const sent: LegalAction[] = [];
+      const aaCards = buildOfferPaneCards(
+        OFFER_PANE_ADVANCED_ACTIONS,
+        state,
+        [learnDiscard, learnHand],
+        (a) => sent.push(a),
+      );
+
+      expect(aaCards[0]).toMatchObject({
+        id: "agility",
+        canAcquire: true,
+        acquireLabel: "Learn for 6 Influence (Discard)",
+      });
+      expect(aaCards[0]?.acquireOptions).toBeUndefined();
+      aaCards[0]?.onAcquire?.();
+
+      expect(aaCards[1]).toMatchObject({
+        id: "ambush",
+        canAcquire: true,
+        acquireLabel: "Learn for 9 Influence (Hand)",
+      });
+      expect(aaCards[1]?.acquireOptions).toBeUndefined();
+      aaCards[1]?.onAcquire?.();
+      expect(sent).toEqual([learnDiscard, learnHand]);
+
+      // Coexistence: Green City + Learning Discard + Learning Hand on the same offer card.
+      const buyCity: LegalAction = {
+        BuyCityAdvancedAction: { card_id: "agility", offer_index: 0 },
+      };
+      const learnHandSlot0: LegalAction = {
+        BuyLearningAdvancedAction: {
+          card_id: "agility",
+          offer_index: 0,
+          destination: "hand",
+        },
+      };
+      const combined = buildOfferPaneCards(
+        OFFER_PANE_ADVANCED_ACTIONS,
+        state,
+        [buyCity, learnDiscard, learnHandSlot0],
+        () => {},
+      );
+      expect(combined[0]).toMatchObject({
+        id: "agility",
+        canAcquire: true,
+        acquireLabel: "Learn: 6 (City) / 6 (Discard) / 9 (Hand)",
+      });
+      expect(combined[0]?.acquireOptions?.map((o) => o.action)).toEqual([
+        buyCity,
+        learnDiscard,
+        learnHandSlot0,
+      ]);
+      expect(combined[0]?.onAcquire).toBeUndefined();
+    });
   });
 });

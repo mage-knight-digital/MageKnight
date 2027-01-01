@@ -2371,3 +2371,628 @@ fn charm_basic_respects_is_interacting_flag_in_combat_village_and_volkares_camp(
         other => panic!("Expected 5-option Choice at Volkare's Camp interaction, got {other:?}"),
     }
 }
+
+#[test]
+fn learning_basic_playable_in_wilderness_at_x_space() {
+    use mk_data::cards::{CARD_LEARNING, CARD_MARCH, CARD_PROMISE, CARD_RAGE};
+    use mk_types::modifier::LearningDestination;
+
+    let mut state = setup_playing_game(vec![CARD_LEARNING, CARD_PROMISE, CARD_MARCH, CARD_RAGE]);
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY), CardId::from(CARD_HEROIC_TALE)];
+    state.decks.advanced_action_deck = vec![CardId::from(CARD_MAXIMAL_EFFECT)];
+    let player = &mut state.players[0];
+    player.position = Some(coord);
+    player.reputation = mk_data::sites::X_SPACE_REPUTATION;
+    player.flags.remove(PlayerFlags::IS_INTERACTING);
+
+    // Before Learning is played: Promise (pure Influence) and sideways Influence are suppressed.
+    let before = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(
+        before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_LEARNING
+        )),
+        "Learning basic must be playable outside site interaction even at X-space reputation"
+    );
+    assert!(
+        !before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PROMISE
+        )),
+        "Pure-Influence Promise must remain suppressed before Learning is active"
+    );
+    assert!(
+        !before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Influence,
+                ..
+            }
+        )),
+        "Sideways Influence must remain suppressed before Learning is active"
+    );
+
+    // Play Learning basic (+2 Inf, LearningDiscount(6, Discard)).
+    let mut undo = UndoStack::new();
+    let learning_idx = state.players[0]
+        .hand
+        .iter()
+        .position(|c| c.as_str() == CARD_LEARNING)
+        .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: learning_idx,
+            card_id: CardId::from(CARD_LEARNING),
+        },
+        epoch,
+    )
+    .expect("Play Learning basic");
+    assert_eq!(state.players[0].influence_points, 2);
+
+    // With LearningDiscount active on Plains: pure-Influence Promise and both sideways Move+Influence appear.
+    let mid = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(
+        mid.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PROMISE
+        )),
+        "Pure-Influence Promise must unlock while LearningDiscount is active"
+    );
+    assert!(
+        mid.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Move,
+                ..
+            }
+        )),
+        "Sideways Move must coexist with sideways Influence while LearningDiscount is active"
+    );
+    assert!(
+        mid.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                sideways_as: SidewaysAs::Influence,
+                ..
+            }
+        )),
+        "Sideways Influence must unlock while LearningDiscount is active"
+    );
+
+    // Play Promise basic (+2 Inf) and two cards sideways as Influence (+2 Inf) -> reach 6 Influence.
+    for (card_id, is_sideways) in [(CARD_PROMISE, false), (CARD_MARCH, true), (CARD_RAGE, true)] {
+        let idx = state.players[0]
+            .hand
+            .iter()
+            .position(|c| c.as_str() == card_id)
+            .unwrap();
+        let action = if is_sideways {
+            LegalAction::PlayCardSideways {
+                hand_index: idx,
+                card_id: CardId::from(card_id),
+                sideways_as: SidewaysAs::Influence,
+            }
+        } else {
+            LegalAction::PlayCardBasic {
+                hand_index: idx,
+                card_id: CardId::from(card_id),
+            }
+        };
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &action, epoch).unwrap();
+    }
+    assert_eq!(state.players[0].influence_points, 6);
+
+    let ready = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let buy_action = LegalAction::BuyLearningAdvancedAction {
+        card_id: CardId::from(CARD_AGILITY),
+        offer_index: 0,
+        destination: LearningDestination::Discard,
+    };
+    assert!(
+        ready.actions.contains(&buy_action),
+        "BuyLearningAdvancedAction (Discard) must be enumerated at 6 raw Influence even at X-space"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy_action, epoch)
+        .expect("BuyLearningAdvancedAction must succeed");
+
+    let p = &state.players[0];
+    assert_eq!(p.influence_points, 0);
+    assert!(p.discard.contains(&CardId::from(CARD_AGILITY)));
+    assert!(!p.hand.contains(&CardId::from(CARD_AGILITY)));
+    assert_eq!(
+        state.offers.advanced_actions,
+        vec![CardId::from(CARD_MAXIMAL_EFFECT), CardId::from(CARD_HEROIC_TALE)],
+        "Offer slot 0 must replenish from top of AA deck"
+    );
+    assert!(state.decks.advanced_action_deck.is_empty());
+    assert!(!crate::commerce::has_active_learning_discount(&state, 0));
+    assert!(!p.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+    assert!(!p.flags.contains(PlayerFlags::MOVEMENT_ENDED_THIS_TURN));
+    assert!(
+        !undo.can_undo(),
+        "BuyLearningAdvancedAction must set an Undo checkpoint"
+    );
+
+    // After modifier is consumed, pure-Influence cards and sideways Influence disappear again.
+    state.players[0].hand.push(CardId::from(CARD_PROMISE));
+    let after = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(!after.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_PROMISE
+    )));
+    assert!(!after.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardSideways {
+            sideways_as: SidewaysAs::Influence,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn learning_powered_places_aa_in_hand_and_is_playable_same_turn() {
+    use mk_data::cards::CARD_LEARNING;
+    use mk_types::modifier::LearningDestination;
+
+    let mut state = setup_playing_game(vec![CARD_LEARNING]);
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    state.players[0].position = Some(coord);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_LEARNING),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .expect("Play Learning powered with white mana");
+    assert_eq!(state.players[0].influence_points, 4);
+
+    // Top up to 9 Influence and buy Agility to hand.
+    state.players[0].influence_points = 9;
+    let buy = LegalAction::BuyLearningAdvancedAction {
+        card_id: CardId::from(CARD_AGILITY),
+        offer_index: 0,
+        destination: LearningDestination::Hand,
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &buy, epoch).unwrap();
+
+    assert_eq!(state.players[0].influence_points, 0);
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_AGILITY)));
+    assert!(!state.players[0].discard.contains(&CardId::from(CARD_AGILITY)));
+
+    let post = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(
+        post.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_AGILITY
+        )),
+        "AA gained to hand via powered Learning must be immediately playable on the same turn"
+    );
+}
+
+fn push_learning_discount(
+    state: &mut GameState,
+    cost: u32,
+    destination: mk_types::modifier::LearningDestination,
+) {
+    let player_id = state.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        state,
+        0,
+        "test_learning",
+        ModifierSource::Card {
+            card_id: CardId::from(mk_data::cards::CARD_LEARNING),
+            player_id,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::LearningDiscount { cost, destination },
+    );
+}
+
+#[test]
+fn learning_once_per_turn_and_maximal_effect_deduplication() {
+    use mk_types::modifier::LearningDestination;
+
+    let mut state = setup_playing_game(vec![]);
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    state.players[0].influence_points = 18;
+    state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY), CardId::from(CARD_HEROIC_TALE)];
+
+    // Single LearningDiscount(6, Discard) allows exactly one purchase even with 18 Influence.
+    push_learning_discount(&mut state, 6, LearningDestination::Discard);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BuyLearningAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+            destination: LearningDestination::Discard,
+        },
+        epoch,
+    )
+    .unwrap();
+    let after_one = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(
+        !after_one
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })),
+        "Single LearningDiscount must be consumed after one purchase"
+    );
+
+    // Maximal Effect basic on Learning: 3× LearningDiscount(6, Discard) deduplicates enumeration
+    // and consumes exactly 1 modifier per purchase.
+    state.players[0].influence_points = 18;
+    state.offers.advanced_actions = vec![
+        CardId::from(CARD_AGILITY),
+        CardId::from(CARD_HEROIC_TALE),
+        CardId::from(CARD_CALL_TO_ARMS),
+    ];
+    for _ in 0..3 {
+        push_learning_discount(&mut state, 6, LearningDestination::Discard);
+    }
+    let enumerated = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let learning_buys: Vec<_> = enumerated
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. }))
+        .collect();
+    assert_eq!(
+        learning_buys.len(),
+        3,
+        "3 identical LearningDiscount modifiers must deduplicate to 1 action per offer slot"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BuyLearningAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+            destination: LearningDestination::Discard,
+        },
+        epoch,
+    )
+    .unwrap();
+    let remaining = state
+        .active_modifiers
+        .iter()
+        .filter(|m| matches!(m.effect, ModifierEffect::LearningDiscount { .. }))
+        .count();
+    assert_eq!(remaining, 2, "Purchase must consume exactly 1 matching modifier");
+}
+
+#[test]
+fn learning_coexists_with_hand_discard_and_green_city_without_reputation_bonus() {
+    use mk_types::modifier::LearningDestination;
+
+    // Part A: Reputation +5 at a Village does NOT subsidize Learning or set REPUTATION_BONUS_APPLIED_THIS_TURN.
+    let mut rep_state = setup_playing_game(vec![]);
+    let village_coord = place_site(&mut rep_state, SiteType::Village, false, None, None, vec![]);
+    rep_state.players[0].position = Some(village_coord);
+    rep_state.players[0].reputation = 5; // +2 bonus
+    rep_state.players[0].influence_points = 4; // 4 + 2 would be 6 if reputation applied
+    rep_state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    push_learning_discount(&mut rep_state, 6, LearningDestination::Discard);
+    let low_inf = crate::legal_actions::enumerate_legal_actions(&rep_state, 0);
+    assert!(
+        !low_inf
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })),
+        "Reputation +5 bonus must NOT subsidize Learning at raw influence 4"
+    );
+
+    rep_state.players[0].influence_points = 6;
+    rep_state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let mut undo = UndoStack::new();
+    let epoch = rep_state.action_epoch;
+    apply_legal_action(
+        &mut rep_state,
+        &mut undo,
+        0,
+        &LegalAction::BuyLearningAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+            destination: LearningDestination::Discard,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        !rep_state.players[0]
+            .flags
+            .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
+        "Learning must NOT apply or mark REPUTATION_BONUS_APPLIED_THIS_TURN"
+    );
+
+    // Part B: Simultaneous Green City + Basic Learning (Discard) + Powered Learning (Hand).
+    let mut state = setup_playing_game(vec![]);
+    let city_coord = place_site(
+        &mut state,
+        SiteType::City,
+        true,
+        None,
+        Some(BasicManaColor::Green),
+        vec![],
+    );
+    state.players[0].position = Some(city_coord);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 12;
+    state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    for (cost, dest) in [
+        (6, LearningDestination::Discard),
+        (9, LearningDestination::Hand),
+    ] {
+        push_learning_discount(&mut state, cost, dest);
+    }
+
+    let actions = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(actions.actions.contains(&LegalAction::BuyCityAdvancedAction {
+        card_id: CardId::from(CARD_AGILITY),
+        offer_index: 0,
+    }));
+    assert!(actions.actions.contains(&LegalAction::BuyLearningAdvancedAction {
+        card_id: CardId::from(CARD_AGILITY),
+        offer_index: 0,
+        destination: LearningDestination::Discard,
+    }));
+    assert!(actions.actions.contains(&LegalAction::BuyLearningAdvancedAction {
+        card_id: CardId::from(CARD_AGILITY),
+        offer_index: 0,
+        destination: LearningDestination::Hand,
+    }));
+
+    // Execute Hand purchase — must consume only the Hand modifier and leave Discard modifier intact.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::BuyLearningAdvancedAction {
+            card_id: CardId::from(CARD_AGILITY),
+            offer_index: 0,
+            destination: LearningDestination::Hand,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].hand.contains(&CardId::from(CARD_AGILITY)));
+    assert!(!state.players[0].flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+    let remaining_dests: Vec<_> = state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match m.effect {
+            ModifierEffect::LearningDiscount { destination, .. } => Some(destination),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(remaining_dests, vec![LearningDestination::Discard]);
+}
+
+#[test]
+fn learning_blocked_on_empty_offer_resting_and_combat() {
+    use mk_data::cards::CARD_LEARNING;
+    use mk_types::modifier::LearningDestination;
+
+    let mut state = setup_playing_game(vec![CARD_LEARNING]);
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    state.players[0].influence_points = 10;
+    push_learning_discount(&mut state, 6, LearningDestination::Discard);
+
+    // Empty AA offer.
+    state.offers.advanced_actions.clear();
+    let empty = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(!empty
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })));
+
+    // Restore offer, test resting / has-rested.
+    state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    state.players[0].flags.insert(PlayerFlags::IS_RESTING);
+    let resting = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(!resting
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })));
+    state.players[0].flags.remove(PlayerFlags::IS_RESTING);
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::HAS_RESTED_THIS_TURN);
+    let has_rested = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(!has_rested
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })));
+    state.players[0]
+        .flags
+        .remove(PlayerFlags::HAS_RESTED_THIS_TURN);
+
+    // Combat guard: neither Learning card nor BuyLearningAdvancedAction legal in Attack/RangedSiege.
+    let mut combat_state = setup_combat_game(&[ENEMY_PROWLERS]);
+    combat_state.players[0].hand = vec![CardId::from(CARD_LEARNING)];
+    combat_state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    combat_state.players[0].influence_points = 10;
+    combat_state.offers.advanced_actions = vec![CardId::from(CARD_AGILITY)];
+    push_learning_discount(&mut combat_state, 6, LearningDestination::Discard);
+    let in_combat = crate::legal_actions::enumerate_legal_actions(&combat_state, 0);
+    assert!(!in_combat
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::BuyLearningAdvancedAction { .. })));
+    assert!(
+        !in_combat.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_LEARNING
+        )),
+        "Learning must be dominated in combat without InfluenceCardsInCombat"
+    );
+}
+
+#[test]
+fn learning_unlocks_influence_choices_discard_for_bonus_and_skills_outside_interaction() {
+    use mk_data::cards::{CARD_IMPROVISATION, CARD_MARCH};
+    use mk_data::skills::SKILL_ARYTHEA_DARK_NEGOTIATION;
+    use mk_types::effect::CardEffect;
+    use mk_types::modifier::LearningDestination;
+    use mk_types::pending::{ChoiceResolution, PendingChoice, PendingDiscardForBonus};
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let coord = HexCoord { q: 77, r: 77 };
+    state.map.hexes.insert(
+        coord.key(),
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        },
+    );
+    state.players[0].position = Some(coord);
+    state.players[0].flags.remove(PlayerFlags::IS_INTERACTING);
+    state.players[0]
+        .skills
+        .push(mk_types::ids::SkillId::from(SKILL_ARYTHEA_DARK_NEGOTIATION));
+
+    // Before Learning: Dark Negotiation is suppressed outside interaction.
+    let before = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(!before.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_NEGOTIATION
+    )));
+
+    // Activate LearningDiscount(6, Discard).
+    push_learning_discount(&mut state, 6, LearningDestination::Discard);
+
+    // 1. Influence-only skill unlocked.
+    let with_skill = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(with_skill.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_DARK_NEGOTIATION
+    )));
+
+    // 2. Pending Choice GainInfluence option unlocked.
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_MARCH)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![
+            CardEffect::GainMove { amount: 2 },
+            CardEffect::GainInfluence { amount: 2 },
+        ],
+        continuation: Vec::new(),
+        resolution: ChoiceResolution::Standard,
+        movement_bonus_applied: false,
+    }));
+    let with_choice = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(with_choice
+        .actions
+        .contains(&LegalAction::ResolveChoice { choice_index: 1 }));
+
+    // 3. DiscardForBonus (Improvisation) GainInfluence option unlocked.
+    state.players[0].pending.active = Some(ActivePending::DiscardForBonus(PendingDiscardForBonus {
+        source_card_id: CardId::from(CARD_IMPROVISATION),
+        choice_options: vec![
+            CardEffect::GainMove { amount: 3 },
+            CardEffect::GainInfluence { amount: 3 },
+        ],
+        bonus_per_card: 2,
+        max_discards: 1,
+        discard_filter: DiscardForBonusFilter::AnyMaxOneWound,
+    }));
+    let with_dfb = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    assert!(with_dfb.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::ResolveDiscardForBonus {
+            choice_index: 1,
+            ..
+        }
+    )));
+}

@@ -286,6 +286,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::LearnAdvancedAction { .. } => "LEARN_ADVANCED_ACTION",
         LegalAction::BuyArtifact => "BUY_ARTIFACT",
         LegalAction::BuyCityAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
+        // WHY: Reuse existing ACTION_TYPE_VOCAB entry to keep FEATURE_VOCABULARY_VERSION = 30
+        // (same pattern as RemoveTactic above). Destination and cost are encoded in scalars.
+        LegalAction::BuyLearningAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
         LegalAction::BuyCityAdvancedActionFromDeck => "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
         LegalAction::AddRegularUnitToOffer => ACTION_ADD_REGULAR_UNIT_TO_OFFER,
@@ -996,6 +999,31 @@ fn populate_action_features(
             entities.card_id = CARD_VOCAB.encode(card_id.as_str());
             scalars[SLOT_HAS_CARD] = 1.0;
             scalars[SLOT_COST] = scale(CITY_AA_PURCHASE_COST as f32, 10.0);
+        }
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            destination,
+            ..
+        } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            let (default_cost, dest_flag) = match destination {
+                mk_types::modifier::LearningDestination::Discard => (CITY_AA_PURCHASE_COST, 0.0),
+                mk_types::modifier::LearningDestination::Hand => (9, 1.0),
+            };
+            let cost = mk_engine::modifiers::find_learning_discount_modifier(
+                state,
+                player_idx,
+                *destination,
+                None,
+            )
+            .map_or(default_cost, |(_, c)| c);
+            scalars[SLOT_COST] = scale(cost as f32, 10.0);
+            // Separate Discard (is_basic=1, choice=0.2) and Hand (is_powered=1, choice=0.4)
+            // from Green City BuyCityAdvancedAction (all 0).
+            scalars[SLOT_IS_BASIC] = 1.0 - dest_flag;
+            scalars[SLOT_IS_POWERED] = dest_flag;
+            scalars[SLOT_CHOICE_INDEX] = scale(1.0 + dest_flag, 5.0);
         }
         LegalAction::BuyArtifact => {
             scalars[SLOT_COST] = scale(CITY_ARTIFACT_PURCHASE_COST as f32, 10.0);
@@ -2376,6 +2404,16 @@ mod tests {
             LegalAction::BuyArtifact,
             LegalAction::BuyCityAdvancedAction { card_id: card.clone(), offer_index: 0 },
             LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Discard,
+            },
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Hand,
+            },
             LegalAction::AddEliteToOffer,
             LegalAction::AddRegularUnitToOffer,
             LegalAction::PursueStragglers {
@@ -4472,6 +4510,18 @@ mod tests {
                 LegalAction::BuyCityAdvancedAction { card_id: c2, .. },
             ) => c1 == c2,
             (
+                LegalAction::BuyLearningAdvancedAction {
+                    card_id: c1,
+                    destination: d1,
+                    ..
+                },
+                LegalAction::BuyLearningAdvancedAction {
+                    card_id: c2,
+                    destination: d2,
+                    ..
+                },
+            ) => c1 == c2 && d1 == d2,
+            (
                 LegalAction::RecruitUnit { unit_id: u1, influence_cost: c1, use_bonds_of_loyalty: b1, .. },
                 LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, .. },
             ) => u1 == u2 && c1 == c2 && b1 == b2,
@@ -4564,5 +4614,41 @@ mod tests {
                     });
             }
         }
+    }
+
+    #[test]
+    fn buy_learning_aa_reuses_city_vocab_with_distinct_scalars() {
+        use mk_data::cards::CARD_AGILITY;
+        use mk_types::ids::CardId;
+        use mk_types::modifier::LearningDestination;
+
+        let state = mk_engine::setup::create_solo_game(42, Hero::Arythea);
+        let card = CardId::from(CARD_AGILITY);
+        let city = LegalAction::BuyCityAdvancedAction {
+            card_id: card.clone(),
+            offer_index: 0,
+        };
+        let discard = LegalAction::BuyLearningAdvancedAction {
+            card_id: card.clone(),
+            offer_index: 0,
+            destination: LearningDestination::Discard,
+        };
+        let hand = LegalAction::BuyLearningAdvancedAction {
+            card_id: card,
+            offer_index: 0,
+            destination: LearningDestination::Hand,
+        };
+        let encoded = encode_actions(&state, 0, &[city, discard, hand]);
+        assert_eq!(encoded[0].action_type_id, encoded[1].action_type_id);
+        assert_eq!(encoded[1].action_type_id, encoded[2].action_type_id);
+        assert_eq!(encoded[0].source_id, encoded[1].source_id);
+        assert_eq!(encoded[1].source_id, encoded[2].source_id);
+        assert!((encoded[0].scalars[SLOT_COST] - 0.6).abs() < 1e-6);
+        assert!((encoded[1].scalars[SLOT_COST] - 0.6).abs() < 1e-6);
+        assert!((encoded[2].scalars[SLOT_COST] - 0.9).abs() < 1e-6);
+        assert_ne!(encoded[0].scalars[SLOT_CHOICE_INDEX], encoded[1].scalars[SLOT_CHOICE_INDEX]);
+        assert_ne!(encoded[1].scalars[SLOT_CHOICE_INDEX], encoded[2].scalars[SLOT_CHOICE_INDEX]);
+        assert_ne!(encoded[0].scalars[SLOT_IS_BASIC], encoded[1].scalars[SLOT_IS_BASIC]);
+        assert_ne!(encoded[1].scalars[SLOT_IS_POWERED], encoded[2].scalars[SLOT_IS_POWERED]);
     }
 }

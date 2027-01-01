@@ -233,6 +233,7 @@ impl UndoPolicy {
             | LegalAction::BuyArtifact
             | LegalAction::BuyCityAdvancedAction { .. }
             | LegalAction::BuyCityAdvancedActionFromDeck
+            | LegalAction::BuyLearningAdvancedAction { .. }
             | LegalAction::AddEliteToOffer
             | LegalAction::AddRegularUnitToOffer
             | LegalAction::SelectArtifact { .. }
