@@ -36,12 +36,8 @@ pub(super) fn apply_resolve_choice(
         let color = colors[choice_index];
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
-        if state.players[player_idx].end_turn_step != EndTurnStage::Start {
-            undo_stack.set_checkpoint();
-            return turn_flow::end_turn_result_to_apply(
-                end_turn::end_turn(state, player_idx),
-                state,
-            );
+        if let Some(res) = super::sites::resume_end_turn_if_active(state, player_idx, undo_stack) {
+            return res;
         }
         return Ok(ApplyResult {
             needs_reenumeration: true,

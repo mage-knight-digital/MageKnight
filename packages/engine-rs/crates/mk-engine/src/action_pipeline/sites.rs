@@ -1696,15 +1696,16 @@ pub(super) fn apply_select_reward(
 // Site reward queueing & promotion
 // =============================================================================
 
-/// Defer combat-earned rewards until `EndTurnStage::CombatRewards` so end-of-turn
-/// level-up Command tokens unlock before Unit rewards and gained cards cannot be
-/// drawn on the same turn. `SiteReward::Fame` is granted immediately so it feeds
-/// end-of-turn level-ups.
-pub(crate) fn defer_combat_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+fn route_site_reward(
+    state: &mut GameState,
+    player_idx: usize,
+    reward: SiteReward,
+    always_defer: bool,
+) {
     match reward {
         SiteReward::Compound { rewards } => {
             for sub in rewards {
-                defer_combat_reward(state, player_idx, sub);
+                route_site_reward(state, player_idx, sub, always_defer);
             }
         }
         SiteReward::Fame { amount } => {
@@ -1718,33 +1719,7 @@ pub(crate) fn defer_combat_reward(state: &mut GameState, player_idx: usize, rewa
         | SiteReward::Spell { .. }
         | SiteReward::AdvancedAction { .. }
         | SiteReward::Unit => {
-            push_deferred_reward(&mut state.players[player_idx], reward);
-        }
-    }
-}
-
-/// Queue a site reward for the player. Auto-grants immediate rewards when no active
-/// pending exists, or defers rewards until the current active pending resolves.
-pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
-    match reward {
-        SiteReward::Compound { rewards } => {
-            // Flatten compound rewards — process each sub-reward in order
-            for sub in rewards {
-                queue_site_reward(state, player_idx, sub);
-            }
-        }
-        SiteReward::Fame { amount } => {
-            crate::fame::award_fame(state, player_idx, amount);
-        }
-        SiteReward::CrystalRoll { .. }
-        | SiteReward::CrystalChoice { .. }
-        | SiteReward::AllBasicCrystals
-        | SiteReward::DungeonRoll
-        | SiteReward::Artifact { .. }
-        | SiteReward::Spell { .. }
-        | SiteReward::AdvancedAction { .. }
-        | SiteReward::Unit => {
-            if state.players[player_idx].pending.active.is_some() {
+            if always_defer || state.players[player_idx].pending.active.is_some() {
                 push_deferred_reward(&mut state.players[player_idx], reward);
             } else {
                 activate_or_resolve_site_reward(state, player_idx, reward);
@@ -1754,6 +1729,20 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             }
         }
     }
+}
+
+/// Defer combat-earned rewards until `EndTurnStage::CombatRewards` so end-of-turn
+/// level-up Command tokens unlock before Unit rewards and gained cards cannot be
+/// drawn on the same turn. `SiteReward::Fame` is granted immediately so it feeds
+/// end-of-turn level-ups.
+pub(crate) fn defer_combat_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    route_site_reward(state, player_idx, reward, true);
+}
+
+/// Queue a site reward for the player. Auto-grants immediate rewards when no active
+/// pending exists, or defers rewards until the current active pending resolves.
+pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    route_site_reward(state, player_idx, reward, false);
 }
 
 fn push_deferred_reward(player: &mut PlayerState, reward: SiteReward) {
@@ -1783,13 +1772,8 @@ fn pop_next_deferred_reward(player: &mut PlayerState) -> Option<SiteReward> {
 
 fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
     match reward {
-        SiteReward::Compound { rewards } => {
-            for sub in rewards {
-                queue_site_reward(state, player_idx, sub);
-            }
-        }
-        SiteReward::Fame { amount } => {
-            crate::fame::award_fame(state, player_idx, amount);
+        SiteReward::Compound { .. } | SiteReward::Fame { .. } => {
+            route_site_reward(state, player_idx, reward, false);
         }
         SiteReward::AllBasicCrystals => {
             grant_all_basic_crystals(state, player_idx);
@@ -1887,6 +1871,10 @@ pub(crate) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
         if state.players[player_idx].end_turn_step == EndTurnStage::CombatRewards {
             if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
                 activate_or_resolve_site_reward(state, player_idx, reward);
+                // Process level-ups immediately after each deferred reward so an automatic
+                // CrystalRoll black die (or all-capped gold die) unlocks Command tokens before
+                // a subsequent Unit reward activates, or queues LevelUpRewards before draw-up.
+                crate::end_turn::process_level_ups_pub(state, player_idx);
                 continue;
             }
         }
@@ -1908,7 +1896,7 @@ pub(crate) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     }
 }
 
-fn resume_end_turn_if_active(
+pub(super) fn resume_end_turn_if_active(
     state: &mut GameState,
     player_idx: usize,
     undo_stack: &mut UndoStack,

@@ -3143,6 +3143,7 @@ fn ruins_victory_spell_reward_queues_deferred() {
         "Compound Spell + Crystals4 must not consume RNG"
     );
 
+    let hand_before = state.players[0].hand.len();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3158,9 +3159,10 @@ fn ruins_victory_spell_reward_queues_deferred() {
     .unwrap();
     assert!(state.players[0].pending.active.is_none());
     assert!(state.players[0].pending.deferred.is_empty());
-    assert!(
-        state.players[0].hand.iter().any(|c| c.as_str() == CARD_FIREBALL),
-        "Selected Spell placed on top of deck should be drawn during end-of-turn draw-up"
+    assert_eq!(
+        state.players[0].hand[hand_before].as_str(),
+        CARD_FIREBALL,
+        "Selected Spell must be placed on top of deck and drawn first during draw-up"
     );
     assert_eq!(
         state.players[0].crystals,
@@ -12085,20 +12087,20 @@ fn crystal_roll_black_die_level_up_applies_before_unit_reward_and_clears_overflo
     add_player_unit(&mut state, "u1", UNIT_PEASANTS);
     state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)];
 
-    // Find a seed whose first roll is Gold (4) and second roll is Black (5, +1 Fame).
-    let gold_then_black = (0..5000u32)
+    // Find a seed whose rolls are Gold (4), Red (0, automatic overflow), then Black (5, +1 Fame).
+    let gold_red_black = (0..10_000u32)
         .find(|&seed| {
             let mut rng = mk_types::rng::RngState::new(seed);
-            rng.next_int(0, 5) == 4 && rng.next_int(0, 5) == 5
+            rng.next_int(0, 5) == 4 && rng.next_int(0, 5) == 0 && rng.next_int(0, 5) == 5
         })
-        .expect("should find seed rolling Gold then Black");
-    state.rng = mk_types::rng::RngState::new(gold_then_black);
+        .expect("should find seed rolling Gold, Red, Black");
+    state.rng = mk_types::rng::RngState::new(gold_red_black);
 
     defer_combat_reward(
         &mut state,
         0,
         SiteReward::Compound {
-            rewards: vec![SiteReward::CrystalRoll { count: 2 }, SiteReward::Unit],
+            rewards: vec![SiteReward::CrystalRoll { count: 3 }, SiteReward::Unit],
         },
     );
     state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
@@ -12108,21 +12110,28 @@ fn crystal_roll_black_die_level_up_applies_before_unit_reward_and_clears_overflo
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
     assert!(matches!(
         state.players[0].pending.active,
-        Some(ActivePending::CrystalRollColorChoice { remaining_rolls: 1 })
+        Some(ActivePending::CrystalRollColorChoice { remaining_rolls: 2 })
     ));
 
-    // Choosing Red overflows into pure_mana; remaining roll hits Black (+1 Fame -> level 3).
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::ResolveCrystalRollColor {
-            color: BasicManaColor::Red,
-        },
-        epoch,
-    )
-    .unwrap();
+    // Pick uncapped Blue through legal enumeration; automatic Red roll creates overflow in
+    // pure_mana and automatic Black roll crosses level 3 before Unit choice opens.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ResolveCrystalRollColor {
+                color: BasicManaColor::Blue
+            }
+        )
+    });
+    assert_eq!(state.players[0].crystals.blue, 1);
+    assert!(
+        state
+            .players[0]
+            .pure_mana
+            .iter()
+            .any(|t| t.color == ManaColor::Red),
+        "Automatic Red roll at cap must produce overflow token before Unit choice"
+    );
     assert_eq!(state.players[0].fame, 8);
     assert_eq!(state.players[0].level, 3);
     assert_eq!(state.players[0].command_tokens, 2);
@@ -12134,19 +12143,15 @@ fn crystal_roll_black_die_level_up_applies_before_unit_reward_and_clears_overflo
         })
     ));
 
-    let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        0,
-        &LegalAction::SelectReward {
-            card_id: CardId::from(UNIT_SCOUTS),
-            reward_index: 0,
-            unit_id: Some(mk_types::ids::UnitId::from(UNIT_SCOUTS)),
-        },
-        epoch,
-    )
-    .unwrap();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::SelectReward {
+                unit_id: Some(uid),
+                ..
+            } if uid.as_str() == UNIT_SCOUTS
+        )
+    });
 
     assert_eq!(state.players[0].units.len(), 2);
     assert!(
@@ -12154,6 +12159,86 @@ fn crystal_roll_black_die_level_up_applies_before_unit_reward_and_clears_overflo
         "Overflow mana token gained during CombatRewards must not leak into the next turn"
     );
     assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn crystal_roll_black_first_level_up_applies_before_unit_reward_and_finishes_level_up() {
+    use mk_data::units::{UNIT_PEASANTS, UNIT_SCOUTS};
+
+    let black_seed = (0..1000u32)
+        .find(|&seed| mk_types::rng::RngState::new(seed).next_int(0, 5) == 5)
+        .expect("should find seed rolling Black first");
+
+    // 1. Black roll (no Gold pause) followed immediately by Unit reward unlocks Command slot first.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let stats_l2 = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].command_tokens = stats_l2.command_slots;
+        state.players[0].fame = 7; // 1 Fame below level 3 (threshold 8, 2 Command tokens).
+        state.players[0].units.clear();
+        add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+        state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)];
+        state.rng = mk_types::rng::RngState::new(black_seed);
+
+        defer_combat_reward(
+            &mut state,
+            0,
+            SiteReward::Compound {
+                rewards: vec![SiteReward::CrystalRoll { count: 1 }, SiteReward::Unit],
+            },
+        );
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].command_tokens, 2);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::SelectReward { unit_id: Some(uid), .. } if uid.as_str() == UNIT_SCOUTS
+            )),
+            "Black-first roll crossing level 3 must unlock direct Unit recruitment without disband"
+        );
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DisbandUnitForReward { .. }))
+        );
+    }
+
+    // 2. Black-only roll (no following choice) crossing level 4 still triggers LevelUpRewards.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.skills_enabled = true;
+        state.players[0].level = 3;
+        state.players[0].fame = 13; // 1 Fame below level 4 (threshold 14, skill + AA).
+        state.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+        state.players[0].remaining_hero_skills = vec![
+            SkillId::from(mk_data::skills::SKILL_ARYTHEA_DARK_PATHS),
+            SkillId::from(mk_data::skills::SKILL_ARYTHEA_BURNING_POWER),
+        ];
+        state.rng = mk_types::rng::RngState::new(black_seed);
+
+        defer_combat_reward(&mut state, 0, SiteReward::CrystalRoll { count: 1 });
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+        assert_eq!(state.players[0].fame, 14);
+        assert_eq!(state.players[0].level, 4);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(_))
+        ));
+    }
 }
 
 #[test]
