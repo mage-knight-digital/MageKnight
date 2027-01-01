@@ -183,6 +183,14 @@ pub fn apply_legal_action(
         );
     }
 
+    if !state.players[player_idx].pending.has_active()
+        && state.players[player_idx].pending.continuation.is_empty()
+    {
+        state.players[player_idx]
+            .flags
+            .remove(mk_types::state::PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
+    }
+
     if state.pvp_combat.as_ref().is_some_and(|p| {
         p.phase == mk_types::enums::PvpCombatPhase::DefenderAttendance
     }) {

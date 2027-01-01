@@ -102,7 +102,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
     }
 
     let chosen_effect = choice.options[choice_index].clone();
-    let source_card_id = choice.card_id.clone();
+    let mut source_card_id = choice.card_id.clone();
     let resolution = choice.resolution.clone();
 
     // Apply resolution-specific side-effects before enqueueing the chosen effect
@@ -179,7 +179,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             eligible_hand_indices,
         } => {
             if let Some(&hand_idx) = eligible_hand_indices.get(choice_index) {
-                super::multi_step::move_boost_target_to_play_area(state, player_idx, hand_idx);
+                if let Some(boosted_card_id) =
+                    super::multi_step::move_boost_target_to_play_area(state, player_idx, hand_idx)
+                {
+                    source_card_id = Some(boosted_card_id);
+                }
             }
         }
         ChoiceResolution::ReadyUnitTarget {

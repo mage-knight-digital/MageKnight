@@ -25,10 +25,10 @@ use mk_data::cards::{
     CARD_SONG_OF_WIND, CARD_SWIFTNESS, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::{
-    ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_ELEMENTAL_PRIESTS, ENEMY_FIRE_MAGES,
-    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_MAGES, ENEMY_LIGHTNING_DRAGON,
-    ENEMY_MAGIC_FAMILIARS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
-    ENEMY_SHADOW,
+    ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER, ENEMY_ELEMENTAL_PRIESTS,
+    ENEMY_FIRE_MAGES, ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_MAGES,
+    ENEMY_LIGHTNING_DRAGON, ENEMY_MAGIC_FAMILIARS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS,
+    ENEMY_PROWLERS, ENEMY_SHADOW,
 };
 use mk_data::skills::{
     SKILL_BRAEVALAR_SECRET_WAYS, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
@@ -425,6 +425,90 @@ fn banner_of_fear_powered_up_to_three_done_cap_and_exclusions() {
     assert!(
         find_powered_play(&s_won_skipped, CARD_BANNER_OF_FEAR).is_none(),
         "Banner of Fear powered must not be playable when the only enemy was already skipped by Wings of Night"
+    );
+}
+
+#[test]
+fn resolve_summons_skips_banner_of_fear_skipped_summoner_but_not_unskipped_or_arcane_immune() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    // 1. Orc Summoners skipped by Banner of Fear powered in RangedSiege must NOT summon at Block start.
+    let mut skipped_state = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS)],
+    );
+    skipped_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&skipped_state, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut skipped_state, &mut undo, &cast);
+    apply_action(
+        &mut skipped_state,
+        &mut undo,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+    );
+    assert!(
+        skipped_state.players[0].pending.active.is_none(),
+        "Banner of Fear powered should finish after selecting the sole summoner"
+    );
+    apply_action(
+        &mut skipped_state,
+        &mut undo,
+        &LegalAction::EndCombatPhase,
+    );
+    let combat = skipped_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        !combat.enemies[0].is_summoner_hidden,
+        "skipped Orc Summoners must not become hidden by summoning"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        1,
+        "skipped Orc Summoners must not add summoned enemies"
+    );
+
+    // 2. Unskipped Orc Summoners still summons normally at Block start.
+    let mut unskipped_state =
+        combat_block_state(&[], vec![make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS)]);
+    unskipped_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut unskipped_state,
+        &mut undo,
+        &LegalAction::EndCombatPhase,
+    );
+    let combat = unskipped_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        combat.enemies[0].is_summoner_hidden,
+        "unskipped Orc Summoners should become hidden after summoning"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        2,
+        "unskipped Orc Summoners should add 1 summoned enemy"
+    );
+
+    // 3. Arcane Immune Dragon Summoner cannot be skipped by Banner of Fear and still summons.
+    let mut arcane_state =
+        combat_block_state(&[CARD_BANNER_OF_FEAR], vec![make_enemy(ENEMY_0, ENEMY_DRAGON_SUMMONER)]);
+    arcane_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert!(
+        find_powered_play(&arcane_state, CARD_BANNER_OF_FEAR).is_none(),
+        "Banner of Fear powered must not target Arcane Immune Dragon Summoner"
+    );
+    let mut undo = UndoStack::new();
+    apply_action(&mut arcane_state, &mut undo, &LegalAction::EndCombatPhase);
+    let combat = arcane_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        combat.enemies[0].is_summoner_hidden,
+        "Arcane Immune Dragon Summoner must still summon at Block start"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        3,
+        "Arcane Immune Dragon Summoner should summon 2 enemies"
     );
 }
 

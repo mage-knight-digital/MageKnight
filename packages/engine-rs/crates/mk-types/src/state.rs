@@ -96,6 +96,10 @@ bitflags! {
         const SPARING_POWER_USED_THIS_TURN      = 1 << 27;
         /// Set once the player executes a turn-committing action after start-of-turn (§1e) effects.
         const HAS_LEFT_TURN_START               = 1 << 28;
+        /// Set while a `CardBoost` (*Concentration* / *Will Focus*) target card is resolving so
+        /// *Fire Gem*, *Ice Shard*, and *Ghostly Elixir* reject combo effects even after
+        /// `source_card_id` is attributed to the boosted card.
+        const CARD_BOOST_COMBO_ACTIVE           = 1 << 29;
     }
 }
 

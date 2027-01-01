@@ -1083,6 +1083,9 @@ fn reset_player_turn_inner(
     player
         .flags
         .remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+    player
+        .flags
+        .remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_LEFT_TURN_START);
     player.last_move_from = None;

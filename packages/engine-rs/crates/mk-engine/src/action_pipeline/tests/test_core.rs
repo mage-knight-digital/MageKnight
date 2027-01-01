@@ -1757,7 +1757,7 @@ fn tirelessness_powered_buffs_normal_song_of_wind_sideways_and_improvisation_mov
     let mut undo = UndoStack::new();
     state.source.dice.clear();
     state.players[0].crystals.blue = 1;
-    state.players[0].crystals.green = 1;
+    state.players[0].crystals.white = 1;
 
     // 1. Tirelessness Powered: Move 4 (does NOT buff itself) + MovementCardBonus { 1, None }.
     let epoch = state.action_epoch;
@@ -1799,7 +1799,7 @@ fn tirelessness_powered_buffs_normal_song_of_wind_sideways_and_improvisation_mov
         &LegalAction::PlayCardPowered {
             hand_index: 0,
             card_id: CardId::from(CARD_SONG_OF_WIND),
-            mana_color: Some(BasicManaColor::Green),
+            mana_color: Some(BasicManaColor::White),
         },
         epoch,
     )

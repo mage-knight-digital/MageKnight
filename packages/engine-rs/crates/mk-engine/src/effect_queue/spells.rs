@@ -341,12 +341,10 @@ pub(super) fn consume_one_savage_harvesting(state: &mut GameState, player_idx: u
 
 /// Trigger Savage Harvesting after a normal hex move succeeds.
 /// Defers behind an active blocking pending (e.g. `ChallengeRampagingSelection`) rather than
-/// overwriting it. Skips during PvP combat because `legal_actions` does not enumerate attacker
-/// `pending.active` while `state.pvp_combat.is_some()`.
+/// overwriting it. When moving into a rival-owned Keep or Mage Tower initiates PvP combat,
+/// `immediate_blocking_pending_player_idx` lets the aggressor resolve `DiscardForCrystalSelect`
+/// before `DefenderAttendance` proceeds.
 pub(crate) fn trigger_savage_harvesting(state: &mut GameState, player_idx: usize) {
-    if state.pvp_combat.is_some() {
-        return;
-    }
     let Some((consume_savage_harvesting, source_card_id)) =
         active_savage_harvesting_info(state, player_idx)
     else {

@@ -6,6 +6,7 @@ import type { ClientFactionToken } from "./ClientFactionToken";
 import type { ClientManaToken } from "./ClientManaToken";
 import type { ClientPendingInfo } from "./ClientPendingInfo";
 import type { ClientPlayerUnit } from "./ClientPlayerUnit";
+import type { ClientRecruitDiscount } from "./ClientRecruitDiscount";
 import type { ClientStolenDie } from "./ClientStolenDie";
 import type { Crystals } from "./Crystals";
 import type { Hero } from "./Hero";
@@ -45,7 +46,11 @@ bondsOfLoyaltyUnitInstanceId?: UnitInstanceId, skills: Array<SkillId>, crystals:
 /**
  * True when this player is currently blocked from site or conquered-camp interaction specifically by X-space reputation (`-7`).
  */
-siteInteractionBlockedByReputation?: boolean, roundOrderTokenFlipped: boolean, eliminated: boolean, pending: ClientPendingInfo | null, 
+siteInteractionBlockedByReputation?: boolean, 
+/**
+ * Active `RecruitDiscount` modifiers (`discount > 0`) for this player (at most first non-penalizing + first penalizing).
+ */
+recruitDiscounts?: Array<ClientRecruitDiscount>, roundOrderTokenFlipped: boolean, eliminated: boolean, pending: ClientPendingInfo | null, 
 /**
  * Pre-combat Move-spending state when entering a Maze or Labyrinth.
  */

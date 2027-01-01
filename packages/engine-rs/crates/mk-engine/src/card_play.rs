@@ -126,6 +126,7 @@ pub(crate) fn play_card_with_undo(
     let effect = card_payment::card_mode_effect(&card_def, mode).clone();
 
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.hand.remove(hand_index);
     player.play_area.push(card_id.clone());
     player.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
@@ -556,6 +557,7 @@ pub(crate) fn play_card_sideways_with_value(
 
     // Move card from hand to play area
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.hand.remove(hand_index);
     player.play_area.push(card_id);
     player

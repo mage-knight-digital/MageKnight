@@ -6,7 +6,8 @@ use mk_data::cards::{
     CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DIAMOND_RING, CARD_DRUIDIC_STAFF,
     CARD_EMERALD_RING, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
-    CARD_GOLDYX_WILL_FOCUS, CARD_HORN_OF_WRATH, CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT,
+    CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS, CARD_HORN_OF_WRATH, CARD_ICE_BOLT,
+    CARD_INTIMIDATE, CARD_MAGIC_TALENT,
     CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MIND_READ, CARD_MIST_FORM,
     CARD_PEACEFUL_MOMENT, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
     CARD_RESTORATION, CARD_RITUAL_ATTACK,
@@ -11868,5 +11869,212 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
                 1,
                 "Wound in hand must not be healed"
             );
+        }
+    }
+
+    #[test]
+    fn card_boost_attributes_source_card_id_to_boosted_card() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::LegalAction;
+
+        let concentration_powered = || LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        };
+
+        let setup_boost_state = |hand: &[&str]| -> (GameState, UndoStack) {
+            let mut state = test_state();
+            state.players[0].hand = hand.iter().map(|id| CardId::from(*id)).collect();
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            (state, UndoStack::new())
+        };
+
+        // 1. Single-target auto-resolve: Concentration boosting Crystal Joy schedules
+        //    CardEndTurnEffect attributed to Crystal Joy, not Concentration.
+        {
+            let (mut state, mut undo) =
+                setup_boost_state(&[CARD_CONCENTRATION, CARD_GOLDYX_CRYSTAL_JOY]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+                        "single-target CardBoost must attribute Crystal Joy's color PendingChoice to Crystal Joy"
+                    );
+                }
+                other => panic!("expected Choice pending from Crystal Joy, got {other:?}"),
+            }
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            let scheduled = &state.players[0].scheduled_card_effects;
+            assert_eq!(scheduled.len(), 1);
+            assert_eq!(
+                scheduled[0].source_card_id,
+                CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+                "single-target CardBoost must attribute CardEndTurnEffect to Crystal Joy"
+            );
+        }
+
+        // 2. Single-target auto-resolve: Concentration boosting One With The Land (with Wound in
+        //    hand so Choice stays interactive outside combat) attributes PendingChoice.card_id
+        //    to One With The Land, not Concentration.
+        {
+            let (mut state, mut undo) = setup_boost_state(&[
+                CARD_CONCENTRATION,
+                CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+                CARD_WOUND,
+            ]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+                        "single-target CardBoost must attribute PendingChoice.card_id to One With The Land"
+                    );
+                }
+                other => panic!("expected Choice pending from One With The Land, got {other:?}"),
+            }
+        }
+
+        // 3. Multi-target BoostTarget: Concentration boosting Crystal Joy (with March in hand)
+        //    schedules CardEndTurnEffect attributed to Crystal Joy.
+        {
+            let (mut state, mut undo) =
+                setup_boost_state(&[CARD_CONCENTRATION, CARD_GOLDYX_CRYSTAL_JOY, CARD_MARCH]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+                        "multi-target BoostTarget must attribute Crystal Joy's color PendingChoice to Crystal Joy"
+                    );
+                }
+                other => panic!("expected Choice pending from Crystal Joy, got {other:?}"),
+            }
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            let scheduled = &state.players[0].scheduled_card_effects;
+            assert_eq!(scheduled.len(), 1);
+            assert_eq!(
+                scheduled[0].source_card_id,
+                CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+                "multi-target BoostTarget must attribute CardEndTurnEffect to Crystal Joy"
+            );
+        }
+
+        // 4. Multi-target BoostTarget: Concentration boosting One With The Land (with March +
+        //    Wound in hand) attributes PendingChoice.card_id to One With The Land.
+        {
+            let (mut state, mut undo) = setup_boost_state(&[
+                CARD_CONCENTRATION,
+                CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+                CARD_MARCH,
+                CARD_WOUND,
+            ]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+                        "multi-target BoostTarget must attribute PendingChoice.card_id to One With The Land"
+                    );
+                }
+                other => panic!("expected Choice pending from One With The Land, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_card_boost_preserves_concentration_source_on_second_boost_target() {
+        let mut state = test_state();
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        let mut undo = UndoStack::new();
+        let outcome = super::continuation::run_effect(
+            &mut state,
+            0,
+            QueuedEffect {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            },
+            vec![mk_types::pending::ContinuationEntry {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            }],
+            super::continuation::PendingChoiceAttribution::card(CardId::from(CARD_CONCENTRATION)),
+            Some(&mut undo),
+        );
+        assert_eq!(outcome, super::continuation::ContinuationOutcome::ChoiceInstalled);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(choice.card_id, Some(CardId::from(CARD_CONCENTRATION)));
+            }
+            other => panic!("expected first BoostTarget Choice pending, got {other:?}"),
+        }
+
+        // Select March for the first boost; the second BoostTarget prompt must still
+        // identify Concentration rather than leaking March from the first boost.
+        resolve_pending_choice_with_undo(&mut state, 0, 0, Some(&mut undo)).unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(
+                    choice.card_id,
+                    Some(CardId::from(CARD_CONCENTRATION)),
+                    "second repeated BoostTarget must retain Concentration attribution"
+                );
+            }
+            other => panic!("expected second BoostTarget Choice pending, got {other:?}"),
         }
     }

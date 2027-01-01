@@ -368,6 +368,9 @@ pub struct ClientPlayer {
     /// True when this player is currently blocked from site or conquered-camp interaction specifically by X-space reputation (`-7`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_interaction_blocked_by_reputation: bool,
+    /// Active `RecruitDiscount` modifiers (`discount > 0`) for this player (at most first non-penalizing + first penalizing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recruit_discounts: Vec<ClientRecruitDiscount>,
     #[serde(default)]
     pub round_order_token_flipped: bool,
     #[serde(default)]
@@ -379,6 +382,15 @@ pub struct ClientPlayer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub maze_entry: Option<MazeEntryState>,
+}
+
+/// Active unit recruitment discount modifier visible to client pricing displays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ClientRecruitDiscount {
+    pub discount: u32,
+    pub reputation_change: i32,
 }
 
 /// Minimal mana token info for client display.

@@ -14,24 +14,26 @@ use mk_data::{
     cards::{CARD_KRANG_SAVAGE_HARVESTING, CARD_MARCH, CARD_RAGE, CARD_RUBY_RING, CARD_WOUND},
     enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS},
     enemy_piles::format_enemy_token_id,
-    scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST},
+    scenarios::{full_conquest_2p, solo_conquest, SCENARIO_FULL_CONQUEST_2P, SCENARIO_SOLO_CONQUEST},
+    tactics::TACTIC_SPARING_POWER,
 };
 use mk_engine::{
     action_pipeline::apply_checked_action,
     legal_actions::enumerate_legal_actions_with_undo,
-    setup::create_solo_game_with_scenario,
+    setup::{create_multiplayer_game, create_solo_game_with_scenario, place_initial_tiles},
     undo::UndoStack,
 };
 use mk_types::{
     enums::{
-        BasicManaColor, EnemyColor, Hero, RampagingEnemyType, RoundPhase, Terrain, TileId,
+        BasicManaColor, EnemyColor, Hero, PvpDefenderAttendance, RampagingEnemyType, RoundPhase,
+        SiteType, Terrain, TileId,
     },
     hex::HexCoord,
-    ids::{CardId, EnemyTokenId, RuinsTokenId},
+    ids::{CardId, EnemyTokenId, RuinsTokenId, TacticId},
     legal_action::LegalAction,
     modifier::ModifierEffect,
-    pending::{ActivePending, ChoiceResolution, DeferredPending},
-    state::{GameState, HexEnemy, HexState, PlayerFlags, RuinsToken},
+    pending::{ActivePending, ChoiceResolution, DeferredPending, PendingTacticDecision},
+    state::{GameState, HexEnemy, HexState, PlayerFlags, RuinsToken, Site},
 };
 
 fn base_krang_state(hand: &[&str]) -> (GameState, UndoStack) {
@@ -453,4 +455,324 @@ fn savage_harvesting_basic_plus_powered_stacked_keeps_unlimited() {
     let (eligible, _, consume) = find_savage_harvesting_choice(&state);
     assert!(!consume);
     assert_eq!(eligible, &[CardId::from(CARD_MARCH)]);
+}
+
+fn find_savage_harvesting_choice_for(state: &GameState, player_idx: usize) -> (&[CardId], bool, bool) {
+    match &state.players[player_idx].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            ChoiceResolution::DiscardForCrystalSelect {
+                eligible_card_ids,
+                optional,
+                consume_savage_harvesting,
+            } => (
+                eligible_card_ids.as_slice(),
+                *optional,
+                *consume_savage_harvesting,
+            ),
+            other => panic!("expected DiscardForCrystalSelect, got {other:?}"),
+        },
+        other => panic!("expected active Choice pending for player {player_idx}, got {other:?}"),
+    }
+}
+
+fn apply_action_for(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    action: LegalAction,
+) {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    assert!(
+        legal.actions.contains(&action),
+        "expected {action:?} in legal actions for player {player_idx}: {:?}",
+        legal.actions
+    );
+    apply_checked_action(state, undo, player_idx, &action, legal.epoch).unwrap();
+}
+
+#[test]
+fn savage_harvesting_triggers_when_moving_into_rival_owned_keep_both_player_orders() {
+    for (aggressor_idx, defender_idx, defender_has_sparing_power) in [
+        (0usize, 1usize, false),
+        (1usize, 0usize, false),
+        (0usize, 1usize, true),
+        (1usize, 0usize, true),
+    ] {
+        let heroes = if aggressor_idx == 0 {
+            [Hero::Krang, Hero::Tovak]
+        } else {
+            [Hero::Tovak, Hero::Krang]
+        };
+        let mut state = create_multiplayer_game(
+            99,
+            &heroes,
+            full_conquest_2p(),
+            SCENARIO_FULL_CONQUEST_2P,
+        );
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        for p in &mut state.players {
+            p.pending = Default::default();
+            p.crystals = Default::default();
+            p.flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+            p.flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+            p.flags.remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+        }
+        let aggressor_id = state.players[aggressor_idx].id.clone();
+        let defender_id = state.players[defender_idx].id.clone();
+        state.current_player_index = state
+            .turn_order
+            .iter()
+            .position(|id| id == &aggressor_id)
+            .unwrap() as u32;
+
+        let start = HexCoord::new(0, 0);
+        let keep_coord = HexCoord::new(1, 0);
+        set_plains(&mut state, start);
+        state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: Some(defender_id.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                    is_secret: false,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.players[aggressor_idx].position = Some(start);
+        state.players[aggressor_idx].hand = vec![
+            CardId::from(CARD_KRANG_SAVAGE_HARVESTING),
+            CardId::from(CARD_RAGE),
+        ];
+        state.players[aggressor_idx].deck.clear();
+        state.players[aggressor_idx].discard.clear();
+        state.players[aggressor_idx].move_points = 0;
+
+        state.players[defender_idx].position = Some(keep_coord);
+        state.players[defender_idx].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[defender_idx].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+        if defender_has_sparing_power {
+            state.players[defender_idx].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+        }
+
+        let mut undo = UndoStack::new();
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_KRANG_SAVAGE_HARVESTING),
+            },
+        );
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::Move {
+                target: keep_coord,
+                cost: 2,
+            },
+        );
+
+        assert!(
+            state.pvp_combat.is_some(),
+            "moving into rival-owned Keep must initiate PvP combat"
+        );
+        let (eligible, optional, consume) =
+            find_savage_harvesting_choice_for(&state, aggressor_idx);
+        assert!(optional);
+        assert!(consume);
+        assert_eq!(eligible, &[CardId::from(CARD_RAGE)]);
+
+        if defender_has_sparing_power {
+            assert!(matches!(
+                state.players[defender_idx].pending.active,
+                Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+            ));
+        }
+
+        // Aggressor must get the ResolveChoice actions (not defender!) while DiscardForCrystalSelect is active.
+        let defender_legal_while_sh = enumerate_legal_actions_with_undo(&state, defender_idx, &undo);
+        assert!(
+            defender_legal_while_sh.actions.is_empty(),
+            "defender must wait until aggressor resolves Savage Harvesting (aggressor={aggressor_idx}, sparing={defender_has_sparing_power})"
+        );
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::ResolveChoice { choice_index: 1 },
+        );
+        assert_eq!(state.players[aggressor_idx].crystals.red, 1);
+        assert!(state.players[aggressor_idx].pending.active.is_none());
+
+        // Defender then cleanly receives ChoosePvpAttendance with zero deadlock.
+        let defender_legal = enumerate_legal_actions_with_undo(&state, defender_idx, &undo);
+        assert!(
+            defender_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ChoosePvpAttendance {
+                    attendance: PvpDefenderAttendance::Full | PvpDefenderAttendance::Partial
+                }
+            )),
+            "defender must receive ChoosePvpAttendance after aggressor resolves Savage Harvesting (aggressor={aggressor_idx}, sparing={defender_has_sparing_power})"
+        );
+    }
+}
+
+#[test]
+fn savage_harvesting_pvp_artifact_discard_keeps_control_through_crystal_color_choice() {
+    for (aggressor_idx, defender_idx) in [(0usize, 1usize), (1usize, 0usize)] {
+        let heroes = if aggressor_idx == 0 {
+            [Hero::Krang, Hero::Tovak]
+        } else {
+            [Hero::Tovak, Hero::Krang]
+        };
+        let mut state = create_multiplayer_game(
+            101,
+            &heroes,
+            full_conquest_2p(),
+            SCENARIO_FULL_CONQUEST_2P,
+        );
+        place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        for p in &mut state.players {
+            p.pending = Default::default();
+            p.crystals = Default::default();
+            p.flags.remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+            p.flags.remove(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+            p.flags.remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+        }
+        let aggressor_id = state.players[aggressor_idx].id.clone();
+        let defender_id = state.players[defender_idx].id.clone();
+        state.current_player_index = state
+            .turn_order
+            .iter()
+            .position(|id| id == &aggressor_id)
+            .unwrap() as u32;
+
+        let start = HexCoord::new(0, 0);
+        let keep_coord = HexCoord::new(1, 0);
+        set_plains(&mut state, start);
+        state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: Some(defender_id),
+                    is_conquered: true,
+                    is_burned: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                    is_secret: false,
+                }),
+                rampaging_enemies: Default::default(),
+                enemies: Default::default(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+        state.players[aggressor_idx].position = Some(start);
+        state.players[aggressor_idx].hand = vec![
+            CardId::from(CARD_KRANG_SAVAGE_HARVESTING),
+            CardId::from(CARD_RUBY_RING),
+        ];
+        state.players[aggressor_idx].deck.clear();
+        state.players[aggressor_idx].discard.clear();
+        state.players[aggressor_idx].move_points = 0;
+
+        state.players[defender_idx].position = Some(keep_coord);
+        state.players[defender_idx].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[defender_idx].deck = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+        state.players[defender_idx].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+
+        let mut undo = UndoStack::new();
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_KRANG_SAVAGE_HARVESTING),
+            },
+        );
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::Move {
+                target: keep_coord,
+                cost: 2,
+            },
+        );
+        assert!(state.pvp_combat.is_some());
+        assert!(matches!(
+            state.players[defender_idx].pending.active,
+            Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+        ));
+
+        // Step 1: discard Ruby Ring (choice_index 1).
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::ResolveChoice { choice_index: 1 },
+        );
+
+        // Aggressor must retain control for the 4-color crystal choice while defender still waits.
+        let defender_mid = enumerate_legal_actions_with_undo(&state, defender_idx, &undo);
+        assert!(
+            defender_mid.actions.is_empty(),
+            "defender must wait until aggressor finishes the Artifact 4-color crystal choice (aggressor={aggressor_idx})"
+        );
+        let aggressor_mid = enumerate_legal_actions_with_undo(&state, aggressor_idx, &undo);
+        assert!(
+            aggressor_mid
+                .actions
+                .iter()
+                .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
+                .count()
+                == 4,
+            "aggressor must receive 4 crystal color choices after discarding Ruby Ring"
+        );
+
+        // Step 2: choose Blue crystal (index 1 in ALL_BASIC_MANA_COLORS: Red, Blue, Green, White).
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            aggressor_idx,
+            LegalAction::ResolveChoice { choice_index: 1 },
+        );
+        assert_eq!(state.players[aggressor_idx].crystals.blue, 1);
+        assert!(state.players[aggressor_idx].pending.active.is_none());
+
+        // Defender then cleanly receives ChoosePvpAttendance.
+        let defender_after = enumerate_legal_actions_with_undo(&state, defender_idx, &undo);
+        assert!(
+            defender_after.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::ChoosePvpAttendance {
+                    attendance: PvpDefenderAttendance::Full | PvpDefenderAttendance::Partial
+                }
+            )),
+            "defender must receive ChoosePvpAttendance after aggressor finishes Artifact crystal choice"
+        );
+    }
 }
