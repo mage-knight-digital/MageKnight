@@ -29,6 +29,7 @@ pub(crate) enum PendingChoiceSource {
 pub(crate) struct PendingChoiceAttribution {
     pub source: PendingChoiceSource,
     pub resolution_override: Option<ChoiceResolution>,
+    pub movement_bonus_applied: bool,
 }
 
 impl PendingChoiceAttribution {
@@ -40,6 +41,7 @@ impl PendingChoiceAttribution {
         Self {
             source: PendingChoiceSource::Card(card_id),
             resolution_override: None,
+            movement_bonus_applied: false,
         }
     }
 
@@ -54,6 +56,7 @@ impl PendingChoiceAttribution {
         Self {
             source: PendingChoiceSource::Skill(skill_id),
             resolution_override: None,
+            movement_bonus_applied: false,
         }
     }
 
@@ -61,11 +64,17 @@ impl PendingChoiceAttribution {
         Self {
             source: PendingChoiceSource::Unit(unit_instance_id),
             resolution_override: None,
+            movement_bonus_applied: false,
         }
     }
 
     pub(crate) fn with_resolution(mut self, resolution: ChoiceResolution) -> Self {
         self.resolution_override = Some(resolution);
+        self
+    }
+
+    pub(crate) fn with_movement_bonus_applied(mut self, applied: bool) -> Self {
+        self.movement_bonus_applied = applied;
         self
     }
 }
@@ -280,6 +289,7 @@ fn run_effects_internal(
     defer_mana_enhancement: bool,
 ) -> (ContinuationOutcome, Vec<mk_types::enums::ManaColor>) {
     let mut queue = EffectQueue::new();
+    queue.set_movement_bonus_applied(attribution.movement_bonus_applied);
     queue.push_continuation(effects);
 
     let drain_result = if defer_mana_enhancement {
@@ -346,7 +356,7 @@ fn run_effects_internal(
                         source_card_id: entry.source_card_id,
                     })
                     .collect(),
-                movement_bonus_applied: false,
+                movement_bonus_applied: queue.movement_bonus_applied(),
                 resolution,
             }));
             ContinuationOutcome::ChoiceInstalled

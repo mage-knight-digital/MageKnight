@@ -197,6 +197,7 @@ pub struct EffectQueue {
     paused_source: Option<CardId>,
     paused_skill_id: Option<SkillId>,
     deferred_mana_enhancement_colors: Vec<mk_types::enums::ManaColor>,
+    movement_bonus_applied: bool,
 }
 
 impl EffectQueue {
@@ -206,7 +207,16 @@ impl EffectQueue {
             paused_source: None,
             paused_skill_id: None,
             deferred_mana_enhancement_colors: Vec::new(),
+            movement_bonus_applied: false,
         }
+    }
+
+    pub(super) fn set_movement_bonus_applied(&mut self, applied: bool) {
+        self.movement_bonus_applied = applied;
+    }
+
+    pub(super) fn movement_bonus_applied(&self) -> bool {
+        self.movement_bonus_applied
     }
 
     /// Push a single effect to the back of the queue.
@@ -304,6 +314,7 @@ impl EffectQueue {
                 player_idx,
                 &queued.effect,
                 queued.source_card_id.as_ref(),
+                &mut self.movement_bonus_applied,
                 &mut undo_holder,
             ) {
                 ResolveResult::Applied => continue,

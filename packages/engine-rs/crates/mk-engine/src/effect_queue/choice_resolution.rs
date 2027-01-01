@@ -936,6 +936,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
     }
 
+    let movement_bonus_applied = choice.movement_bonus_applied;
     let attribution = if let Some(card_id) = source_card_id.clone() {
         super::continuation::PendingChoiceAttribution::card(card_id)
     } else if let Some(skill_id) = choice.skill_id.clone() {
@@ -944,7 +945,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
         super::continuation::PendingChoiceAttribution::unit(unit_id)
     } else {
         super::continuation::PendingChoiceAttribution::none()
-    };
+    }
+    .with_movement_bonus_applied(movement_bonus_applied);
 
     // For a unit-originated Bow transformation choice, execute GainAttackBowResolved
     // before any parked continuation so PvP unit delta attribution records only the
@@ -974,7 +976,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     state,
                     player_idx,
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::none(),
+                    super::continuation::PendingChoiceAttribution::none()
+                        .with_movement_bonus_applied(movement_bonus_applied),
                     undo,
                 );
             }

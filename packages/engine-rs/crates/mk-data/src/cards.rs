@@ -877,11 +877,30 @@ fn wolfhawk_tirelessness() -> CardDefinition {
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Blue),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::MovementCardBonus {
+                        amount: 1,
+                        remaining: Some(1),
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 4 },
-                CardEffect::DrawCards { count: 1 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::MovementCardBonus {
+                        amount: 1,
+                        remaining: None,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
             ],
         },
         sideways_value: 1,
