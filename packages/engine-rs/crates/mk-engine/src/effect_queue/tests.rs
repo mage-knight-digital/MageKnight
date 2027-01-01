@@ -12029,3 +12029,52 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             }
         }
     }
+
+    #[test]
+    fn repeated_card_boost_preserves_concentration_source_on_second_boost_target() {
+        let mut state = test_state();
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        let mut undo = UndoStack::new();
+        let outcome = super::continuation::run_effect(
+            &mut state,
+            0,
+            QueuedEffect {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            },
+            vec![mk_types::pending::ContinuationEntry {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            }],
+            super::continuation::PendingChoiceAttribution::card(CardId::from(CARD_CONCENTRATION)),
+            Some(&mut undo),
+        );
+        assert_eq!(outcome, super::continuation::ContinuationOutcome::ChoiceInstalled);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(choice.card_id, Some(CardId::from(CARD_CONCENTRATION)));
+            }
+            other => panic!("expected first BoostTarget Choice pending, got {other:?}"),
+        }
+
+        // Select March for the first boost; the second BoostTarget prompt must still
+        // identify Concentration rather than leaking March from the first boost.
+        resolve_pending_choice_with_undo(&mut state, 0, 0, Some(&mut undo)).unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(
+                    choice.card_id,
+                    Some(CardId::from(CARD_CONCENTRATION)),
+                    "second repeated BoostTarget must retain Concentration attribution"
+                );
+            }
+            other => panic!("expected second BoostTarget Choice pending, got {other:?}"),
+        }
+    }
