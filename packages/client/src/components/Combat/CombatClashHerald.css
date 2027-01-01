@@ -35,28 +35,22 @@
   transform: translateY(100%);
 }
 
-.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--top {
-  animation: clash-bar-top-in 260ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
-}
-
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--top,
 .combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__bar--top {
-  transform: translateY(0);
+  animation: clash-bar-top-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .combat-clash-herald-wrap[data-herald-phase="exiting"] .combat-clash-herald__bar--top {
-  animation: clash-bar-top-out 300ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: clash-bar-top-out 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 
-.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--bottom {
-  animation: clash-bar-bottom-in 260ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
-}
-
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--bottom,
 .combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__bar--bottom {
-  transform: translateY(0);
+  animation: clash-bar-bottom-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .combat-clash-herald-wrap[data-herald-phase="exiting"] .combat-clash-herald__bar--bottom {
-  animation: clash-bar-bottom-out 300ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: clash-bar-bottom-out 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 
 /* Brief warm brass-white impact flash on combat engage. */
@@ -73,7 +67,8 @@
   pointer-events: none;
 }
 
-.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__flash {
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__flash,
+.combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__flash {
   animation: clash-impact-flash 320ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
@@ -92,7 +87,7 @@
 }
 
 .combat-clash-herald[data-herald-phase="entering"] {
-  animation: clash-herald-shake 280ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: clash-herald-shake 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 
 .combat-clash-herald[data-herald-phase="holding"] {
@@ -101,7 +96,7 @@
 }
 
 .combat-clash-herald[data-herald-phase="exiting"] {
-  animation: clash-herald-exit 320ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+  animation: clash-herald-exit 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
 }
 
 /* Expanding radial antique-brass shockwave behind crest. */
@@ -121,7 +116,8 @@
   will-change: transform, opacity;
 }
 
-.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__ring {
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__ring,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__ring {
   animation: clash-shockwave-ring 520ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 60ms both;
 }
 
@@ -146,7 +142,8 @@
   will-change: transform, opacity;
 }
 
-.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__slash {
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__slash,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__slash {
   animation: clash-slash-rip 380ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 30ms both;
 }
 
@@ -160,7 +157,8 @@
   will-change: transform, opacity;
 }
 
-.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__crest {
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__crest,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__crest {
   animation: clash-crest-slam 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 
@@ -183,7 +181,8 @@
   filter: drop-shadow(0 10px 26px rgb(6 9 16 / 0.84));
 }
 
-.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__plaque {
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__plaque,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__plaque {
   animation: clash-plaque-unfurl 260ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 55ms both;
 }
 
@@ -236,7 +235,8 @@
   box-shadow: var(--elev-2);
 }
 
-.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__badge {
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__badge,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__badge {
   animation: clash-badge-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 120ms both;
 }
 

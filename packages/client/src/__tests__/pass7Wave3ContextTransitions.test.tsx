@@ -26,9 +26,9 @@ import {
 } from "../utils/audioManager";
 import { resetAudioSynthForTests, triggerSynthSound } from "../utils/audioSynth";
 import { SOUND_EVENT_LABELS } from "../components/DebugPanel/debugPanelData";
-import { OfferView } from "../components/OfferView";
+import { OfferView, type OfferPane } from "../components/OfferView";
 import { GameContext } from "../contexts/GameContext";
-import { OverlayProvider } from "../contexts/OverlayContext";
+import { OverlayProvider, useIsOverlayActive } from "../contexts/OverlayContext";
 import {
   createMinimalPlayer,
   createMinimalState,
@@ -92,6 +92,9 @@ describe("Pass 7 Wave 3 — Shared Overlay Primitives, Offer/Parley & Round Hera
       expect(offerCss).toContain("@media (max-width: 1020px)");
       expect(offerCss).toContain("flex-wrap: nowrap;");
       expect(offerCss).toContain(".offer-view__tab::after");
+      expect(offerCss).toContain('.offer-view[data-exiting="true"] *');
+      expect(offerCss).not.toMatch(/offer-card-deal[^;]*\bboth\b/);
+      expect(offerCss).toMatch(/offer-card-deal[^;]*backwards/);
 
       const parleyCss = readFileSync(
         resolve(srcDir, "components/SiteParley/SiteParleyTray.css"),
@@ -114,44 +117,67 @@ describe("Pass 7 Wave 3 — Shared Overlay Primitives, Offer/Parley & Round Hera
   });
 
   describe("OfferView non-blocking close & rapid reopen", () => {
-    it("sets data-exiting + pointer-events: none + aria-hidden immediately on close and cancels exit on rapid reopen", async () => {
+    it("releases overlay lock, ignores Escape, honors changed initialTab on rapid reopen, and unmounts after 220ms", async () => {
       const player = createMinimalPlayer();
       const state = createMinimalState({ players: [player] });
       const ctx = createMockGameContext(state, []);
+      const onClose = mock(() => {});
+      let latestOverlayActive = false;
 
-      const wrap = (isVisible: boolean) => (
+      function OverlayProbe() {
+        latestOverlayActive = useIsOverlayActive();
+        return null;
+      }
+
+      const wrap = (isVisible: boolean, initialTab: OfferPane = "units") => (
         <OverlayProvider>
+          <OverlayProbe />
           <GameContext.Provider value={ctx}>
-            <OfferView isVisible={isVisible} onClose={() => {}} />
+            <OfferView isVisible={isVisible} initialTab={initialTab} onClose={onClose} />
           </GameContext.Provider>
         </OverlayProvider>
       );
 
-      const dom = mountInDom(wrap(true));
+      const dom = mountInDom(wrap(true, "units"));
       try {
         const openDialog = dom.query(".offer-view") as HTMLElement;
         expect(openDialog).not.toBeNull();
         expect(openDialog.classList.contains("wt-scrim-in")).toBe(true);
         expect(openDialog.getAttribute("data-exiting")).toBeNull();
+        expect(latestOverlayActive).toBe(true);
 
-        // Trigger close -> exiting phase with immediate pointer-events: none
-        dom.render(wrap(false));
+        // Trigger close -> exiting phase with immediate pointer-events: none and overlay lock released
+        dom.render(wrap(false, "units"));
         const exitingDialog = dom.query(".offer-view") as HTMLElement;
         expect(exitingDialog).not.toBeNull();
         expect(exitingDialog.getAttribute("data-exiting")).toBe("true");
         expect(exitingDialog.style.pointerEvents).toBe("none");
         expect(exitingDialog.getAttribute("aria-hidden")).toBe("true");
         expect(exitingDialog.classList.contains("wt-exit-fade")).toBe(true);
+        expect(latestOverlayActive).toBe(false);
 
-        // Rapid reopen cancels exit cleanly
-        dom.render(wrap(true));
+        // Pressing Escape while exiting must NOT invoke onClose again
+        const escEvent = new dom.happyWindow.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        });
+        act(() => {
+          dom.happyWindow.dispatchEvent(escEvent);
+        });
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Rapid reopen with a new initialTab cancels exit AND switches to the requested tab
+        dom.render(wrap(true, "spells"));
         const reopened = dom.query(".offer-view") as HTMLElement;
         expect(reopened.getAttribute("data-exiting")).toBeNull();
+        expect(latestOverlayActive).toBe(true);
+        const pressedTab = dom.query('.offer-view__tab[aria-pressed="true"]');
+        expect(pressedTab?.textContent).toContain("Spells");
 
-        // Close again and let unmount complete
-        dom.render(wrap(false));
+        // Close again and let full 220ms exit animation complete before unmount
+        dom.render(wrap(false, "spells"));
         await act(async () => {
-          await sleep(190);
+          await sleep(260);
         });
         expect(dom.query(".offer-view")).toBeNull();
       } finally {
@@ -183,9 +209,9 @@ describe("Pass 7 Wave 3 — Shared Overlay Primitives, Offer/Parley & Round Hera
           payload={{ round: 2, timeOfDay: TIME_OF_DAY_NIGHT, skyChanged: true }}
           anchorTopPx={160}
           onDone={onDone}
-          enterMs={20}
-          holdMs={25}
-          exitMs={25}
+          enterMs={30}
+          holdMs={60}
+          exitMs={40}
         />,
       );
       try {
@@ -198,19 +224,27 @@ describe("Pass 7 Wave 3 — Shared Overlay Primitives, Offer/Parley & Round Hera
         const crest = dom.query(".round-herald__crest") as HTMLImageElement;
         expect(crest.getAttribute("src")).toBe(UI_ART.crestMoonNight);
 
-        await act(async () => {
-          await sleep(30);
+        const observed: string[] = [herald.getAttribute("data-herald-phase") ?? ""];
+        const observer = new dom.happyWindow.MutationObserver(() => {
+          const next = herald.getAttribute("data-herald-phase") ?? "";
+          if (observed.at(-1) !== next) observed.push(next);
         });
-        expect(herald.getAttribute("data-herald-phase")).toBe("holding");
+        observer.observe(herald as unknown as Parameters<typeof observer.observe>[0], {
+          attributes: true,
+          attributeFilter: ["data-herald-phase"],
+        });
 
-        await act(async () => {
-          await sleep(25);
-        });
-        expect(herald.getAttribute("data-herald-phase")).toBe("exiting");
-
-        await act(async () => {
-          await sleep(35);
-        });
+        try {
+          const deadline = Date.now() + 800;
+          while (onDone.mock.calls.length === 0 && Date.now() < deadline) {
+            await act(async () => {
+              await sleep(15);
+            });
+          }
+        } finally {
+          observer.disconnect();
+        }
+        expect(observed).toEqual(["entering", "holding", "exiting"]);
         expect(onDone).toHaveBeenCalledTimes(1);
       } finally {
         dom.unmount();

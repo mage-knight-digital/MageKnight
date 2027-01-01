@@ -323,26 +323,6 @@
   from { opacity: 0; transform: translateX(-76px) scale(0.98); }
   to { opacity: 1; transform: translateX(0) scale(1); }
 }
-/* Staggered three-column war-table sweep on step arrival. */
-.setup-beat--enter > .setup-adventure > :nth-child(1),
-.setup-beat--enter > .setup-party > :nth-child(1),
-.setup-beat--enter > .setup-march > :nth-child(1) {
-  animation: setup-col-sweep 340ms var(--ease-out-expo) 0ms both;
-}
-.setup-beat--enter > .setup-adventure > :nth-child(2),
-.setup-beat--enter > .setup-party > :nth-child(2),
-.setup-beat--enter > .setup-march > :nth-child(2) {
-  animation: setup-col-sweep 360ms var(--ease-out-expo) 60ms both;
-}
-.setup-beat--enter > .setup-adventure > :nth-child(3),
-.setup-beat--enter > .setup-party > :nth-child(3),
-.setup-beat--enter > .setup-march > :nth-child(3) {
-  animation: setup-col-sweep 380ms var(--ease-out-expo) 115ms both;
-}
-@keyframes setup-col-sweep {
-  from { opacity: 0; transform: translateY(18px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 
 /* ============================================================
    BEAT I — ADVENTURE
@@ -2554,7 +2534,7 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   filter: saturate(0.96) brightness(0.95) contrast(1.03);
   transform-origin: 70% 48%;
   transition: transform 460ms var(--ease-out-expo);
-  animation: setup-vista-settle 1050ms var(--ease-out-expo) both;
+  animation: setup-vista-settle 1050ms var(--ease-out-expo) backwards;
 }
 .setup-menu--join .setup-menu__art {
   transform: scale(1.06) translateX(-14px);
@@ -3043,9 +3023,6 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   .setup-beat--enter,
   .setup-beat--enter[data-step-dir="forward"],
   .setup-beat--enter[data-step-dir="back"],
-  .setup-beat--enter > .setup-adventure > *,
-  .setup-beat--enter > .setup-party > *,
-  .setup-beat--enter > .setup-march > *,
   .setup-menu__art,
   .setup-menu__crest,
   .setup-menu__divider,

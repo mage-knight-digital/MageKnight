@@ -334,17 +334,22 @@
   align-items: stretch;
   animation: offer-row-fade 220ms var(--ease-out-expo) both;
 }
+/* Disable pointer-events on every descendant while OfferView fades out so clicks pass straight through. */
+.offer-view[data-exiting="true"] * {
+  pointer-events: none !important;
+}
+
 .offer-view__row > li:nth-child(1) .piece {
-  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 0ms both;
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 0ms backwards;
 }
 .offer-view__row > li:nth-child(2) .piece {
-  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 55ms both;
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 55ms backwards;
 }
 .offer-view__row > li:nth-child(3) .piece {
-  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 110ms both;
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 110ms backwards;
 }
 .offer-view__row > li:nth-child(n+4) .piece {
-  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 160ms both;
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 160ms backwards;
 }
 .offer-view__row .piece { pointer-events: auto; }
 

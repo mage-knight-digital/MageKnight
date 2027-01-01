@@ -18,6 +18,7 @@ import {
 import type { CreateOnlineRoomParams } from "./components/Setup/SetupScreen";
 import { playSound } from "./utils/audioManager";
 import {
+  LOBBY_STATUS_LOBBY,
   OnlineRoomApiError,
   buildGamePath,
   buildRootPath,
@@ -260,6 +261,10 @@ export function App() {
     [openLaunchCurtain],
   );
 
+  const dismissLaunchCurtain = useCallback(() => {
+    setCurtain((prev) => (prev?.mode === CURTAIN_MODE_LAUNCH ? null : prev));
+  }, []);
+
   const handleCreateOnlineRoom = useCallback(async (params: CreateOnlineRoomParams) => {
     const opEpoch = ++onlineOpEpochRef.current;
     setIsCreatingRoom(true);
@@ -315,8 +320,12 @@ export function App() {
         sessionToken: resp.sessionToken,
       });
       window.history.pushState(null, "", buildGamePath(resp.gameId, window.location.search));
-      playSound("marchLaunch");
-      openLaunchCurtain();
+      if (resp.lobby.status !== LOBBY_STATUS_LOBBY) {
+        playSound("marchLaunch");
+        openLaunchCurtain();
+      } else {
+        playSound("pageTurn");
+      }
       setView({
         kind: "online_game",
         session: {
@@ -351,8 +360,12 @@ export function App() {
       window.history.pushState(null, "", buildGamePath(session.gameId, window.location.search));
     }
     setIsJoinFullScreen(false);
-    playSound("marchLaunch");
-    openLaunchCurtain();
+    if (session.initialLobby?.status !== LOBBY_STATUS_LOBBY) {
+      playSound("marchLaunch");
+      openLaunchCurtain();
+    } else {
+      playSound("pageTurn");
+    }
     setView({ kind: "online_game", session });
   }, [openLaunchCurtain]);
 
@@ -547,8 +560,9 @@ export function App() {
           onlineSession={view.session}
           onExitOnline={handleExitOnline}
           onInvalidOnlineSession={handleInvalidOnlineSession}
+          onNonTableView={dismissLaunchCurtain}
         >
-          <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline}>
+          <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={handleExitOnline} onError={dismissLaunchCurtain}>
             <Suspense fallback={<div className="loading">Loading game table...</div>}>
               <LazyGameShell
                 onReturnToMenu={handleExitOnline}
@@ -572,8 +586,9 @@ export function App() {
         seed={RUNTIME_RUST_CONFIG.seed}
         playerId={RUNTIME_RUST_CONFIG.playerId}
         onExitLocal={navigateToMenu}
+        onNonTableView={dismissLaunchCurtain}
       >
-        <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu}>
+        <ChunkErrorBoundary surfaceLabel="game table" onReturnToMenu={navigateToMenu} onError={dismissLaunchCurtain}>
           <Suspense fallback={<div className="loading">Loading game table...</div>}>
             <LazyGameShell
               onReturnToMenu={navigateToMenu}

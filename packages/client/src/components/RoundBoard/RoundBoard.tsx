@@ -20,7 +20,8 @@ import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { SITE_TYPE_KEEP } from "../../rust/types";
+import { SESSION_MODE_REPLAY, SITE_TYPE_KEEP } from "../../rust/types";
+import { didArriveViaUndo } from "../Combat/combatTransitions";
 import { playSound } from "../../utils/audioManager";
 import {
   DEV_WORLD_VFX_DAY_TO_NIGHT,
@@ -135,7 +136,7 @@ export interface RoundBoardProps {
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
-  const { state, myPlayerId, concedeGame } = useGame();
+  const { state, myPlayerId, concedeGame, events, lastEvents, sessionMode } = useGame();
   const myPlayer = useMyPlayer();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -155,10 +156,21 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
     readonly payload: RoundHeraldPayload;
   } | null>(null);
 
+  const isBackwardRound = prevRound !== null && currentRound !== null && currentRound < prevRound;
+  const suppressTransition =
+    didArriveViaUndo(lastEvents ?? events) ||
+    sessionMode === SESSION_MODE_REPLAY ||
+    isBackwardRound;
   const skyChanged =
-    prevTimeOfDay !== null && currentTimeOfDay !== null && currentTimeOfDay !== prevTimeOfDay;
+    !suppressTransition &&
+    prevTimeOfDay !== null &&
+    currentTimeOfDay !== null &&
+    currentTimeOfDay !== prevTimeOfDay;
   const roundIncremented =
-    prevRound !== null && currentRound !== null && currentRound > prevRound;
+    !suppressTransition &&
+    prevRound !== null &&
+    currentRound !== null &&
+    currentRound > prevRound;
 
   if (currentTimeOfDay !== prevTimeOfDay || currentRound !== prevRound) {
     setPrevTimeOfDay(currentTimeOfDay);

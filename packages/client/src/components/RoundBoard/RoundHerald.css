@@ -123,7 +123,8 @@
   filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.72));
 }
 
-.round-herald[data-herald-phase="entering"] .round-herald__crest {
+.round-herald[data-herald-phase="entering"] .round-herald__crest,
+.round-herald[data-herald-phase="holding"] .round-herald__crest {
   animation: round-herald-crest-spin 360ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
 }
 

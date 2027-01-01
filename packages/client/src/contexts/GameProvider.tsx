@@ -65,6 +65,8 @@ interface GameProviderProps {
   onExitOnline?: () => void;
   onExitLocal?: () => void;
   onInvalidOnlineSession?: (gameId: string) => void;
+  /** Fired whenever a non-table screen (lobby or startup error) is displayed instead of GameView. */
+  onNonTableView?: () => void;
   devEnabled?: boolean;
 }
 
@@ -204,6 +206,7 @@ export function GameProvider(props: GameProviderProps) {
     onExitOnline,
     onExitLocal,
     onInvalidOnlineSession,
+    onNonTableView,
     devEnabled = Boolean(import.meta.env.DEV),
   } = props;
 
@@ -802,6 +805,18 @@ export function GameProvider(props: GameProviderProps) {
         (candidate) => candidate.id === pendingHotseatPlayerId
       )
     : undefined;
+
+  const isShowingNonTableScreen =
+    (isOnline && Boolean(terminalError)) ||
+    (!state && !isOnline && Boolean(localSessionLostMessage)) ||
+    (isOnline && !state && lobbyState?.status === LOBBY_STATUS_LOBBY) ||
+    (!state && rustConnectionStatus === "error");
+
+  useEffect(() => {
+    if (isShowingNonTableScreen) {
+      onNonTableView?.();
+    }
+  }, [isShowingNonTableScreen, onNonTableView]);
 
   // Terminal online session errors (superseded, expired, or missing room)
   if (isOnline && terminalError) {

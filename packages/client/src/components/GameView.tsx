@@ -408,12 +408,10 @@ export function GameView({
     return () => window.clearTimeout(timer);
   }, [parleyTrayPhase]);
   const handleToggleParleyTray = useCallback(() => {
-    setIsParleyTrayCollapsed((prev) => {
-      const nextCollapsed = !prev;
-      playSound(nextCollapsed ? "drawerClose" : "drawerOpen");
-      return nextCollapsed;
-    });
-  }, []);
+    const nextCollapsed = !isParleyTrayCollapsed;
+    playSound(nextCollapsed ? "drawerClose" : "drawerOpen");
+    setIsParleyTrayCollapsed(nextCollapsed);
+  }, [isParleyTrayCollapsed]);
 
   // The whole table changes colour with the sky
   const timeOfDay = state?.timeOfDay;

@@ -160,11 +160,26 @@ async function build() {
     '<link rel="preload" as="font" type="font/woff2" href="/fonts/spectral-latin-400-normal.woff2" crossorigin>' +
     '<link rel="preload" as="font" type="font/woff2" href="/fonts/spectral-latin-600-normal.woff2" crossorigin>' +
     '<link rel="stylesheet" href="/fonts.css" data-mk-fonts="true">';
-  const injectedTags = `  ${fontPreloadTags}<link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
+  const devFontStartTag = "<!-- MK_DEV_FONT_PRELOAD_START -->";
+  const devFontEndTag = "<!-- MK_DEV_FONT_PRELOAD_END -->";
+  const devFontStartIdx = withoutDevScript.indexOf(devFontStartTag);
+  const devFontEndIdx = withoutDevScript.indexOf(devFontEndTag);
+  if (devFontStartIdx === -1 || devFontEndIdx === -1 || devFontEndIdx < devFontStartIdx) {
+    throw new Error(`Expected ${devFontStartTag} ... ${devFontEndTag} in index.html`);
+  }
+  const withProdFonts =
+    withoutDevScript.slice(0, devFontStartIdx) +
+    fontPreloadTags +
+    withoutDevScript.slice(devFontEndIdx + devFontEndTag.length);
+  const prodHeadCloseIdx = withProdFonts.indexOf(headCloseTag);
+  if (prodHeadCloseIdx === -1) {
+    throw new Error(`Expected ${headCloseTag} in index.html`);
+  }
+  const injectedTags = `  <link rel="stylesheet" crossorigin href="/${entryCssName}"><script type="module" crossorigin src="/${entryJsName}"></script>`;
   const builtHtml =
-    withoutDevScript.slice(0, headCloseIdx) +
+    withProdFonts.slice(0, prodHeadCloseIdx) +
     injectedTags +
-    withoutDevScript.slice(headCloseIdx);
+    withProdFonts.slice(prodHeadCloseIdx);
 
   await writeFile(join(DIST, "index.html"), builtHtml, "utf8");
 

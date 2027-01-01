@@ -338,7 +338,9 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   const handlePointerDownWithTooltipDismiss = useCallback(
     (event: Parameters<typeof handlePointerDown>[0]) => {
-      preCombatCameraRef.current = null;
+      if (!bottomClearanceStateRef.current.inCombat && (event.button === 1 || event.button === 2)) {
+        preCombatCameraRef.current = null;
+      }
       handlePointerDown(event);
       if (event.button === 1 || event.button === 2) {
         tooltipBridgeRef.current?.leave();
@@ -349,7 +351,9 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   const handleWheelCancelRestore = useCallback(
     (event: WheelEvent) => {
-      preCombatCameraRef.current = null;
+      if (!bottomClearanceStateRef.current.inCombat) {
+        preCombatCameraRef.current = null;
+      }
       handleWheel(event);
     },
     [handleWheel]
@@ -692,6 +696,24 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       clearTimeout(hideBoardTimerRef.current);
       hideBoardTimerRef.current = null;
     }
+    const camera = cameraRef.current;
+    if (!inCombat) {
+      if (preCombatCameraRef.current) {
+        const saved = preCombatCameraRef.current;
+        preCombatCameraRef.current = null;
+        camera.targetZoom = saved.zoom;
+        camera.targetCenter.x = saved.centerX;
+        camera.targetCenter.y = saved.centerY;
+        if (isUndoTransition || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+          camera.zoom = saved.zoom;
+          camera.center.x = saved.centerX;
+          camera.center.y = saved.centerY;
+        }
+        clampCameraCenter(camera);
+      }
+      return;
+    }
+
     const skipPlunge =
       prefersReducedMotion() ||
       isSoftwareWebGLRenderer() ||
@@ -701,35 +723,25 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       return;
     }
 
-    const camera = cameraRef.current;
-    if (inCombat) {
-      preCombatCameraRef.current = {
-        centerX: camera.center.x,
-        centerY: camera.center.y,
-        zoom: camera.zoom,
-      };
-      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.35, 1.32));
-      camera.targetZoom = targetZoom;
-      if (combatFocusHex) {
-        const focusPx = hexToPixel(combatFocusHex);
-        camera.targetCenter.x = focusPx.x;
-        camera.targetCenter.y = focusPx.y;
-        const particleManager = particleManagerRef.current;
-        const layers = layersRef.current;
-        if (particleManager && layers) {
-          particleManager.conquestBurst(layers.particles, focusPx);
-          particleManager.magicSparkles(layers.particles, focusPx);
-        }
+    preCombatCameraRef.current = {
+      centerX: camera.center.x,
+      centerY: camera.center.y,
+      zoom: camera.zoom,
+    };
+    const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.35, 1.32));
+    camera.targetZoom = targetZoom;
+    if (combatFocusHex) {
+      const focusPx = hexToPixel(combatFocusHex);
+      camera.targetCenter.x = focusPx.x;
+      camera.targetCenter.y = focusPx.y;
+      const particleManager = particleManagerRef.current;
+      const layers = layersRef.current;
+      if (particleManager && layers) {
+        particleManager.conquestBurst(layers.particles, focusPx);
+        particleManager.magicSparkles(layers.particles, focusPx);
       }
-      clampCameraCenter(camera);
-    } else if (preCombatCameraRef.current) {
-      const saved = preCombatCameraRef.current;
-      preCombatCameraRef.current = null;
-      camera.targetZoom = saved.zoom;
-      camera.targetCenter.x = saved.centerX;
-      camera.targetCenter.y = saved.centerY;
-      clampCameraCenter(camera);
     }
+    clampCameraCenter(camera);
   }, [isInitialized, inCombat, combatFocusHex, isUndoTransition, cameraRef, cameraReadyRef]);
 
   useEffect(() => {

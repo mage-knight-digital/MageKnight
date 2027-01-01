@@ -183,13 +183,25 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   const renderedTokensRef = useRef<Map<string, RenderedTokenEntry>>(new Map());
   const rimRecordsRef = useRef<Map<string, RimRecord>>(new Map());
   const tokenAnimIdsRef = useRef<Set<string>>(new Set());
+  const animatedEnemiesRef = useRef<Set<string>>(new Set());
+  const arrivalDeadlinesRef = useRef<Map<string, number>>(new Map());
+  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const activeHoveredTargetRef = useRef<HoveredTokenPreview | null>(hoveredTarget);
 
+  const clearEntryTimers = useCallback(() => {
+    for (const timer of entryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    entryTimersRef.current.clear();
+  }, []);
+
   const handleTeardown = useCallback(() => {
+    clearEntryTimers();
+    arrivalDeadlinesRef.current.clear();
     renderedTokensRef.current.clear();
     rimRecordsRef.current.clear();
     tokenAnimIdsRef.current.clear();
-  }, []);
+  }, [clearEntryTimers]);
 
   const {
     app,
@@ -210,17 +222,18 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
   const [loadedTextureKey, setLoadedTextureKey] = useState<string | null>(null);
   const texturesLoaded = loadedTextureKey === textureKey;
-  // Track which enemies have already played their entry animation (scoped to combatSessionKey + entryReplaySeq).
+  // Track which enemies have already started/finished their entry animation (scoped to combatSessionKey + entryReplaySeq).
   const effectiveSessionKey = `${combatSessionKey ?? ""}#${entryReplaySeq}`;
-  const animatedEnemiesRef = useRef<Set<string>>(new Set());
   const seenSessionKeyRef = useRef<string>(effectiveSessionKey);
   const lastAppliedReplaySeqRef = useRef<number>(entryReplaySeq);
   useEffect(() => {
     if (seenSessionKeyRef.current !== effectiveSessionKey) {
       seenSessionKeyRef.current = effectiveSessionKey;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
       animatedEnemiesRef.current.clear();
     }
-  }, [effectiveSessionKey]);
+  }, [effectiveSessionKey, clearEntryTimers]);
   const fxLayerRef = useRef<Container | null>(null);
   const vfxPoolRef = useRef<CombatVfxPool | null>(null);
   const lastRebuildEffectKeyRef = useRef<number>(0);
@@ -435,6 +448,8 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     const tokenAnimIds = tokenAnimIdsRef.current;
     if (lastAppliedReplaySeqRef.current !== entryReplaySeq) {
       lastAppliedReplaySeqRef.current = entryReplaySeq;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
       animatedEnemiesRef.current.clear();
       clearScheduledTimeouts();
       for (const [id, entry] of renderedTokens.entries()) {
@@ -716,20 +731,35 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         }
       });
 
-      // Entry animation (clamped war-table slam) - mark synchronously so mid-combat updates never replay.
+      // Entry animation (clamped war-table slam) using per-enemy deadlines so mid-delay
+      // layout/texture rebuilds keep the token hidden until Beat 3 instead of popping in early.
       const hasAnimated =
         animatedEnemiesRef.current.has(enemy.instanceId) ||
         skipEntryAnimation ||
         prefersReducedMotion();
       if (!hasAnimated) {
-        animatedEnemiesRef.current.add(enemy.instanceId);
         const dropPx = computeEnemyArrivalDropPx(radius);
         const staggerMs = computeEnemyArrivalStaggerMs(enemies.length);
+        const prevTimer = entryTimersRef.current.get(enemy.instanceId);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(enemy.instanceId);
+        }
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        let deadline = arrivalDeadlinesRef.current.get(enemy.instanceId);
+        if (deadline === undefined) {
+          deadline = now + arrivalBaseDelayMs + index * staggerMs;
+          arrivalDeadlinesRef.current.set(enemy.instanceId, deadline);
+        }
+        const remainingMs = Math.max(0, deadline - now);
         tokenContainer.alpha = 0;
         tokenContainer.scale.set(ENEMY_ARRIVAL_INITIAL_SCALE);
         tokenContainer.y = pos.y - dropPx;
 
-        scheduleTimeout(() => {
+        const timer = setTimeout(() => {
+          entryTimersRef.current.delete(enemy.instanceId);
+          arrivalDeadlinesRef.current.delete(enemy.instanceId);
+          animatedEnemiesRef.current.add(enemy.instanceId);
           if (isDestroyedRef.current || tokenContainer.destroyed || !tokenContainer.parent) return;
           animManager.animate(trackTokenAnim(`entry-${enemy.instanceId}`), tokenContainer, {
             endY: pos.y,
@@ -745,8 +775,15 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
               }
             },
           });
-        }, arrivalBaseDelayMs + index * staggerMs);
+        }, remainingMs);
+        entryTimersRef.current.set(enemy.instanceId, timer);
       } else {
+        const prevTimer = entryTimersRef.current.get(enemy.instanceId);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(enemy.instanceId);
+        }
+        arrivalDeadlinesRef.current.delete(enemy.instanceId);
         animatedEnemiesRef.current.add(enemy.instanceId);
       }
 
@@ -824,6 +861,7 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     isDestroyedRef,
     scheduleTimeout,
     clearScheduledTimeouts,
+    clearEntryTimers,
     enemies,
     row,
     texturesLoaded,

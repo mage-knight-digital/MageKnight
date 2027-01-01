@@ -41,10 +41,11 @@ function restoreFocusIfLost(container: HTMLDivElement): void {
 }
 
 /** Spread the result on the outermost element. */
-export function useHeldKeyboard(initialFocusSelector?: string): HeldKeyboard {
+export function useHeldKeyboard(initialFocusSelector?: string, enabled: boolean = true): HeldKeyboard {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const container = ref.current;
     const before = document.activeElement;
     // Focus the requested control if provided; otherwise the whole container,
@@ -74,11 +75,18 @@ export function useHeldKeyboard(initialFocusSelector?: string): HeldKeyboard {
       observer?.disconnect();
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
-  }, [initialFocusSelector]);
+  }, [initialFocusSelector, enabled]);
 
   useEffect(() => {
-    if (ref.current) restoreFocusIfLost(ref.current);
+    if (enabled && ref.current) restoreFocusIfLost(ref.current);
   });
 
-  return { ref, tabIndex: -1, onKeyDown: keepTabInside };
+  return {
+    ref,
+    tabIndex: -1,
+    onKeyDown: (event) => {
+      if (!enabled) return;
+      keepTabInside(event);
+    },
+  };
 }

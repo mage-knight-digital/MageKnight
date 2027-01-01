@@ -170,8 +170,8 @@ describe("Pass 7 Wave 4 — Perf, Timer/Audio Hygiene & Scaling Hardening", () =
       <>
         <LaunchCurtain
           mode="launch"
-          isReady={false}
-          minHoldMs={25}
+          isReady={true}
+          minHoldMs={0}
           softCapMs={30}
           maxWaitMs={60}
           exitDurationMs={25}

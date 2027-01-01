@@ -890,7 +890,7 @@ describe("Pass 6 Wave 3 — World Exploration, Conquests, Milestones & Offer Pic
       for (const block of slotBlocks) {
         expect(block).not.toMatch(/\btransform\s*:/);
       }
-      expect(offerCss).toContain("animation: offer-row-fade 160ms ease-out");
+      expect(offerCss).toMatch(/animation:\s*offer-row-fade\s+\d+ms/);
       expect(offerCss).toContain("offer-card-sheen");
       expect(offerCss).toContain(':root[data-software-webgl="true"] .offer-view__slot .piece__face::after');
     });

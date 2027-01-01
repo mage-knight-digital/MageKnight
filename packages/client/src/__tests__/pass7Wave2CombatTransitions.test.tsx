@@ -247,9 +247,9 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
           badge="Fortified site"
           anchorTopPx={240}
           onDone={onDone}
-          enterMs={40}
-          holdMs={80}
-          exitMs={60}
+          enterMs={30}
+          holdMs={60}
+          exitMs={40}
         />,
       );
       try {
@@ -266,19 +266,27 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
         expect(crestImg.getAttribute("src")).toBe(UI_ART.combatClashCrest);
         expect(crestImg.getAttribute("src")).not.toBe(UI_ART.combatDefeatedSeal);
 
-        await act(async () => {
-          await sleep(65);
+        const observed: string[] = [herald.getAttribute("data-herald-phase") ?? ""];
+        const observer = new dom.happyWindow.MutationObserver(() => {
+          const next = herald.getAttribute("data-herald-phase") ?? "";
+          if (observed.at(-1) !== next) observed.push(next);
         });
-        expect(herald.getAttribute("data-herald-phase")).toBe("holding");
+        observer.observe(herald as unknown as Parameters<typeof observer.observe>[0], {
+          attributes: true,
+          attributeFilter: ["data-herald-phase"],
+        });
 
-        await act(async () => {
-          await sleep(80);
-        });
-        expect(herald.getAttribute("data-herald-phase")).toBe("exiting");
-
-        await act(async () => {
-          await sleep(80);
-        });
+        try {
+          const deadline = Date.now() + 800;
+          while (onDone.mock.calls.length === 0 && Date.now() < deadline) {
+            await act(async () => {
+              await sleep(15);
+            });
+          }
+        } finally {
+          observer.disconnect();
+        }
+        expect(observed).toEqual(["entering", "holding", "exiting"]);
         expect(onDone).toHaveBeenCalledTimes(1);
       } finally {
         dom.unmount();
@@ -480,19 +488,24 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       const bannerCss = readFileSync(resolve(combatDir, "InteractiveCombatBanner.css"), "utf8");
       expect(bannerCss).toContain("var(--combat-phase-bottom");
 
+      const phaseCss = readFileSync(resolve(combatDir, "CombatPhaseTrack.css"), "utf8");
+      expect(phaseCss).toMatch(/phase-track-arrive[^;]*backwards/);
+      expect(phaseCss).not.toMatch(/phase-track-arrive[^;]*\bboth\b/);
+
+      const clashCss = readFileSync(resolve(combatDir, "CombatClashHerald.css"), "utf8");
+      for (const selector of [
+        ".combat-clash-herald__ring",
+        ".combat-clash-herald__slash",
+        ".combat-clash-herald__crest",
+        ".combat-clash-herald__plaque",
+      ]) {
+        expect(clashCss).toContain(`[data-herald-phase="holding"] ${selector}`);
+      }
+
       const enemyCardSrc = readFileSync(resolve(combatDir, "PixiEnemyCard.tsx"), "utf8");
-      const arrivedIdx = enemyCardSrc.indexOf("arrived.add(id);");
-      const timeoutIdx = enemyCardSrc.indexOf("scheduleTimeout(() => {", arrivedIdx);
-      expect(arrivedIdx).toBeGreaterThan(-1);
-      expect(timeoutIdx).toBeGreaterThan(-1);
-      // Verify synchronous mark happens BEFORE scheduleTimeout callback inside the entry block
-      const entrySlice = enemyCardSrc.slice(
-        enemyCardSrc.indexOf("Mark arrived SYNCHRONOUSLY"),
-        enemyCardSrc.indexOf("ENTRY_DELAY_MS + cardIndex"),
-      );
-      expect(entrySlice.indexOf("arrived.add(id)")).toBeLessThan(
-        entrySlice.indexOf("scheduleTimeout("),
-      );
+      expect(enemyCardSrc).toContain("arrivalDeadlinesRef");
+      expect(enemyCardSrc).toContain("entryTimersRef");
+      expect(enemyCardSrc).toContain("remainingMs");
     });
   });
 });

@@ -5,7 +5,7 @@
  * enemies, the hand and the played cards stay crisp and un-tinted above it.
  */
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Sprite, Texture } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
@@ -150,43 +150,32 @@ export interface PixiCombatOverlayProps {
 export const PixiCombatOverlay = memo(function PixiCombatOverlay({
   skipEntryDelay = false,
 }: PixiCombatOverlayProps = {}) {
-  const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
-    label: "battleground",
-    zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
-    interactive: false,
-  });
-  const { state } = useGame();
-  const viewport = useViewport();
-  const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
   const hasRevealedRef = useRef(false);
   const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBuiltKeyRef = useRef<string | null>(null);
   const activeTexturesRef = useRef<Texture[]>([]);
 
-  useEffect(() => {
-    const root = rootContainerRef.current;
-    const animationManager = animManagerRef.current;
-    return () => {
-      if (revealDelayTimerRef.current !== null) {
-        clearTimeout(revealDelayTimerRef.current);
-        revealDelayTimerRef.current = null;
-      }
-      lastBuiltKeyRef.current = null;
-      animationManager?.cancel("battleground-fade-in");
-      if (root && !root.destroyed) {
-        for (const child of root.removeChildren()) {
-          child.destroy({ children: true });
-        }
-        root.alpha = 1;
-        root.scale.set(1);
-        root.position.set(0, 0);
-      }
-      for (const texture of activeTexturesRef.current) {
-        if (texture !== Texture.EMPTY) texture.destroy(true);
-      }
-      activeTexturesRef.current = [];
-    };
-  }, [rootContainerRef, animManagerRef]);
+  const handleTeardown = useCallback(() => {
+    if (revealDelayTimerRef.current !== null) {
+      clearTimeout(revealDelayTimerRef.current);
+      revealDelayTimerRef.current = null;
+    }
+    lastBuiltKeyRef.current = null;
+    for (const texture of activeTexturesRef.current) {
+      if (texture !== Texture.EMPTY) texture.destroy(true);
+    }
+    activeTexturesRef.current = [];
+  }, []);
+
+  const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
+    label: "battleground",
+    zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
+    interactive: false,
+    onTeardown: handleTeardown,
+  });
+  const { state } = useGame();
+  const viewport = useViewport();
+  const [domIsNight, setDomIsNight] = useState<boolean>(readDomIsNight);
 
   useEffect(() => {
     if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
@@ -208,7 +197,11 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay({
     if (!isReady || !root || !animationManager) return;
 
     const buildKey = `${viewport.width}x${viewport.height}:${timeOfDay}`;
-    if (lastBuiltKeyRef.current === buildKey && activeTexturesRef.current.length > 0) {
+    if (
+      lastBuiltKeyRef.current === buildKey &&
+      activeTexturesRef.current.length > 0 &&
+      root.children.length > 0
+    ) {
       return;
     }
 

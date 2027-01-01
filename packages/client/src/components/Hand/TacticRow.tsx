@@ -160,20 +160,26 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
     if (decodedTacticSheets.has(tacticSheetSrc) || getWarmedSheetSource(tacticSheetSrc) !== null) {
       return;
     }
-    if (typeof Image === "undefined") {
-      decodedTacticSheets.add(tacticSheetSrc);
-      return;
-    }
     let settled = false;
-    const markDecoded = () => {
+    const settle = (succeeded: boolean) => {
       if (settled) return;
       settled = true;
-      decodedTacticSheets.add(tacticSheetSrc);
+      if (succeeded) {
+        decodedTacticSheets.add(tacticSheetSrc);
+      } else {
+        retainedTacticImages.delete(tacticSheetSrc);
+      }
       setDecodedSheetSrc(tacticSheetSrc);
     };
-    const safetyTimer = setTimeout(markDecoded, TACTIC_DECODE_TIMEOUT_MS);
+    if (typeof Image === "undefined") {
+      settle(true);
+      return;
+    }
+    const safetyTimer = setTimeout(() => settle(false), TACTIC_DECODE_TIMEOUT_MS);
     let img = retainedTacticImages.get(tacticSheetSrc);
     if (!img) {
+      // Bound retained DOM Image cache to 1 active sheet URL.
+      retainedTacticImages.clear();
       img = new Image();
       img.decoding = "async";
       img.src = tacticSheetSrc;
@@ -181,24 +187,28 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
     }
     if (img.complete && img.naturalWidth > 0) {
       clearTimeout(safetyTimer);
-      markDecoded();
+      settle(true);
       return;
     }
-    const handleFinish = () => {
+    const handleSuccess = () => {
       clearTimeout(safetyTimer);
-      markDecoded();
+      settle(true);
+    };
+    const handleFailure = () => {
+      clearTimeout(safetyTimer);
+      settle(false);
     };
     if (typeof img.decode === "function") {
-      void img.decode().then(handleFinish, handleFinish);
+      void img.decode().then(handleSuccess, handleFailure);
     } else {
-      img.addEventListener("load", handleFinish, { once: true });
-      img.addEventListener("error", handleFinish, { once: true });
+      img.addEventListener("load", handleSuccess, { once: true });
+      img.addEventListener("error", handleFailure, { once: true });
     }
     return () => {
       settled = true;
       clearTimeout(safetyTimer);
-      img?.removeEventListener("load", handleFinish);
-      img?.removeEventListener("error", handleFinish);
+      img?.removeEventListener("load", handleSuccess);
+      img?.removeEventListener("error", handleFailure);
     };
   }, [tacticSheetSrc]);
 

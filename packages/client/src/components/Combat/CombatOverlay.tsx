@@ -618,12 +618,17 @@ export const CombatOverlay = memo(function CombatOverlay({
   useEffect(() => {
     if (!entryState.showHerald || entryState.heraldSeq === 0) return;
     if (lastPlayedEnterSeqRef.current === entryState.heraldSeq) return;
-    lastPlayedEnterSeqRef.current = entryState.heraldSeq;
+    const seq = entryState.heraldSeq;
     if (entryState.heraldDelayMs <= 0) {
+      lastPlayedEnterSeqRef.current = seq;
       playSound("combatEnter");
       return;
     }
-    const timer = window.setTimeout(() => playSound("combatEnter"), entryState.heraldDelayMs);
+    const timer = window.setTimeout(() => {
+      if (lastPlayedEnterSeqRef.current === seq) return;
+      lastPlayedEnterSeqRef.current = seq;
+      playSound("combatEnter");
+    }, entryState.heraldDelayMs);
     return () => window.clearTimeout(timer);
   }, [entryState.showHerald, entryState.heraldSeq, entryState.heraldDelayMs]);
 

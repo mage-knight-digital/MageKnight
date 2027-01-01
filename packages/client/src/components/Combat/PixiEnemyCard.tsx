@@ -1923,13 +1923,26 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     onEnemyHoverRef.current = onEnemyHover;
   }, [onEnemyClick, onMove, onMoveHover, onEnemyHover]);
 
+  const arrivedRef = useRef<Set<string>>(new Set());
+  const arrivalDeadlinesRef = useRef<Map<string, number>>(new Map());
+  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const clearEntryTimers = useCallback(() => {
+    for (const timer of entryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    entryTimersRef.current.clear();
+  }, []);
+
   const handleTeardown = useCallback(() => {
+    clearEntryTimers();
+    arrivalDeadlinesRef.current.clear();
     renderedCardsRef.current.clear();
     latestCardDataRef.current.clear();
     nameplateHoverRecordsRef.current.clear();
     prevBand3StateRef.current.clear();
     onMoveHoverRef.current?.(null);
-  }, []);
+  }, [clearEntryTimers]);
 
   const {
     app,
@@ -1938,7 +1951,6 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     rootContainerRef,
     animManagerRef,
     isDestroyedRef,
-    scheduleTimeout,
     clearScheduledTimeouts,
   } = usePixiOverlay({
     label: `enemy-cards-${uniqueId}`,
@@ -1947,15 +1959,16 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   });
 
   const effectiveSessionKey = `${combatSessionKey ?? ""}#${entryReplaySeq}`;
-  const arrivedRef = useRef<Set<string>>(new Set());
   const seenSessionKeyRef = useRef<string>(effectiveSessionKey);
   const lastAppliedReplaySeqRef = useRef<number>(entryReplaySeq);
   useEffect(() => {
     if (seenSessionKeyRef.current !== effectiveSessionKey) {
       seenSessionKeyRef.current = effectiveSessionKey;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
       arrivedRef.current.clear();
     }
-  }, [effectiveSessionKey]);
+  }, [effectiveSessionKey, clearEntryTimers]);
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
   );
@@ -2200,6 +2213,8 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     const latestData = latestCardDataRef.current;
     if (lastAppliedReplaySeqRef.current !== entryReplaySeq) {
       lastAppliedReplaySeqRef.current = entryReplaySeq;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
       arrived.clear();
       clearScheduledTimeouts();
       for (const [id, entry] of renderedCards.entries()) {
@@ -2354,16 +2369,37 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
       }
 
       if (arrived.has(id) || skipEntryAnimation || prefersReducedMotion()) {
+        const prevTimer = entryTimersRef.current.get(id);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(id);
+        }
+        arrivalDeadlinesRef.current.delete(id);
         arrived.add(id);
         continue;
       }
 
-      // Mark arrived SYNCHRONOUSLY on schedule (fixes mid-combat replay bug).
-      arrived.add(id);
+      // Track per-enemy arrival deadline so mid-delay layout/texture rebuilds keep plates
+      // hidden until Beat 3 instead of popping in early behind the Clash Herald.
+      const prevTimer = entryTimersRef.current.get(id);
+      if (prevTimer !== undefined) {
+        clearTimeout(prevTimer);
+        entryTimersRef.current.delete(id);
+      }
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let deadline = arrivalDeadlinesRef.current.get(id);
+      if (deadline === undefined) {
+        deadline = now + arrivalBaseDelayMs + cardIndex * staggerMs;
+        arrivalDeadlinesRef.current.set(id, deadline);
+      }
+      const remainingMs = Math.max(0, deadline - now);
       const restY = card.y;
       card.alpha = 0;
       card.y = restY + ENEMY_CARD_ARRIVAL_LIFT_PX;
-      scheduleTimeout(() => {
+      const timer = setTimeout(() => {
+        entryTimersRef.current.delete(id);
+        arrivalDeadlinesRef.current.delete(id);
+        arrived.add(id);
         if (isDestroyedRef.current || card.destroyed || !card.parent) return;
         animationManager.animate(`card-entry-${id}`, card, {
           endAlpha: 1,
@@ -2371,7 +2407,8 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
           duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, arrivalBaseDelayMs + cardIndex * staggerMs);
+      }, remainingMs);
+      entryTimersRef.current.set(id, timer);
     }
 
     if (rebuiltAny) {
@@ -2387,7 +2424,7 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     rootContainerRef,
     animManagerRef,
     isDestroyedRef,
-    scheduleTimeout,
+    clearEntryTimers,
     enemies,
     isNight,
     chitPlateTexture,
