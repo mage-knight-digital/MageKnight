@@ -117,7 +117,9 @@ pub(super) fn resolve_one(
             scope,
         } => apply_modifier(state, player_idx, effect, duration, scope, source_card_id),
         CardEffect::HandLimitBonus { bonus } => {
-            state.players[player_idx].hand_limit += bonus;
+            let player = &mut state.players[player_idx];
+            player.meditation_hand_limit_bonus =
+                player.meditation_hand_limit_bonus.saturating_add(*bonus);
             ResolveResult::Applied
         }
         CardEffect::ReadyUnit { max_level } => apply_ready_unit(state, player_idx, *max_level),

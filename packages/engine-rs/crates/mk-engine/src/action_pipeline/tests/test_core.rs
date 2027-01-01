@@ -3,7 +3,8 @@ use mk_data::cards::{
     CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CONCENTRATION,
     CARD_IMPROVISATION, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE, CARD_OFFERING,
     CARD_POWER_OF_CRYSTALS, CARD_RAGE, CARD_SONG_OF_WIND, CARD_SPACE_BENDING, CARD_STAMINA,
-    CARD_SWIFTNESS, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
+    CARD_SWIFTNESS, CARD_TEMPORAL_PORTAL, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY,
+    CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
 use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MASTER_OF_CHAOS};
 use mk_data::units::UNIT_FORESTERS;
@@ -1516,6 +1517,149 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
     });
     apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
     assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
+}
+
+#[test]
+fn temporal_portal_basic_hand_limit_bonus_applies_once_on_next_draw() {
+    let mut state = setup_playing_game(vec![CARD_TEMPORAL_PORTAL]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 16];
+    let base_hand_limit = state.players[0].hand_limit;
+    assert_eq!(base_hand_limit, 5);
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+    });
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 1);
+
+    // Turn 1 draw-up consumes the +1 bonus (draws 6) and clears it to 0.
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 6);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+    // Turn 2: play two cards so hand drops to 4, then draw-up stops at base hand limit (5).
+    for _ in 0..2 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+    }
+    assert_eq!(state.players[0].hand.len(), 4);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 5);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+}
+
+#[test]
+fn temporal_portal_powered_choices_apply_once_on_next_draw() {
+    for (choice_index, expected_bonus) in [(0usize, 1u32), (1usize, 2u32)] {
+        let mut state = setup_playing_game(vec![CARD_TEMPORAL_PORTAL]);
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 20];
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let base_hand_limit = state.players[0].hand_limit;
+        assert_eq!(base_hand_limit, 5);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: idx } if *idx == choice_index)
+        });
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, expected_bonus);
+
+        // Turn 1 draw-up consumes the bonus and resets it to 0.
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+        assert_eq!(
+            state.players[0].hand.len(),
+            (base_hand_limit + expected_bonus) as usize
+        );
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+        // Turn 2: drop hand below base (to 4), then draw-up stops at base 5.
+        let cards_to_play = state.players[0].hand.len() - 4;
+        for _ in 0..cards_to_play {
+            apply_enumerated(&mut state, &mut undo, |action| {
+                matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+            });
+        }
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+        assert_eq!(state.players[0].hand.len(), base_hand_limit as usize);
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+    }
+}
+
+#[test]
+fn temporal_portal_stacks_with_meditation_and_keep_bonus_then_returns_to_keep_bonus() {
+    let mut state = setup_playing_game(vec![CARD_MEDITATION, CARD_TEMPORAL_PORTAL]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 25];
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let coord = state.players[0].position.unwrap();
+    let player_id = state.players[0].id.clone();
+    state.map.hexes.get_mut(&coord.key()).unwrap().site = Some(Site {
+        site_type: SiteType::Keep,
+        owner: Some(player_id),
+        is_conquered: true,
+        is_burned: false,
+        is_secret: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    let base_hand_limit = state.players[0].hand_limit;
+    assert_eq!(base_hand_limit, 5);
+
+    let mut undo = UndoStack::new();
+    // Play Meditation Basic (+2) and Temporal Portal Powered choice 1 (+2).
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 1 })
+    });
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 4);
+
+    // Turn 1 draw-up: 5 base + 2 Meditation + 2 Temporal Portal + 1 Keep = 10.
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 10);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+    // Turn 2: play 5 cards (hand drops to 5), then draw-up stops at 5 base + 1 Keep = 6.
+    for _ in 0..5 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+    }
+    assert_eq!(state.players[0].hand.len(), 5);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 6);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
 }
 
 #[test]
