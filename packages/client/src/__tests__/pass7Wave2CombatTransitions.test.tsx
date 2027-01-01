@@ -46,6 +46,7 @@ import {
   shouldSuppressCombatEntry,
 } from "../components/Combat/combatTransitions";
 import { CombatPhaseTrack } from "../components/Combat/CombatPhaseTrack";
+import { clampCameraCenter, createInitialCameraState } from "../components/GameBoard/pixi/camera";
 import {
   getSoundAssignment,
   getSynthSoundEvents,
@@ -411,6 +412,42 @@ describe("Pass 7 Wave 2 — Combat Entry, Phase Shifts & Exit Choreography", () 
       } finally {
         dom.unmount();
       }
+    });
+
+    it("defers CombatPhaseTrack entrance via --phase-track-delay when entryDelayMs is set", () => {
+      const delayed = mountInDom(
+        <CombatPhaseTrack phase={COMBAT_PHASE_RANGED_SIEGE} entryDelayMs={940} />,
+      );
+      try {
+        const el = delayed.query(".phase-track") as HTMLElement;
+        expect(el.style.getPropertyValue("--phase-track-delay")).toBe("940ms");
+      } finally {
+        delayed.unmount();
+      }
+
+      const immediate = mountInDom(<CombatPhaseTrack phase={COMBAT_PHASE_RANGED_SIEGE} />);
+      try {
+        const el = immediate.query(".phase-track") as HTMLElement;
+        expect(el.style.getPropertyValue("--phase-track-delay")).toBe("");
+      } finally {
+        immediate.unmount();
+      }
+    });
+
+    it("clamps camera targetCenter against targetZoom so zoomed-out combat plunge preserves the engaged hex", () => {
+      const camera = createInitialCameraState();
+      camera.screenWidth = 1440;
+      camera.screenHeight = 900;
+      camera.minZoom = 0.25;
+      camera.bounds = { minX: -900, maxX: 900, minY: -600, maxY: 600 };
+      camera.zoom = 0.45;
+      camera.targetZoom = 1.32;
+      camera.targetCenter = { x: 260, y: -140 };
+
+      clampCameraCenter(camera);
+
+      expect(camera.targetCenter.x).toBe(260);
+      expect(camera.targetCenter.y).toBe(-140);
     });
 
     it("registers and safely synthesizes combatEnter and combatPhaseShift cues", () => {

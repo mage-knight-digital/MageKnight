@@ -185,7 +185,7 @@ export const CombatOverlay = memo(function CombatOverlay({
     const el = phaseTrackRef.current;
     if (!el) return;
     const update = () => {
-      const bottom = Math.ceil(el.getBoundingClientRect().bottom);
+      const bottom = Math.ceil(el.offsetHeight || el.getBoundingClientRect().bottom);
       if (bottom > 0) setMeasuredPhaseBottom((prev) => (prev === bottom ? prev : bottom));
       if (typeof document !== "undefined") {
         let minTop = Infinity;
@@ -710,6 +710,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         justWonCombat={justWonCombat}
       />
       <CombatPhaseTrack
+        key={`phase-track-${entryState.entryReplaySeq}`}
         phase={phase}
         isWon={combat.isCombatWon || justWonCombat}
         activeFighterLabel={activeFighterLabel}
@@ -719,6 +720,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         incomingDamage={incomingDamage}
         isOfferViewVisible={isOfferViewVisible}
         trackRef={phaseTrackRef}
+        entryDelayMs={entryState.skipEntry ? 0 : enemyArrivalDelayMs}
       />
       {interactiveCombat && interactiveColorOptions.length > 0 && (
         <div

@@ -9,6 +9,7 @@ import {
 } from "@mage-knight/shared";
 import { playSound } from "../../utils/audioManager";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { GameIcon } from "../Icons";
 import {
   TableGlyph,
@@ -72,6 +73,8 @@ interface CombatPhaseTrackProps {
   readonly isOfferViewVisible?: boolean;
   /** Optional ref for measuring the rendered bottom edge so enemy rows always clear it. */
   readonly trackRef?: Ref<HTMLElement>;
+  /** Optional entrance delay in ms so the track glides in after the Clash Herald clears. */
+  readonly entryDelayMs?: number;
 }
 
 export function getFortificationBadgeLabel(
@@ -101,6 +104,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   incomingDamage = null,
   isOfferViewVisible = false,
   trackRef,
+  entryDelayMs = 0,
 }: CombatPhaseTrackProps) {
   const { gap } = useTopHudGap(true);
   const prevPhaseRef = useRef<CombatPhase>(phase);
@@ -127,10 +131,12 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   ]
     .filter(Boolean)
     .join(" ");
-  const trackStyle: CSSProperties = {
+  const safeEntryDelayMs = entryDelayMs > 0 && !prefersReducedMotion() ? Math.round(entryDelayMs) : 0;
+  const trackStyle = {
     left: `${gap.center}px`,
     maxWidth: `${gap.width}px`,
-  };
+    ...(safeEntryDelayMs > 0 ? { "--phase-track-delay": `${safeEntryDelayMs}ms` } : {}),
+  } as CSSProperties;
 
   return (
     <section

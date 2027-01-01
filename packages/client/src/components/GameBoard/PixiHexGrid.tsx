@@ -708,7 +708,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         centerY: camera.center.y,
         zoom: camera.zoom,
       };
-      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.28, 1.18));
+      const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.35, 1.32));
       camera.targetZoom = targetZoom;
       if (combatFocusHex) {
         const focusPx = hexToPixel(combatFocusHex);

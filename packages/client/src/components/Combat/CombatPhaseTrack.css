@@ -15,11 +15,18 @@
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   box-shadow: var(--elev-plate);
   transform: translateX(-50%);
-  animation: phase-track-arrive 0.4s var(--ease-out-expo);
+  animation: phase-track-arrive 0.36s var(--ease-out-expo) var(--phase-track-delay, 0ms) both;
 }
 
 @keyframes phase-track-arrive {
-  from { transform: translate(-50%, -100%); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .phase-track__steps {
