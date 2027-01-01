@@ -146,6 +146,7 @@ fn make_combat_state(
         declared_attack_type: declared_target.map(|(_, ty)| ty),
         has_paralyze_damage_to_hero: false,
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
         phase_defeats: 0,
         city_color: None,
         secondary_city_color: None,

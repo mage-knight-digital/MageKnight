@@ -51,6 +51,10 @@ pub(crate) use advanced_actions::process_rush_of_adrenaline_on_wound;
 pub(crate) mod continuation;
 mod decompose;
 mod discard_for_bonus;
+pub(crate) mod dodge_and_weave;
+pub(crate) use dodge_and_weave::{
+    apply_dodge_and_weave_attack_bonus, record_non_enemy_combat_hand_wound,
+};
 mod magic_talent;
 mod mana_claim;
 mod mana_storm;

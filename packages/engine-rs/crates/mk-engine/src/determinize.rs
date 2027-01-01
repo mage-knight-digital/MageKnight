@@ -376,6 +376,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::BloodBasicAaSelect { .. }
         | ChoiceResolution::BloodPoweredWoundSelect
         | ChoiceResolution::BloodPoweredAaSelect
+        | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
         | ChoiceResolution::MagicTalentSpellSelect { .. }
         | ChoiceResolution::MagicTalentGainSelect { .. }
         | ChoiceResolution::ManaMeltdownGainCrystal { .. }

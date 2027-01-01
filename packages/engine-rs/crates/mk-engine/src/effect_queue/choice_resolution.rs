@@ -587,6 +587,9 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::BloodPoweredAaSelect => {
             return super::blood_of_ancients::resolve_choice(state, player_idx, choice_index, choice, undo);
         }
+        ChoiceResolution::DodgeAndWeaveAttackTarget { .. } => {
+            return super::dodge_and_weave::resolve_choice(state, player_idx, choice_index, choice, undo);
+        }
         ChoiceResolution::MagicTalentDiscardSelect { .. }
         | ChoiceResolution::MagicTalentSpellSelect { .. }
         | ChoiceResolution::MagicTalentGainSelect { .. } => {

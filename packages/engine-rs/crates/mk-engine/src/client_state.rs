@@ -3934,6 +3934,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
 
         // Apply -1 armor modifier from CARD_SHIELD_BASH (Blue) to both Fire Mages and Ice Golems.

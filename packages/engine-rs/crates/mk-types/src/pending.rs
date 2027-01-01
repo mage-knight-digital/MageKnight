@@ -547,6 +547,13 @@ pub enum ChoiceResolution {
     BloodPoweredWoundSelect,
     /// Blood of Ancients powered: select AA from offer to use its powered effect.
     BloodPoweredAaSelect,
+    /// Dodge and Weave: select an eligible enemy attack (PvE) or opponent attack
+    /// contribution (PvP) to reduce by 2. Powered mode uses `remaining = 2` sequential
+    /// picks so the same attack can be picked twice for -4 while still above 0.
+    DodgeAndWeaveAttackTarget {
+        targets: Vec<(String, usize)>,
+        remaining: u8,
+    },
     /// Magic Talent basic step 1: select colored hand card to discard.
     MagicTalentDiscardSelect {
         /// Hand indices of colored cards with at least one castable matching-color offer spell.

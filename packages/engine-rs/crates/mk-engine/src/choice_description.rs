@@ -183,6 +183,14 @@ pub enum ChoiceResolutionOptionSemantics {
         damage: Option<u32>,
         element: Option<Element>,
     },
+    /// *Dodge and Weave* enemy attack (or PvP hero/unit contribution) target.
+    DodgeAndWeaveTarget {
+        target_id: String,
+        enemy_id: Option<EnemyId>,
+        attack_index: usize,
+        damage: Option<u32>,
+        element: Option<Element>,
+    },
     /// Puppet Master mode selection (Keep vs Expend).
     PuppetMasterMode {
         is_keep: bool,
@@ -1080,6 +1088,45 @@ pub fn describe_choice_resolution_semantics(
                 card_id: card_id.clone(),
                 kind: ChoiceCardTargetKind::BloodPoweredAa,
             }),
+        ChoiceResolution::DodgeAndWeaveAttackTarget { targets, .. } => {
+            targets.get(choice_index).map(|(target_id, attack_index)| {
+                let (enemy_id, damage, element) = state
+                    .combat
+                    .as_deref()
+                    .and_then(|combat| {
+                        combat
+                            .enemies
+                            .iter()
+                            .find(|e| e.instance_id.as_str() == target_id.as_str())
+                            .map(|enemy| {
+                                let enemy_id = (!enemy.is_summoner_hidden)
+                                    .then(|| enemy.enemy_id.clone());
+                                let (dmg, elem) = crate::combat_resolution::enemy_definition(enemy)
+                                    .map(|def| {
+                                        let eff = crate::combat_resolution::effective_enemy_attack(
+                                            combat,
+                                            enemy,
+                                            def,
+                                            *attack_index,
+                                            &state.active_modifiers,
+                                            &player.id,
+                                        );
+                                        (Some(eff.damage), Some(eff.element))
+                                    })
+                                    .unwrap_or((None, None));
+                                (enemy_id, dmg, elem)
+                            })
+                    })
+                    .unwrap_or((None, None, None));
+                Sem::DodgeAndWeaveTarget {
+                    target_id: target_id.clone(),
+                    enemy_id,
+                    attack_index: *attack_index,
+                    damage,
+                    element,
+                }
+            })
+        }
         ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
         | ChoiceResolution::CrystalMasteryGainColor { eligible_colors }
         | ChoiceResolution::MindReadColorSelect {
@@ -1932,6 +1979,57 @@ pub(crate) fn describe_choice_resolution(
         }),
         Sem::EnemyAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
+        }
+        Sem::DodgeAndWeaveTarget {
+            target_id,
+            attack_index,
+            ..
+        } => {
+            let reduction = crate::effect_queue::dodge_and_weave::DODGE_AND_WEAVE_ATTACK_REDUCTION;
+            if state.pvp_combat.is_some() {
+                if target_id == crate::pvp::PVP_HERO_ATTACK_TARGET {
+                    Some(format!("Attack -{reduction}: Opponent Attack"))
+                } else {
+                    let name = state
+                        .pvp_combat
+                        .as_deref()
+                        .and_then(|pvp| {
+                            let (attacker_idx, _) = crate::pvp::pvp_attacker_and_blocker_idx(pvp);
+                            state.players.get(attacker_idx)
+                        })
+                        .and_then(|attacker| {
+                            attacker
+                                .units
+                                .iter()
+                                .find(|u| u.instance_id.as_str() == target_id.as_str())
+                        })
+                        .and_then(|unit| mk_data::units::get_unit(unit.unit_id.as_str()))
+                        .map(|def| def.name)
+                        .unwrap_or(target_id.as_str());
+                    Some(format!("Attack -{reduction}: {name}"))
+                }
+            } else {
+                let name = enemy_name_from_instance(&target_id, state);
+                let multi = state
+                    .combat
+                    .as_deref()
+                    .and_then(|combat| {
+                        combat
+                            .enemies
+                            .iter()
+                            .find(|e| e.instance_id.as_str() == target_id.as_str())
+                    })
+                    .and_then(crate::combat_resolution::enemy_definition)
+                    .is_some_and(|def| mk_data::enemies::attack_count(def) > 1);
+                if multi {
+                    Some(format!(
+                        "Attack -{reduction}: {name} (attack {})",
+                        attack_index + 1
+                    ))
+                } else {
+                    Some(format!("Attack -{reduction}: {name}"))
+                }
+            }
         }
         Sem::PuppetMasterMode { is_keep } => Some(if is_keep {
             "Keep a defeated enemy token".to_string()

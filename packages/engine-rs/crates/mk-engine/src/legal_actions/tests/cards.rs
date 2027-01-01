@@ -4203,6 +4203,7 @@ fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         })
     };
 

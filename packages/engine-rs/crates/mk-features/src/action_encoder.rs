@@ -2043,6 +2043,12 @@ fn enrich_choice_resolution_semantics(
             damage,
             element,
             ..
+        }
+        | Sem::DodgeAndWeaveTarget {
+            enemy_id,
+            damage,
+            element,
+            ..
         } => {
             scalars[SLOT_HAS_ENEMY_TARGET] = 1.0;
             if let Some(eid) = enemy_id {
@@ -2617,6 +2623,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
 
         let hero_dmg = encode_single_action(&state, 0, &LegalAction::AssignPvpDamageToHero);
@@ -4222,6 +4229,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
         let fear_pvp = encode_actions(
             &pvp_fear,

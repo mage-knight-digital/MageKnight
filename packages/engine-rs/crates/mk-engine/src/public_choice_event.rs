@@ -71,6 +71,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::SelectUnitForModifier { .. }
         | CardEffect::SongOfWindPowered
         | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::DodgeAndWeave { .. }
         | CardEffect::PowerOfCrystalsBasic
         | CardEffect::PowerOfCrystalsPowered { .. }
         | CardEffect::CrystalMasteryBasic
@@ -334,6 +335,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::BloodBasicAaSelect { .. }
                 | ChoiceResolution::BloodPoweredWoundSelect
                 | ChoiceResolution::BloodPoweredAaSelect
+                | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
                 | ChoiceResolution::MagicTalentSpellSelect { .. }
                 | ChoiceResolution::MagicTalentGainSelect { .. }
                 | ChoiceResolution::ManaMeltdownGainCrystal { .. }

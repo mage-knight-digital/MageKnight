@@ -306,6 +306,7 @@ pub(crate) fn is_resolvable_with_context(
         }
         CardEffect::SongOfWindPowered => true,
         CardEffect::RushOfAdrenaline { .. } => true,
+        CardEffect::DodgeAndWeave { .. } => super::dodge_and_weave::is_resolvable(state, player_idx),
         CardEffect::PowerOfCrystalsBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,

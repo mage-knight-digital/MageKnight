@@ -672,6 +672,7 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::PossessEnemyTarget { .. }
                             | ChoiceResolution::WingsOfNightTarget { .. }
                             | ChoiceResolution::BannerOfFearTarget { .. }
+                            | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
                             | ChoiceResolution::ForkedLightningTarget { .. }
                             | ChoiceResolution::CurseMode { .. }
                             | ChoiceResolution::KnowYourPreyOption { .. }
@@ -1970,6 +1971,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
         possessed_attacks: BTreeMap::new(),
         deferred_melee_attacks: BTreeMap::new(),
         wounds_to_hand_by_player: BTreeMap::new(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     let pvp_actions = vec![
         LegalAction::UseBannerFear {

@@ -791,6 +791,7 @@ fn mana_curse_out_of_turn_exclusion_and_full_pvp_inclusion() {
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     apply_action(
         &mut state,
@@ -836,6 +837,7 @@ fn mana_curse_out_of_turn_exclusion_and_full_pvp_inclusion() {
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     apply_action(
         &mut state,

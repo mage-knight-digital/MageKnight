@@ -1456,6 +1456,15 @@ fn resolve_choice_resolution_pointers(
                 ActionEntityPointers::primary_only(idx)
             }
         }
+        ChoiceResolution::DodgeAndWeaveAttackTarget { targets, .. } => {
+            let idx = targets.get(choice_index).and_then(|(id, _)| {
+                index_map
+                    .combat_enemy_by_instance_id
+                    .get(id.as_str())
+                    .copied()
+            });
+            ActionEntityPointers::primary_only(idx)
+        }
         ChoiceResolution::ForkedLightningTarget { .. } => {
             let idx = describe_choice_resolution_semantics(
                 resolution,

@@ -2040,6 +2040,7 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         | CardEffect::BloodOfAncientsPowered
         | CardEffect::MagicTalentBasic
         | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::DodgeAndWeave { .. }
         | CardEffect::Other { .. } => true,
         _ => false,
     }
@@ -2252,6 +2253,7 @@ fn effect_can_exceed_score_bound(effect: &mk_types::effect::CardEffect) -> bool 
         | CardEffect::MaximalEffect { .. }
         | CardEffect::Meditation { .. }
         | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::DodgeAndWeave { .. }
         | CardEffect::Other { .. } => true,
         _ => false,
     }
