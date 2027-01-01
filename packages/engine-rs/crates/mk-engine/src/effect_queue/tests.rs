@@ -2098,14 +2098,15 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     }
 
     #[test]
-    fn hand_limit_bonus_increments_hand_limit() {
+    fn hand_limit_bonus_increments_one_shot_bonus() {
         let mut state = test_state();
         let initial_limit = state.players[0].hand_limit;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::HandLimitBonus { bonus: 2 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        assert_eq!(state.players[0].hand_limit, initial_limit + 2);
+        assert_eq!(state.players[0].hand_limit, initial_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
     }
 
     #[test]
@@ -2125,7 +2126,8 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.players[0].move_points, 1);
-        assert_eq!(state.players[0].hand_limit, initial_limit + 1);
+        assert_eq!(state.players[0].hand_limit, initial_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 1);
     }
 
     // ---- ReadyUnit effect ----
