@@ -954,12 +954,10 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         return;
       }
 
-      if (event.nativeTarget !== undefined) {
-        pointerSurfaceRef.current = classifyBoardPointerTarget(
-          event.nativeTarget,
-          appRef.current?.canvas,
-        );
-      }
+      pointerSurfaceRef.current = classifyBoardPointerTarget(
+        event.nativeTarget,
+        appRef.current?.canvas,
+      );
       rawHoveredHexEventRef.current = event;
 
       const blockState = getBoardHoverBlockState();
@@ -981,7 +979,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
    */
   const handleHexHoverImperative = useCallback(
     (nextHex: HexCoord | null, nativeTarget?: EventTarget | null) => {
-      if (nextHex !== null && nativeTarget !== undefined) {
+      if (nextHex !== null) {
         pointerSurfaceRef.current = classifyBoardPointerTarget(
           nativeTarget,
           appRef.current?.canvas,

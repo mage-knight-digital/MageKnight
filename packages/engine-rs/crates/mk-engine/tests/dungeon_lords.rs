@@ -555,6 +555,70 @@ fn underground_travel_bfs_cost_impassable_barriers_and_no_provocation() {
 }
 
 #[test]
+fn underground_travel_blocked_by_ocean_bridge_but_permitted_by_mountain_bridge() {
+    let d1 = HexCoord::new(0, 0);
+    let bridge = HexCoord::new(1, 0);
+    let d2 = HexCoord::new(2, 0);
+
+    // Clear existing map hexes so only the 3-hex corridor exists.
+    let mut mountain_state = create_dl_2p(13);
+    mountain_state.round_phase = RoundPhase::PlayerTurns;
+    mountain_state.map.hexes.clear();
+    set_hex(&mut mountain_state, d1, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    set_hex(&mut mountain_state, bridge, Terrain::Mountain, None);
+    set_hex(&mut mountain_state, d2, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    mountain_state.players[0].position = Some(d1);
+    mountain_state.players[0].move_points = 5;
+
+    let mountain_actions = enumerate_legal_actions(&mountain_state, 0).actions;
+    assert!(
+        mountain_actions.contains(&LegalAction::UndergroundTravel { target: d2, cost: 3 }),
+        "Mountain bridge must allow Underground Travel at cost 3"
+    );
+    let mut undo = UndoStack::new();
+    let epoch = mountain_state.action_epoch;
+    apply_legal_action(
+        &mut mountain_state,
+        &mut undo,
+        0,
+        &LegalAction::UndergroundTravel { target: d2, cost: 3 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(mountain_state.players[0].position, Some(d2));
+
+    let mut ocean_state = create_dl_2p(13);
+    ocean_state.round_phase = RoundPhase::PlayerTurns;
+    ocean_state.map.hexes.clear();
+    set_hex(&mut ocean_state, d1, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    set_hex(&mut ocean_state, bridge, Terrain::Ocean, None);
+    set_hex(&mut ocean_state, d2, Terrain::Plains, Some(make_site(SiteType::Dungeon, true, false)));
+    ocean_state.players[0].position = Some(d1);
+    ocean_state.players[0].move_points = 5;
+
+    let ocean_actions = enumerate_legal_actions(&ocean_state, 0).actions;
+    assert!(
+        !ocean_actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::UndergroundTravel { target, .. } if *target == d2)),
+        "Ocean bridge must prevent Underground Travel enumeration"
+    );
+    let mut undo = UndoStack::new();
+    let epoch = ocean_state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut ocean_state,
+            &mut undo,
+            0,
+            &LegalAction::UndergroundTravel { target: d2, cost: 3 },
+            epoch,
+        )
+        .is_err(),
+        "Ocean bridge must reject direct Underground Travel execution"
+    );
+}
+
+#[test]
 fn underground_travel_after_last_non_wound_card_and_parity_guards() {
     let mut state = create_dl_2p(12);
     state.round_phase = RoundPhase::PlayerTurns;

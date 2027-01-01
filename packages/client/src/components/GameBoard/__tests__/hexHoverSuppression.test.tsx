@@ -1,18 +1,45 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { act, useRef } from "react";
+import { Assets, Texture, type Application } from "pixi.js";
+import { CARD_MARCH, HERO_ARYTHEA, type PlayableCard } from "@mage-knight/shared";
+import { AnimationDispatcherProvider } from "../../../contexts/AnimationDispatcherContext";
+import { CinematicProvider } from "../../../contexts/CinematicContext";
+import { DebugDisplayProvider } from "../../../contexts/DebugDisplayContext";
+import { GameContext } from "../../../contexts/GameContext";
+import { GameIntroProvider } from "../../../contexts/GameIntroContext";
 import {
   createBoardHoverSuppressionStore,
   OverlayProvider,
   useIsOverlayActive,
   useOptionalBoardHoverSuppression,
 } from "../../../contexts/OverlayContext";
+import { PixiAppProvider } from "../../../contexts/PixiAppContext";
 import { useHexHover, type HexHoverState } from "../../../hooks/useHexHover";
+import { loadAtlas } from "../../../utils/cardAtlas";
+import { canvasPointToViewportPoint } from "../../../utils/pixiCoordinates";
+import { disposeAllTextures } from "../../../utils/pixiTextureLoader";
+import { CardInteractionProvider } from "../../CardInteraction";
+import { PixiFloatingHand } from "../../Hand/PixiFloatingHand";
 import {
   classifyBoardPointerTarget,
   shouldBlockBoardHover,
   shouldDismissHexTooltipOnBlock,
 } from "../hexHoverGuard";
+import { PixiHexGrid } from "../PixiHexGrid";
+import {
+  createCityHexState,
+  createMinimalPlayer,
+  createMinimalState,
+  createMockGameContext,
+  TEST_PLAYER_0,
+} from "../../../../__tests__/helpers/clientStateFixtures";
 import { installHappyDomGlobals, mountInDom } from "../../../../__tests__/helpers/domTestHarness";
+import {
+  createPixiDomHarness,
+  PixiAppCapture,
+  spyMockPixiApplicationInit,
+  stubAtlasFetch,
+} from "../../../../__tests__/helpers/pixiDomHarness";
 
 describe("hexHoverGuard", () => {
   it("classifies canvas, tooltip descendants, and DOM UI overlays accurately", () => {
@@ -318,4 +345,270 @@ describe("useHexHover dismissTooltip", () => {
       harness.dom.unmount();
     }
   });
+});
+
+describe("PixiFloatingHand + PixiHexGrid hover suppression integration", () => {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const flush = async (ms: number) => {
+    await act(async () => {
+      await sleep(ms);
+    });
+  };
+  const hand = [CARD_MARCH, CARD_MARCH, CARD_MARCH];
+  const playable = new Map<number, PlayableCard>(
+    hand.map((cardId, index) => [
+      index,
+      {
+        cardId,
+        name: cardId,
+        canPlayBasic: true,
+        canPlayPowered: false,
+        basicEffectDescription: "",
+        poweredEffectDescription: "",
+        isSpell: false,
+        canPlaySideways: false,
+        sidewaysOptions: [],
+      },
+    ]),
+  );
+
+  async function mountBoardAndHand() {
+    const harness = createPixiDomHarness({ width: 1280, height: 800 });
+    const initSpy = spyMockPixiApplicationInit(1280, 800);
+    const fetchSpy = stubAtlasFetch();
+    const loadSpy = spyOn(Assets, "load").mockImplementation(async () => Texture.WHITE);
+    const prevElement = Reflect.get(globalThis, "Element");
+    Reflect.set(globalThis, "Element", harness.dom.Element);
+
+    const state = createMinimalState({
+      players: [createMinimalPlayer({ id: TEST_PLAYER_0, hero: HERO_ARYTHEA })],
+      map: {
+        tiles: [{ centerCoord: { q: 0, r: 0 }, revealed: true, tileId: "starting_a", rotation: 0 }],
+        hexes: {
+          "0,0": createCityHexState({
+            coord: { q: 0, r: 0 },
+            tileId: "starting_a",
+            isConquered: true,
+            owner: TEST_PLAYER_0,
+            shieldTokens: [TEST_PLAYER_0],
+          }),
+        },
+        tileSlots: {},
+      },
+    });
+    const ctx = createMockGameContext(state, []);
+    let capturedApp: Application | null = null;
+
+    const renderTree = (handProps: { mounted: boolean; isActive?: boolean }) => (
+      <GameContext.Provider value={ctx}>
+        <AnimationDispatcherProvider>
+          <GameIntroProvider initialComplete>
+            <CinematicProvider>
+              <OverlayProvider>
+                <DebugDisplayProvider>
+                  <PixiAppProvider>
+                    <CardInteractionProvider>
+                      <PixiAppCapture onApp={(app) => { capturedApp = app; }} />
+                      <PixiHexGrid />
+                      {handProps.mounted && (
+                        <PixiFloatingHand
+                          hand={hand}
+                          playableCards={playable}
+                          selectedIndex={null}
+                          onCardClick={() => {}}
+                          viewMode="ready"
+                          isActive={handProps.isActive ?? true}
+                          epoch={1}
+                        />
+                      )}
+                    </CardInteractionProvider>
+                  </PixiAppProvider>
+                </DebugDisplayProvider>
+              </OverlayProvider>
+            </CinematicProvider>
+          </GameIntroProvider>
+        </AnimationDispatcherProvider>
+      </GameContext.Provider>
+    );
+
+    await loadAtlas();
+    await act(async () => {
+      harness.root.render(renderTree({ mounted: true, isActive: true }));
+    });
+    await flush(50);
+
+    if (!capturedApp) {
+      throw new Error("Expected Pixi Application to initialize");
+    }
+    const app: Application = capturedApp;
+    const canvasRect = { left: 0, top: 0, width: 1280, height: 800 };
+    app.canvas.getBoundingClientRect = () =>
+      ({
+        ...canvasRect,
+        right: 1280,
+        bottom: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const getHexOverlay = () => {
+      const hexOverlays = app.stage.getChildByLabel("hexOverlays", true);
+      if (!hexOverlays?.children[0]) {
+        throw new Error("Expected rendered hex overlay");
+      }
+      return hexOverlays.children[0];
+    };
+
+    const getCardCenter = () => {
+      const handContainer = app.stage.getChildByLabel("floating-hand", true);
+      const slot = handContainer?.children[1];
+      const sprite = slot?.children[1];
+      if (!slot || !sprite) {
+        throw new Error("Expected rendered hand card slot");
+      }
+      const globalPt = slot.toGlobal({ x: sprite.width / 2, y: sprite.height / 2 });
+      return canvasPointToViewportPoint(canvasRect, app.screen, globalPt.x, globalPt.y);
+    };
+
+    const dispatchMouseMove = async (clientX: number, clientY: number) => {
+      await act(async () => {
+        harness.dom.document.dispatchEvent(
+          new harness.dom.MouseEvent("mousemove", {
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            clientY,
+          }),
+        );
+      });
+    };
+
+    const cleanup = async () => {
+      Reflect.set(globalThis, "Element", prevElement);
+      try {
+        await harness.cleanup();
+      } finally {
+        disposeAllTextures();
+        fetchSpy.mockRestore();
+        loadSpy.mockRestore();
+        initSpy.mockRestore();
+      }
+    };
+
+    return { harness, app, renderTree, getHexOverlay, getCardCenter, dispatchMouseMove, cleanup };
+  }
+
+  it("closes hex tooltip while hovering a hand card, blocks re-opening, and resumes after leave", async () => {
+    const t = await mountBoardAndHand();
+    try {
+      const hexOverlay = t.getHexOverlay();
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+
+      // Hovering a Pixi hand card suppresses board hover immediately and prevents re-opening.
+      const cardCenter = t.getCardCenter();
+      await t.dispatchMouseMove(cardCenter.x, cardCenter.y);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).toBeNull();
+
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).toBeNull();
+
+      // Leaving the hand card restores pending board hover after the tooltip delay.
+      await t.dispatchMouseMove(10, 10);
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+    } finally {
+      await t.cleanup();
+    }
+  }, 15_000);
+
+  it("releases hand hover suppression when pointer input is disabled (isActive=false)", async () => {
+    const t = await mountBoardAndHand();
+    try {
+      const cardCenter = t.getCardCenter();
+      await t.dispatchMouseMove(cardCenter.x, cardCenter.y);
+
+      const hexOverlay = t.getHexOverlay();
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).toBeNull();
+
+      await act(async () => {
+        t.harness.root.render(t.renderTree({ mounted: true, isActive: false }));
+      });
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+    } finally {
+      await t.cleanup();
+    }
+  }, 15_000);
+
+  it("releases hand hover suppression when PixiFloatingHand unmounts while hovered", async () => {
+    const t = await mountBoardAndHand();
+    try {
+      const cardCenter = t.getCardCenter();
+      await t.dispatchMouseMove(cardCenter.x, cardCenter.y);
+
+      const hexOverlay = t.getHexOverlay();
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).toBeNull();
+
+      await act(async () => {
+        t.harness.root.render(t.renderTree({ mounted: false }));
+      });
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+    } finally {
+      await t.cleanup();
+    }
+  }, 15_000);
+
+  it("resets stale DOM UI surface to canvas on a targetless hex pointerenter", async () => {
+    const t = await mountBoardAndHand();
+    const domButton = t.harness.dom.document.createElement("button");
+    domButton.className = "unit-row__unit";
+    t.harness.dom.document.body.appendChild(domButton);
+    try {
+      const hexOverlay = t.getHexOverlay();
+      await act(async () => {
+        hexOverlay.emit("pointerenter", { nativeEvent: { target: t.app.canvas } } as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+
+      // Pointer moves onto DOM UI overlay -> sets pointerSurfaceRef = "dom-ui" and dismisses tooltip.
+      await act(async () => {
+        domButton.dispatchEvent(new t.harness.dom.Event("pointermove", { bubbles: true }));
+      });
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).toBeNull();
+
+      // Targetless hex pointerenter (nativeEvent.target missing) must default back to "canvas".
+      await act(async () => {
+        hexOverlay.emit("pointerenter", {} as never);
+      });
+      await flush(650);
+      expect(t.harness.dom.document.querySelector(".hex-tooltip")).not.toBeNull();
+    } finally {
+      domButton.remove();
+      await t.cleanup();
+    }
+  }, 15_000);
 });
