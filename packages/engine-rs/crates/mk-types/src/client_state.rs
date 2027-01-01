@@ -490,6 +490,10 @@ pub struct ClientPendingInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub pvp_target_picker: Option<ClientPvpTargetPickerData>,
+    /// Number of cards remaining to keep for multi-pick selections (e.g. Artifact draft).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub keep_count: Option<usize>,
 }
 
 /// Level-up reward data sent to the client for the selection UI.

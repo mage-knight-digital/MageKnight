@@ -43,8 +43,8 @@ pub(crate) use conditions::{
 };
 pub(crate) use conditions::{evaluate_condition, is_resolvable_with_context};
 pub(crate) use atomic::{
-    add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, apply_non_enemy_spell_wound,
-    bow_transformation_options, change_reputation, consume_golden_grail_fame,
+    add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, apply_golden_grail_fame,
+    apply_non_enemy_spell_wound, bow_transformation_options, change_reputation,
     remove_wounds_from_hand,
 };
 pub(crate) use advanced_actions::process_rush_of_adrenaline_on_wound;

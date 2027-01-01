@@ -37,9 +37,18 @@ pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
     }
 }
 
+/// Return the number of Artifacts available in the deck, accounting for lazy initialization.
+pub(crate) fn available_artifact_count(decks: &GameDecks) -> usize {
+    if !decks.artifact_deck_initialized && decks.artifact_deck.is_empty() {
+        mk_data::cards::ARTIFACT_IDS.len()
+    } else {
+        decks.artifact_deck.len()
+    }
+}
+
 /// Return `true` when at least one Artifact remains or the deck has not been initialized yet.
 pub(crate) fn has_available_artifacts(decks: &GameDecks) -> bool {
-    !decks.artifact_deck.is_empty() || !decks.artifact_deck_initialized
+    available_artifact_count(decks) > 0
 }
 
 /// Lazily populate and shuffle `decks.artifact_deck` once before first Artifact draw or purchase.

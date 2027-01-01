@@ -4935,6 +4935,134 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
 }
 
 #[test]
+fn unit_heal_auto_path_triggers_golden_grail_fame() {
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    let make_herbalist_state = |wounds: usize, owner: mk_types::ids::PlayerId, remaining: u32| {
+        let mut state = setup_playing_game(vec![mk_data::cards::CARD_WOUND; wounds]);
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("gg_fame_unit_heal"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                player_id: owner.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points: remaining,
+            },
+            created_at_round: 1,
+            created_by_player_id: owner,
+        });
+        state
+    };
+
+    // 1) Full consumption: 2 wounds healed by Herbalist -> +2 Fame, tracker removed.
+    let p0_id = setup_playing_game(vec![]).players[0].id.clone();
+    let mut state = make_herbalist_state(2, p0_id.clone(), 2);
+    let initial_fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].fame, initial_fame + 2);
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, ModifierEffect::GoldenGrailFameTracking { .. })),
+        "GoldenGrailFameTracking should be removed once exhausted"
+    );
+
+    // 2) Partial consumption: 1 wound healed -> +1 Fame, 1 remaining.
+    let mut partial = make_herbalist_state(1, p0_id, 2);
+    let partial_initial_fame = partial.players[0].fame;
+    let mut undo_partial = UndoStack::new();
+    let epoch_partial = partial.action_epoch;
+    apply_legal_action(
+        &mut partial,
+        &mut undo_partial,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch_partial,
+    )
+    .unwrap();
+    assert_eq!(partial.players[0].fame, partial_initial_fame + 1);
+    let remaining = partial.active_modifiers.iter().find_map(|m| {
+        if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+            Some(*remaining_healing_points)
+        } else {
+            None
+        }
+    });
+    assert_eq!(remaining, Some(1));
+
+    // 3) Scoping: another player's GoldenGrailFameTracking must not trigger for player 0.
+    let mut other = make_herbalist_state(1, mk_types::ids::PlayerId::from("other_player"), 2);
+    let other_initial_fame = other.players[0].fame;
+    let mut undo_other = UndoStack::new();
+    let epoch_other = other.action_epoch;
+    apply_legal_action(
+        &mut other,
+        &mut undo_other,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch_other,
+    )
+    .unwrap();
+    assert!(
+        !other.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+    );
+    assert_eq!(other.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert_eq!(other.players[0].fame, other_initial_fame);
+    let other_remaining = other.active_modifiers.iter().find_map(|m| {
+        if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+            Some(*remaining_healing_points)
+        } else {
+            None
+        }
+    });
+    assert_eq!(other_remaining, Some(2));
+}
+
+#[test]
 fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy() {
     // Prowlers (armor 3, no Fire resistance) vs Fire Elemental (armor 6, Fire resistant).
     // Demolish-style AllEnemies Armor -1 (min 1, exclude_resistance: Fire) should reduce Prowlers

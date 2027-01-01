@@ -56,4 +56,8 @@ phase?: string,
 /**
  * Owner-only structured metadata for PvP combat target pickers (#1578).
  */
-pvpTargetPicker?: ClientPvpTargetPickerData, };
+pvpTargetPicker?: ClientPvpTargetPickerData, 
+/**
+ * Number of cards remaining to keep for multi-pick selections (e.g. Artifact draft).
+ */
+keepCount?: number, };

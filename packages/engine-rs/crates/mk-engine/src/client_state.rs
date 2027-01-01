@@ -663,6 +663,14 @@ fn to_client_pending(
     let skill_ids = pending_skill_ids(active, is_self);
     let phase = pending_phase(active, is_self);
     let pvp_target_picker = pending_pvp_target_picker(active, player, is_self, state);
+    let keep_count = if is_self {
+        match active {
+            ActivePending::ArtifactSelection(sel) => Some(sel.keep_count),
+            _ => None,
+        }
+    } else {
+        None
+    };
     ClientPendingInfo {
         kind,
         label,
@@ -675,6 +683,7 @@ fn to_client_pending(
         skill_ids,
         phase,
         pvp_target_picker,
+        keep_count,
     }
 }
 
@@ -1300,7 +1309,7 @@ fn to_client_deck_counts(decks: &GameDecks) -> ClientDeckCounts {
     ClientDeckCounts {
         spells: decks.spell_deck.len(),
         advanced_actions: decks.advanced_action_deck.len(),
-        artifacts: decks.artifact_deck.len(),
+        artifacts: crate::setup::available_artifact_count(decks),
         units: decks.unit_deck.len() + decks.elite_unit_deck.len(),
     }
 }
@@ -1631,8 +1640,9 @@ mod tests {
     use super::*;
     use mk_data::cards::{
         CARD_BANNER_OF_COMMAND, CARD_BOOK_OF_WISDOM, CARD_CRYSTAL_MASTERY, CARD_FIREBALL,
-        CARD_FLAME_WALL, CARD_IMPROVISATION, CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE,
-        CARD_SWIFTNESS, CARD_TRAINING, CARD_WOUND,
+        CARD_FLAME_WALL, CARD_GOLDEN_GRAIL, CARD_IMPROVISATION, CARD_MARCH,
+        CARD_POWER_OF_CRYSTALS, CARD_RAGE, CARD_RUBY_RING, CARD_SWIFTNESS, CARD_TRAINING,
+        CARD_WOUND,
     };
     use crate::setup::{create_solo_game, create_two_player_game};
 
@@ -1682,6 +1692,31 @@ mod tests {
         let player = &client.players[0];
         assert_eq!(player.deck_count, state.players[0].deck.len());
         assert_eq!(player.discard_count, state.players[0].discard.len());
+    }
+
+    #[test]
+    fn deck_counts_artifact_lazy_init_preloaded_and_exhausted() {
+        // Fresh game before lazy initialization reports the full Artifact deck count.
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let player_id = state.players[0].id.clone();
+        assert!(!state.decks.artifact_deck_initialized);
+        assert!(state.decks.artifact_deck.is_empty());
+        let client = to_client_state(&state, &player_id);
+        assert_eq!(client.deck_counts.artifacts, mk_data::cards::ARTIFACT_IDS.len());
+
+        // Preloaded non-empty deck (uninitialized flag) preserves the exact preloaded count.
+        state.decks.artifact_deck = vec![
+            CardId::from(CARD_GOLDEN_GRAIL),
+            CardId::from(CARD_RUBY_RING),
+        ];
+        let preloaded = to_client_state(&state, &player_id);
+        assert_eq!(preloaded.deck_counts.artifacts, 2);
+
+        // Exhausted initialized deck reports 0.
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck.clear();
+        let exhausted = to_client_state(&state, &player_id);
+        assert_eq!(exhausted.deck_counts.artifacts, 0);
     }
 
     #[test]
@@ -1894,6 +1929,49 @@ mod tests {
             other_pending.card_ids.is_empty(),
             "Opponent should not see private artifact selection card IDs"
         );
+    }
+
+    #[test]
+    fn artifact_selection_projects_keep_count_and_plural_label() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        let mut choices = arrayvec::ArrayVec::new();
+        choices.push(CardId::from(CARD_BANNER_OF_COMMAND));
+        choices.push(CardId::from(CARD_GOLDEN_GRAIL));
+        choices.push(CardId::from(CARD_RUBY_RING));
+        state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
+            mk_types::pending::PendingArtifactSelection {
+                choices,
+                keep_count: 2,
+            },
+        ));
+
+        let self_id = state.players[0].id.clone();
+        let self_view = to_client_state(&state, &self_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(self_pending.label, "Select 2 artifacts to keep");
+        assert_eq!(self_pending.card_ids.len(), 3);
+        assert_eq!(self_pending.keep_count, Some(2));
+
+        let other_view = to_client_state(&state, &PlayerId::from("other_player"));
+        let other_pending = other_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(other_pending.label, "Select 2 artifacts to keep");
+        assert!(other_pending.card_ids.is_empty());
+        assert_eq!(other_pending.keep_count, None);
+
+        // After picking one, remaining keep_count=1 reverts to singular label.
+        let mut remaining_choices = arrayvec::ArrayVec::new();
+        remaining_choices.push(CardId::from(CARD_GOLDEN_GRAIL));
+        remaining_choices.push(CardId::from(CARD_RUBY_RING));
+        state.players[0].pending.active = Some(ActivePending::ArtifactSelection(
+            mk_types::pending::PendingArtifactSelection {
+                choices: remaining_choices,
+                keep_count: 1,
+            },
+        ));
+        let step2_view = to_client_state(&state, &self_id);
+        let step2_pending = step2_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(step2_pending.label, "Select artifact to keep");
+        assert_eq!(step2_pending.keep_count, Some(1));
     }
 
     #[test]

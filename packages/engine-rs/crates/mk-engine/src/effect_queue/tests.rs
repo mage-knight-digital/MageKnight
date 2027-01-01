@@ -10003,6 +10003,141 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     }
 
     #[test]
+    fn golden_grail_fame_tracking_scoped_to_owner_player() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[1].hand.push(CardId::from(CARD_WOUND));
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("gg_p0_only"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points: 2,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id,
+        });
+
+        let p0_initial_fame = state.players[0].fame;
+        let p1_initial_fame = state.players[1].fame;
+
+        // Player 1 healing must not gain Fame or consume player 0's tracker.
+        let mut q1 = EffectQueue::new();
+        q1.push(CardEffect::GainHealing { amount: 1 }, None);
+        q1.drain(&mut state, 1);
+
+        assert!(!state.players[1].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+        assert_eq!(state.players[1].wounds_healed_from_hand_this_turn, 1);
+        assert_eq!(state.players[1].fame, p1_initial_fame);
+        let remaining_after_p1 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p1, Some(2));
+
+        // Player 0 healing consumes 1 point from their own tracker and awards +1 Fame.
+        let mut q0 = EffectQueue::new();
+        q0.push(CardEffect::GainHealing { amount: 1 }, None);
+        q0.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].fame, p0_initial_fame + 1);
+        let remaining_after_p0 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p0, Some(1));
+    }
+
+    #[test]
+    fn golden_grail_fame_tracking_drains_stacked_owner_trackers_preserving_opponent() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        state.players[0].hand.extend([
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+        ]);
+
+        let push_tracker = |state: &mut GameState, id: &str, owner: &PlayerId, remaining: u32| {
+            state.active_modifiers.push(ActiveModifier {
+                id: mk_types::ids::ModifierId::from(id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                    player_id: owner.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::GoldenGrailFameTracking {
+                    remaining_healing_points: remaining,
+                },
+                created_at_round: 1,
+                created_by_player_id: owner.clone(),
+            });
+        };
+
+        push_tracker(&mut state, "gg_p0_first", &p0_id, 1);
+        push_tracker(&mut state, "gg_p1_other", &p1_id, 2);
+        push_tracker(&mut state, "gg_p0_second", &p0_id, 2);
+
+        let initial_fame = state.players[0].fame;
+        let tracker_remaining = |state: &GameState, id: &str| {
+            state.active_modifiers.iter().find_map(|m| {
+                if m.id.as_str() == id {
+                    match &m.effect {
+                        ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } => {
+                            Some(*remaining_healing_points)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            })
+        };
+
+        // Healing 2 drains gg_p0_first (1) and 1 from gg_p0_second, leaving gg_p1_other untouched.
+        let mut q1 = EffectQueue::new();
+        q1.push(CardEffect::GainHealing { amount: 2 }, None);
+        q1.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 2);
+        assert_eq!(
+            state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+            1
+        );
+        assert_eq!(state.players[0].fame, initial_fame + 2);
+        assert_eq!(tracker_remaining(&state, "gg_p0_first"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p0_second"), Some(1));
+        assert_eq!(tracker_remaining(&state, "gg_p1_other"), Some(2));
+
+        // Healing the 3rd wound exhausts gg_p0_second while still preserving gg_p1_other.
+        let mut q2 = EffectQueue::new();
+        q2.push(CardEffect::GainHealing { amount: 1 }, None);
+        q2.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 3);
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+        assert_eq!(state.players[0].fame, initial_fame + 3);
+        assert_eq!(tracker_remaining(&state, "gg_p0_first"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p0_second"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p1_other"), Some(2));
+    }
+
+    #[test]
     fn golden_grail_draw_on_heal_draws_cards() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
