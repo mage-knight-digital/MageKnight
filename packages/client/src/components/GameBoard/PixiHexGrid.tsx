@@ -27,12 +27,18 @@ import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useGameIntro } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useCinematic } from "../../contexts/CinematicContext";
-import { useIsOverlayActive } from "../../contexts/OverlayContext";
+import { useIsOverlayActive, useOptionalBoardHoverSuppression } from "../../contexts/OverlayContext";
 import { useDebugDisplay } from "../../contexts/DebugDisplayContext";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
 import { HexTooltip } from "../HexTooltip";
 import { classifyMoveRisk } from "./moveRiskPreview";
+import {
+  classifyBoardPointerTarget,
+  shouldBlockBoardHover,
+  shouldDismissHexTooltipOnBlock,
+  type BoardPointerSurface,
+} from "./hexHoverGuard";
 import { SitePanel } from "../SitePanel";
 import { resolveMegapolisAnchorHex } from "../SitePanel/sitePresentation";
 import {
@@ -130,6 +136,7 @@ function getDomTimeOfDayServerSnapshot(): string | null {
 interface HexTooltipBridge {
   enter: (coord: HexCoord, screenPos: { x: number; y: number }, screenHexRadius: number) => void;
   leave: () => void;
+  dismiss: () => void;
 }
 
 interface HexTooltipControllerProps {
@@ -180,17 +187,19 @@ const HexTooltipController = memo(function HexTooltipController({
     handleHexMouseLeave,
     handleTooltipMouseEnter,
     handleTooltipMouseLeave,
+    dismissTooltip,
   } = useHexHover({ delay: TOOLTIP_DEFAULT_DELAY_MS, getDelay: getHoverDelay });
 
   useEffect(() => {
     bridgeRef.current = {
       enter: handleHexMouseEnter,
       leave: handleHexMouseLeave,
+      dismiss: dismissTooltip,
     };
     return () => {
       bridgeRef.current = null;
     };
-  }, [bridgeRef, handleHexMouseEnter, handleHexMouseLeave]);
+  }, [bridgeRef, handleHexMouseEnter, handleHexMouseLeave, dismissTooltip]);
 
   const rawTooltipHex =
     tooltipHoveredHex && state ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null : null;
@@ -280,6 +289,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   const { emit: emitAnimationEvent } = useAnimationDispatcher();
   const { playCinematic, isInCinematic } = useCinematic();
   const isOverlayActive = useIsOverlayActive();
+  const boardHoverSuppression = useOptionalBoardHoverSuppression();
   const { settings: debugDisplaySettings } = useDebugDisplay();
   const { setApp, setOverlayLayer } = usePixiApp();
 
@@ -343,7 +353,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
       }
       handlePointerDown(event);
       if (event.button === 1 || event.button === 2) {
-        tooltipBridgeRef.current?.leave();
+        tooltipBridgeRef.current?.dismiss();
       }
     },
     [handlePointerDown]
@@ -791,32 +801,12 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   /**
    * Handle tooltip hover events from hex overlays.
-   * Disabled when an overlay is active or while drag-panning the map.
+   * Disabled when an overlay is active, while drag-panning the map,
+   * while a hand card is hovered, or when a DOM UI surface sits above the canvas.
    */
   const isOverlayActiveRef = useRef(isOverlayActive);
-  useEffect(() => {
-    isOverlayActiveRef.current = isOverlayActive;
-    if (isOverlayActive) {
-      tooltipBridgeRef.current?.leave();
-    }
-  }, [isOverlayActive]);
-
-  const handleHexHoverWithPos = useCallback(
-    (event: HexHoverEvent | null) => {
-      if (isOverlayActiveRef.current || isDraggingRef.current) {
-        tooltipBridgeRef.current?.leave();
-        return;
-      }
-
-      if (event) {
-        tooltipBridgeRef.current?.enter(event.coord, event.screenPos, event.screenHexRadius);
-      } else {
-        tooltipBridgeRef.current?.leave();
-      }
-    },
-    [isDraggingRef]
-  );
-
+  const pointerSurfaceRef = useRef<BoardPointerSurface>("canvas");
+  const rawHoveredHexEventRef = useRef<HexHoverEvent | null>(null);
 
   // Interactive layer updates
   const mapHexes = state?.map.hexes ?? null;
@@ -865,36 +855,145 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   const hoveredHexRef = useRef<HexCoord | null>(null);
   const prevHoveredHexRef = useRef<HexCoord | null>(null);
 
+  const getBoardHoverBlockState = useCallback(
+    () => ({
+      isOverlayActive: isOverlayActiveRef.current,
+      isDragging: isDraggingRef.current,
+      pointerSurface: pointerSurfaceRef.current,
+      isExternalSuppressed: Boolean(boardHoverSuppression?.isSuppressed()),
+    }),
+    [isDraggingRef, boardHoverSuppression],
+  );
+
+  const applyHexHoverVisual = useCallback((nextHex: HexCoord | null) => {
+    const prevHex = hoveredHexRef.current;
+    const prevKey = prevHex ? hexKey(prevHex) : null;
+    const nextKey = nextHex ? hexKey(nextHex) : null;
+    if (prevKey === nextKey) return;
+
+    hoveredHexRef.current = nextHex;
+    const {
+      isInitialized: ready,
+      isIntroComplete: introDone,
+      playerPosition: heroPos,
+      validMoveTargets: moves,
+      reachableHexes: reachable,
+      isNight: night,
+    } = hoverRenderStateRef.current;
+    const layers = layersRef.current;
+    if (!ready || !introDone || !layers) return;
+
+    updateHexOverlayHover(layers, prevHoveredHexRef.current, nextHex);
+    prevHoveredHexRef.current = nextHex;
+    const { path, isTerminal } = computeHexPathPreview(nextHex, heroPos, moves, reachable);
+    renderPathPreview(layers, path, isTerminal, night);
+  }, []);
+
+  const syncBlockedHoverState = useCallback(() => {
+    const blockState = getBoardHoverBlockState();
+    if (shouldBlockBoardHover(blockState)) {
+      applyHexHoverVisual(null);
+      if (shouldDismissHexTooltipOnBlock(blockState)) {
+        tooltipBridgeRef.current?.dismiss();
+      }
+      return;
+    }
+
+    const pending = rawHoveredHexEventRef.current;
+    if (!pending) return;
+    if (!boardSnapshotRef.current.mapHexes?.[hexKey(pending.coord)]) return;
+
+    let { screenPos, screenHexRadius } = pending;
+    const world = worldRef.current;
+    if (world && !world.destroyed) {
+      const hexWorldPos = hexToPixel(pending.coord);
+      const globalPos = world.toGlobal(hexWorldPos);
+      const globalEdgePos = world.toGlobal({
+        x: hexWorldPos.x + (HEX_SIZE * Math.sqrt(3)) / 2,
+        y: hexWorldPos.y,
+      });
+      screenPos = { x: globalPos.x, y: globalPos.y };
+      screenHexRadius = globalEdgePos.x - globalPos.x;
+    }
+
+    applyHexHoverVisual(pending.coord);
+    tooltipBridgeRef.current?.enter(pending.coord, screenPos, screenHexRadius);
+  }, [getBoardHoverBlockState, applyHexHoverVisual]);
+
+  useEffect(() => {
+    isOverlayActiveRef.current = isOverlayActive;
+    syncBlockedHoverState();
+  }, [isOverlayActive, syncBlockedHoverState]);
+
+  useEffect(() => {
+    if (!boardHoverSuppression) return;
+    return boardHoverSuppression.subscribe(() => {
+      syncBlockedHoverState();
+    });
+  }, [boardHoverSuppression, syncBlockedHoverState]);
+
+  useEffect(() => {
+    if (!isInitialized) return;
+    const handleDocumentPointerMove = (event: PointerEvent) => {
+      const nextSurface = classifyBoardPointerTarget(event.target, appRef.current?.canvas);
+      if (nextSurface === pointerSurfaceRef.current) return;
+      pointerSurfaceRef.current = nextSurface;
+      syncBlockedHoverState();
+    };
+    document.addEventListener("pointermove", handleDocumentPointerMove, { passive: true });
+    return () => {
+      document.removeEventListener("pointermove", handleDocumentPointerMove);
+    };
+  }, [isInitialized, syncBlockedHoverState]);
+
+  const handleHexHoverWithPos = useCallback(
+    (event: HexHoverEvent | null) => {
+      if (!event) {
+        rawHoveredHexEventRef.current = null;
+        tooltipBridgeRef.current?.leave();
+        return;
+      }
+
+      if (event.nativeTarget !== undefined) {
+        pointerSurfaceRef.current = classifyBoardPointerTarget(
+          event.nativeTarget,
+          appRef.current?.canvas,
+        );
+      }
+      rawHoveredHexEventRef.current = event;
+
+      const blockState = getBoardHoverBlockState();
+      if (shouldBlockBoardHover(blockState)) {
+        if (shouldDismissHexTooltipOnBlock(blockState)) {
+          tooltipBridgeRef.current?.dismiss();
+        }
+        return;
+      }
+
+      tooltipBridgeRef.current?.enter(event.coord, event.screenPos, event.screenHexRadius);
+    },
+    [getBoardHoverBlockState],
+  );
+
   /**
    * Imperative Pixi hex hover + path preview handler: updates hover highlight and
    * route preview directly on the canvas with ZERO React state updates or re-renders.
    */
   const handleHexHoverImperative = useCallback(
-    (nextHex: HexCoord | null) => {
-      if (isDraggingRef.current && nextHex !== null) return;
-      const prevHex = hoveredHexRef.current;
-      const prevKey = prevHex ? hexKey(prevHex) : null;
-      const nextKey = nextHex ? hexKey(nextHex) : null;
-      if (prevKey === nextKey) return;
-
-      hoveredHexRef.current = nextHex;
-      const {
-        isInitialized: ready,
-        isIntroComplete: introDone,
-        playerPosition: heroPos,
-        validMoveTargets: moves,
-        reachableHexes: reachable,
-        isNight: night,
-      } = hoverRenderStateRef.current;
-      const layers = layersRef.current;
-      if (!ready || !introDone || !layers) return;
-
-      updateHexOverlayHover(layers, prevHoveredHexRef.current, nextHex);
-      prevHoveredHexRef.current = nextHex;
-      const { path, isTerminal } = computeHexPathPreview(nextHex, heroPos, moves, reachable);
-      renderPathPreview(layers, path, isTerminal, night);
+    (nextHex: HexCoord | null, nativeTarget?: EventTarget | null) => {
+      if (nextHex !== null && nativeTarget !== undefined) {
+        pointerSurfaceRef.current = classifyBoardPointerTarget(
+          nativeTarget,
+          appRef.current?.canvas,
+        );
+      }
+      if (nextHex !== null && shouldBlockBoardHover(getBoardHoverBlockState())) {
+        applyHexHoverVisual(null);
+        return;
+      }
+      applyHexHoverVisual(nextHex);
     },
-    [isDraggingRef]
+    [getBoardHoverBlockState, applyHexHoverVisual],
   );
 
   // Heavy topology/legal-action layer rebuild (does NOT rerun on hex hover or tooltip changes)

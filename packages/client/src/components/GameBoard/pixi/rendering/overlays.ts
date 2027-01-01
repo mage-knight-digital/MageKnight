@@ -244,6 +244,8 @@ export interface HexHoverEvent {
   screenPos: { x: number; y: number };
   /** Hex radius in screen pixels (accounts for zoom) */
   screenHexRadius: number;
+  /** Native DOM target from the underlying pointer event (used to suppress hover beneath DOM UI) */
+  readonly nativeTarget?: EventTarget | null;
 }
 
 /**
@@ -302,7 +304,7 @@ export function renderHexOverlays(
   getHighlight: (coord: HexCoord) => MoveHighlight,
   hoveredHex: HexCoord | null,
   onHexClick: (coord: HexCoord) => void,
-  onHexHover: (coord: HexCoord | null) => void,
+  onHexHover: (coord: HexCoord | null, nativeTarget?: EventTarget | null) => void,
   onHexHoverWithPos?: (event: HexHoverEvent | null) => void,
   showCoordinates?: boolean,
   excludeHexKeys?: Set<string>,
@@ -386,8 +388,9 @@ export function renderHexOverlays(
         onHexRightClick(coord);
       }
     });
-    graphics.on("pointerenter", () => {
-      onHexHover(coord);
+    graphics.on("pointerenter", (e) => {
+      const nativeTarget = e?.nativeEvent?.target ?? undefined;
+      onHexHover(coord, nativeTarget);
       if (onHexHoverWithPos) {
         // Convert hex center from world coords to screen coords
         // This gives a consistent tooltip position regardless of where in the hex the cursor entered
@@ -396,7 +399,7 @@ export function renderHexOverlays(
         const screenPos = { x: globalPos.x, y: globalPos.y };
         // Calculate screen-space hex radius (distance from center to edge)
         const screenHexRadius = globalEdgePos.x - globalPos.x;
-        onHexHoverWithPos({ coord, screenPos, screenHexRadius });
+        onHexHoverWithPos({ coord, screenPos, screenHexRadius, nativeTarget });
       }
     });
     graphics.on("pointerleave", () => {

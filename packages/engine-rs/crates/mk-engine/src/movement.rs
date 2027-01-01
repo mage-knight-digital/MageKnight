@@ -318,6 +318,10 @@ fn terrain_cost_matches(
     terrain: Option<Terrain>,
     coord: Option<HexCoord>,
 ) -> bool {
+    // Ocean coastline hexes are permanently impassable to all terrain-cost modifiers.
+    if terrain == Some(Terrain::Ocean) {
+        return false;
+    }
     if let Some(target) = filter_coord {
         if coord != Some(target) {
             return false;
@@ -337,6 +341,11 @@ fn apply_terrain_cost_modifiers(
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::ModifierEffect;
+
+    // Ocean coastline hexes can never be entered even via replace_cost modifiers.
+    if terrain == Some(Terrain::Ocean) {
+        return None;
+    }
 
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
@@ -1858,6 +1867,9 @@ pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> b
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
+    if hex.terrain == Terrain::Ocean {
+        return false;
+    }
     let player_id = &state.players[player_idx].id;
     if !has_fixed_cost_site(state, coord, hex) {
         let terrain_safe = state.active_modifiers.iter().any(|m| {
@@ -8426,5 +8438,77 @@ pub(crate) mod tests {
             ga_after.queued_attacks.get(&0).map(Vec::as_slice),
             Some([initial_red].as_slice())
         );
+    }
+
+    #[test]
+    fn ocean_remains_impassable_and_unsafe_under_all_terrain_modifiers() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            TerrainOrAll,
+        };
+
+        let mut state = create_test_state();
+        let p0_id = state.players[0].id.clone();
+        let ocean = HexCoord::new(10, 0);
+        let lake = HexCoord::new(11, 0);
+        insert_test_hex(&mut state, ocean, Terrain::Ocean);
+        insert_test_hex(&mut state, lake, Terrain::Lake);
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_all_terrain_cost_1"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MIST_FORM),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: 0,
+                minimum: 0,
+                replace_cost: Some(1),
+                coordinate: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_all_terrain_safe"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MIST_FORM),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainSafe {
+                terrain: TerrainOrAll::All,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        assert_eq!(
+            get_effective_terrain_cost(
+                Terrain::Ocean,
+                TimeOfDay::Day,
+                Some(ocean),
+                &state.active_modifiers,
+                &p0_id,
+            ),
+            None
+        );
+        assert!(!is_safe_space(&state, 0, ocean));
+
+        assert_eq!(
+            get_effective_terrain_cost(
+                Terrain::Lake,
+                TimeOfDay::Day,
+                Some(lake),
+                &state.active_modifiers,
+                &p0_id,
+            ),
+            Some(1)
+        );
+        assert!(is_safe_space(&state, 0, lake));
     }
 }

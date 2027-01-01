@@ -1854,14 +1854,16 @@ fn song_of_wind_powered_lake_accept_undo_restores_mana_and_removes_modifier() {
 #[test]
 fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impassable_after_decline() {
     let lake_hex = HexCoord::new(-1, 0);
+    let ocean_hex = HexCoord::new(-1, 1);
 
-    // 1. Accept: Lake hex becomes passable at cost 0.
+    // 1. Accept: Lake hex becomes passable at cost 0, while Ocean coastline stays impassable.
     let mut accept_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
     assert_eq!(accept_state.players[0].position, Some(HexCoord::new(0, 0)));
     assert_eq!(
-        accept_state.map.hexes.get(&lake_hex.key()).unwrap().terrain,
-        Terrain::Lake
+        accept_state.map.hexes.get(&ocean_hex.key()).unwrap().terrain,
+        Terrain::Ocean
     );
+    accept_state.map.hexes.get_mut(&lake_hex.key()).unwrap().terrain = Terrain::Lake;
     accept_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),
@@ -1871,6 +1873,10 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
     apply_action(&mut accept_state, &mut undo, &play_song);
     apply_action(&mut accept_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
     assert_eq!(accept_state.players[0].move_points, 2);
+
+    let ocean_entry = evaluate_move_entry(&accept_state, 0, ocean_hex);
+    assert_eq!(ocean_entry.cost, None);
+    assert_eq!(ocean_entry.block_reason, Some(MoveBlockReason::Impassable));
 
     let move_to_lake = enumerate_legal_actions(&accept_state, 0)
         .actions
@@ -1884,6 +1890,7 @@ fn song_of_wind_powered_lake_movement_succeeds_at_cost_0_after_accept_and_impass
 
     // 2. Decline: Lake hex remains impassable.
     let mut decline_state = solo_turn_state(&[CARD_SONG_OF_WIND], TimeOfDay::Day);
+    decline_state.map.hexes.get_mut(&lake_hex.key()).unwrap().terrain = Terrain::Lake;
     decline_state.players[0].pure_mana = vec![
         make_token(ManaColor::White, false),
         make_token(ManaColor::Blue, false),

@@ -44,11 +44,48 @@ interface OverlayLiveCounts {
   hasDismissiblePanel: boolean;
 }
 
+export interface BoardHoverSuppressionStore {
+  readonly setSuppressed: (source: string, active: boolean) => void;
+  readonly isSuppressed: () => boolean;
+  readonly subscribe: (listener: (suppressed: boolean) => void) => () => void;
+}
+
+export function createBoardHoverSuppressionStore(): BoardHoverSuppressionStore {
+  const activeSources = new Set<string>();
+  const listeners = new Set<(suppressed: boolean) => void>();
+
+  return {
+    setSuppressed(source, active) {
+      const wasSuppressed = activeSources.size > 0;
+      if (active) {
+        activeSources.add(source);
+      } else {
+        activeSources.delete(source);
+      }
+      const nextSuppressed = activeSources.size > 0;
+      if (wasSuppressed === nextSuppressed) return;
+      for (const listener of listeners) {
+        listener(nextSuppressed);
+      }
+    },
+    isSuppressed() {
+      return activeSources.size > 0;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 const OverlayContext = createContext<OverlayContextValue | null>(null);
 const OverlayActionsContext = createContext<OverlayActionsContextValue | null>(null);
 const OverlayActiveContext = createContext<boolean | null>(null);
 const OverlayFlagsContext = createContext<OverlayFlagsContextValue | null>(null);
 const OverlayLiveCountsRefContext = createContext<RefObject<OverlayLiveCounts> | null>(null);
+const BoardHoverSuppressionContext = createContext<BoardHoverSuppressionStore | null>(null);
 
 function useOverlayChannel(): readonly [number, () => () => void] {
   const [count, setCount] = useState(0);
@@ -74,6 +111,9 @@ function useRegisterChannel(isActive: boolean, register: () => () => void): void
 export function OverlayProvider({ children }: { children: ReactNode }) {
   const [overlayCount, registerOverlay] = useOverlayChannel();
   const [dismissiblePanelCount, registerDismissiblePanel] = useOverlayChannel();
+  const [boardHoverSuppression] = useState<BoardHoverSuppressionStore>(
+    createBoardHoverSuppressionStore,
+  );
   const isOverlayActive = overlayCount > 0;
   const hasDismissiblePanel = dismissiblePanelCount > 0;
   const liveCountsRef = useRef<OverlayLiveCounts>({
@@ -113,16 +153,22 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <OverlayActionsContext.Provider value={actionsValue}>
-      <OverlayLiveCountsRefContext.Provider value={liveCountsRef}>
-        <OverlayActiveContext.Provider value={isOverlayActive}>
-          <OverlayFlagsContext.Provider value={flagsValue}>
-            <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
-          </OverlayFlagsContext.Provider>
-        </OverlayActiveContext.Provider>
-      </OverlayLiveCountsRefContext.Provider>
-    </OverlayActionsContext.Provider>
+    <BoardHoverSuppressionContext.Provider value={boardHoverSuppression}>
+      <OverlayActionsContext.Provider value={actionsValue}>
+        <OverlayLiveCountsRefContext.Provider value={liveCountsRef}>
+          <OverlayActiveContext.Provider value={isOverlayActive}>
+            <OverlayFlagsContext.Provider value={flagsValue}>
+              <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>
+            </OverlayFlagsContext.Provider>
+          </OverlayActiveContext.Provider>
+        </OverlayLiveCountsRefContext.Provider>
+      </OverlayActionsContext.Provider>
+    </BoardHoverSuppressionContext.Provider>
   );
+}
+
+export function useOptionalBoardHoverSuppression(): BoardHoverSuppressionStore | null {
+  return useContext(BoardHoverSuppressionContext);
 }
 
 /**

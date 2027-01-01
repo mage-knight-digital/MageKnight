@@ -39,6 +39,8 @@ export interface HexHoverState {
   handleTooltipMouseEnter: () => void;
   /** Handler for when mouse leaves the tooltip */
   handleTooltipMouseLeave: () => void;
+  /** Immediately cancel pending hover timers and close any visible tooltip */
+  dismissTooltip: () => void;
 }
 
 export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
@@ -215,6 +217,14 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
     doClose();
   }, [doClose]);
 
+  // Immediately cancel pending hover/close timers and dismiss any visible tooltip
+  const dismissTooltip = useCallback(() => {
+    clearDelayTimer();
+    clearCloseTimer();
+    isOverTooltipRef.current = false;
+    doClose();
+  }, [clearDelayTimer, clearCloseTimer, doClose]);
+
   return {
     hoveredHex,
     tooltipPosition,
@@ -225,5 +235,6 @@ export function useHexHover(options: UseHexHoverOptions = {}): HexHoverState {
     handleHexMouseMove,
     handleTooltipMouseEnter,
     handleTooltipMouseLeave,
+    dismissTooltip,
   };
 }
