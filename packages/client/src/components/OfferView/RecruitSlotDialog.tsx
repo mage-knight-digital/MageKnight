@@ -33,22 +33,33 @@ function recruitOptionKey(opt: RecruitActionInfo): string {
     : slot;
 }
 
-function recruitOptionLabel(opt: RecruitActionInfo): string {
-  const slot = opt.useBondsOfLoyalty ? "Bonds of Loyalty slot" : "Normal command slot";
+function recruitOptionLabel(opt: RecruitActionInfo, hasBondsChoice: boolean): string {
+  const slot = hasBondsChoice
+    ? opt.useBondsOfLoyalty
+      ? "Bonds of Loyalty slot"
+      : "Normal command slot"
+    : opt.discountReputationPenalty !== 0
+      ? "Use Reputation discount"
+      : "Full price";
   const rep =
     opt.discountReputationPenalty !== 0 ? `, ${opt.discountReputationPenalty} Rep` : "";
   return `${slot} (${opt.influenceCost} Influence${rep})`;
 }
 
-function recruitOptionDetail(opt: RecruitActionInfo): string {
+function recruitOptionDetail(opt: RecruitActionInfo, hasBondsChoice: boolean): string {
   const parts: string[] = [];
-  if (opt.useBondsOfLoyalty) {
-    parts.push("−5 Influence discount, usable in dungeons, cannot be disbanded");
-  } else {
-    parts.push("Keeps Bonds of Loyalty open; can be disbanded later");
+  if (hasBondsChoice) {
+    if (opt.useBondsOfLoyalty) {
+      parts.push("−5 Influence discount, usable in dungeons, cannot be disbanded");
+    } else {
+      parts.push("Keeps Bonds of Loyalty open; can be disbanded later");
+    }
   }
   if (opt.discountReputationPenalty !== 0) {
-    parts.push(`Applies ${opt.discountReputationPenalty} Reputation discount`);
+    const absPenalty = Math.abs(opt.discountReputationPenalty);
+    parts.push(`Lose ${absPenalty} Reputation to reduce Influence cost`);
+  } else if (!hasBondsChoice) {
+    parts.push("Pay full Influence cost with no Reputation change");
   }
   return parts.join(" · ");
 }
@@ -84,12 +95,12 @@ export const RecruitSlotDialog = memo(function RecruitSlotDialog({
         note={
           hasBondsChoice
             ? "Choose which Command token and pricing option to use."
-            : "Choose whether to apply the optional Reputation discount."
+            : "Choose whether to take the Reputation loss for a lower Influence cost."
         }
         plates={selection.options.map((opt) => ({
           id: recruitOptionKey(opt),
-          text: recruitOptionLabel(opt),
-          detail: recruitOptionDetail(opt),
+          text: recruitOptionLabel(opt, hasBondsChoice),
+          detail: recruitOptionDetail(opt, hasBondsChoice),
           testId: `recruit-slot-${recruitOptionKey(opt)}`,
         }))}
         onSelect={(id) => {

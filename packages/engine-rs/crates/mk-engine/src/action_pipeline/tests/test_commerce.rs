@@ -1937,13 +1937,19 @@ fn ruthless_coercion_powered_pruning_and_maze_and_combat_gating() {
         Some(format!("Ready {UNIT_UTEM_GUARDSMEN} (4 Influence)"))
     );
 
-    // In combat without InfluenceCardsInCombat -> pruned; with InfluenceCardsInCombat -> playable
+    // In combat without InfluenceCardsInCombat -> both Basic and Powered pruned; with InfluenceCardsInCombat -> both playable
+    let play_basic = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+    };
     let mut state_combat = state0;
     state_combat.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Block,
         ..CombatState::default()
     }));
-    assert!(!enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions.contains(&play));
+    let combat_actions = enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions;
+    assert!(!combat_actions.contains(&play_basic));
+    assert!(!combat_actions.contains(&play));
 
     let player_id = state_combat.players[0].id.clone();
     crate::modifiers::push_modifier(
@@ -1960,7 +1966,10 @@ fn ruthless_coercion_powered_pruning_and_maze_and_combat_gating() {
             rule: RuleOverride::InfluenceCardsInCombat,
         },
     );
-    assert!(enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions.contains(&play));
+    let combat_actions_allowed =
+        enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions;
+    assert!(combat_actions_allowed.contains(&play_basic));
+    assert!(combat_actions_allowed.contains(&play));
 }
 
 // =========================================================================

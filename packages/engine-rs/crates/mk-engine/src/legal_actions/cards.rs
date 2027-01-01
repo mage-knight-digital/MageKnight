@@ -1051,7 +1051,11 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         } => ClassifiedEffect::DiscardForAttack(attacks_by_color),
 
         // === Influence leaves ===
-        CardEffect::GainInfluence { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
+        CardEffect::GainInfluence { .. }
+        | CardEffect::ApplyModifier {
+            effect: ModifierEffect::RecruitDiscount { .. },
+            ..
+        } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
         CardEffect::PeacefulMomentAction { .. }
         | CardEffect::ReadyUnitsForInfluence { .. }
         | CardEffect::ApplyModifier {
