@@ -5,7 +5,7 @@
 //! focused sub-problems (e.g. combat drills) that are easier to learn.
 
 use mk_data::cards::CARD_MARCH;
-use mk_engine::action_pipeline::push_passive_skill_modifiers;
+use mk_engine::action_pipeline::{apply_legal_action, push_passive_skill_modifiers};
 use mk_engine::combat::{
     execute_enter_combat_entries, CombatEnemyEntry, CombatError, EnterCombatOptions,
 };
@@ -14,10 +14,12 @@ use mk_engine::setup::{
     create_solo_game_with_scenario, generate_tile_slots, place_initial_tiles,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{BasicManaColor, Hero, MapShape, RoundPhase, ScenarioEndTrigger, UnitState};
+use mk_types::enums::{
+    BasicManaColor, FactionTileRules, Hero, MapShape, RoundPhase, ScenarioEndTrigger, UnitState,
+};
 use mk_types::ids::{EnemyTokenId, SkillId, UnitId, UnitInstanceId};
-use mk_types::legal_action::LegalActionSet;
-use mk_types::pending::MAX_UNITS;
+use mk_types::legal_action::{HigherLevelDraftAction, LegalAction, LegalActionSet};
+use mk_types::pending::{ActivePending, MAX_UNITS};
 use mk_types::scoring::ExpansionId;
 use mk_types::state::{Crystals, GameState, PlayerUnit, ScenarioConfig, TileDeck};
 use serde::{Deserialize, Serialize};
@@ -32,12 +34,29 @@ use crate::filter_undo;
 ///
 /// Each variant is a post-setup modifier on `GameState`.
 /// `EncodedStep` dimensions are identical regardless of scenario.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
 pub enum TrainingScenario {
-    /// Standard full game — identical to normal play.
-    #[default]
-    FullGame,
+    /// Standard full game — optionally parameterized with official Shades of Tezla
+    /// higher-level starting draft (auto-resolved randomly before Turn 1) and/or
+    /// official city garrison level overrides (`1..=11`).
+    FullGame {
+        /// Optional starting level (`1..=MAX_LEVEL`). `None` uses the scenario default;
+        /// `Some(1)` asserts a standard Level-1 scenario; `2..=MAX_LEVEL` applies
+        /// `apply_higher_level_variant` and deterministically auto-resolves Turn-0
+        /// skill picks and draft purchases before Step 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starting_level: Option<u32>,
+        /// Optional influence-per-level override for `starting_level >= 2`
+        /// (`0..=MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL`). Rejected when `starting_level`
+        /// is `None` or `Some(1)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        higher_level_influence_per_level: Option<u32>,
+        /// Optional per-city garrison level override in reveal order (each in `1..=11`).
+        /// Must match `scenario_config.city_tile_count` on standard assaultable-city scenarios.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        city_levels: Option<Vec<u32>>,
+    },
 
     /// Combat-only drill: player starts in combat with specified enemies.
     ///
@@ -108,7 +127,22 @@ pub const ALL_PRESET_IDS: &[&str] = &[
     PRESET_RECON_EXPLORE,
 ];
 
+impl Default for TrainingScenario {
+    fn default() -> Self {
+        Self::full_game()
+    }
+}
+
 impl TrainingScenario {
+    /// Standard full game with no curriculum overrides.
+    pub const fn full_game() -> Self {
+        Self::FullGame {
+            starting_level: None,
+            higher_level_influence_per_level: None,
+            city_levels: None,
+        }
+    }
+
     /// Look up a named drill.
     pub fn preset(id: &str) -> Option<Self> {
         match id {
@@ -253,12 +287,19 @@ pub fn try_create_training_game_for_scenario(
     scenario_config.random_tile_orientation = random_tile_orientation;
 
     match scenario {
-        TrainingScenario::FullGame => Ok(setup_full_game(
+        TrainingScenario::FullGame {
+            starting_level,
+            higher_level_influence_per_level,
+            city_levels,
+        } => try_setup_full_game(
             seed,
             hero,
             scenario_id,
             scenario_config,
-        )),
+            *starting_level,
+            *higher_level_influence_per_level,
+            city_levels.as_deref(),
+        ),
         TrainingScenario::CombatDrill {
             enemy_tokens,
             is_fortified,
@@ -334,21 +375,250 @@ fn format_combat_error(err: CombatError) -> String {
     }
 }
 
-fn setup_full_game(
+const MAX_AUTO_DRAFT_STEPS: usize = 128;
+
+fn try_setup_full_game(
     seed: u32,
     hero: Hero,
     scenario_id: &str,
-    scenario_config: ScenarioConfig,
-) -> ScenarioSetupResult {
+    mut scenario_config: ScenarioConfig,
+    starting_level: Option<u32>,
+    higher_level_influence_per_level: Option<u32>,
+    city_levels: Option<&[u32]>,
+) -> Result<ScenarioSetupResult, String> {
+    if let Some(levels) = city_levels {
+        if levels.is_empty() {
+            return Err("FullGame city_levels must not be empty.".to_string());
+        }
+        if !scenario_config.cities_can_be_entered
+            || scenario_config.city_tile_count == 0
+            || scenario_config.destroyed_cities
+            || scenario_config.cities_friendly_no_leader
+            || scenario_config.faction_tile_rules != FactionTileRules::None
+            || scenario_config.megapolis.is_some()
+            || scenario_config.uses_volkare_camp_city_replacement()
+        {
+            return Err(format!(
+                "FullGame city_levels is not supported for scenario '{scenario_id}' (requires standard assaultable cities)."
+            ));
+        }
+        let expected = scenario_config.city_tile_count as usize;
+        if levels.len() != expected {
+            return Err(format!(
+                "FullGame city_levels length must match city_tile_count ({expected}) for scenario '{scenario_id}', got {}.",
+                levels.len()
+            ));
+        }
+        for &lvl in levels {
+            if !mk_data::city_garrison::is_valid_city_level(lvl) {
+                return Err(format!(
+                    "FullGame city_levels entries must be in {}..={}, got {lvl}.",
+                    mk_data::city_garrison::MIN_CITY_LEVEL,
+                    mk_data::city_garrison::MAX_CITY_LEVEL,
+                ));
+            }
+        }
+        scenario_config.city_levels = levels.to_vec();
+        scenario_config.default_city_level = levels[0];
+    }
+
+    match starting_level {
+        None => {
+            if higher_level_influence_per_level.is_some() {
+                return Err(
+                    "FullGame higher_level_influence_per_level requires starting_level >= 2."
+                        .to_string(),
+                );
+            }
+        }
+        Some(1) => {
+            if higher_level_influence_per_level.is_some() {
+                return Err(
+                    "FullGame higher_level_influence_per_level requires starting_level >= 2."
+                        .to_string(),
+                );
+            }
+            if scenario_config.starting_level != 1 {
+                return Err(format!(
+                    "FullGame starting_level=1 does not match scenario '{scenario_id}' default starting_level {}.",
+                    scenario_config.starting_level
+                ));
+            }
+        }
+        Some(lvl) if (2..=mk_data::levels::MAX_LEVEL).contains(&lvl) => {
+            if scenario_config.starting_level > 1
+                || scenario_config.draft_at_start
+                || scenario_config.higher_level_draft
+                || scenario_config.volkare_return.is_some()
+                || scenario_config.volkare_quest.is_some()
+                || scenario_config.secret_dungeons_enabled
+                || scenario_config.variants.magical_seals.is_some()
+            {
+                return Err(format!(
+                    "FullGame starting_level={lvl} is not supported for scenario '{scenario_id}' (requires standard Level-1 non-Volkare scenario without built-in draft or secret dungeons)."
+                ));
+            }
+            mk_data::scenarios::apply_higher_level_variant(
+                &mut scenario_config,
+                lvl,
+                higher_level_influence_per_level,
+            )?;
+        }
+        Some(lvl) => {
+            return Err(format!(
+                "FullGame starting_level must be in 1..={}, got {lvl}.",
+                mk_data::levels::MAX_LEVEL,
+            ));
+        }
+    }
+
     let mut state = create_solo_game_with_scenario(seed, hero, scenario_config, scenario_id);
     place_initial_tiles(&mut state);
+    if state.scenario_config.higher_level_draft {
+        auto_resolve_higher_level_setup(&mut state)?;
+    }
     let undo_stack = UndoStack::new();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
-    ScenarioSetupResult {
+    Ok(ScenarioSetupResult {
         state,
         undo_stack,
         action_set,
+    })
+}
+
+/// Deterministically resolve Turn-0 higher-level skill picks and `HigherLevelDraft`
+/// purchases using `state.rng` so the RL agent begins at Round 1 `TacticsSelection`
+/// with a varied, official-rules loadout and zero Turn-0 reward leakage.
+fn auto_resolve_higher_level_setup(state: &mut GameState) -> Result<(), String> {
+    let mut scratch_undo = UndoStack::new();
+    for _ in 0..MAX_AUTO_DRAFT_STEPS {
+        match &state.players[0].pending.active {
+            None => {
+                if !state.players[0].pending.deferred.is_empty() {
+                    return Err(format!(
+                        "Higher-level auto-draft left {} deferred pending state(s).",
+                        state.players[0].pending.deferred.len()
+                    ));
+                }
+                if state.round_phase != RoundPhase::TacticsSelection {
+                    return Err(format!(
+                        "Higher-level auto-draft ended in unexpected round_phase {:?}.",
+                        state.round_phase
+                    ));
+                }
+                state.event_buffer.clear();
+                return Ok(());
+            }
+            Some(ActivePending::LevelUpReward(_)) => {
+                let action_set = enumerate_legal_actions_with_undo(state, 0, &scratch_undo);
+                let skill_actions: Vec<LegalAction> = action_set
+                    .actions
+                    .iter()
+                    .filter(|action| matches!(action, LegalAction::ChooseLevelUpSkill { .. }))
+                    .cloned()
+                    .collect();
+                let Some(idx) = state.rng.random_index(skill_actions.len()) else {
+                    return Err(
+                        "Higher-level auto-draft found no legal ChooseLevelUpSkill actions."
+                            .to_string(),
+                    );
+                };
+                apply_legal_action(state, &mut scratch_undo, 0, &skill_actions[idx], action_set.epoch)
+                    .map_err(|err| format!("Higher-level auto-draft skill pick failed: {err:?}"))?;
+            }
+            Some(ActivePending::HigherLevelDraft(_)) => {
+                let action_set = enumerate_legal_actions_with_undo(state, 0, &scratch_undo);
+
+                // 1. Claim mandatory free Advanced Actions uniformly first so paid AA
+                //    purchases immediately unlock instead of being blocked.
+                let free_aa_actions: Vec<LegalAction> = action_set
+                    .actions
+                    .iter()
+                    .filter(|action| {
+                        matches!(
+                            action,
+                            LegalAction::ResolveHigherLevelDraft {
+                                action: HigherLevelDraftAction::ClaimFreeAdvancedAction { .. }
+                            }
+                        )
+                    })
+                    .cloned()
+                    .collect();
+
+                let chosen = if let Some(idx) = state.rng.random_index(free_aa_actions.len()) {
+                    free_aa_actions[idx].clone()
+                } else {
+                    // 2. Deduplicate BuySpell per offer index: when crystal discount is
+                    //    legal, prefer `use_crystal: true` so spells aren't 2x oversampled.
+                    let crystal_spell_indices: Vec<usize> = action_set
+                        .actions
+                        .iter()
+                        .filter_map(|action| match action {
+                            LegalAction::ResolveHigherLevelDraft {
+                                action:
+                                    HigherLevelDraftAction::BuySpell {
+                                        index,
+                                        use_crystal: true,
+                                    },
+                            } => Some(*index),
+                            _ => None,
+                        })
+                        .collect();
+
+                    let buy_actions: Vec<LegalAction> = action_set
+                        .actions
+                        .iter()
+                        .filter(|action| match action {
+                            LegalAction::ResolveHigherLevelDraft {
+                                action: HigherLevelDraftAction::Finish,
+                            } => false,
+                            LegalAction::ResolveHigherLevelDraft {
+                                action:
+                                    HigherLevelDraftAction::BuySpell {
+                                        index,
+                                        use_crystal: false,
+                                    },
+                            } => !crystal_spell_indices.contains(index),
+                            LegalAction::ResolveHigherLevelDraft { .. } => true,
+                            _ => false,
+                        })
+                        .cloned()
+                        .collect();
+
+                    if let Some(idx) = state.rng.random_index(buy_actions.len()) {
+                        buy_actions[idx].clone()
+                    } else {
+                        action_set
+                            .actions
+                            .iter()
+                            .find(|action| {
+                                matches!(
+                                    action,
+                                    LegalAction::ResolveHigherLevelDraft {
+                                        action: HigherLevelDraftAction::Finish
+                                    }
+                                )
+                            })
+                            .cloned()
+                            .ok_or_else(|| {
+                                "Higher-level auto-draft found no legal Finish action.".to_string()
+                            })?
+                    }
+                };
+
+                apply_legal_action(state, &mut scratch_undo, 0, &chosen, action_set.epoch)
+                    .map_err(|err| format!("Higher-level auto-draft action failed: {err:?}"))?;
+            }
+            Some(other) => {
+                return Err(format!(
+                    "Unexpected pending state during higher-level auto-draft: {other:?}"
+                ));
+            }
+        }
     }
+    Err(format!(
+        "Higher-level auto-draft exceeded {MAX_AUTO_DRAFT_STEPS} steps."
+    ))
 }
 
 struct CombatDrillConfig<'a> {
@@ -653,7 +923,7 @@ mod tests {
 
     #[test]
     fn full_game_scenario_produces_valid_state() {
-        let result = create_training_game(42, Hero::Arythea, &TrainingScenario::FullGame);
+        let result = create_training_game(42, Hero::Arythea, &TrainingScenario::full_game());
         assert!(!result.state.game_ended);
         assert!(!result.action_set.actions.is_empty());
     }
@@ -824,7 +1094,14 @@ mod tests {
     fn full_game_deserializes_from_json() {
         let json = r#"{"type":"FullGame"}"#;
         let scenario: TrainingScenario = serde_json::from_str(json).unwrap();
-        assert!(matches!(scenario, TrainingScenario::FullGame));
+        assert!(matches!(
+            scenario,
+            TrainingScenario::FullGame {
+                starting_level: None,
+                higher_level_influence_per_level: None,
+                city_levels: None,
+            }
+        ));
     }
 
     #[test]
@@ -1406,7 +1683,7 @@ mod tests {
             42,
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
-            &TrainingScenario::FullGame,
+            &TrainingScenario::full_game(),
             &[],
             false,
             false,
@@ -1425,7 +1702,7 @@ mod tests {
             42,
             Hero::Arythea,
             "nonexistent_scenario",
-            &TrainingScenario::FullGame,
+            &TrainingScenario::full_game(),
             &[],
             false,
             false,
@@ -1438,7 +1715,7 @@ mod tests {
             42,
             Hero::Arythea,
             mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
-            &TrainingScenario::FullGame,
+            &TrainingScenario::full_game(),
             &[],
             false,
             false,
@@ -1479,7 +1756,7 @@ mod tests {
                 42,
                 Hero::Wolfhawk,
                 scenario_id,
-                &TrainingScenario::FullGame,
+                &TrainingScenario::full_game(),
                 &[],
                 false,
                 false,
@@ -1689,5 +1966,459 @@ mod tests {
             .expect("out-of-range player_level must fail");
             assert!(err.contains("player_level"), "{err}");
         }
+    }
+
+    // =========================================================================
+    // FullGame starting_level auto-draft & city_levels override tests (#1676)
+    // =========================================================================
+
+    #[test]
+    fn full_game_serde_roundtrip_and_deny_unknown_fields() {
+        // Default FullGame keeps compact wire JSON.
+        let vanilla = TrainingScenario::full_game();
+        let vanilla_json = serde_json::to_string(&vanilla).unwrap();
+        assert_eq!(vanilla_json, r#"{"type":"FullGame"}"#);
+        let roundtrip_vanilla: TrainingScenario = serde_json::from_str(&vanilla_json).unwrap();
+        assert!(matches!(
+            roundtrip_vanilla,
+            TrainingScenario::FullGame {
+                starting_level: None,
+                higher_level_influence_per_level: None,
+                city_levels: None,
+            }
+        ));
+
+        // Parameterized FullGame round-trips losslessly.
+        let custom = TrainingScenario::FullGame {
+            starting_level: Some(4),
+            higher_level_influence_per_level: Some(8),
+            city_levels: Some(vec![2, 4]),
+        };
+        let custom_json = serde_json::to_string(&custom).unwrap();
+        let roundtrip_custom: TrainingScenario = serde_json::from_str(&custom_json).unwrap();
+        match roundtrip_custom {
+            TrainingScenario::FullGame {
+                starting_level,
+                higher_level_influence_per_level,
+                city_levels,
+            } => {
+                assert_eq!(starting_level, Some(4));
+                assert_eq!(higher_level_influence_per_level, Some(8));
+                assert_eq!(city_levels, Some(vec![2, 4]));
+            }
+            other => panic!("expected FullGame, got {other:?}"),
+        }
+
+        // Unknown fields are rejected across every variant.
+        for bad_json in [
+            r#"{"type":"FullGame","city_level":[2,4]}"#,
+            r#"{"type":"CombatDrill","enemy_tokens":["diggers_1"],"is_fortified":false,"bogus":1}"#,
+            r#"{"type":"ExplorationDrill","bogus":1}"#,
+        ] {
+            let err = serde_json::from_str::<TrainingScenario>(bad_json)
+                .err()
+                .unwrap_or_else(|| panic!("expected unknown field error for {bad_json}"));
+            assert!(
+                err.to_string().contains("unknown field"),
+                "unexpected serde error for {bad_json}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn full_game_validation_rejects_invalid_starting_level_and_city_levels() {
+        let run = |scenario_id: &str, scenario: &TrainingScenario| {
+            try_create_training_game_for_scenario(
+                42,
+                Hero::Arythea,
+                scenario_id,
+                scenario,
+                &[],
+                false,
+                false,
+            )
+        };
+
+        // Out-of-range starting_level.
+        for bad_level in [0, mk_data::levels::MAX_LEVEL + 1] {
+            let sc = TrainingScenario::FullGame {
+                starting_level: Some(bad_level),
+                higher_level_influence_per_level: None,
+                city_levels: None,
+            };
+            let err = run(mk_data::scenarios::SCENARIO_SOLO_CONQUEST, &sc)
+                .err()
+                .expect("invalid starting_level must fail");
+            assert!(err.contains("starting_level"), "{err}");
+        }
+
+        // higher_level_influence_per_level without starting_level >= 2 or out of bounds.
+        for sc in [
+            TrainingScenario::FullGame {
+                starting_level: None,
+                higher_level_influence_per_level: Some(6),
+                city_levels: None,
+            },
+            TrainingScenario::FullGame {
+                starting_level: Some(1),
+                higher_level_influence_per_level: Some(6),
+                city_levels: None,
+            },
+            TrainingScenario::FullGame {
+                starting_level: Some(4),
+                higher_level_influence_per_level: Some(
+                    mk_types::state::MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL + 1,
+                ),
+                city_levels: None,
+            },
+        ] {
+            assert!(
+                run(mk_data::scenarios::SCENARIO_SOLO_CONQUEST, &sc).is_err(),
+                "expected invalid higher_level_influence_per_level to fail: {sc:?}"
+            );
+        }
+
+        // starting_level=Some(1) rejected on default-higher-level scenario; Some(3) rejected
+        // on higher-level & Volkare scenarios.
+        for (scenario_id, level) in [
+            (mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO, 1),
+            (mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO, 3),
+            (mk_data::scenarios::SCENARIO_VOLKARES_RETURN_1P, 3),
+            (mk_data::scenarios::SCENARIO_VOLKARES_QUEST_1P, 3),
+        ] {
+            let sc = TrainingScenario::FullGame {
+                starting_level: Some(level),
+                higher_level_influence_per_level: None,
+                city_levels: None,
+            };
+            let err = run(scenario_id, &sc)
+                .err()
+                .unwrap_or_else(|| panic!("expected starting_level={level} on {scenario_id} to fail"));
+            assert!(err.contains("starting_level"), "{scenario_id}: {err}");
+        }
+
+        // Invalid city_levels lengths and bounds on Solo Conquest (2 cities).
+        for bad_levels in [
+            vec![],
+            vec![0, 5],
+            vec![5, mk_data::city_garrison::MAX_CITY_LEVEL + 1],
+            vec![5],
+            vec![2, 4, 6],
+        ] {
+            let sc = TrainingScenario::FullGame {
+                starting_level: None,
+                higher_level_influence_per_level: None,
+                city_levels: Some(bad_levels.clone()),
+            };
+            let err = run(mk_data::scenarios::SCENARIO_SOLO_CONQUEST, &sc)
+                .err()
+                .unwrap_or_else(|| panic!("expected city_levels={bad_levels:?} to fail"));
+            assert!(err.contains("city_levels"), "{err}");
+        }
+
+        // Non-assaultable-city and faction-tile solo scenarios reject city_levels.
+        for (scenario_id, levels) in [
+            (mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE, vec![2]),
+            (mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO, vec![2]),
+            (mk_data::scenarios::SCENARIO_REALM_OF_THE_DEAD_SOLO, vec![2, 4]),
+            (mk_data::scenarios::SCENARIO_LIFE_AND_DEATH_SOLO, vec![2, 4]),
+            (mk_data::scenarios::SCENARIO_HIDDEN_VALLEY_SOLO, vec![2, 4]),
+        ] {
+            let sc = TrainingScenario::FullGame {
+                starting_level: None,
+                higher_level_influence_per_level: None,
+                city_levels: Some(levels),
+            };
+            let err = run(scenario_id, &sc)
+                .err()
+                .unwrap_or_else(|| panic!("expected city_levels on {scenario_id} to fail"));
+            assert!(err.contains("city_levels"), "{scenario_id}: {err}");
+        }
+
+        // Valid explicit starting_level=Some(1) + city_levels=[2, 4] succeeds cleanly on Solo Conquest.
+        let l1_ramp = TrainingScenario::FullGame {
+            starting_level: Some(1),
+            higher_level_influence_per_level: None,
+            city_levels: Some(vec![2, 4]),
+        };
+        let res = run(mk_data::scenarios::SCENARIO_SOLO_CONQUEST, &l1_ramp)
+            .expect("L1 + [2,4] on solo_conquest must succeed");
+        assert_eq!(res.state.players[0].level, 1);
+        assert!(!res.state.scenario_config.higher_level_draft);
+        assert_eq!(res.state.scenario_config.city_levels, vec![2, 4]);
+        assert_eq!(res.state.scenario_config.default_city_level, 2);
+    }
+
+    #[test]
+    fn full_game_higher_level_auto_draft_invariants_all_seven_heroes_and_l10_stress() {
+        for hero in mk_data::heroes::ALL_HEROES {
+            for level in [2u32, 3, 4] {
+                let sc = TrainingScenario::FullGame {
+                    starting_level: Some(level),
+                    higher_level_influence_per_level: None,
+                    city_levels: Some(vec![2, 4]),
+                };
+                let res = try_create_training_game_for_scenario(
+                    100 + level,
+                    hero,
+                    mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                    &sc,
+                    &[],
+                    false,
+                    false,
+                )
+                .unwrap_or_else(|e| panic!("hero={hero:?} level={level} failed: {e}"));
+
+                let stats = mk_data::levels::get_level_stats(level);
+                let player = &res.state.players[0];
+                assert_eq!(res.state.round_phase, RoundPhase::TacticsSelection);
+                assert!(player.pending.active.is_none());
+                assert!(player.pending.deferred.is_empty());
+                assert!(res.state.event_buffer.is_empty());
+                assert_eq!(player.level, level);
+                assert_eq!(player.armor, stats.armor);
+                assert_eq!(player.hand_limit, stats.hand_limit);
+                assert_eq!(player.command_tokens, stats.command_slots);
+                assert_eq!(player.hand.len(), player.hand_limit as usize);
+                assert_eq!(player.skills.len(), (level / 2) as usize);
+                assert!(
+                    player.fame >= mk_data::levels::LEVEL_THRESHOLDS[(level - 1) as usize] as i32,
+                    "expected fame >= threshold for L{level}, got {}",
+                    player.fame
+                );
+                let free_aas = ((level - 1) / 2) as usize;
+                assert!(
+                    player.hand.len() + player.deck.len() >= 16 + free_aas,
+                    "expected at least 16 + {free_aas} free AA cards for L{level}"
+                );
+                assert!(!res.action_set.actions.is_empty());
+                assert!(
+                    res.action_set.actions.iter().all(|a| !matches!(
+                        a,
+                        LegalAction::ResolveHigherLevelDraft { .. }
+                            | LegalAction::ChooseLevelUpSkill { .. }
+                    )),
+                    "Turn-0 draft/skill actions must not leak into Step 0"
+                );
+            }
+
+            // Worst-case stress test: L10 with MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL (200 inf),
+            // including Norowas (who can draw Bonds of Loyalty for an extra unit slot).
+            let l10_max = TrainingScenario::FullGame {
+                starting_level: Some(mk_data::levels::MAX_LEVEL),
+                higher_level_influence_per_level: Some(
+                    mk_types::state::MAX_HIGHER_LEVEL_INFLUENCE_PER_LEVEL,
+                ),
+                city_levels: None,
+            };
+            for seed in 1..=5u32 {
+                let res = try_create_training_game_for_scenario(
+                    seed,
+                    hero,
+                    mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                    &l10_max,
+                    &[],
+                    false,
+                    false,
+                )
+                .unwrap_or_else(|e| panic!("L10 max-inf stress failed for {hero:?} seed={seed}: {e}"));
+                let player = &res.state.players[0];
+                assert_eq!(res.state.round_phase, RoundPhase::TacticsSelection);
+                assert!(player.pending.active.is_none());
+                assert!(player.pending.deferred.is_empty());
+                assert_eq!(player.level, mk_data::levels::MAX_LEVEL);
+                assert_eq!(player.skills.len(), (mk_data::levels::MAX_LEVEL / 2) as usize);
+                assert_eq!(player.hand.len(), player.hand_limit as usize);
+                assert!(player.units.len() <= MAX_UNITS);
+                assert!(player.hand.len() + player.deck.len() >= 16 + 4);
+            }
+        }
+
+        // Determinism + seed diversity check at L4.
+        let l4 = TrainingScenario::FullGame {
+            starting_level: Some(4),
+            higher_level_influence_per_level: None,
+            city_levels: Some(vec![2, 4]),
+        };
+        let a = try_create_training_game_for_scenario(
+            77,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &l4,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
+        let b = try_create_training_game_for_scenario(
+            77,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &l4,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(a.state.players[0].hand, b.state.players[0].hand);
+        assert_eq!(a.state.players[0].deck, b.state.players[0].deck);
+        assert_eq!(a.state.players[0].skills, b.state.players[0].skills);
+        assert_eq!(
+            a.state.players[0].units.iter().map(|u| &u.unit_id).collect::<Vec<_>>(),
+            b.state.players[0].units.iter().map(|u| &u.unit_id).collect::<Vec<_>>()
+        );
+        assert_eq!(a.state.players[0].crystals, b.state.players[0].crystals);
+        assert_eq!(a.state.players[0].fame, b.state.players[0].fame);
+
+        let mut distinct_loadouts = std::collections::BTreeSet::new();
+        for seed in 1..=12u32 {
+            let r = try_create_training_game_for_scenario(
+                seed,
+                Hero::Arythea,
+                mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+                &l4,
+                &[],
+                false,
+                false,
+            )
+            .unwrap();
+            let p = &r.state.players[0];
+            let mut cards: Vec<String> = p
+                .hand
+                .iter()
+                .chain(p.deck.iter())
+                .map(|c| c.as_str().to_string())
+                .collect();
+            cards.sort();
+            let units: Vec<String> = p.units.iter().map(|u| u.unit_id.as_str().to_string()).collect();
+            distinct_loadouts.insert((cards, units));
+        }
+        assert!(
+            distinct_loadouts.len() >= 6,
+            "expected varied L4 auto-draft loadouts across seeds, got only {}",
+            distinct_loadouts.len()
+        );
+    }
+
+    #[test]
+    fn full_game_city_levels_override_garrison_and_v2_encoder_next_city_level() {
+        const NEXT_CITY_LEVEL_SCALAR_IDX: usize = 21;
+
+        let vanilla = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &TrainingScenario::full_game(),
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
+        let vanilla_enc =
+            mk_features::v2::encode_step_v2(&vanilla.state, 0, &vanilla.action_set.actions);
+        assert!(
+            (vanilla_enc.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX] - 5.0 / 15.0).abs() < 1e-6,
+            "expected vanilla solo_conquest next_city_level=5/15, got {}",
+            vanilla_enc.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX]
+        );
+
+        let sc = TrainingScenario::FullGame {
+            starting_level: None,
+            higher_level_influence_per_level: None,
+            city_levels: Some(vec![2, 4]),
+        };
+        let mut custom = try_create_training_game_for_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+            &sc,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(custom.state.city_level, 2);
+        let enc_before =
+            mk_features::v2::encode_step_v2(&custom.state, 0, &custom.action_set.actions);
+        assert!(
+            (enc_before.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX] - 2.0 / 15.0).abs() < 1e-6,
+            "expected overridden next_city_level=2/15 before City 1, got {}",
+            enc_before.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX]
+        );
+
+        // Place the two city tiles directly at the front of the core deck (clearing countryside)
+        // and reveal both via the real `execute_explore` path.
+        let city_tiles: Vec<_> = custom
+            .state
+            .map
+            .tile_deck
+            .core
+            .iter()
+            .copied()
+            .filter(|&tile_id| mk_data::tiles::is_city_tile(tile_id))
+            .collect();
+        assert_eq!(city_tiles.len(), 2, "solo_conquest must contain 2 city tiles");
+        custom.state.map.tile_deck.countryside.clear();
+        custom.state.map.tile_deck.core = city_tiles;
+        custom.state.round_phase = RoundPhase::PlayerTurns;
+        custom.state.players[0].move_points = 100;
+
+        let mut revealed_levels = Vec::new();
+        for expected_level in [2u32, 4u32] {
+            let (edge_hex, open_slot) = custom
+                .state
+                .map
+                .tile_slots
+                .values()
+                .filter(|slot| !slot.filled)
+                .find_map(|slot| {
+                    custom
+                        .state
+                        .map
+                        .hexes
+                        .values()
+                        .find(|h| h.coord.distance(slot.coord) == 2)
+                        .map(|h| (h.coord, slot.coord))
+                })
+                .expect("expected an existing map hex bordering an unfilled tile slot");
+            custom.state.players[0].position = Some(edge_hex);
+
+            let prev_keys: std::collections::BTreeSet<String> =
+                custom.state.cities.keys().cloned().collect();
+            let tile_id = mk_engine::movement::execute_explore(&mut custom.state, 0, open_slot)
+                .expect("exploring city tile should succeed");
+            assert!(mk_data::tiles::is_city_tile(tile_id));
+
+            let new_city_key = custom
+                .state
+                .cities
+                .keys()
+                .find(|k| !prev_keys.contains(*k))
+                .cloned()
+                .expect("new city entry should be inserted");
+            let city = &custom.state.cities[&new_city_key];
+            assert_eq!(city.level, expected_level);
+            revealed_levels.push(city.level);
+
+            let expected_garrison =
+                mk_data::city_garrison::get_scaled_city_garrison(city.color, expected_level);
+            let city_hex = &custom.state.map.hexes[&new_city_key];
+            assert_eq!(
+                city_hex.enemies.len(),
+                expected_garrison.len(),
+                "city {new_city_key} garrison size must match L{expected_level} table"
+            );
+
+            if revealed_levels.len() == 1 {
+                let enc_mid =
+                    mk_features::v2::encode_step_v2(&custom.state, 0, &custom.action_set.actions);
+                assert!(
+                    (enc_mid.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX] - 4.0 / 15.0).abs() < 1e-6,
+                    "expected next_city_level=4/15 after City 1 reveal, got {}",
+                    enc_mid.state.scalars[NEXT_CITY_LEVEL_SCALAR_IDX]
+                );
+            }
+        }
+        assert_eq!(revealed_levels, vec![2, 4]);
     }
 }

@@ -470,8 +470,8 @@ def _scenario_from_curriculum(
         sys.exit(1)
     phase = schedule.phases[phase_idx - 1]
     scenario_json = phase.scenario.to_rust_json()
-    if scenario_json is None:
-        print(f"Phase '{phase.name}' is full_game — not a combat drill")
+    if phase.scenario.kind != "combat_drill" or scenario_json is None:
+        print(f"Phase '{phase.name}' is {phase.scenario.kind} — not a combat drill")
         sys.exit(1)
     return json.loads(scenario_json), phase.name, phase.scenario_id, phase.max_steps
 
@@ -547,7 +547,7 @@ Examples:
         default=None,
         help=f"Max steps per episode (default: curriculum phase max_steps, or {DEFAULT_MAX_STEPS} for custom drills)",
     )
-    parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (e.g. pure_neural_skill, solo_conquest_mixed, progressive)")
+    parser.add_argument("--curriculum", default=None, help="Use scenario from a curriculum (e.g. pure_neural_skill, progressive, guardsmen)")
     parser.add_argument("--phase", type=int, default=None, help="Curriculum phase number (1-indexed)")
     args = parser.parse_args(argv)
 

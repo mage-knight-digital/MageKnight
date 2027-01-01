@@ -321,18 +321,68 @@ class PureNeuralCurriculaAndAdaptivePlanTest(unittest.TestCase):
                 ["krang", "lost_legion"],
             )
 
+    def test_full_game_training_scenario_serialization_and_validation(self) -> None:
+        """TrainingScenario.full_game validates types/keys and keeps vanilla serialization None."""
+        self.assertIsNone(TrainingScenario.full_game().to_rust_json())
+        self.assertIsNone(
+            TrainingScenario(kind="full_game", params={"starting_level": None}).to_rust_json()
+        )
+        self.assertEqual(
+            TrainingScenario.from_rust_dict({"type": "FullGame"}),
+            TrainingScenario.full_game(),
+        )
+
+        ramp = TrainingScenario.full_game(
+            starting_level=4,
+            higher_level_influence_per_level=8,
+            city_levels=(2, 4),
+        )
+        raw_json = ramp.to_rust_json()
+        self.assertIsNotNone(raw_json)
+        parsed = json.loads(raw_json)
+        self.assertEqual(
+            parsed,
+            {
+                "type": "FullGame",
+                "starting_level": 4,
+                "higher_level_influence_per_level": 8,
+                "city_levels": [2, 4],
+            },
+        )
+        self.assertEqual(TrainingScenario.from_rust_dict(parsed), ramp)
+
+        # Unknown keys fail in both from_rust_dict and to_rust_json.
+        with self.assertRaises(ValueError):
+            TrainingScenario.from_rust_dict({"type": "FullGame", "city_level": [2, 4]})
+        with self.assertRaises(ValueError):
+            TrainingScenario(kind="full_game", params={"city_level": [2, 4]}).to_rust_json()
+
+        # Invalid types (bools, strings) fail cleanly.
+        for kwargs in (
+            {"starting_level": True},
+            {"higher_level_influence_per_level": False},
+            {"city_levels": "24"},
+            {"city_levels": [True, 4]},
+            {"city_levels": ["2", "4"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    TrainingScenario.full_game(**kwargs)
+
     def test_new_curricula_contracts_and_zero_warnings_across_all_seven_heroes(self) -> None:
         """All 7 heroes step cleanly through every phase of pure_neural_skill, solo_conquest,
-        and solo_conquest_mixed with zero hand_override warnings and zero early_zero_fame cutoffs.
+        and solo_conquest_ramp with zero warnings and strict single-axis ramp contracts.
         """
-        for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
+        self.assertNotIn("solo_conquest_mixed", CURRICULA)
+
+        for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_ramp"):
             self.assertIn(name, CURRICULA)
             schedule = CURRICULA[name]()
             self.assertEqual(schedule.hero, "random")
             self.assertGreaterEqual(len(schedule.phases), 1)
             for phase in schedule.phases:
                 self.assertEqual(phase.early_term_fame_step, 0, msg=f"{name}/{phase.name}")
-                if name in ("solo_conquest", "solo_conquest_mixed"):
+                if name in ("solo_conquest", "solo_conquest_ramp"):
                     rc = phase.reward_config
                     self.assertEqual(rc.game_score_delta_scale, 1.0, msg=f"{name}/{phase.name}")
                     self.assertEqual(rc.fame_delta_scale, 0.0, msg=f"{name}/{phase.name}")
@@ -340,16 +390,50 @@ class PureNeuralCurriculaAndAdaptivePlanTest(unittest.TestCase):
                     self.assertEqual(rc.wound_penalty, 0.0, msg=f"{name}/{phase.name}")
                     self.assertEqual(rc.objective_score_delta_scale, 0.0, msg=f"{name}/{phase.name}")
 
-        mixed_kinds = [p.scenario.kind for p in CURRICULA["solo_conquest_mixed"]().phases]
-        self.assertIn("full_game", mixed_kinds)
-        self.assertIn("combat_drill", mixed_kinds)
-        mixed_levels = {
-            p.scenario.params.get("player_level")
-            for p in CURRICULA["solo_conquest_mixed"]().phases
-            if p.scenario.kind == "combat_drill"
-        }
-        self.assertIn(5, mixed_levels)
-        self.assertIn(8, mixed_levels)
+        # pure_neural_skill: 5 basic combat drills (no god-hand L5/L8 city drills) + 25k First Recon = 90k.
+        skill_phases = CURRICULA["pure_neural_skill"]().phases
+        self.assertEqual(len(skill_phases), 6)
+        self.assertEqual(sum(p.episodes for p in skill_phases), 90000)
+        self.assertEqual(
+            [p.scenario.kind for p in skill_phases],
+            ["combat_drill"] * 5 + ["full_game"],
+        )
+        for p in skill_phases[:5]:
+            self.assertNotIn("player_level", p.scenario.params)
+            self.assertNotIn("city_color", p.scenario.params)
+        self.assertEqual(skill_phases[-1].name, "first_recon_full")
+        self.assertEqual(skill_phases[-1].episodes, 25000)
+        self.assertEqual(skill_phases[-1].scenario_id, "first_reconnaissance")
+
+        # solo_conquest_ramp: 7 single-axis phases totaling 200k episodes.
+        ramp_phases = CURRICULA["solo_conquest_ramp"]().phases
+        self.assertEqual(len(ramp_phases), 7)
+        self.assertEqual(sum(p.episodes for p in ramp_phases), 200000)
+        expected_steps = [
+            (4, [2, 4]),
+            (3, [2, 4]),
+            (2, [2, 4]),
+            (1, [2, 4]),
+            (1, [3, 5]),
+            (1, [4, 6]),
+            (None, None),
+        ]
+        observed_steps = []
+        for p, (exp_lvl, exp_cities) in zip(ramp_phases, expected_steps, strict=True):
+            self.assertEqual(p.scenario.kind, "full_game", msg=p.name)
+            self.assertEqual(p.scenario_id, "solo_conquest", msg=p.name)
+            self.assertEqual(p.scenario.params.get("starting_level"), exp_lvl, msg=p.name)
+            self.assertEqual(p.scenario.params.get("city_levels"), exp_cities, msg=p.name)
+            observed_steps.append((exp_lvl or 1, exp_cities or [5, 8]))
+        # Strict single-axis monotonicity: never drop starting_level and raise cities together.
+        for (prev_lvl, prev_cities), (curr_lvl, curr_cities) in zip(
+            observed_steps, observed_steps[1:], strict=False
+        ):
+            level_changed = curr_lvl != prev_lvl
+            cities_changed = curr_cities != prev_cities
+            self.assertTrue(level_changed ^ cities_changed)
+            self.assertLessEqual(curr_lvl, prev_lvl)
+            self.assertGreaterEqual(curr_cities, prev_cities)
 
         # Subprocess captures real OS-level fd 2 stderr from Rust eprintln! calls.
         probe_code = """
@@ -360,7 +444,7 @@ from mage_knight_sdk.sim.hero_selection import ALL_HEROES
 from mage_knight_sdk.sim.rl.curriculum import CURRICULA
 
 checked = 0
-for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
+for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_ramp"):
     schedule = CURRICULA[name]()
     for phase in schedule.phases:
         env = PyVecEnv(
@@ -378,7 +462,8 @@ for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
         )
         heroes = set(env.heroes())
         assert heroes == set(ALL_HEROES), f"{name}/{phase.name}: {heroes}"
-        for _ in range(4):
+        expected_level = phase.scenario.params.get("starting_level")
+        for step_idx in range(4):
             batch = env.encode_batch()
             assert np.all(batch["action_counts"] > 0), f"{name}/{phase.name}: 0 legal actions"
             res = env.step_batch([0] * len(ALL_HEROES))
@@ -386,6 +471,10 @@ for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed"):
             assert not np.any(res["termination_causes"] == TERMINATION_CAUSE_EARLY_ZERO_FAME), (
                 f"{name}/{phase.name}: unexpected early_zero_fame truncation"
             )
+            if step_idx == 0 and expected_level is not None:
+                assert np.all(res["player_levels"] >= expected_level), (
+                    f"{name}/{phase.name}: expected player_levels >= {expected_level}, got {res['player_levels']}"
+                )
         checked += 1
 print(json.dumps({"checked_phases": checked}))
 """
@@ -401,7 +490,7 @@ print(json.dumps({"checked_phases": checked}))
         summary = json.loads(proc.stdout.strip().splitlines()[-1])
         expected_total = sum(
             len(CURRICULA[name]().phases)
-            for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_mixed")
+            for name in ("pure_neural_skill", "solo_conquest", "solo_conquest_ramp")
         )
         self.assertEqual(summary["checked_phases"], expected_total)
 
@@ -1295,16 +1384,31 @@ class PreemptionResumeAndInitWeightsTest(unittest.TestCase):
     def test_combat_drill_official_score_signal_and_city_player_levels(self) -> None:
         """Verify Rust applies player_level (L5/L8) and emits positive game_score_delta in CombatDrill."""
         from mk_python import PyVecEnv
-        from mage_knight_sdk.sim.rl.curriculum import (
-            _city_l5_white_drill,
-            _city_l8_blue_drill,
-            _official_score_reward,
+        from mage_knight_sdk.sim.rl.curriculum import _official_score_reward
+
+        l5_white_drill = TrainingScenario.combat_drill(
+            enemy_tokens=["guardsmen_1", "thugs_1", "shocktroops_1"],
+            is_fortified=True,
+            player_level=5,
+            city_color="white",
+            units=["catapults", "utem_swordsmen"],
+            extra_cards=["fireball", "snowstorm", "blood_rage"],
+            crystals={"red": 3, "blue": 3, "green": 1, "white": 2},
+        )
+        l8_blue_drill = TrainingScenario.combat_drill(
+            enemy_tokens=["monks_1", "fire_mages_1", "freezers_1", "altem_guardsmen_1"],
+            is_fortified=True,
+            player_level=8,
+            city_color="blue",
+            units=["altem_mages", "catapults"],
+            extra_cards=["snowstorm", "fireball", "horn_of_wrath"],
+            crystals={"red": 3, "blue": 3, "green": 2, "white": 2},
         )
 
         # 1. City assault drills initialize authentic L5 / L8 player levels in Rust.
         for drill, expected_level in (
-            (_city_l5_white_drill(), 5),
-            (_city_l8_blue_drill(), 8),
+            (l5_white_drill, 5),
+            (l8_blue_drill, 8),
         ):
             env = PyVecEnv(
                 num_envs=1,
@@ -1869,19 +1973,56 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
         spec.loader.exec_module(rep_mod)
 
         scenario, phase_name, scenario_id, phase_max_steps = rep_mod._scenario_from_curriculum(
-            "solo_conquest_mixed", 2,
+            "pure_neural_skill", 5,
         )
-        self.assertEqual(phase_name, "refresh_city_l5_white")
-        self.assertEqual(scenario_id, "solo_conquest")
-        self.assertEqual(phase_max_steps, 350)
-        self.assertEqual(scenario.get("city_color"), "white")
+        self.assertEqual(phase_name, "combat_units_multi")
+        self.assertIsNone(scenario_id)
+        self.assertEqual(phase_max_steps, 300)
+        self.assertEqual(scenario.get("units"), ["peasants"])
+
+        # Preserve explicit scenario_id + city_color propagation coverage for combat drills.
+        def _city_drill_schedule() -> CurriculumSchedule:
+            return CurriculumSchedule(
+                hero="random",
+                phases=[
+                    CurriculumPhase(
+                        name="city_white_custom",
+                        scenario=TrainingScenario.combat_drill(
+                            enemy_tokens=["guardsmen_1"],
+                            is_fortified=True,
+                            player_level=5,
+                            city_color="white",
+                        ),
+                        reward_config=RewardConfig(fame_delta_scale=1.0),
+                        episodes=100,
+                        max_steps=350,
+                        early_term_fame_step=0,
+                        scenario_id="solo_conquest",
+                    )
+                ],
+            )
+
+        with patch.dict(CURRICULA, {"test_city_drill": _city_drill_schedule}):
+            c_sc, c_name, c_sid, c_max = rep_mod._scenario_from_curriculum("test_city_drill", 1)
+            self.assertEqual(c_name, "city_white_custom")
+            self.assertEqual(c_sid, "solo_conquest")
+            self.assertEqual(c_max, 350)
+            self.assertEqual(c_sc.get("city_color"), "white")
+
+        # Parameterized FullGame phases (solo_conquest_ramp) must exit cleanly as non-combat-drill.
+        stdout_ramp = io.StringIO()
+        with contextlib.redirect_stdout(stdout_ramp):
+            with self.assertRaises(SystemExit) as exit_ctx:
+                rep_mod._scenario_from_curriculum("solo_conquest_ramp", 1)
+        self.assertEqual(exit_ctx.exception.code, 1)
+        self.assertIn("not a combat drill", stdout_ramp.getvalue())
 
         policy = _small_policy()
         with tempfile.TemporaryDirectory() as tmp:
             ckpt = Path(tmp) / "v2_policy.pt"
             policy.save_checkpoint(ckpt, metadata={"episode": 1, "seed": 1})
 
-            # 1. Curriculum phase inherits phase.max_steps (350) into replay_seed and header.
+            # 1. Curriculum phase inherits phase.max_steps (300) into replay_seed and header.
             seen_max_steps: list[int] = []
             seen_total_steps: list[int] = []
             orig_replay_seed = rep_mod.replay_seed
@@ -1899,14 +2040,14 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             ):
                 rc_cur = rep_mod.main([
                     str(ckpt),
-                    "--curriculum", "solo_conquest_mixed",
-                    "--phase", "2",
+                    "--curriculum", "pure_neural_skill",
+                    "--phase", "5",
                     "--seeds", "1",
                     "--greedy",
                 ])
             self.assertEqual(rc_cur, 0)
-            self.assertEqual(seen_max_steps, [350])
-            self.assertIn("Max steps: 350", stdout_cur.getvalue())
+            self.assertEqual(seen_max_steps, [300])
+            self.assertIn("Max steps: 300", stdout_cur.getvalue())
             control_steps = seen_total_steps[0]
             self.assertGreater(control_steps, 1)
 
@@ -1921,8 +2062,8 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
             ):
                 rc_ovr = rep_mod.main([
                     str(ckpt),
-                    "--curriculum", "solo_conquest_mixed",
-                    "--phase", "2",
+                    "--curriculum", "pure_neural_skill",
+                    "--phase", "5",
                     "--seeds", "1",
                     "--max-steps", str(override_cap),
                     "--greedy",
@@ -1963,6 +2104,145 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
                         ])
                     self.assertEqual(rc_bad, 2)
                     self.assertIn("--max-steps must be >= 1", stderr_bad.getvalue())
+
+    def test_train_rl_parameterized_full_game_manifest_banner_cities_and_resume(self) -> None:
+        """Parameterized FullGame phases write run_config, log overrides + cities=, and resume cleanly."""
+        import mk_python
+        from mage_knight_sdk.sim.rl.curriculum import _official_score_reward
+
+        def _tiny_ramp_schedule() -> CurriculumSchedule:
+            official = _official_score_reward()
+            return CurriculumSchedule(
+                hero="random",
+                phases=[
+                    CurriculumPhase(
+                        name="ramp_l4_c2_4",
+                        scenario=TrainingScenario.full_game(starting_level=4, city_levels=[2, 4]),
+                        reward_config=official,
+                        episodes=4,
+                        max_steps=2,
+                        early_term_fame_step=0,
+                        scenario_id="solo_conquest",
+                    ),
+                    CurriculumPhase(
+                        name="ramp_l1_c5_8_final",
+                        scenario=TrainingScenario.full_game(),
+                        reward_config=official,
+                        episodes=2,
+                        max_steps=2,
+                        early_term_fame_step=0,
+                        scenario_id="solo_conquest",
+                    ),
+                ],
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ramp_run"
+            ckpt_dir = root / "checkpoints"
+
+            # Run 1: preempt mid-Phase 0 right after saving policy_ep_000002.pt.
+            seen_scenarios_run1: list[str | None] = []
+            orig_py_vec_env = mk_python.PyVecEnv
+
+            def _spy_vec_env(*args: Any, **kwargs: Any) -> Any:
+                seen_scenarios_run1.append(kwargs.get("scenario"))
+                return orig_py_vec_env(*args, **kwargs)
+
+            orig_save = ReinforcePolicy.save_checkpoint
+
+            class _SimulatedPreemption(Exception):
+                pass
+
+            def _save_and_preempt(self_pol: ReinforcePolicy, path: str | Path, *args: Any, **kwargs: Any) -> None:
+                orig_save(self_pol, path, *args, **kwargs)
+                if Path(path).name == "policy_ep_000002.pt":
+                    raise _SimulatedPreemption()
+
+            stdout1 = io.StringIO()
+            with (
+                patch.dict(CURRICULA, {"test_tiny_ramp": _tiny_ramp_schedule}),
+                patch.object(mk_python, "PyVecEnv", side_effect=_spy_vec_env),
+                patch.object(ReinforcePolicy, "save_checkpoint", autospec=True, side_effect=_save_and_preempt),
+                contextlib.redirect_stdout(stdout1),
+            ):
+                with self.assertRaises(_SimulatedPreemption):
+                    train_rl_main([
+                        "--ppo",
+                        "--curriculum", "test_tiny_ramp",
+                        "--scenario-id", "solo_conquest",
+                        "--hero", "random",
+                        "--seed", "10",
+                        "--num-envs", "2",
+                        "--rollout-steps", "2",
+                        "--ppo-epochs", "1",
+                        "--mini-batch-size", "4",
+                        "--checkpoint-every", "2",
+                        "--no-combat-oracle",
+                        "--no-commerce-oracle",
+                        "--checkpoint-dir", str(root),
+                        "--device", "cpu",
+                    ])
+            out1 = stdout1.getvalue()
+            self.assertIn("[starting_level=4, city_levels=[2, 4]]", out1)
+            self.assertIn("cities=", out1)
+            self.assertEqual(len(seen_scenarios_run1), 1)
+            self.assertEqual(
+                json.loads(seen_scenarios_run1[0]),
+                {"type": "FullGame", "starting_level": 4, "city_levels": [2, 4]},
+            )
+
+            # Verify run_config.json captured parameterized FullGame fields.
+            run_config = json.loads((root / "run_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                run_config["curriculum"]["phases"][0]["scenario"],
+                {"kind": "full_game", "starting_level": 4, "city_levels": [2, 4]},
+            )
+            self.assertEqual(
+                run_config["curriculum"]["phases"][1]["scenario"],
+                {"kind": "full_game"},
+            )
+
+            # Run 2: resume from ep=2 mid-Phase 0 and confirm exact parameterized FullGame JSON
+            # is passed back into PyVecEnv for Phase 0, followed by None for vanilla Phase 1.
+            preempt_ckpt = ckpt_dir / "policy_ep_000002.pt"
+            self.assertTrue(preempt_ckpt.is_file())
+            seen_scenarios_run2: list[str | None] = []
+
+            def _spy_vec_env_run2(*args: Any, **kwargs: Any) -> Any:
+                seen_scenarios_run2.append(kwargs.get("scenario"))
+                return orig_py_vec_env(*args, **kwargs)
+
+            stdout2 = io.StringIO()
+            with (
+                patch.dict(CURRICULA, {"test_tiny_ramp": _tiny_ramp_schedule}),
+                patch.object(mk_python, "PyVecEnv", side_effect=_spy_vec_env_run2),
+                contextlib.redirect_stdout(stdout2),
+            ):
+                rc2 = train_rl_main([
+                    "--ppo",
+                    "--curriculum", "test_tiny_ramp",
+                    "--scenario-id", "solo_conquest",
+                    "--hero", "random",
+                    "--seed", "10",
+                    "--num-envs", "2",
+                    "--rollout-steps", "2",
+                    "--ppo-epochs", "1",
+                    "--mini-batch-size", "4",
+                    "--checkpoint-every", "2",
+                    "--no-combat-oracle",
+                    "--no-commerce-oracle",
+                    "--resume", str(preempt_ckpt),
+                    "--checkpoint-dir", str(root),
+                    "--device", "cpu",
+                ])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(seen_scenarios_run2), 2)
+            self.assertEqual(
+                json.loads(seen_scenarios_run2[0]),
+                {"type": "FullGame", "starting_level": 4, "city_levels": [2, 4]},
+            )
+            self.assertIsNone(seen_scenarios_run2[1])
+            self.assertIn("[starting_level=4, city_levels=[2, 4]]", stdout2.getvalue())
 
 
 if __name__ == "__main__":

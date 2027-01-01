@@ -3234,4 +3234,105 @@ mod tests {
             "terminal wound_counts must match GreatestBeating achievement category"
         );
     }
+
+    #[test]
+    fn vec_env_higher_level_ramp_telescoping_and_multi_episode_auto_reset() {
+        let num_envs = ALL_HEROES.len();
+        let scenario = TrainingScenario::FullGame {
+            starting_level: Some(4),
+            higher_level_influence_per_level: None,
+            city_levels: Some(vec![2, 4]),
+        };
+        let mut env = VecEnv::try_new(VecEnvConfig {
+            num_envs,
+            base_seed: 1,
+            hero_selection: HeroSelection::RandomAll,
+            max_steps: 5,
+            scenario,
+            scenario_id: mk_data::scenarios::SCENARIO_SOLO_CONQUEST.to_string(),
+            combat_oracle: false,
+            commerce_oracle: false,
+            early_term_fame_step: 0,
+            encoder_version: EncoderVersion::V2,
+            ..test_config(num_envs, 1, 5)
+        })
+        .expect("higher-level solo_conquest VecEnv should initialize cleanly");
+
+        let initial_heroes: std::collections::HashSet<Hero> =
+            env.envs.iter().map(|e| e.hero).collect();
+        assert_eq!(initial_heroes.len(), ALL_HEROES.len());
+
+        let mut ep_start_scores: Vec<i32> = env
+            .envs
+            .iter()
+            .map(|e| calculate_solo_live_score(&e.state).total_score)
+            .collect();
+        let mut ep_start_fames: Vec<i32> = env
+            .envs
+            .iter()
+            .map(|e| e.state.players[0].fame)
+            .collect();
+        let mut score_delta_sums = vec![0i32; num_envs];
+        let mut fame_delta_sums = vec![0i32; num_envs];
+        let mut completed_episodes = vec![0usize; num_envs];
+
+        // Verify Step 0 starts cleanly post-draft with L4 and [2, 4] cities.
+        for e in &env.envs {
+            assert_eq!(e.state.players[0].level, 4);
+            assert_eq!(e.state.scenario_config.city_levels, vec![2, 4]);
+            assert!(e.state.players[0].pending.active.is_none());
+            assert!(e.state.players[0].pending.deferred.is_empty());
+            assert_eq!(e.state.round_phase, mk_types::enums::RoundPhase::TacticsSelection);
+        }
+
+        // Run 15 steps (= 3 full 5-step episodes across 2 auto-resets per env).
+        let actions = vec![0i32; num_envs];
+        for step in 0..15 {
+            let res = env.step_batch(&actions);
+            for i in 0..num_envs {
+                assert!(!res.panicked[i], "env {i} panicked on step {step}");
+                score_delta_sums[i] += res.game_score_deltas[i];
+                fame_delta_sums[i] += res.fame_deltas[i];
+
+                if res.dones[i] {
+                    completed_episodes[i] += 1;
+                    // Exact telescoping with zero Turn-0 draft leakage:
+                    assert_eq!(
+                        ep_start_scores[i] + score_delta_sums[i],
+                        res.game_scores[i],
+                        "env {i} ep {} game_score_deltas must telescope from post-draft baseline",
+                        completed_episodes[i]
+                    );
+                    assert_eq!(
+                        ep_start_fames[i] + fame_delta_sums[i],
+                        res.fames[i],
+                        "env {i} ep {} fame_deltas must exclude starting L4 fame",
+                        completed_episodes[i]
+                    );
+                    assert_eq!(res.player_levels[i], 4);
+
+                    // Auto-reset must preserve L4 auto-draft and [2, 4] city_levels.
+                    let reset_env = &env.envs[i];
+                    assert_eq!(reset_env.state.players[0].level, 4);
+                    assert_eq!(reset_env.state.scenario_config.city_levels, vec![2, 4]);
+                    assert!(reset_env.state.players[0].pending.active.is_none());
+                    assert!(reset_env.state.players[0].pending.deferred.is_empty());
+                    assert_eq!(
+                        reset_env.state.round_phase,
+                        mk_types::enums::RoundPhase::TacticsSelection
+                    );
+
+                    ep_start_scores[i] = calculate_solo_live_score(&reset_env.state).total_score;
+                    ep_start_fames[i] = reset_env.state.players[0].fame;
+                    score_delta_sums[i] = 0;
+                    fame_delta_sums[i] = 0;
+                }
+            }
+        }
+
+        assert!(
+            completed_episodes.iter().all(|&c| c >= 3),
+            "expected >= 3 completed episodes per env, got {completed_episodes:?}"
+        );
+    }
 }
