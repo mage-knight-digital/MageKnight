@@ -1511,7 +1511,31 @@ fn ruthless_coercion_basic_offers_optional_full_and_penalizing_discount_recruit(
     assert_eq!(state_full.players[0].reputation, 0);
     assert_eq!(count_recruit_discounts(&state_full), 1);
 
-    // Branch B: Pick discounted -> consumes modifier, pays 3 (not 4! -1 Rep applies AFTER cost), sets Rep -1.
+    // Branch B: Forged discounted cost with 0 Rep penalty must be rejected without mutation.
+    let mut state_forged = state.clone();
+    let mut undo_forged = undo.clone();
+    let forged = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 3,
+        use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
+    };
+    let undo_depth_before = undo_forged.depth();
+    assert!(apply_legal_action(
+        &mut state_forged,
+        &mut undo_forged,
+        0,
+        &forged,
+        legal.epoch
+    )
+    .is_err());
+    assert_eq!(state_forged.players[0].influence_points, 5);
+    assert_eq!(state_forged.players[0].reputation, 0);
+    assert_eq!(count_recruit_discounts(&state_forged), 1);
+    assert_eq!(undo_forged.depth(), undo_depth_before);
+
+    // Branch C: Pick discounted -> consumes modifier, pays 3 (not 4! -1 Rep applies AFTER cost), sets Rep -1.
     let mut state_disc = state.clone();
     let mut undo_disc = undo.clone();
     apply_legal_action(&mut state_disc, &mut undo_disc, 0, &disc_foresters, legal.epoch).unwrap();

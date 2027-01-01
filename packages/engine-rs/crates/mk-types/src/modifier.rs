@@ -567,8 +567,17 @@ impl ModifierEffect {
             ModifierEffect::TransformAttacksColdFire => {
                 Some("Attacks become ColdFire".to_string())
             }
-            ModifierEffect::RecruitDiscount { discount, .. } => {
-                Some(format!("Recruit discount -{discount}"))
+            ModifierEffect::RecruitDiscount {
+                discount,
+                reputation_change,
+            } => {
+                if *reputation_change != 0 {
+                    Some(format!(
+                        "Recruit discount -{discount} ({reputation_change:+} Rep)"
+                    ))
+                } else {
+                    Some(format!("Recruit discount -{discount}"))
+                }
             }
             ModifierEffect::RecruitmentBonus {
                 reputation_per_recruit,
