@@ -78,7 +78,7 @@ fn parse_expansions(expansions: Option<Vec<String>>) -> PyResult<Vec<ExpansionId
 
 fn parse_scenario(scenario: Option<&str>) -> PyResult<TrainingScenario> {
     match scenario {
-        None | Some("full_game") => Ok(TrainingScenario::FullGame),
+        None | Some("full_game") => Ok(TrainingScenario::full_game()),
         Some(json) => serde_json::from_str(json).map_err(|e| {
             PyValueError::new_err(format!("Invalid scenario JSON: {e}"))
         }),

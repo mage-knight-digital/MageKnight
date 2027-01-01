@@ -639,7 +639,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             checkpoint_dir=Path("/tmp/mk-pure"),
             use_bf16=False,
             scenario_id="solo_conquest",
-            curriculum="solo_conquest_mixed",
+            curriculum="solo_conquest_ramp",
         )
         parsed_default = build_train_rl_parser().parse_args(default_args)
         self.assertFalse(parsed_default.combat_oracle)
@@ -651,7 +651,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             checkpoint_dir=Path("/tmp/mk-override"),
             use_bf16=False,
             scenario_id="solo_conquest",
-            curriculum="solo_conquest_mixed",
+            curriculum="solo_conquest_ramp",
             extra_args=["--combat-oracle", "--commerce-oracle", "--target-kl", "0.05"],
         )
         parsed_override = build_train_rl_parser().parse_args(override_args)
@@ -663,7 +663,7 @@ class TestPreflightAndStorageHelpers(unittest.TestCase):
             checkpoint_dir=Path("/tmp/mk-nokl"),
             use_bf16=False,
             scenario_id="solo_conquest",
-            curriculum="solo_conquest_mixed",
+            curriculum="solo_conquest_ramp",
             extra_args=["--no-target-kl"],
         )
         parsed_no_kl = build_train_rl_parser().parse_args(no_kl_args)

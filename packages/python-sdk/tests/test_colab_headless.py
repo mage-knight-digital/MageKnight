@@ -635,10 +635,10 @@ class TestOrchestratorFlows(unittest.TestCase):
             init_sha = "a" * 64
             args, extra = self._parse_train([
                 "train",
-                "--run-name", "c2c-mixed-v1",
+                "--run-name", "c2c-ramp-v1",
                 "--gpu", "L4",
                 "--git-ref", "deadbeef1234",
-                "--curriculum", "solo_conquest_mixed",
+                "--curriculum", "solo_conquest_ramp",
                 "--scenario-id", "solo_conquest",
                 "--init-weights-drive", "runs/c2a-skill-v1/checkpoints/policy_final.pt",
                 "--init-weights-sha256", init_sha,
@@ -667,7 +667,7 @@ class TestOrchestratorFlows(unittest.TestCase):
             self.assertIn(ch.REMOTE_INIT_WEIGHTS_PATH, harness.launched_cmd)
 
             # Verify Drive sync call sequence:
-            # 1) initial vm-pull (runs/c2c-mixed-v1, --allow-missing)
+            # 1) initial vm-pull (runs/c2c-ramp-v1, --allow-missing)
             # 2) --init-weights-drive vm-pull --subpath checkpoints/policy_final.pt --expected-sha256
             # 3) checkpoint-immediate vm-push --skip-mutable
             # 4) final full vm-push (no --skip-mutable)
@@ -687,22 +687,22 @@ class TestOrchestratorFlows(unittest.TestCase):
             self.assertIn("evaluations/mk-solo-skill-v1/eval-20261231", harness.sync_calls[4])
 
             # Pull-to-mac pulled both eval and run to canonical paths.
-            run_dir = sdk / "training" / "runs" / "c2c-mixed-v1"
+            run_dir = sdk / "training" / "runs" / "c2c-ramp-v1"
             eval_dir = sdk / "evaluation" / "results" / "mk-solo-skill-v1" / "eval-20261231"
             self.assertEqual(
                 pulled_to_mac,
                 [
                     ("evaluations/mk-solo-skill-v1/eval-20261231", eval_dir),
-                    ("runs/c2c-mixed-v1", run_dir),
+                    ("runs/c2c-ramp-v1", run_dir),
                 ],
             )
-            self.assertEqual(harness.stop_calls, ["mk-c2c-mixed-v1"])
+            self.assertEqual(harness.stop_calls, ["mk-c2c-ramp-v1"])
             self.assertEqual(
                 stop_seen_before_pull,
                 [True, True],
                 "Drive-backed --pull-to-mac must run AFTER paid Colab VM is stopped",
             )
-            self.assertFalse(ch.active_session_marker_path(run_dir, "mk-c2c-mixed-v1").exists())
+            self.assertFalse(ch.active_session_marker_path(run_dir, "mk-c2c-ramp-v1").exists())
             self.assertTrue((run_dir / "remote_train.log").is_file())
             self.assertIn("ep=0001 ok", (run_dir / "remote_train.log").read_text(encoding="utf-8"))
             summary = json.loads((run_dir / "headless_run_summary.json").read_text(encoding="utf-8"))

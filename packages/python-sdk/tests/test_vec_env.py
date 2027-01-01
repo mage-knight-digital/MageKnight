@@ -232,6 +232,42 @@ class TestPyVecEnv(unittest.TestCase):
         with self.assertRaises(ValueError):
             solo.step_batch([0])
 
+    def test_parameterized_full_game_and_invalid_json_raises_value_error(self) -> None:
+        from mage_knight_sdk.sim.rl.curriculum import TrainingScenario
+
+        sc = TrainingScenario.full_game(starting_level=4, city_levels=[2, 4])
+        env = self.PyVecEnv(
+            num_envs=2,
+            base_seed=7,
+            hero="random",
+            max_steps=5,
+            scenario=sc.to_rust_json(),
+            scenario_id="solo_conquest",
+            encoder_version=2,
+        )
+        res = env.step_batch([0, 0])
+        self.assertTrue(np.all(res["player_levels"] >= 4))
+        self.assertFalse(np.any(res["panicked"]))
+
+        # Invalid/unknown-field/incompatible FullGame JSON raises Python ValueError (never panics).
+        for bad_scenario, sid in (
+            ('{"type":"FullGame","city_level":[2,4]}', "solo_conquest"),
+            ('{"type":"FullGame","starting_level":0}', "solo_conquest"),
+            ('{"type":"FullGame","starting_level":11}', "solo_conquest"),
+            ('{"type":"FullGame","city_levels":[2]}', "solo_conquest"),
+            ('{"type":"FullGame","city_levels":[2]}', "first_reconnaissance"),
+            ('{"type":"FullGame","starting_level":1}', "lost_relic_solo"),
+        ):
+            with self.subTest(bad_scenario=bad_scenario, sid=sid):
+                with self.assertRaises(ValueError):
+                    self.PyVecEnv(
+                        num_envs=1,
+                        base_seed=1,
+                        scenario=bad_scenario,
+                        scenario_id=sid,
+                        encoder_version=2,
+                    )
+
     def test_random_hero_rotates_all_seven_heroes_on_create_and_reset(self) -> None:
         from mage_knight_sdk.sim.hero_selection import ALL_HEROES
 
