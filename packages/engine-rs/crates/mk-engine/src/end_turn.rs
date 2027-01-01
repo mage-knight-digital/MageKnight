@@ -1528,6 +1528,7 @@ fn advance_turn(
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
         if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            grant_mana_claim_sustained_tokens(state, current_player_idx);
             apply_turn_start_site_mana(state, current_player_idx);
         }
         return EndTurnResult::NextPlayer {
@@ -1549,6 +1550,7 @@ fn advance_turn(
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
         if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            grant_mana_claim_sustained_tokens(state, current_player_idx);
             apply_turn_start_site_mana(state, current_player_idx);
             maybe_offer_sparing_power(state, current_player_idx);
         }
@@ -1778,6 +1780,7 @@ pub(crate) fn finish_ghostly_limited_combat(
         begin_player_turn_at_slot(state, player_idx);
     } else {
         refresh_or_clear_turn_start_tactic_pending(state, player_idx);
+        grant_mana_claim_sustained_tokens(state, player_idx);
         apply_turn_start_site_mana(state, player_idx);
         maybe_offer_sparing_power(state, player_idx);
     }
@@ -2829,7 +2832,7 @@ pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
 /// grant 1 mana token of the claimed die's color.
-fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
+pub(crate) fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
     let player_id = &state.players[player_idx].id;
 
     // Collect colors to grant (to avoid borrowing conflicts)
@@ -9671,5 +9674,431 @@ mod tests {
             2,
             "Camp non-leader with 0 keeps (+0) next to led City (+2) must take max(0, 2) = 2"
         );
+    }
+
+    fn sustain_mana_claim_color(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
+        use crate::effect_queue::{resolve_pending_choice, DrainResult, EffectQueue};
+        use mk_data::cards::CARD_MANA_CLAIM;
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+        let target_color = ManaColor::from(color);
+        if !state.source.dice.iter().any(|d| {
+            d.color == target_color && !d.is_depleted && d.taken_by_player_id.is_none()
+        }) {
+            state.source.dice[0].color = target_color;
+            state.source.dice[0].is_depleted = false;
+            state.source.dice[0].taken_by_player_id = None;
+        }
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::ManaClaim { with_curse: false },
+            Some(CardId::from(CARD_MANA_CLAIM)),
+        );
+        match queue.drain(state, player_idx) {
+            DrainResult::NeedsChoice {
+                options,
+                resolution,
+                ..
+            } => {
+                let die_idx = match &resolution {
+                    ChoiceResolution::ManaClaimDieSelect { die_colors, .. } => die_colors
+                        .iter()
+                        .position(|c| *c == color)
+                        .expect("eligible die of requested color"),
+                    other => panic!("unexpected Mana Claim resolution: {other:?}"),
+                };
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: Some(CardId::from(CARD_MANA_CLAIM)),
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution,
+                    }));
+                resolve_pending_choice(state, player_idx, die_idx).unwrap();
+            }
+            DrainResult::PendingSet => {}
+            DrainResult::Complete => panic!("expected Mana Claim choice"),
+        }
+        // Index 1 = Sustained (1 token/turn starting next turn).
+        resolve_pending_choice(state, player_idx, 1).unwrap();
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_the_right_moment_extra_turn_full_conquest_2p() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{get_scenario, SCENARIO_FULL_CONQUEST_2P};
+        use mk_types::legal_action::LegalAction;
+
+        let mut config = get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap();
+        config.starting_level = 2;
+        let mut state = crate::setup::create_multiplayer_game(
+            145,
+            &[Hero::Arythea, Hero::Tovak],
+            config,
+            SCENARIO_FULL_CONQUEST_2P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        // Simulate starting level-2 rewards already chosen before Turn 1 begins.
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        assert_eq!(state.players[0].level, 2);
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Casting turn must grant 0 recurring Mana Claim tokens"
+        );
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateTactic,
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].tactic_state.extra_turn_pending);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            result,
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+            "The Right Moment immediate extra turn must start with 1 Blue Mana Claim token"
+        );
+
+        // Ending the extra turn advances to P1, who receives no token.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let next = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            next,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+    }
+
+    fn mana_token_summary(player: &PlayerState) -> Vec<(ManaColor, ManaTokenSource, bool)> {
+        player
+            .pure_mana
+            .iter()
+            .map(|t| (t.color, t.source, t.cannot_power_spells))
+            .collect()
+    }
+
+    fn setup_two_player_playing() -> GameState {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state
+    }
+
+    fn push_time_bending_modifier(state: &mut GameState, player_idx: usize) {
+        use mk_types::modifier::{ModifierDuration, ModifierScope, ModifierSource};
+
+        let player_id = state.players[player_idx].id.clone();
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            mk_data::cards::CARD_SPACE_BENDING,
+            ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_ordinary_next_turn_and_expires_next_round() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Green);
+        assert!(state.players[0].pure_mana.is_empty());
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 1).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Green, ManaTokenSource::Die, false)],
+            "Ordinary next turn must grant 1 Green Mana Claim token"
+        );
+
+        let _ = end_round(&mut state);
+        assert!(
+            !state
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, ModifierEffect::ManaClaimSustained { .. })),
+            "ManaClaimSustained must expire at end of Round"
+        );
+        state.players[0].pure_mana.clear();
+        start_player_turn(&mut state, 0);
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Expired Mana Claim must grant 0 tokens in the next Round"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_time_bending_extra_turn() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Red);
+        assert!(state.players[0].pure_mana.is_empty());
+
+        push_time_bending_modifier(&mut state, 0);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Red, ManaTokenSource::Die, false)],
+            "Time Bending immediate extra turn must start with 1 Red Mana Claim token"
+        );
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 1).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Red, ManaTokenSource::Die, false)],
+            "Next ordinary turn in the same Round must still grant 1 Red token"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_no_double_grant_on_level_up_pending_resume() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+        state.players[0].tactic_state.extra_turn_pending = true;
+        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::AwaitingLevelUpRewards
+        ));
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Paused end-of-turn pending must not grant the extra turn token early"
+        );
+
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        assert!(matches!(
+            finish_end_turn_after_level_ups(&mut state, 0),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+            "Resuming level-up pending must grant exactly 1 Blue token for the extra turn"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_no_token_for_out_of_turn_defenders() {
+        // 1. PvP Partial defender receives 0 recurring tokens.
+        let mut pvp_state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut pvp_state, 1, BasicManaColor::Blue);
+        let hex = pvp_state.players[0].position.unwrap();
+        pvp_state.players[1].position = Some(hex);
+        crate::pvp::enter_pvp_combat(&mut pvp_state, 0, 1, hex, None, false);
+        crate::pvp::apply_choose_pvp_attendance(
+            &mut pvp_state,
+            1,
+            mk_types::enums::PvpDefenderAttendance::Partial,
+        )
+        .unwrap();
+        assert!(
+            pvp_state.players[1].pure_mana.is_empty(),
+            "PvP Partial out-of-turn defender must receive 0 Mana Claim tokens"
+        );
+
+        // 2. Cooperative Assault Step 8 invitee receives 0 recurring tokens.
+        let mut step8_state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut step8_state, 1, BasicManaColor::Blue);
+        let p0_id = step8_state.players[0].id.clone();
+        let p1_id = step8_state.players[1].id.clone();
+        step8_state.pending_cooperative_assault_end_turn = Some(CooperativeAssaultEndTurn {
+            proposer_idx: 0,
+            participant_order: vec![p0_id, p1_id],
+            completed_participants: Vec::new(),
+            proposer_time_bending: false,
+            volkare_defense_outcome: None,
+        });
+        step8_state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut step8_state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            step8_state.players[1].pure_mana.is_empty(),
+            "Step 8 out-of-turn invitee must receive 0 Mana Claim tokens"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_extra_turn_ghostly_attack_grants_once() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::legal_action::{GhostlyAttackDecision, LegalAction};
+
+        for use_time_bending in [false, true] {
+            let mut state = setup_two_player_playing();
+            sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+            if use_time_bending {
+                push_time_bending_modifier(&mut state, 0);
+            } else {
+                state.players[0].tactic_state.extra_turn_pending = true;
+            }
+            let token_id = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+            state.ghostly_attacks = Some(GhostlyAttacksState {
+                queued_attacks: std::collections::BTreeMap::from([(0, vec![token_id])]),
+                ..GhostlyAttacksState::default()
+            });
+            state.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+            assert!(matches!(
+                end_turn(&mut state, 0).unwrap(),
+                EndTurnResult::NextPlayer { next_player_idx: 0 }
+            ));
+            assert!(matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::GhostlyAttack(_))
+            ));
+            assert!(
+                state.players[0].pure_mana.is_empty(),
+                "use_time_bending={use_time_bending}: 0 tokens while Ghostly Attack choice is pending"
+            );
+
+            // Path A: FullTurn grants exactly 1 token when the turn begins and does not double-grant on turn end.
+            let mut full_turn = state.clone();
+            let mut undo = UndoStack::new();
+            let epoch = full_turn.action_epoch;
+            apply_legal_action(
+                &mut full_turn,
+                &mut undo,
+                0,
+                &LegalAction::ResolveGhostlyAttack {
+                    decision: GhostlyAttackDecision::FullTurn,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(
+                mana_token_summary(&full_turn.players[0]),
+                vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+                "use_time_bending={use_time_bending}: FullTurn must grant exactly 1 Blue token"
+            );
+            full_turn.combat = None;
+            full_turn.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+            assert!(matches!(
+                end_turn(&mut full_turn, 0).unwrap(),
+                EndTurnResult::NextPlayer { next_player_idx: 1 }
+            ));
+            assert!(full_turn.players[0].pure_mana.is_empty());
+            assert!(full_turn.players[1].pure_mana.is_empty());
+
+            // Path B: LimitedCombat grants 0 tokens during combat, then exactly 1 token when the extra turn resumes.
+            let mut limited = state;
+            let mut undo = UndoStack::new();
+            let epoch = limited.action_epoch;
+            apply_legal_action(
+                &mut limited,
+                &mut undo,
+                0,
+                &LegalAction::ResolveGhostlyAttack {
+                    decision: GhostlyAttackDecision::LimitedCombat,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(
+                limited.players[0].pure_mana.is_empty(),
+                "use_time_bending={use_time_bending}: LimitedCombat must grant 0 tokens during out-of-turn defense"
+            );
+            limited.combat = None;
+            cleanup_limited_combat_turn(&mut limited, 0);
+            let attack = limited
+                .pending_ghostly_attack
+                .take()
+                .expect("pending ghostly attack");
+            assert!(matches!(
+                finish_ghostly_limited_combat(&mut limited, 0, attack.turn_slot_initialized),
+                EndTurnResult::NextPlayer { next_player_idx: 0 }
+            ));
+            assert_eq!(
+                mana_token_summary(&limited.players[0]),
+                vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+                "use_time_bending={use_time_bending}: resuming extra turn after LimitedCombat must grant exactly 1 Blue token"
+            );
+        }
     }
 }
