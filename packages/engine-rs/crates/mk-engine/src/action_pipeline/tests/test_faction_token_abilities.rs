@@ -516,6 +516,25 @@ fn card_boost_combo_flag_rejects_choice_boost_and_resets_for_subsequent_standalo
             "standalone Rage after Concentration Basic must accept Fire Gem"
         );
     }
+
+    // 4. Rejected powered-card play (ManaSourceRequired) must NOT clear CARD_BOOST_COMBO_ACTIVE.
+    {
+        let mut state = setup_sot_game(42, vec![CARD_MARCH]);
+        state.source.dice.clear();
+        state.players[0].crystals = Default::default();
+        state.players[0].pure_mana.clear();
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
+        let err = crate::card_play::play_card(&mut state, 0, 0, true, None).unwrap_err();
+        assert_eq!(err, crate::card_play::CardPlayError::ManaSourceRequired);
+        assert!(
+            state.players[0]
+                .flags
+                .contains(PlayerFlags::CARD_BOOST_COMBO_ACTIVE),
+            "rejected play_card must preserve CARD_BOOST_COMBO_ACTIVE"
+        );
+    }
 }
 
 #[test]
