@@ -909,7 +909,7 @@ pub(crate) fn validate_buy_artifact(state: &GameState, player_idx: usize) -> Res
         return Err("BuyArtifact: insufficient influence".into());
     }
 
-    if state.decks.artifact_deck.is_empty() {
+    if !crate::setup::has_available_artifacts(&state.decks) {
         return Err("BuyArtifact: artifact deck empty".into());
     }
 

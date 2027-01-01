@@ -175,15 +175,7 @@ pub fn mark_location_for_liberation(
     }
     // Base setup leaves the Artifact deck empty. Seed it once when a scenario
     // opts in, including dynamic placements, without replacing a supplied deck.
-    if !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty() {
-        state.decks.artifact_deck = mk_data::cards::ARTIFACT_IDS
-            .iter()
-            .copied()
-            .map(mk_types::ids::CardId::from)
-            .collect();
-        state.rng.shuffle(&mut state.decks.artifact_deck);
-    }
-    state.decks.artifact_deck_initialized = true;
+    crate::setup::ensure_artifact_deck_initialized(state);
     let site = state
         .map
         .hexes

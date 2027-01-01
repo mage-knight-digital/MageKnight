@@ -476,6 +476,7 @@ fn rejected_city_purchases_preserve_state_and_undo_stack() {
         state.players[0].reputation = 4; // +2 unapplied bonus
         state.players[0].influence_points = 15;
         state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
 
         let mut undo = UndoStack::new();
         undo.save(&state);
