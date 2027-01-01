@@ -1981,26 +1981,28 @@ class DiagnosticsLrScheduleAndReplayCliTest(unittest.TestCase):
         self.assertEqual(scenario.get("units"), ["peasants"])
 
         # Preserve explicit scenario_id + city_color propagation coverage for combat drills.
-        city_drill_schedule = lambda: CurriculumSchedule(
-            hero="random",
-            phases=[
-                CurriculumPhase(
-                    name="city_white_custom",
-                    scenario=TrainingScenario.combat_drill(
-                        enemy_tokens=["guardsmen_1"],
-                        is_fortified=True,
-                        player_level=5,
-                        city_color="white",
-                    ),
-                    reward_config=RewardConfig(fame_delta_scale=1.0),
-                    episodes=100,
-                    max_steps=350,
-                    early_term_fame_step=0,
-                    scenario_id="solo_conquest",
-                )
-            ],
-        )
-        with patch.dict(CURRICULA, {"test_city_drill": city_drill_schedule}):
+        def _city_drill_schedule() -> CurriculumSchedule:
+            return CurriculumSchedule(
+                hero="random",
+                phases=[
+                    CurriculumPhase(
+                        name="city_white_custom",
+                        scenario=TrainingScenario.combat_drill(
+                            enemy_tokens=["guardsmen_1"],
+                            is_fortified=True,
+                            player_level=5,
+                            city_color="white",
+                        ),
+                        reward_config=RewardConfig(fame_delta_scale=1.0),
+                        episodes=100,
+                        max_steps=350,
+                        early_term_fame_step=0,
+                        scenario_id="solo_conquest",
+                    )
+                ],
+            )
+
+        with patch.dict(CURRICULA, {"test_city_drill": _city_drill_schedule}):
             c_sc, c_name, c_sid, c_max = rep_mod._scenario_from_curriculum("test_city_drill", 1)
             self.assertEqual(c_name, "city_white_custom")
             self.assertEqual(c_sid, "solo_conquest")
