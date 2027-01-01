@@ -653,6 +653,7 @@ pub(crate) fn apply_non_enemy_spell_wound(
 
     add_wounds_to_hand(&mut state.players[player_idx], applied);
     state.players[player_idx].wounds_received_this_turn.hand += applied;
+    super::record_non_enemy_combat_hand_wound(state, player_idx);
     if let Some(ref mut pile) = state.wound_pile_count {
         *pile = pile.saturating_sub(applied);
     }
@@ -734,6 +735,7 @@ pub(super) fn apply_take_wound(
     }
     add_wounds_to_hand(&mut state.players[player_idx], 1);
     state.players[player_idx].wounds_received_this_turn.hand += 1;
+    super::record_non_enemy_combat_hand_wound(state, player_idx);
     super::advanced_actions::process_rush_of_adrenaline_on_wound(
         state,
         player_idx,

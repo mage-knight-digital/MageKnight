@@ -316,6 +316,7 @@ pub fn enter_pvp_combat(
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
 
     prepare_defender_pre_attendance(state);
@@ -916,6 +917,7 @@ pub(crate) fn grant_pending_melee_attack_bonuses(state: &mut GameState, attacker
         }
     }
     crate::skills::skills_complex::apply_dueling_attack_bonus(state, attacker_idx);
+    crate::effect_queue::apply_dodge_and_weave_attack_bonus(state, attacker_idx);
 }
 
 /// Transition PvP combat from `RangedSiege` to `Melee` (Aggressor attacks first).
@@ -1388,6 +1390,64 @@ pub(crate) fn deduct_pvp_unit_contribution(
     pending.total_attack = new_total;
     pending.remaining_damage = new_total;
     Some(deducted)
+}
+
+/// Sentinel target ID for the opponent hero's unprevented portion of `pending_attack`
+/// in PvP target pickers such as *Dodge and Weave*.
+pub(crate) const PVP_HERO_ATTACK_TARGET: &str = "pvp_hero_attack";
+
+/// Adjust the opponent hero's portion of `pending_attack` during PvP `Block`
+/// (never deducting from unprevented unit contributions).
+pub(crate) fn adjust_pvp_hero_pending_attack(
+    state: &mut GameState,
+    attack_change: i32,
+    attack_minimum: u32,
+) {
+    let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+        return;
+    };
+    if pvp.sub_phase != PvpSubPhase::Block {
+        return;
+    }
+    let Some(pending) = pvp.pending_attack.as_mut() else {
+        return;
+    };
+    let mut unit_elements = ElementalValues::default();
+    for contrib in &pending.contributions {
+        if !contrib.prevented {
+            unit_elements = combat_resolution::add_elements(&unit_elements, &contrib.elements);
+        }
+    }
+    let mut hero_elements = combat_resolution::subtract_elements(&pending.elements, &unit_elements);
+    let current_total = hero_elements.total();
+    if current_total == 0 && attack_change < 0 {
+        return;
+    }
+    if attack_change < 0 {
+        let target_total = (current_total as i32 + attack_change).max(attack_minimum as i32) as u32;
+        let mut to_remove = current_total.saturating_sub(target_total);
+        let mut removed = ElementalValues::default();
+        for (src, dst) in [
+            (&mut hero_elements.physical, &mut removed.physical),
+            (&mut hero_elements.fire, &mut removed.fire),
+            (&mut hero_elements.ice, &mut removed.ice),
+            (&mut hero_elements.cold_fire, &mut removed.cold_fire),
+        ] {
+            let take = (*src).min(to_remove);
+            *src -= take;
+            *dst += take;
+            to_remove -= take;
+        }
+        pending.elements = combat_resolution::subtract_elements(&pending.elements, &removed);
+    } else if attack_change > 0 {
+        pending.elements.physical = pending
+            .elements
+            .physical
+            .saturating_add(attack_change as u32);
+    }
+    let new_total = pending.elements.total();
+    pending.total_attack = new_total;
+    pending.remaining_damage = new_total;
 }
 
 /// Adjust a contributing unit's elemental contribution in `pending_attack` during `Block`.

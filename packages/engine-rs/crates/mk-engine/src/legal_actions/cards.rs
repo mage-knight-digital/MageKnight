@@ -851,6 +851,8 @@ enum EffectLeafClass {
     SkipEnemyAttack,
     /// `PossessEnemy`: Block only in PvP, all combat phases in PvE.
     PossessEnemy,
+    /// `DodgeAndWeave`: RangedSiege, Block, and Attack (gated by Gate 2 on pre-attack wounds).
+    DodgeAndWeave,
     /// `SelectCombatEnemy`: defeat-only templates (e.g. Whirlwind powered) are Attack-phase only;
     /// `skip_attack` templates are Block-only in PvP; attack-reduction-only templates are pruned in Attack.
     SelectCombatEnemy {
@@ -906,6 +908,7 @@ impl EffectLeafClass {
                 | Self::Block
                 | Self::SkipEnemyAttack
                 | Self::PossessEnemy
+                | Self::DodgeAndWeave
                 | Self::SelectCombatEnemy { .. }
                 | Self::StripFortificationOrResistance
         )
@@ -946,7 +949,8 @@ impl EffectLeafClass {
                 Self::RangedOrMeleeSpellAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
-                | Self::SpecialAlwaysPlayable => true,
+                | Self::SpecialAlwaysPlayable
+                | Self::DodgeAndWeave => true,
                 Self::SkipEnemyAttack | Self::PossessEnemy => !ctx.is_pvp,
                 Self::SelectCombatEnemy {
                     defeat_only,
@@ -963,6 +967,7 @@ impl EffectLeafClass {
                 | Self::Disease
                 | Self::SkipEnemyAttack
                 | Self::PossessEnemy
+                | Self::DodgeAndWeave
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
@@ -979,6 +984,7 @@ impl EffectLeafClass {
                 Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Disease
+                | Self::DodgeAndWeave
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
@@ -1092,6 +1098,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack)
         }
         CardEffect::PossessEnemy => ClassifiedEffect::Leaf(EffectLeafClass::PossessEnemy),
+        CardEffect::DodgeAndWeave { .. } => ClassifiedEffect::Leaf(EffectLeafClass::DodgeAndWeave),
         CardEffect::SelectCombatEnemy { template } => {
             if is_strip_fortification_or_resistance_template(template) {
                 ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)

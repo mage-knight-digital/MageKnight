@@ -1,7 +1,7 @@
 use super::*;
 use mk_data::cards::{
     CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY,
-    CARD_DODGE_AND_WEAVE, CARD_FIREBALL, CARD_FLAME_WALL, CARD_HORN_OF_WRATH, CARD_MANA_BOLT,
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_HORN_OF_WRATH, CARD_MANA_BOLT,
     CARD_MARCH,
     CARD_MIND_READ, CARD_OFFERING,
     CARD_PEACEFUL_MOMENT, CARD_PURE_MAGIC, CARD_RITUAL_ATTACK, CARD_SONG_OF_WIND,
@@ -1512,56 +1512,57 @@ fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
     assert_eq!(atk.siege_elements.cold_fire, 9);
     assert!(state.interactive_skill_center.is_empty());
 
-    // 2. Dodge and Weave powered OUTSIDE combat: Block is skipped, auto-applies +4 Move (8 total).
+    // 2. Compound Move 4 + Block 4 OUTSIDE combat: Block is skipped, auto-applies +4 Move (8 total).
+    let drain_move_block_with_overload = |state: &mut GameState, undo: &mut UndoStack| {
+        undo.save(state);
+        state.action_epoch += 1;
+        state.players[1].pending.mana_overload = Some(mk_types::pending::PendingManaOverload {
+            marked_color: ManaColor::White,
+            source_card_id: Some(CardId::from(CARD_MARCH)),
+            targets: Vec::new(),
+            outer_continuation: Vec::new(),
+        });
+        crate::effect_queue::continuation::run_continuation(
+            state,
+            1,
+            vec![mk_types::pending::ContinuationEntry {
+                effect: mk_types::effect::CardEffect::Compound {
+                    effects: vec![
+                        mk_types::effect::CardEffect::GainMove { amount: 4 },
+                        mk_types::effect::CardEffect::GainBlock {
+                            amount: 4,
+                            element: Element::Physical,
+                        },
+                    ],
+                },
+                source_card_id: Some(CardId::from(CARD_MARCH)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_MARCH,
+            )),
+            Some(undo),
+        );
+    };
+
     let (mut outside, mut outside_undo) =
         setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut outside, 0, ManaColor::White);
     switch_to_player_1(&mut outside);
     outside.source.dice.clear();
-    outside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
-    push_mana_token(&mut outside, 1, ManaColor::White);
-
-    let epoch = outside.action_epoch;
-    apply_legal_action(
-        &mut outside,
-        &mut outside_undo,
-        1,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
+    drain_move_block_with_overload(&mut outside, &mut outside_undo);
     assert!(outside.players[1].pending.active.is_none());
     assert_eq!(outside.players[1].move_points, 8);
     assert_eq!(outside.players[1].combat_accumulator.block, 0);
     assert!(outside.interactive_skill_center.is_empty());
 
-    // 3. Dodge and Weave powered INSIDE combat: presents ManaOverloadBonusSelect (Move vs Block).
+    // 3. Compound Move 4 + Block 4 INSIDE combat: presents ManaOverloadBonusSelect (Move vs Block).
     let (mut inside, mut inside_undo) =
         setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut inside, 0, ManaColor::White);
     switch_to_player_1(&mut inside);
     inside.source.dice.clear();
-    inside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
-    push_mana_token(&mut inside, 1, ManaColor::White);
     enter_prowlers_combat(&mut inside, 1);
-
-    let epoch = inside.action_epoch;
-    apply_legal_action(
-        &mut inside,
-        &mut inside_undo,
-        1,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
+    drain_move_block_with_overload(&mut inside, &mut inside_undo);
     assert_eq!(inside.players[1].move_points, 4);
     assert_eq!(inside.players[1].combat_accumulator.block, 4);
     assert_eq!(inside.interactive_skill_center.len(), 1);

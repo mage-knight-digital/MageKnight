@@ -1304,6 +1304,8 @@ pub(super) fn apply_end_combat_phase(
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);
+            // Dodge and Weave: grant deferred Physical Melee Attack if no pre-attack wounds
+            crate::effect_queue::apply_dodge_and_weave_attack_bonus(state, player_idx);
 
             if let Some(event) =
                 advance_interactive_combat_reveal(state, player_idx, CombatPhase::Attack)

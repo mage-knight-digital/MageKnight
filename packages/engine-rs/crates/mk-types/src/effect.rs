@@ -246,6 +246,9 @@ pub enum EffectType {
     // === Rush of Adrenaline ===
     RushOfAdrenaline,
 
+    // === Dodge and Weave ===
+    DodgeAndWeave,
+
     // === Puppet Master ===
     PuppetMasterKeep,
     PuppetMasterExpend,
@@ -522,6 +525,12 @@ pub enum CardEffect {
     SongOfWindPowered,
     /// Rush of Adrenaline: retroactive wound draw + modifier for future wounds.
     RushOfAdrenaline {
+        mode: crate::pending::EffectMode,
+    },
+    /// Dodge and Weave: reduce one enemy attack by 2 (basic) or 4 / two attacks by 2 (powered),
+    /// and gain conditional Melee Attack 1 (basic) or 2 (powered) in the Attack phase if no
+    /// wounds were added to hand in previous combat phases.
+    DodgeAndWeave {
         mode: crate::pending::EffectMode,
     },
     /// Power of Crystals basic: gain crystal of a color you do not own yet.
@@ -856,6 +865,7 @@ impl CardEffect {
             CardEffect::SelectUnitForModifier { .. } => Some("Enhance unit".to_string()),
             CardEffect::SongOfWindPowered => Some("Move 2, terrain reductions".to_string()),
             CardEffect::RushOfAdrenaline { .. } => Some("Rush of Adrenaline".to_string()),
+            CardEffect::DodgeAndWeave { .. } => Some("Dodge and Weave".to_string()),
             CardEffect::PowerOfCrystalsBasic => Some("Gain crystal".to_string()),
             CardEffect::PowerOfCrystalsPowered { .. } => Some("Crystal set bonus".to_string()),
             CardEffect::CrystalMasteryBasic => Some("Gain owned crystal".to_string()),

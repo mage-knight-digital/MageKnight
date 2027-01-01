@@ -2060,6 +2060,7 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
         declared_attack_type,
         has_paralyze_damage_to_hero,
         wounds_to_hand_by_player,
+        non_enemy_wounds_to_hand_pre_attack,
         phase_defeats,
         city_color,
         secondary_city_color,
@@ -2184,6 +2185,10 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
     for (player_id, count) in wounds_to_hand_by_player {
         enc.write_str(player_id.as_str());
         enc.write_u32(*count);
+    }
+    enc.write_usize(non_enemy_wounds_to_hand_pre_attack.len());
+    for player_id in non_enemy_wounds_to_hand_pre_attack {
+        enc.write_str(player_id.as_str());
     }
     enc.write_u32(*phase_defeats);
     enc.write_usize(faction_leader_attacked_in_phase.len());

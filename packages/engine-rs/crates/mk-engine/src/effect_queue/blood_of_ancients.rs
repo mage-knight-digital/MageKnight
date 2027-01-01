@@ -109,6 +109,7 @@ pub(super) fn apply_blood_of_ancients_basic(
     // Take wound to hand
     super::add_wounds_to_hand(&mut state.players[player_idx], 1);
     state.players[player_idx].wounds_received_this_turn.hand += 1;
+    super::record_non_enemy_combat_hand_wound(state, player_idx);
     super::advanced_actions::process_rush_of_adrenaline_on_wound(
         state,
         player_idx,
@@ -287,6 +288,7 @@ pub(super) fn resolve_choice(
             if choice_index == 0 {
                 super::add_wounds_to_hand(&mut state.players[player_idx], 1);
                 state.players[player_idx].wounds_received_this_turn.hand += 1;
+                super::record_non_enemy_combat_hand_wound(state, player_idx);
                 super::advanced_actions::process_rush_of_adrenaline_on_wound(
                     state,
                     player_idx,

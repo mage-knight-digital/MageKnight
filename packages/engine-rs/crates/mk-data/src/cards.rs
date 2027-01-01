@@ -2950,7 +2950,8 @@ fn peaceful_moment() -> CardDefinition {
     }
 }
 
-/// Dodge and Weave: Move 2 + block 2 / Move 4 + block 4, move usable in combat.
+/// Dodge and Weave (295/377): reduce one enemy attack by 2 (powered: one by 4 or two by 2);
+/// gain Attack 1 (powered: 2) in the Attack phase if no Wounds were added to hand in previous combat phases.
 fn dodge_and_weave() -> CardDefinition {
     CardDefinition {
         id: CARD_DODGE_AND_WEAVE,
@@ -2958,37 +2959,11 @@ fn dodge_and_weave() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 2 },
-                CardEffect::GainBlock {
-                    amount: 2,
-                    element: Element::Physical,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::MoveCardsInCombat,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
+        basic_effect: CardEffect::DodgeAndWeave {
+            mode: EffectMode::Basic,
         },
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 4 },
-                CardEffect::GainBlock {
-                    amount: 4,
-                    element: Element::Physical,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::MoveCardsInCombat,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
+        powered_effect: CardEffect::DodgeAndWeave {
+            mode: EffectMode::Powered,
         },
         sideways_value: 1,
         destroy_on_powered: false,

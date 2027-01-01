@@ -873,6 +873,12 @@ pub struct CombatState {
     /// Poison discard wounds are excluded per Mage Knight rules.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
+    /// Players who added a non-enemy wound to their hand during pre-Attack combat phases
+    /// (`RangedSiege`, `Block`, `AssignDamage`). Tracked separately from
+    /// `wounds_to_hand_by_player` so self-inflicted card wounds suppress *Dodge and Weave*
+    /// without counting toward enemy-attack Knockout.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub non_enemy_wounds_to_hand_pre_attack: BTreeSet<PlayerId>,
 
     /// Per-phase non-summoned enemy defeat count for `BowPhaseFameTracking`.
     /// Cleared at every combat phase transition.
@@ -975,6 +981,7 @@ impl Default for CombatState {
             declared_attack_type: None,
             has_paralyze_damage_to_hero: false,
             wounds_to_hand_by_player: BTreeMap::new(),
+            non_enemy_wounds_to_hand_pre_attack: BTreeSet::new(),
             phase_defeats: 0,
             city_color: None,
             secondary_city_color: None,
@@ -1067,6 +1074,12 @@ impl CombatState {
             .get(player_id)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Whether `player_id` added any wound (enemy or non-enemy) to hand before Attack phase.
+    pub fn took_hand_wound_before_attack(&self, player_id: &PlayerId) -> bool {
+        self.wounds_to_hand_for_player(player_id) > 0
+            || self.non_enemy_wounds_to_hand_pre_attack.contains(player_id)
     }
 
     /// Returns true if `player_id` has paid the damage absorption influence cost
@@ -2570,6 +2583,23 @@ pub struct PvpCombatState {
     /// Cumulative Hero wounds added to hand per player during this PvP combat (for knockout).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
+    /// Players who added a non-enemy wound to their hand during pre-Melee-Attack PvP phases.
+    /// Tracked separately from `wounds_to_hand_by_player` so self-inflicted card wounds
+    /// suppress *Dodge and Weave* without counting toward enemy-attack Knockout.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub non_enemy_wounds_to_hand_pre_attack: BTreeSet<PlayerId>,
+}
+
+impl PvpCombatState {
+    /// Whether `player_id` added any wound (enemy or non-enemy) to hand before Attack phase.
+    pub fn took_hand_wound_before_attack(&self, player_id: &PlayerId) -> bool {
+        self.wounds_to_hand_by_player
+            .get(player_id)
+            .copied()
+            .unwrap_or(0)
+            > 0
+            || self.non_enemy_wounds_to_hand_pre_attack.contains(player_id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

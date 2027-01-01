@@ -11060,6 +11060,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         })
     }
 

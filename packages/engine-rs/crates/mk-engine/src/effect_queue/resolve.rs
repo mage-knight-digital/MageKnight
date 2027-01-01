@@ -223,6 +223,9 @@ pub(super) fn resolve_one(
         CardEffect::RushOfAdrenaline { mode } => {
             apply_rush_of_adrenaline(state, player_idx, *mode, undo)
         }
+        CardEffect::DodgeAndWeave { mode } => {
+            super::dodge_and_weave::apply_dodge_and_weave(state, player_idx, *mode)
+        }
         CardEffect::PowerOfCrystalsBasic => apply_power_of_crystals_basic(state, player_idx),
         CardEffect::PowerOfCrystalsPowered { move_boost } => {
             apply_power_of_crystals_powered(state, player_idx, *move_boost)
