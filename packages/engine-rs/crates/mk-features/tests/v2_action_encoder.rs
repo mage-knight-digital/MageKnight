@@ -849,7 +849,7 @@ fn assert_step_v2_valid(
             LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
                 CardEndTurnDecision::SelectDiscard {
                     discard_index: Some(_),
-                } => assert_primary_type(EntityType::DiscardCard),
+                } => assert_primary_type(EntityType::HandCard),
                 CardEndTurnDecision::Accept
                 | CardEndTurnDecision::Skip
                 | CardEndTurnDecision::SelectDiscard {
@@ -1014,7 +1014,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
     assert_eq!(step.actions.target_entity_idx[9], -1);
     assert_eq!(
         step.actions.target_entity_idx[10] as usize,
-        idx_map.discard_by_card_id[CARD_SWIFTNESS]
+        idx_map.hand_by_index[0]
     );
 
     // 2. Meditation (SelectCards & PlaceCards) + Preparation

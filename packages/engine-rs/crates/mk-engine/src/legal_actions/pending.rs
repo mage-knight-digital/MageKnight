@@ -230,7 +230,7 @@ pub(super) fn enumerate_pending(
             match pending.effect {
                 mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds } => {
                     let player = &state.players[player_idx];
-                    for (i, card) in player.discard.iter().enumerate() {
+                    for (i, card) in player.hand.iter().enumerate() {
                         if allow_wounds || card.as_str() != CARD_WOUND {
                             actions.push(LegalAction::ResolveCardEndTurnEffect {
                                 decision: CardEndTurnDecision::SelectDiscard {

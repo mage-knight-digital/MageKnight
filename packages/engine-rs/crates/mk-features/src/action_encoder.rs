@@ -845,6 +845,9 @@ fn populate_action_features(
             mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index } => {
                 scalars[SLOT_AMOUNT] = 0.5;
                 if let Some(index) = discard_index {
+                    if let Some(cid) = player.hand.get(*index) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                    }
                     scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 20.0);
                 }
             }
@@ -2495,14 +2498,26 @@ mod tests {
 
     #[test]
     fn card_end_turn_decision_encodes_choice_and_discard_index() {
+        let mut state = mk_engine::setup::create_solo_game(1, Hero::Goldyx);
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_THREATEN),
+            CardId::from(CARD_SWIFTNESS),
+        ];
         let action = LegalAction::ResolveCardEndTurnEffect {
             decision: mk_types::legal_action::CardEndTurnDecision::SelectDiscard {
                 discard_index: Some(3),
             },
         };
-        let scalars = scalars_for(&action);
-        assert_eq!(scalars[0], 0.5, "select-discard decision marker");
-        assert_eq!(scalars[19], scale(3.0, 20.0), "discard index");
+        let encoded = encode_single_action(&state, 0, &action);
+        assert_eq!(encoded.scalars[0], 0.5, "select-discard decision marker");
+        assert_eq!(encoded.scalars[19], scale(3.0, 20.0), "hand card index");
+        assert_eq!(
+            encoded.card_id,
+            CARD_VOCAB.encode(CARD_SWIFTNESS),
+            "encodes hand card being discarded"
+        );
     }
 
     #[test]

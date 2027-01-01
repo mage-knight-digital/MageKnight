@@ -1067,7 +1067,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
             CardEndTurnDecision::Accept => "place on deck".to_string(),
             CardEndTurnDecision::Skip => "skip".to_string(),
             CardEndTurnDecision::SelectDiscard { discard_index } => {
-                format!("reclaim discard card {discard_index:?}")
+                format!("discard hand card {discard_index:?} to reclaim Crystal Joy")
             }
         }),
         LegalAction::ResolveCrystalRollColor { color } => Some(format!("{color:?}")),

@@ -54,6 +54,9 @@ pub enum TacticDecisionData {
 pub enum CardEndTurnDecision {
     Accept,
     Skip,
+    /// Discard a card from hand (indexed by `discard_index` into `player.hand`)
+    /// to reclaim the source card from `play_area`.
+    /// Field/variant name is retained for wire and RL vocabulary compatibility (#1774).
     SelectDiscard { discard_index: Option<usize> },
 }
 

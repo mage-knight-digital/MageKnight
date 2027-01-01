@@ -1261,7 +1261,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             mk_types::legal_action::CardEndTurnDecision::Accept => "Place card on deck".into(),
             mk_types::legal_action::CardEndTurnDecision::Skip => "Skip card end-turn effect".into(),
             mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index } => match discard_index {
-                Some(i) => format!("Reclaim card from discard (index {})", i),
+                Some(i) => format!("Discard hand card (index {}) to reclaim Crystal Joy", i),
                 None => "Skip card reclaim".into(),
             },
         }

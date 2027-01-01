@@ -1,6 +1,6 @@
 /**
- * CrystalJoyReclaimDecision - as your turn ends, Crystal Joy lets you take a
- * card from your discard pile back into your hand.
+ * CrystalJoyReclaimDecision - as your turn ends, Crystal Joy lets you discard
+ * a card from your hand to return Crystal Joy from your play area to your hand.
  */
 
 import { formatEntityName } from "@mage-knight/shared";
@@ -29,11 +29,11 @@ export function CrystalJoyReclaimDecision() {
 
   if (player?.pending?.kind !== PENDING_KIND_CRYSTAL_JOY_RECLAIM) return null;
 
-  const discard: readonly CardId[] = player.pending.cardIds ?? [];
+  const hand: readonly CardId[] = player.pending.cardIds ?? [];
   const pieces = legalActions.flatMap((action) => {
     const decision = getDecision(action);
     if (decision?.type !== DECISION_SELECT_DISCARD || decision.discard_index == null) return [];
-    const cardId = discard[decision.discard_index];
+    const cardId = hand[decision.discard_index];
     if (!cardId) return [];
     return [{
       id: String(decision.discard_index),
@@ -48,10 +48,10 @@ export function CrystalJoyReclaimDecision() {
 
   return (
     <PiecePicker
-      question="Crystal Joy: take a card back into your hand"
-      note="These are the cards in your discard pile."
+      question="Crystal Joy: discard a card from your hand to reclaim it"
+      note="The chosen card goes to your discard pile and Crystal Joy returns to your hand."
       groups={[{ id: PENDING_KIND_CRYSTAL_JOY_RECLAIM, pieces }]}
-      decline={skipAction && { label: "Take nothing", onClick: () => sendAction(skipAction) }}
+      decline={skipAction && { label: "Keep in play", onClick: () => sendAction(skipAction) }}
     />
   );
 }

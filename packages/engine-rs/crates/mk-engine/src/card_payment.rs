@@ -42,8 +42,10 @@ pub(crate) fn cost(
         }
         (DeedCardType::Spell, _, _) => None,
         (_, EffectMode::Basic, _) | (_, EffectMode::Powered, PoweredBy::Free) => Some(Free),
-        (_, EffectMode::Powered, PoweredBy::Single(color)) => {
-            Some(Color(selected_color.unwrap_or(color)))
+        (_, EffectMode::Powered, PoweredBy::Single(color))
+            if selected_color.is_none_or(|selected| selected == color) =>
+        {
+            Some(Color(color))
         }
         (_, EffectMode::Powered, PoweredBy::Either(c1, c2)) => {
             selected_color.filter(|&c| c == c1 || c == c2).map(Color)

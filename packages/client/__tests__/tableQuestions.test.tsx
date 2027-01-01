@@ -658,7 +658,7 @@ describe("answering from the keyboard", () => {
 });
 
 describe("overlay, mat, and layout regressions", () => {
-  it("renders skip-only CrystalJoyReclaimDecision and dispatches Take nothing", () => {
+  it("renders skip-only CrystalJoyReclaimDecision and dispatches Keep in play", () => {
     const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
     const table = ask(
       <CrystalJoyReclaimDecision />,
@@ -666,8 +666,29 @@ describe("overlay, mat, and layout regressions", () => {
       [skip],
     );
     try {
-      table.press("Take nothing");
+      table.press("Keep in play");
       expect(table.sendAction).toHaveBeenCalledWith(skip);
+    } finally {
+      table.unmount();
+    }
+  });
+
+  it("renders hand cards in CrystalJoyReclaimDecision and dispatches select_discard", () => {
+    const pickMarch: LegalAction = {
+      ResolveCardEndTurnEffect: { decision: { type: "select_discard", discard_index: 0 } },
+    };
+    const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
+    const table = ask(
+      <CrystalJoyReclaimDecision />,
+      { pending: pendingOf("crystal_joy_reclaim", { cardIds: [CARD_MARCH, CARD_RAGE] }) },
+      [pickMarch, skip],
+    );
+    try {
+      expect(document.body.textContent).toContain("discard a card from your hand to reclaim it");
+      const cards = table.cards();
+      expect(cards).toHaveLength(1);
+      table.click(cards[0]);
+      expect(table.sendAction).toHaveBeenCalledWith(pickMarch);
     } finally {
       table.unmount();
     }

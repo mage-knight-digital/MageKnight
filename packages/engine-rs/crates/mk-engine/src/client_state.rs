@@ -974,12 +974,13 @@ fn pending_card_ids(
             mk_types::pending::MeditationPhase::PlaceCards => Vec::new(),
         },
         ActivePending::CardEndTurnEffect(pending)
-            if matches!(
-                pending.effect,
-                mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
-            ) =>
+            if is_self
+                && matches!(
+                    pending.effect,
+                    mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
+                ) =>
         {
-            player.discard.clone()
+            player.hand.clone()
         }
         ActivePending::CardEndTurnEffect(pending)
             if is_self

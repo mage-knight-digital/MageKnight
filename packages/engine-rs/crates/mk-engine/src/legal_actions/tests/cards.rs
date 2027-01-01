@@ -1833,51 +1833,33 @@ fn play_card_powered_uses_source_die_when_only_wrong_color_tokens() {
 }
 
 // =========================================================================
-// Crystal Joy (PoweredBy::AnyBasic) — multi-color powered card
+// Crystal Joy (PoweredBy::Single(Blue)) — Blue-only powered card
 // =========================================================================
 
 #[test]
-fn crystal_joy_emits_4_powered_actions_when_all_colors_affordable() {
+fn crystal_joy_only_blue_powers_it() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Give 4 different mana tokens so all colors are affordable
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Red,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Blue,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Green,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
+    state.source.dice.clear();
+    // Red, Green, and White tokens alone must NOT power Crystal Joy.
+    for color in [ManaColor::Red, ManaColor::Green, ManaColor::White] {
+        state.players[0].pure_mana.push(ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+    }
 
     let legal = enumerate_legal_actions(&state, 0);
-    let powered_count = legal
+    let powered_without_blue = legal
         .actions
         .iter()
         .filter(|a| {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
         .count();
-    assert_eq!(powered_count, 4, "Crystal Joy should emit 4 powered actions (one per basic color)");
-}
+    assert_eq!(powered_without_blue, 0, "Red/Green/White alone must not power Crystal Joy");
 
-#[test]
-fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
-    let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Clear source dice so only tokens matter
-    state.source.dice.clear();
-    // Only give a blue mana token
+    // Adding a Blue token emits exactly 1 powered action for Blue.
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -1892,7 +1874,7 @@ fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
         .collect();
-    assert_eq!(powered.len(), 1, "Only 1 powered action when only blue mana available");
+    assert_eq!(powered.len(), 1, "Only Blue powers Crystal Joy");
     match &powered[0] {
         LegalAction::PlayCardPowered { mana_color, .. } => {
             assert_eq!(*mana_color, Some(BasicManaColor::Blue));
@@ -1902,7 +1884,7 @@ fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
 }
 
 #[test]
-fn crystal_joy_powered_play_consumes_specified_color() {
+fn crystal_joy_powered_play_consumes_blue_and_rejects_red() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
     // Clear source dice so only tokens are mana sources
     state.source.dice.clear();
@@ -1911,24 +1893,27 @@ fn crystal_joy_powered_play_consumes_specified_color() {
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
+
+    // Red alone cannot pay for Blue-only Crystal Joy.
+    let err = crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Red));
+    assert!(err.is_err(), "Red alone must not power Crystal Joy");
+
+    // Adding Blue lets powered play consume Blue token and leave Red token intact.
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Green,
+        color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
+    crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Blue)).unwrap();
 
-    // Play powered with Red override — single source for Red means auto-consume
-    crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Red)).unwrap();
-
-    // Red token consumed, green token remains
     assert_eq!(state.players[0].pure_mana.len(), 1);
-    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
 }
 
 #[test]
-fn crystal_joy_gold_token_affords_all_colors() {
+fn crystal_joy_gold_token_affords_blue_only() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Only a gold token — should still enable all 4 colors
+    state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Gold,
         source: ManaTokenSource::Effect,
@@ -1936,14 +1921,20 @@ fn crystal_joy_gold_token_affords_all_colors() {
     });
 
     let legal = enumerate_legal_actions(&state, 0);
-    let powered_count = legal
+    let powered: Vec<_> = legal
         .actions
         .iter()
         .filter(|a| {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
-        .count();
-    assert_eq!(powered_count, 4, "Gold token should afford all 4 basic colors");
+        .collect();
+    assert_eq!(powered.len(), 1, "Gold token should power Blue-only Crystal Joy with 1 action");
+    match &powered[0] {
+        LegalAction::PlayCardPowered { mana_color, .. } => {
+            assert_eq!(*mana_color, Some(BasicManaColor::Blue));
+        }
+        _ => unreachable!(),
+    }
 }
 
 // =========================================================================
@@ -2767,7 +2758,7 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
         mk_data::cards::CARD_WOUND,
     ]);
     state.source.dice.clear();
-    // Red + Green + White tokens: Crystal Joy emits [Red, Green, White] in ALL_BASIC_MANA_COLORS order;
+    // Red + Green + White tokens: Crystal Joy is Blue-only so it emits no powered actions;
     // March affords Green; Promise affords White; Endless Gem Pouch is Free; Horn of Wrath is combat-only.
     push_mana_token(&mut state, ManaColor::Red);
     push_mana_token(&mut state, ManaColor::Green);
@@ -2786,21 +2777,6 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
                 hand_index: 0,
                 card_id: CardId::from(CARD_MARCH),
                 mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Red),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -2857,21 +2833,6 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
             LegalAction::PlayCardPowered {
                 hand_index: 1,
                 card_id: CardId::from(CARD_PROMISE),
-                mana_color: Some(BasicManaColor::White),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Red),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
@@ -2932,7 +2893,7 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
         ];
         state.source.dice.clear();
         // Blue + White tokens: Determination powered (Blue), Swiftness powered (White),
-        // Crystal Joy emits [Blue, White] in ALL_BASIC_MANA_COLORS order, Horn of Wrath is Free.
+        // Crystal Joy is Blue-only (emits [Blue]), Horn of Wrath is Free.
         push_mana_token(&mut state, ManaColor::Blue);
         push_mana_token(&mut state, ManaColor::White);
         state.combat.as_mut().unwrap().phase = phase;
@@ -2955,11 +2916,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -2992,11 +2948,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -3062,11 +3013,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
             },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
-            },
             LegalAction::PlayCardSideways {
                 hand_index: 0,
                 card_id: CardId::from(CARD_SWIFTNESS),
@@ -3118,11 +3064,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,

@@ -536,20 +536,38 @@ pub(super) fn apply_resolve_card_end_turn_effect(
             CardEndTurnEffect::OfferDiscardReclaim { allow_wounds },
             CardEndTurnDecision::SelectDiscard { discard_index },
         ) => {
-            if let Some(idx) = discard_index {
-                let player = &mut state.players[player_idx];
-                let eligible = player.discard.get(idx).is_some_and(|card| {
-                    allow_wounds || card.as_str() != CARD_WOUND
-                });
-                if !eligible {
-                    player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
-                    return Err(ApplyError::InternalError(
-                        "ResolveCardEndTurnEffect: selected discard card is not eligible".into(),
-                    ));
-                }
-                let card = player.discard.remove(idx);
-                player.hand.push(card);
+            let Some(idx) = discard_index else {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: discard_index is required for SelectDiscard".into(),
+                ));
+            };
+            let player = &mut state.players[player_idx];
+            let eligible = player
+                .hand
+                .get(idx)
+                .is_some_and(|card| allow_wounds || card.as_str() != CARD_WOUND);
+            if !eligible {
+                player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: selected hand card is not eligible".into(),
+                ));
             }
+            let Some(play_idx) = player
+                .play_area
+                .iter()
+                .position(|card| card == &version.source_card_id)
+            else {
+                player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: source card is not in the play area".into(),
+                ));
+            };
+            let discarded = player.hand.remove(idx);
+            player.discard.push(discarded);
+            let reclaimed = player.play_area.remove(play_idx);
+            player.hand.push(reclaimed);
             Ok(())
         }
         (CardEndTurnEffect::OfferDiscardReclaim { .. }, CardEndTurnDecision::Skip) => Ok(()),

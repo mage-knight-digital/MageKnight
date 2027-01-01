@@ -580,20 +580,20 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     // Powered effect with only Heal/Draw (no Move/Influence/Attack/Block) → no trigger
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
-    // Choose White (index 3)
+    // Choose Green (index 2)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: 3 }, epoch).unwrap();
+        &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
     assert!(state
         .interactive_skill_center
         .iter()
         .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
-    // Player 1 powers "tranquility" (White card: powered = Heal 2 → no Move/Influence/Attack/Block)
+    // Player 1 powers "tranquility" (Green card: powered = Heal 2 → no Move/Influence/Attack/Block)
     switch_to_player_1(&mut state);
     state.players[1].hand = vec![CardId::from(CARD_TRANQUILITY)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -601,7 +601,7 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
             hand_index: 0, card_id: CardId::from(CARD_TRANQUILITY),
-            mana_color: Some(mk_types::enums::BasicManaColor::White),
+            mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // Center should still be set (no applicable bonus type)
     assert!(state
