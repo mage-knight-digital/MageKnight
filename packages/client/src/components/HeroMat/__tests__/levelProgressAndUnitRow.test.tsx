@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -245,5 +246,34 @@ describe("Wave 3 Rank #4: HeroMat Fame progression, UnitRow ribbons/resistances,
       </OverlayProvider>,
     );
     expect(step2Html).toContain("Level 2, step 2 of 2: choose an Advanced Action");
+  });
+
+  it("stacks hovered UnitRow and TacticRow cards strictly above focused siblings", () => {
+    const readZIndex = (css: string, selector: string): number => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*z-index:\\s*(-?\\d+)`));
+      expect(match, `expected z-index rule for ${selector}`).not.toBeNull();
+      return Number(match![1]);
+    };
+
+    const unitCss = readFileSync(new URL("../../Hand/UnitRow.css", import.meta.url), "utf8");
+    const unitRest = readZIndex(unitCss, ".unit-row > li");
+    const unitFocusWithin = readZIndex(unitCss, ".unit-row > li:focus-within");
+    const unitFocusVisible = readZIndex(unitCss, ".unit-row > li:has(:focus-visible)");
+    const unitHover = readZIndex(unitCss, ".unit-row > li:hover");
+    const unitRaised = readZIndex(unitCss, ".unit-row > li.unit-row__place--raised");
+    expect(unitRest).toBeLessThan(unitFocusWithin);
+    expect(unitFocusWithin).toBeLessThan(unitFocusVisible);
+    expect(unitFocusVisible).toBeLessThan(unitHover);
+    expect(unitHover).toBeLessThan(unitRaised);
+
+    const tacticCss = readFileSync(new URL("../../Hand/TacticRow.css", import.meta.url), "utf8");
+    const tacticRest = readZIndex(tacticCss, ".tactic-row__cards > li");
+    const tacticFocusWithin = readZIndex(tacticCss, ".tactic-row__cards > li:focus-within");
+    const tacticFocusVisible = readZIndex(tacticCss, ".tactic-row__cards > li:has(:focus-visible)");
+    const tacticHover = readZIndex(tacticCss, ".tactic-row__cards > li:hover");
+    expect(tacticRest).toBeLessThan(tacticFocusWithin);
+    expect(tacticFocusWithin).toBeLessThan(tacticFocusVisible);
+    expect(tacticFocusVisible).toBeLessThan(tacticHover);
   });
 });
