@@ -674,21 +674,22 @@ describe("overlay, mat, and layout regressions", () => {
   });
 
   it("renders hand cards in CrystalJoyReclaimDecision and dispatches select_discard", () => {
-    const pickMarch: LegalAction = {
-      ResolveCardEndTurnEffect: { decision: { type: "select_discard", discard_index: 0 } },
+    const pickRage: LegalAction = {
+      ResolveCardEndTurnEffect: { decision: { type: "select_discard", discard_index: 1 } },
     };
     const skip: LegalAction = { ResolveCardEndTurnEffect: { decision: { type: "skip" } } };
     const table = ask(
       <CrystalJoyReclaimDecision />,
-      { pending: pendingOf("crystal_joy_reclaim", { cardIds: [CARD_MARCH, CARD_RAGE] }) },
-      [pickMarch, skip],
+      { pending: pendingOf("crystal_joy_reclaim", { cardIds: [CARD_WOUND, CARD_RAGE] }) },
+      [pickRage, skip],
     );
     try {
       expect(document.body.textContent).toContain("discard a card from your hand to reclaim it");
       const cards = table.cards();
       expect(cards).toHaveLength(1);
+      expect(cards[0]?.getAttribute("data-card-id")).toBe(CARD_RAGE);
       table.click(cards[0]);
-      expect(table.sendAction).toHaveBeenCalledWith(pickMarch);
+      expect(table.sendAction).toHaveBeenCalledWith(pickRage);
     } finally {
       table.unmount();
     }

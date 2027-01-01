@@ -6178,6 +6178,8 @@ mod tests {
         };
 
         let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+        state.players[0].deck = (0..5).map(|i| CardId::from(format!("tb_deck_{i}"))).collect();
+        state.players[0].hand_limit = 5;
         state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
         state.active_modifiers.push(ActiveModifier {
@@ -6219,6 +6221,20 @@ mod tests {
             .filter(|c| c.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
             .count();
         assert_eq!(joy_count_in_hand, 1, "Crystal Joy must appear exactly once in hand");
+        assert!(
+            state.players[0].hand.contains(&CardId::from(CARD_MARCH)),
+            "Time Bending must return played March to hand"
+        );
+        assert_eq!(
+            state.players[0].hand.len(),
+            2,
+            "Time Bending must keep only reclaimed Crystal Joy and returned March (no draw)"
+        );
+        assert_eq!(
+            state.players[0].deck.len(),
+            5,
+            "Time Bending must skip end-of-turn draw"
+        );
         assert!(state.players[0].discard.contains(&CardId::from(CARD_RAGE)));
         assert!(!state.players[0].discard.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)));
     }
