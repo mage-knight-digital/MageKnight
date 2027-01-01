@@ -356,6 +356,24 @@ fn magic_talent_manual_discard_select_resolves_secondary_color_spell() {
         .iter()
         .position(|&idx| state.players[0].hand[idx] == CardId::from(CARD_POWER_OF_CRYSTALS))
         .expect("Power of Crystals must be offered in MagicTalentDiscardSelect");
+
+    // Choice semantics must report Blue (the matching spell color), not primary Green.
+    let sem = mk_engine::choice_description::describe_choice_resolution_semantics(
+        &choice.resolution,
+        poc_pos,
+        &state,
+        0,
+    );
+    assert!(matches!(
+        sem,
+        Some(mk_engine::choice_description::ChoiceResolutionOptionSemantics::CardTarget {
+            kind: mk_engine::choice_description::ChoiceCardTargetKind::MagicTalentDiscard {
+                color: BasicManaColor::Blue,
+            },
+            ..
+        })
+    ));
+
     resolve_pending_choice(&mut state, 0, poc_pos).unwrap();
 
     assert!(

@@ -1160,9 +1160,9 @@ fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
 
 #[test]
 fn compute_dummy_turn_bounds_treats_dual_color_card_unsafe_if_either_color_has_crystal() {
-    use crate::state_encoder::count_safe_dummy_cards;
+    use crate::state_encoder::{compute_dummy_turn_bounds, count_safe_dummy_cards};
     use mk_data::cards::{CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE};
-    use mk_types::enums::Hero;
+    use mk_types::enums::{BasicManaColor, Hero};
     use mk_types::ids::CardId;
 
     let mut state = mk_engine::setup::create_solo_game(42, Hero::Arythea);
@@ -1180,4 +1180,24 @@ fn compute_dummy_turn_bounds_treats_dual_color_card_unsafe_if_either_color_has_c
     assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 1, 0]), 1);
     // No crystals: all 3 cards are safe.
     assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 0, 0]), 3);
+
+    // 6 cards with Power of Crystals at position 3, 1 Green + 2 Blue crystals:
+    // Dummy sums both colors (1 + 2 = 3 bonus flips) and finishes in 1 turn,
+    // so compute_dummy_turn_bounds must report min_turns == 1 (never 2).
+    dummy.crystals.clear();
+    dummy.crystals.insert(BasicManaColor::Green, 1);
+    dummy.crystals.insert(BasicManaColor::Blue, 2);
+    dummy.deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_POWER_OF_CRYSTALS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
+    ];
+    let actual_turns = mk_engine::dummy_player::precompute_dummy_turns(dummy).len() as u32;
+    assert_eq!(actual_turns, 1);
+    let (min_turns, max_turns) = compute_dummy_turn_bounds(dummy);
+    assert_eq!(min_turns, 1);
+    assert!(min_turns <= actual_turns && actual_turns <= max_turns);
 }
