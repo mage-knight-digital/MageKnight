@@ -1166,25 +1166,22 @@ fn terrain_based_block_and_sacrifice_execute_in_pvp_combat() {
     );
 
     // Commit attack -> player_1 plays One With The Land powered (TerrainBasedBlock) in Block.
-    // Note: uses apply_legal_action matching test_skills_batch3 (pre-existing contains_healing_effect
-    // filter in legal_actions/cards.rs excludes Choice cards containing GainHealing in combat).
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
     state.players[1].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
     set_exact_mana(&mut state, 1, &[ManaColor::Green]);
+    let owtl_powered = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+        mana_color: Some(BasicManaColor::Green),
+    };
+    let legal = mk_engine::legal_actions::enumerate_legal_actions(&state, 1);
+    assert!(
+        legal.actions.contains(&owtl_powered),
+        "One With The Land powered must be enumerated in PvP Block phase"
+    );
     let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        1,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
-            mana_color: Some(BasicManaColor::Green),
-        },
-        epoch,
-    )
-    .unwrap();
+    apply_legal_action(&mut state, &mut undo, 1, &owtl_powered, epoch).unwrap();
     // Without wounds in combat, Move and Heal are filtered out -> TerrainBasedBlock auto-resolves.
     // Plains at Night has move cost 2 and yields Ice Block.
     assert!(state.players[1].pending.active.is_none());

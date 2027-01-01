@@ -63,9 +63,6 @@ pub enum EffectType {
     ManaDrawPickDie,
     ManaDrawSetColor,
 
-    // === Terrain ===
-    TerrainBasedBlock,
-
     // === Costs ===
     TakeWound,
     DiscardCard,
@@ -662,6 +659,13 @@ pub enum CardEffect {
     /// PvP phase-skip effect: cancel the current attack (skip Block and Damage phases).
     SkipBlockAndDamage,
 
+    /// Block equal to the unmodified move cost of the player's current space
+    /// (5 on Mountain, 2 on Lake; Fire Block by day, Ice Block by night), plus any `CardBoost` bonus.
+    TerrainBasedBlock {
+        #[serde(default)]
+        bonus: u32,
+    },
+
     /// Catch-all for effect types not yet fully modeled.
     /// Stores the effect type discriminant for routing.
     Other {
@@ -1055,9 +1059,11 @@ impl CardEffect {
                 "Reduce 1 terrain move cost by {} (min {minimum_cost})",
                 -*reduction
             )),
-            CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
-                Some("Block (terrain cost)".to_string())
-            }
+            CardEffect::TerrainBasedBlock { bonus } => Some(if *bonus == 0 {
+                "Block (terrain cost)".to_string()
+            } else {
+                format!("Block (terrain cost + {bonus})")
+            }),
             _ => None,
         }
     }

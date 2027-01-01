@@ -5968,7 +5968,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         CardEffect::Choice { ref options }
             if options.iter().any(|o| matches!(
                 o,
-                CardEffect::Other { effect_type: mk_types::effect::EffectType::TerrainBasedBlock }
+                CardEffect::TerrainBasedBlock { .. }
             ))
     ));
     let axe = mk_data::cards::get_card(CARD_AXE_THROW).unwrap();

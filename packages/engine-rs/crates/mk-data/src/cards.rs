@@ -4,7 +4,7 @@
 //! All non-Wound cards (basic actions, advanced actions, spells, artifacts) have sideways_value = 1.
 
 use mk_types::effect::{
-    CardDeckPosition, CardEffect, CardEndTurnEffect, EffectCondition, EffectType, ScalingFactor,
+    CardDeckPosition, CardEffect, CardEndTurnEffect, EffectCondition, ScalingFactor,
 };
 use mk_types::enums::{
     BasicManaColor, CardColor, CombatType, DeedCardType, DiscardForBonusFilter, Element,
@@ -1001,7 +1001,7 @@ fn braevalar_one_with_the_land() -> CardDefinition {
             options: vec![
                 CardEffect::GainMove { amount: 4 },
                 CardEffect::GainHealing { amount: 2 },
-                CardEffect::Other { effect_type: EffectType::TerrainBasedBlock },
+                CardEffect::TerrainBasedBlock { bonus: 0 },
             ],
         },
         sideways_value: 1,
