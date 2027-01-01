@@ -1237,7 +1237,9 @@ fn circlet_borrowed_invocation_runs_two_sequential_uses_undo_expiry_and_mysterio
     state.round_phase = RoundPhase::PlayerTurns;
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
-    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.decks.artifact_deck_initialized = true;
     state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_INVOCATION)];
     state.players[0].hand = vec![
         CardId::from(CARD_MYSTERIOUS_BOX),

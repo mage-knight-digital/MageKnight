@@ -6188,7 +6188,9 @@ fn mysterious_box_circlet_basic_polarization_resumes_fame_continuation_after_bot
     state.phase = GamePhase::Round;
     state.time_of_day = TimeOfDay::Day;
     state.source.dice.clear();
-    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.decks.artifact_deck_initialized = true;
     state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_POLARIZATION)];
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
     state.players[0].pure_mana = vec![

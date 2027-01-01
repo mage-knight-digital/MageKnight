@@ -427,7 +427,7 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::CircletOfProficiencyPowered => {
             !super::artifacts::circlet_powered_available_skills(state, player_idx).is_empty()
         }
-        CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
+        CardEffect::MysteriousBox => crate::setup::has_available_artifacts(&state.decks),
         CardEffect::DruidicStaffBasic => {
             !eligible_hand_card_indices(&player.hand, |card_id| {
                 super::artifacts::is_druidic_staff_basic_card_eligible(state, player_idx, card_id)

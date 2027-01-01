@@ -176,7 +176,7 @@ fn player_has_circlet_access(state: &GameState, player_idx: usize) -> bool {
                     == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
         }
         None => {
-            !state.offers.artifacts.is_empty()
+            crate::setup::has_available_artifacts(&state.decks)
                 && player_has_card(player, mk_data::cards::CARD_MYSTERIOUS_BOX)
         }
     }

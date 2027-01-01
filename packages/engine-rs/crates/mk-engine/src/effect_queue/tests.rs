@@ -9194,8 +9194,9 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn mysterious_box_reveals_artifact_and_offers_choices() {
         let mut state = test_state();
-        // Put ruby_ring in artifact offer
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        // Put ruby_ring on top of artifact_deck
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
@@ -9212,8 +9213,8 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let box_state = state.players[0].mysterious_box_state.as_ref().unwrap();
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
-        // Artifact should have been removed from offer
-        assert!(state.offers.artifacts.is_empty());
+        // Artifact should have been removed from deck
+        assert!(state.decks.artifact_deck.is_empty());
     }
 
     /// Helper: drain queue and convert NeedsChoice to pending (like card_play does).
@@ -9251,7 +9252,8 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn mysterious_box_basic_choice_grants_fame_and_effect() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -9270,7 +9272,8 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn mysterious_box_powered_choice_sets_powered_usage() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -9289,7 +9292,8 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn mysterious_box_skip_choice_no_fame() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let initial_fame = state.players[0].fame;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
@@ -9304,19 +9308,22 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
         // No fame gained
         assert_eq!(state.players[0].fame, initial_fame);
-        // Artifact removed from offer (revealed), held in mysterious_box_state for end-of-turn return
-        assert!(state.offers.artifacts.is_empty());
+        // Artifact removed from deck (revealed), held in mysterious_box_state for end-of-turn return
+        assert!(state.decks.artifact_deck.is_empty());
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
     }
 
     #[test]
     fn mysterious_box_empty_artifacts_skipped() {
         let mut state = test_state();
-        // No artifacts in offer
+        // Exhausted artifact deck
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert!(state.players[0].mysterious_box_state.is_none());
     }
 
     #[test]
@@ -9476,9 +9483,18 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         // RollForCrystals: always
         assert!(is_resolvable(&state, 0, &CardEffect::RollForCrystals { die_count: 2 }));
 
-        // MysteriousBox: need artifacts in offer
+        // MysteriousBox: requires available artifacts in artifact_deck (uninitialized or non-empty)
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
         assert!(!is_resolvable(&state, 0, &CardEffect::MysteriousBox));
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = false;
+        let rng_before = state.rng;
+        assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
+        assert_eq!(state.rng, rng_before);
+        assert!(state.decks.artifact_deck.is_empty());
+        assert!(!state.decks.artifact_deck_initialized);
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
     }
 

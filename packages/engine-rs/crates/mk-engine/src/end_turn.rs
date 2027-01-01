@@ -6343,8 +6343,9 @@ mod tests {
             used_as: mk_types::state::MysteriousBoxUsage::Powered,
             played_card_from_hand_before_play: false,
         });
-        // The revealed artifact should go back to deck
-        state.offers.artifacts.clear(); // clear so we can verify it was returned
+        // The revealed artifact should go back to the bottom of artifact_deck
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         let _result = end_turn(&mut state, 0);
@@ -6354,6 +6355,7 @@ mod tests {
             state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Powered Mysterious Box should go to removed_cards"
         );
+        assert_eq!(state.decks.artifact_deck, vec![CardId::from(CARD_RUBY_RING)]);
         assert!(state.players[0].mysterious_box_state.is_none());
     }
 
