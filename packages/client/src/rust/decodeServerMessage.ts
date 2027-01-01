@@ -400,6 +400,23 @@ export function isCooperativeAssaultState(value: unknown): boolean {
       (Array.isArray(challengedRampagingHexes) && challengedRampagingHexes.every(isHexCoord)));
 }
 
+export function isCombatUnitRestrictionFields(value: Record<string, unknown>): boolean {
+  const { unitsAllowed, allowedUnitInstanceId, disallowedUnitInstanceIds } = value;
+  if (unitsAllowed !== undefined && typeof unitsAllowed !== "boolean") {
+    return false;
+  }
+  if (allowedUnitInstanceId !== undefined && !isId(allowedUnitInstanceId)) {
+    return false;
+  }
+  if (
+    disallowedUnitInstanceIds !== undefined &&
+    !(Array.isArray(disallowedUnitInstanceIds) && disallowedUnitInstanceIds.every(isId))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isCombatCooperativeFields(value: Record<string, unknown>): boolean {
   const { cooperativeParticipants, activeCooperativeParticipantId, enemyAssignments } = value;
   if (
@@ -590,6 +607,7 @@ function isSnapshot(value: unknown): boolean {
     (combat === null ||
       (isRecord(combat) &&
         isCombatCooperativeFields(combat) &&
+        isCombatUnitRestrictionFields(combat) &&
         (combat["interactiveCombat"] === undefined ||
           isInteractiveCombatState(combat["interactiveCombat"])))) &&
     (pvpCombat === undefined || isClientPvpCombatState(pvpCombat)) &&

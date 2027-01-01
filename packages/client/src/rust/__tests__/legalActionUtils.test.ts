@@ -931,6 +931,7 @@ describe("cooperative assault legal action extractors", () => {
       declaredAttackArmorNeeded: null,
       isCombatWon: false,
       isGhostlyAttack: false,
+      unitsAllowed: true,
     };
     expect(
       isCooperativeAssaultResponder({ ...state, combat: activeCombat }, "player_1", [accept, decline]),

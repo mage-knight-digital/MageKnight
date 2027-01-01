@@ -1331,6 +1331,22 @@ fn to_client_combat(
         _ => None,
     };
 
+    let disallowed_unit_instance_ids = active_player.and_then(|player| {
+        let ids: Vec<UnitInstanceId> = player
+            .units
+            .iter()
+            .filter(|u| {
+                !crate::combat_resolution::is_unit_allowed_in_combat(
+                    combat,
+                    player,
+                    u.instance_id.as_str(),
+                )
+            })
+            .map(|u| u.instance_id.clone())
+            .collect();
+        (!ids.is_empty()).then_some(ids)
+    });
+
     ClientCombatState {
         phase: combat.phase,
         enemies: combat
@@ -1351,6 +1367,9 @@ fn to_client_combat(
         eligible_attack_targets,
         is_combat_won: combat.is_won(),
         is_ghostly_attack: combat.combat_context == CombatContext::GhostlyAttack,
+        units_allowed: combat.units_allowed,
+        allowed_unit_instance_id: combat.allowed_unit_instance_id.clone(),
+        disallowed_unit_instance_ids,
         cooperative_participants: (!combat.cooperative_participants.is_empty())
             .then(|| combat.cooperative_participants.clone()),
         active_cooperative_participant_id: combat
@@ -4426,5 +4445,163 @@ mod tests {
             is_secret: false,
         });
         assert!(!to_client_state(&mp_state, &mp_self_id).players[0].site_interaction_blocked_by_reputation);
+    }
+
+    #[test]
+    fn combat_unit_restrictions_project_all_modes_and_serde_defaults() {
+        use mk_data::enemies::ENEMY_ORC_TRACKER;
+        use mk_data::units::{UNIT_PEASANTS, UNIT_UTEM_GUARDSMEN};
+
+        let make_two_unit_state = || {
+            let mut state = crate::setup::create_solo_game(42, Hero::Norowas);
+            crate::setup::place_initial_tiles(&mut state);
+            state.phase = GamePhase::Round;
+            state.round_phase = RoundPhase::PlayerTurns;
+            push_test_unit(&mut state, UNIT_0, UNIT_PEASANTS);
+            push_test_unit(&mut state, UNIT_1, UNIT_UTEM_GUARDSMEN);
+            state
+        };
+
+        // 1. Standard combat: all units allowed, optional fields omitted in JSON.
+        let mut standard = make_two_unit_state();
+        enter_single_enemy_combat(
+            &mut standard,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions::default(),
+        );
+        let viewer = standard.players[0].id.clone();
+        let c = to_client_state(&standard, &viewer).combat.expect("combat");
+        assert!(c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, None);
+        assert_eq!(c.disallowed_unit_instance_ids, None);
+        let standard_json = serde_json::to_value(&c).expect("serialize ClientCombatState");
+        assert_eq!(standard_json.get("unitsAllowed"), Some(&serde_json::json!(true)));
+        assert!(standard_json.get("allowedUnitInstanceId").is_none());
+        assert!(standard_json.get("disallowedUnitInstanceIds").is_none());
+
+        // 2. Burn Monastery without Bonds of Loyalty: all units disallowed.
+        let mut burn = make_two_unit_state();
+        enter_single_enemy_combat(
+            &mut burn,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions {
+                units_allowed: false,
+                combat_context: CombatContext::BurnMonastery,
+                ..Default::default()
+            },
+        );
+        let c = to_client_state(&burn, &viewer).combat.expect("combat");
+        assert!(!c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, None);
+        assert_eq!(
+            c.disallowed_unit_instance_ids,
+            Some(vec![
+                UnitInstanceId::from(UNIT_0),
+                UnitInstanceId::from(UNIT_1),
+            ])
+        );
+
+        // 3. Burn Monastery / Dungeon WITH Bonds of Loyalty: bound unit omitted.
+        let mut dungeon_bonds = make_two_unit_state();
+        dungeon_bonds.players[0].bonds_of_loyalty_unit_instance_id =
+            Some(UnitInstanceId::from(UNIT_1));
+        enter_single_enemy_combat(
+            &mut dungeon_bonds,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions {
+                units_allowed: false,
+                ..Default::default()
+            },
+        );
+        let c = to_client_state(&dungeon_bonds, &viewer).combat.expect("combat");
+        assert!(!c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, None);
+        assert_eq!(
+            c.disallowed_unit_instance_ids,
+            Some(vec![UnitInstanceId::from(UNIT_0)])
+        );
+
+        // 3b. Dungeon where the ONLY owned unit is bound to Bonds of Loyalty: disallowed list omitted.
+        let mut dungeon_bonds_only = crate::setup::create_solo_game(42, Hero::Norowas);
+        crate::setup::place_initial_tiles(&mut dungeon_bonds_only);
+        dungeon_bonds_only.phase = GamePhase::Round;
+        dungeon_bonds_only.round_phase = RoundPhase::PlayerTurns;
+        push_test_unit(&mut dungeon_bonds_only, UNIT_0, UNIT_PEASANTS);
+        dungeon_bonds_only.players[0].bonds_of_loyalty_unit_instance_id =
+            Some(UnitInstanceId::from(UNIT_0));
+        enter_single_enemy_combat(
+            &mut dungeon_bonds_only,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions {
+                units_allowed: false,
+                ..Default::default()
+            },
+        );
+        let c = to_client_state(&dungeon_bonds_only, &viewer).combat.expect("combat");
+        assert!(!c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, None);
+        assert_eq!(c.disallowed_unit_instance_ids, None);
+
+        // 4. Maze/Labyrinth with 1 chosen unit: only non-chosen units disallowed.
+        let mut maze_one = make_two_unit_state();
+        enter_single_enemy_combat(
+            &mut maze_one,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions {
+                units_allowed: true,
+                allowed_unit_instance_id: Some(UnitInstanceId::from(UNIT_0)),
+                combat_context: CombatContext::MazeOrLabyrinth,
+                ..Default::default()
+            },
+        );
+        let c = to_client_state(&maze_one, &viewer).combat.expect("combat");
+        assert!(c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, Some(UnitInstanceId::from(UNIT_0)));
+        assert_eq!(
+            c.disallowed_unit_instance_ids,
+            Some(vec![UnitInstanceId::from(UNIT_1)])
+        );
+
+        // 5. Maze/Labyrinth with 0 chosen units AND Bonds owned: Bonds IS disallowed.
+        let mut maze_zero = make_two_unit_state();
+        maze_zero.players[0].bonds_of_loyalty_unit_instance_id =
+            Some(UnitInstanceId::from(UNIT_1));
+        enter_single_enemy_combat(
+            &mut maze_zero,
+            ENEMY_ORC_TRACKER,
+            crate::combat::EnterCombatOptions {
+                units_allowed: false,
+                allowed_unit_instance_id: None,
+                combat_context: CombatContext::MazeOrLabyrinth,
+                ..Default::default()
+            },
+        );
+        let c = to_client_state(&maze_zero, &viewer).combat.expect("combat");
+        assert!(!c.units_allowed);
+        assert_eq!(c.allowed_unit_instance_id, None);
+        assert_eq!(
+            c.disallowed_unit_instance_ids,
+            Some(vec![
+                UnitInstanceId::from(UNIT_0),
+                UnitInstanceId::from(UNIT_1),
+            ])
+        );
+
+        // 6. Legacy JSON omitting unitsAllowed defaults to true and optional fields None.
+        let legacy_json = serde_json::json!({
+            "phase": "block",
+            "enemies": [],
+            "woundsThisCombat": 0,
+            "fameGained": 0,
+            "isAtFortifiedSite": false,
+            "declaredAttackTargets": null,
+            "declaredAttackType": null,
+            "declaredAttackArmorNeeded": null
+        });
+        let deserialized: ClientCombatState =
+            serde_json::from_value(legacy_json).expect("legacy ClientCombatState deserializes");
+        assert!(deserialized.units_allowed);
+        assert_eq!(deserialized.allowed_unit_instance_id, None);
+        assert_eq!(deserialized.disallowed_unit_instance_ids, None);
     }
 }

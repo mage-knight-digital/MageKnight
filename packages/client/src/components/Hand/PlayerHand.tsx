@@ -114,6 +114,7 @@ const EMPTY_HAND: readonly CardId[] = [];
 const EMPTY_PLAYED_CARDS: readonly PlayedCard[] = [];
 const EMPTY_PLAYABLE_CARD_MAP = new Map<number, PlayableCard>();
 const EMPTY_UNIT_ACTIVATIONS = new Map<string, readonly never[]>();
+const EMPTY_DISALLOWED_UNIT_IDS: ReadonlySet<string> = new Set();
 
 interface HandHoverStore {
   readonly subscribe: (listener: () => void) => () => void;
@@ -471,6 +472,64 @@ export const PlayerHand = memo(function PlayerHand({
         : { total: 0, abilityCount: 0, damageAbsorbCount: 0 },
     [isMyTurn, isSpectating, player, legalActions],
   );
+  const fightingPlayerId = state?.combat
+    ? (state.combat.activeCooperativeParticipantId ?? state.currentPlayerId)
+    : null;
+  const isViewingFightingPlayer = Boolean(state?.combat && player && player.id === fightingPlayerId);
+  const combatDisallowedIds = isViewingFightingPlayer ? state?.combat?.disallowedUnitInstanceIds : undefined;
+  const combatUnitsAllowed = state?.combat?.unitsAllowed ?? true;
+  const hasActiveCombat = state?.combat != null;
+  const playerMazeEntry = player?.mazeEntry;
+  const unitRestrictionState = useMemo((): {
+    readonly disallowedUnitIds: ReadonlySet<string>;
+    readonly restrictionReason: string | undefined;
+  } => {
+    if (isViewingFightingPlayer && combatDisallowedIds && combatDisallowedIds.length > 0) {
+      return {
+        disallowedUnitIds: new Set(combatDisallowedIds),
+        restrictionReason:
+          combatUnitsAllowed === false
+            ? "Units cannot be used in this combat."
+            : "Only your chosen unit can be used in this combat.",
+      };
+    }
+    if (!hasActiveCombat && playerMazeEntry != null && playerUnits && playerUnits.length > 0) {
+      const chosenId = playerMazeEntry.chosenUnitInstanceId;
+      const blockedIds = playerUnits
+        .filter((unit) => unit.instanceId !== chosenId)
+        .map((unit) => unit.instanceId);
+      if (blockedIds.length > 0) {
+        return {
+          disallowedUnitIds: new Set(blockedIds),
+          restrictionReason: chosenId
+            ? "Only your chosen unit can be used in this Maze/Labyrinth."
+            : "Units cannot be used in this Maze/Labyrinth.",
+        };
+      }
+    }
+    return {
+      disallowedUnitIds: EMPTY_DISALLOWED_UNIT_IDS,
+      restrictionReason: undefined,
+    };
+  }, [
+    isViewingFightingPlayer,
+    combatDisallowedIds,
+    combatUnitsAllowed,
+    hasActiveCombat,
+    playerMazeEntry,
+    playerUnits,
+  ]);
+  const allOwnedUnitsDisallowed =
+    playerUnitCount > 0 &&
+    unitRestrictionState.disallowedUnitIds.size > 0 &&
+    Boolean(
+      playerUnits?.every((unit) => unitRestrictionState.disallowedUnitIds.has(unit.instanceId)),
+    );
+  const showRestrictedUnitsBadge = actionableUnits.total === 0 && allOwnedUnitsDisallowed;
+  const restrictionNote =
+    allOwnedUnitsDisallowed && unitRestrictionState.restrictionReason
+      ? ` ${unitRestrictionState.restrictionReason}`
+      : "";
   const heroMatTabs = useMemo(() => {
     const nextUnitPlace = describeNextPlace(
       playerUnitCount,
@@ -484,10 +543,10 @@ export const PlayerHand = memo(function PlayerHand({
           : ` ${actionableUnits.total} ${actionableUnits.total === 1 ? "unit is" : "units are"} ready to act.`
         : "";
     const unitsTabTitle = isSpectating
-      ? `Spectating units: ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).`
+      ? `Spectating units: ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${restrictionNote}`
       : nextUnitPlace
-        ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.${actionableNote}`
-        : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${actionableNote}`;
+        ? `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E). ${nextUnitPlace}.${actionableNote}${restrictionNote}`
+        : `Your units, ${playerUnitCount} of ${effectiveCommandTokens} command tokens used (E).${actionableNote}${restrictionNote}`;
     return (
       <>
         {needsTacticSelection && (
@@ -519,7 +578,9 @@ export const PlayerHand = memo(function PlayerHand({
           className={
             actionableUnits.total > 0
               ? "hero-mat__tab hero-mat__tab--attention"
-              : "hero-mat__tab"
+              : showRestrictedUnitsBadge
+                ? "hero-mat__tab hero-mat__tab--restricted"
+                : "hero-mat__tab"
           }
           data-testid="hero-mat-units-tab"
           aria-pressed={!isOfferViewVisible && carouselPane === "units" && handView !== "board"}
@@ -534,6 +595,15 @@ export const PlayerHand = memo(function PlayerHand({
               aria-label={`${actionableUnits.total} ${actionableUnits.total === 1 ? "unit" : "units"} ready`}
             >
               {`${actionableUnits.total} ready`}
+            </span>
+          )}
+          {showRestrictedUnitsBadge && (
+            <span
+              className="hero-mat__tab-badge hero-mat__tab-badge--restricted"
+              data-testid="units-tab-restricted-badge"
+              aria-label={unitRestrictionState.restrictionReason ?? "Units not allowed in this combat"}
+            >
+              No units
             </span>
           )}
         </button>
@@ -575,6 +645,9 @@ export const PlayerHand = memo(function PlayerHand({
     playerCommandTokens,
     effectiveCommandTokens,
     actionableUnits,
+    showRestrictedUnitsBadge,
+    restrictionNote,
+    unitRestrictionState.restrictionReason,
     handleToggleOffers,
     handleWarmUnitOffers,
     draftedAaCount,
@@ -659,6 +732,8 @@ export const PlayerHand = memo(function PlayerHand({
           bondsOfLoyaltyUnitInstanceId={player.bondsOfLoyaltyUnitInstanceId}
           viewMode={handView}
           activations={isSpectating ? EMPTY_UNIT_ACTIVATIONS : unitActions}
+          disallowedUnitIds={unitRestrictionState.disallowedUnitIds}
+          disallowedReason={unitRestrictionState.restrictionReason}
           openUnitId={isSpectating ? null : openUnitId}
           onOpenChange={handleOpenUnit}
           inCombat={state.combat != null}
