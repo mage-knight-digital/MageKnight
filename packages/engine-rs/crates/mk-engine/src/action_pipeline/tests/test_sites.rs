@@ -11080,3 +11080,351 @@ fn exhausted_artifact_deck_blocks_reward_and_red_city_without_touching_rng() {
     assert_eq!(state.players[0].influence_points, 12);
     assert_eq!(state.rng, rng_before);
 }
+
+const RUINS_TWO_ARTIFACT: &str = "enemy_brown_red_artifact_artifact";
+const RUINS_ARTIFACT_SPELL: &str = "enemy_green_grey_artifact_spell";
+const RUINS_SINGLE_ARTIFACT: &str = "enemy_green_brown_artifact";
+
+fn win_ruins_token(state: &mut GameState, undo: &mut UndoStack, token_id: &str) {
+    let coord = place_player_on_site(state, SiteType::AncientRuins);
+    state.map.hexes.get_mut(&coord.key()).unwrap().ruins_token =
+        Some(mk_types::state::RuinsToken {
+            token_id: mk_types::ids::RuinsTokenId::from(token_id),
+            is_revealed: true,
+        });
+    state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(state, undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+    win_burn_monastery_combat(state, undo);
+}
+
+#[test]
+fn two_artifact_ruins_reward_offers_draw_3_keep_2_single_draft() {
+    let mut cfg = mk_data::scenarios::solo_conquest();
+    cfg.enabled_expansions
+        .push(mk_types::scoring::ExpansionId::LostLegion);
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        8818,
+        Hero::Tovak,
+        cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.decks.artifact_deck.is_empty());
+
+    let mut undo = UndoStack::new();
+    win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(
+        state.decks.artifact_deck.len(),
+        mk_data::cards::ARTIFACT_IDS.len() - 3,
+        "Drawing 3 for a 2-Artifact reward must leave ARTIFACT_IDS.len() - 3 cards in deck"
+    );
+    assert!(
+        state.players[0].pending.deferred.is_empty(),
+        "Two-Artifact Ruins reward must not queue a second deferred Artifact reward"
+    );
+    match &state.players[0].pending.active {
+        Some(ActivePending::ArtifactSelection(sel)) => {
+            assert_eq!(sel.choices.len(), 3, "Must reveal count + 1 = 3 Artifacts");
+            assert_eq!(sel.keep_count, 2, "Must keep 2 Artifacts from the single draft");
+            assert_ne!(sel.choices[0], sel.choices[1]);
+            assert_ne!(sel.choices[0], sel.choices[2]);
+            assert_ne!(sel.choices[1], sel.choices[2]);
+        }
+        other => panic!(
+            "Expected ArtifactSelection(choices=3, keep_count=2), got {:?}",
+            other
+        ),
+    }
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let select_count = actions
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::SelectArtifact { .. }))
+        .count();
+    assert_eq!(select_count, 3);
+}
+
+#[test]
+fn two_artifact_ruins_reward_allows_either_order_and_preserves_fourth_card() {
+    use mk_data::cards::{CARD_GOLDEN_GRAIL, CARD_HORN_OF_WRATH, CARD_RUBY_RING};
+
+    let cases = [
+        (
+            CARD_RUBY_RING,
+            CARD_HORN_OF_WRATH,
+            CARD_BANNER_OF_COMMAND,
+        ),
+        (
+            CARD_HORN_OF_WRATH,
+            CARD_RUBY_RING,
+            CARD_BANNER_OF_COMMAND,
+        ),
+        (
+            CARD_RUBY_RING,
+            CARD_BANNER_OF_COMMAND,
+            CARD_HORN_OF_WRATH,
+        ),
+    ];
+
+    for (first, second, bottomed) in cases {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_HORN_OF_WRATH),
+            CardId::from(CARD_BANNER_OF_COMMAND),
+            CardId::from(CARD_GOLDEN_GRAIL),
+        ];
+        let deck_before = state.players[0].deck.len();
+
+        let mut undo = UndoStack::new();
+        win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+
+        assert_eq!(
+            state.decks.artifact_deck,
+            vec![CardId::from(CARD_GOLDEN_GRAIL)],
+            "4th card must stay untouched on top while selecting"
+        );
+        assert!(state.players[0].pending.deferred.is_empty());
+
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert_eq!(
+            actions
+                .actions
+                .iter()
+                .filter(|a| matches!(a, LegalAction::SelectArtifact { .. }))
+                .count(),
+            3
+        );
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectArtifact {
+                card_id: CardId::from(first),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        match &state.players[0].pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) => {
+                assert_eq!(sel.choices.len(), 2);
+                assert_eq!(sel.keep_count, 1);
+                assert!(!sel.choices.iter().any(|c| c.as_str() == first));
+            }
+            other => panic!("Expected remaining ArtifactSelection, got {:?}", other),
+        }
+        assert_eq!(
+            state.decks.artifact_deck,
+            vec![CardId::from(CARD_GOLDEN_GRAIL)],
+            "4th card must remain untouched until draft completes"
+        );
+
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert_eq!(
+            actions
+                .actions
+                .iter()
+                .filter(|a| matches!(a, LegalAction::SelectArtifact { .. }))
+                .count(),
+            2
+        );
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectArtifact {
+                card_id: CardId::from(second),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert_eq!(state.players[0].deck.len(), deck_before + 2);
+        assert_eq!(state.players[0].deck[0].as_str(), second);
+        assert_eq!(state.players[0].deck[1].as_str(), first);
+        assert_eq!(
+            state.decks.artifact_deck,
+            vec![CardId::from(CARD_GOLDEN_GRAIL), CardId::from(bottomed)],
+            "Only the single unchosen card should move beneath the untouched 4th card"
+        );
+    }
+}
+
+#[test]
+fn two_artifact_ruins_reward_handles_small_and_exhausted_decks() {
+    use mk_data::cards::{CARD_HORN_OF_WRATH, CARD_RUBY_RING};
+
+    // 2-card deck: auto-grants both without opening a pending selection.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_HORN_OF_WRATH),
+        ];
+        let deck_before = state.players[0].deck.len();
+
+        let mut undo = UndoStack::new();
+        win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state.decks.artifact_deck.is_empty());
+        assert_eq!(state.players[0].deck.len(), deck_before + 2);
+        assert!(
+            state.players[0].deck[..2]
+                .iter()
+                .any(|c| c.as_str() == CARD_RUBY_RING)
+                && state.players[0].deck[..2]
+                    .iter()
+                    .any(|c| c.as_str() == CARD_HORN_OF_WRATH)
+        );
+    }
+
+    // 1-card deck: auto-grants the single available Artifact.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+        let deck_before = state.players[0].deck.len();
+
+        let mut undo = UndoStack::new();
+        win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state.decks.artifact_deck.is_empty());
+        assert_eq!(state.players[0].deck.len(), deck_before + 1);
+        assert_eq!(state.players[0].deck[0].as_str(), CARD_RUBY_RING);
+    }
+
+    // Exhausted deck: skips cleanly without re-initializing or touching RNG.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck.clear();
+        let deck_before = state.players[0].deck.len();
+
+        let mut undo = UndoStack::new();
+        let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+        state.map.hexes.get_mut(&coord.key()).unwrap().ruins_token =
+            Some(mk_types::state::RuinsToken {
+                token_id: mk_types::ids::RuinsTokenId::from(RUINS_TWO_ARTIFACT),
+                is_revealed: true,
+            });
+        state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+        let rng_before_win = state.rng;
+        win_burn_monastery_combat(&mut state, &mut undo);
+
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state.decks.artifact_deck.is_empty());
+        assert_eq!(state.players[0].deck.len(), deck_before);
+        assert_eq!(state.rng, rng_before_win);
+    }
+}
+
+#[test]
+fn single_and_mixed_artifact_ruins_rewards_keep_draw_2_keep_1() {
+    use mk_data::cards::{CARD_HORN_OF_WRATH, CARD_RUBY_RING};
+
+    // Single Artifact Ruins token still draws 2, keeps 1, leaves 3rd card untouched.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_HORN_OF_WRATH),
+            CardId::from(CARD_BANNER_OF_COMMAND),
+        ];
+
+        let mut undo = UndoStack::new();
+        win_ruins_token(&mut state, &mut undo, RUINS_SINGLE_ARTIFACT);
+
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert_eq!(
+            state.decks.artifact_deck,
+            vec![CardId::from(CARD_BANNER_OF_COMMAND)]
+        );
+        match &state.players[0].pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) => {
+                assert_eq!(
+                    sel.choices.as_slice(),
+                    &[CardId::from(CARD_RUBY_RING), CardId::from(CARD_HORN_OF_WRATH)]
+                );
+                assert_eq!(sel.keep_count, 1);
+            }
+            other => panic!("Expected single ArtifactSelection, got {:?}", other),
+        }
+    }
+
+    // Mixed Artifact + Spell Ruins token still draws 2 Artifacts (keep 1), then promotes Spell.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_HORN_OF_WRATH),
+            CardId::from(CARD_BANNER_OF_COMMAND),
+        ];
+        state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+
+        let mut undo = UndoStack::new();
+        win_ruins_token(&mut state, &mut undo, RUINS_ARTIFACT_SPELL);
+
+        assert_eq!(state.players[0].pending.deferred.len(), 1);
+        match &state.players[0].pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) => {
+                assert_eq!(
+                    sel.choices.as_slice(),
+                    &[CardId::from(CARD_RUBY_RING), CardId::from(CARD_HORN_OF_WRATH)]
+                );
+                assert_eq!(sel.keep_count, 1);
+            }
+            other => panic!("Expected ArtifactSelection before Spell, got {:?}", other),
+        }
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectArtifact {
+                card_id: CardId::from(CARD_RUBY_RING),
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(
+            state.decks.artifact_deck,
+            vec![CardId::from(CARD_BANNER_OF_COMMAND), CardId::from(CARD_HORN_OF_WRATH)]
+        );
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SiteRewardChoice {
+                reward: SiteReward::Spell { count: 1 },
+                ..
+            })
+        ));
+    }
+}
+
