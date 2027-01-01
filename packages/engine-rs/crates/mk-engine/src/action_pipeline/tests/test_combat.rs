@@ -5044,6 +5044,13 @@ fn unit_heal_auto_path_triggers_golden_grail_fame() {
         epoch_other,
     )
     .unwrap();
+    assert!(
+        !other.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+    );
+    assert_eq!(other.players[0].wounds_healed_from_hand_this_turn, 1);
     assert_eq!(other.players[0].fame, other_initial_fame);
     let other_remaining = other.active_modifiers.iter().find_map(|m| {
         if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
