@@ -13,10 +13,11 @@
 }
 .unit-row--focus { bottom: 24vh; }
 
-.unit-row > li { position: relative; flex: none; }
-.unit-row > li:hover,
-.unit-row > li:focus-within,
-.unit-row__place--raised { z-index: 3; }
+.unit-row > li { position: relative; flex: none; z-index: 0; }
+.unit-row > li:focus-within { z-index: 1; }
+.unit-row > li:has(:focus-visible) { z-index: 2; }
+.unit-row > li:hover { z-index: 4; }
+.unit-row > li.unit-row__place--raised { z-index: 10; }
 
 .unit-row__unit {
   display: block;

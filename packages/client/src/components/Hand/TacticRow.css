@@ -111,11 +111,13 @@
 .tactic-row__cards { display: flex; margin: 0; padding: 0; list-style: none; }
 .tactic-row__cards > li {
   position: relative;
+  z-index: 0;
   pointer-events: auto;
   transition: opacity var(--dur-fast);
 }
-.tactic-row__cards > li:hover,
 .tactic-row__cards > li:focus-within { z-index: 1; }
+.tactic-row__cards > li:has(:focus-visible) { z-index: 2; }
+.tactic-row__cards > li:hover { z-index: 3; }
 .tactic-row__place--left { opacity: 0; }
 
 .tactic-row__slot {
