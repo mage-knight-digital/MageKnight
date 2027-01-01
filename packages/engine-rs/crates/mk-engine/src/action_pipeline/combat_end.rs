@@ -1024,7 +1024,7 @@ fn queue_conquered_site_reward(state: &mut GameState, player_idx: usize, site_ty
         site_type == SiteType::MageTower && state.scenario_config.mage_tower_no_conquest_spell;
     if !suppress_mage_tower_spell {
         if let Some(reward) = conquest_reward(site_type) {
-            sites::queue_site_reward(state, player_idx, reward);
+            sites::defer_combat_reward(state, player_idx, reward);
         }
     }
 }
@@ -1155,13 +1155,13 @@ pub(super) fn end_combat(
     };
 
     if outcomes.burn_monastery_reward {
-        sites::queue_site_reward(state, player_idx, SiteReward::Artifact { count: 1 });
+        sites::defer_combat_reward(state, player_idx, SiteReward::Artifact { count: 1 });
     }
     if let Some(reward) = outcomes.ruins_reward {
-        sites::queue_site_reward(state, player_idx, reward);
+        sites::defer_combat_reward(state, player_idx, reward);
     }
     if let Some(reward) = outcomes.maze_reward {
-        sites::queue_site_reward(state, player_idx, reward);
+        sites::defer_combat_reward(state, player_idx, reward);
     }
     if let Some(site_type) = outcomes.conquered_site_type {
         queue_conquered_site_reward(state, player_idx, site_type);

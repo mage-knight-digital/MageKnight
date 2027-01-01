@@ -1973,6 +1973,7 @@ fn encode_player_state(
         EndTurnStage::LevelUpRewards => 5,
         EndTurnStage::AfterLongNight => 6,
         EndTurnStage::IncantationCrystalRolls => 7,
+        EndTurnStage::CombatRewards => 8,
     });
 
     if scheduled_card_effects.is_empty() {
@@ -4018,5 +4019,21 @@ mod tests {
             turn_transposition_key(&triple_cfg),
             "standalone TurnTranspositionKey must distinguish different ScenarioConfig values"
         );
+    }
+
+    #[test]
+    fn state_key_distinguishes_combat_rewards_stage() {
+        let mut prepare = setup_turn_state(98);
+        prepare.players[0].end_turn_step = EndTurnStage::PrepareLevelUps;
+        let mut combat_rewards = prepare.clone();
+        combat_rewards.players[0].end_turn_step = EndTurnStage::CombatRewards;
+        let mut level_up = prepare.clone();
+        level_up.players[0].end_turn_step = EndTurnStage::LevelUpRewards;
+
+        let k_prepare = turn_transposition_key(&prepare);
+        let k_combat_rewards = turn_transposition_key(&combat_rewards);
+        let k_level_up = turn_transposition_key(&level_up);
+        assert_ne!(k_prepare, k_combat_rewards);
+        assert_ne!(k_combat_rewards, k_level_up);
     }
 }

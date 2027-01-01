@@ -362,6 +362,8 @@ pub enum EndTurnStage {
     /// Druid Nights: resolve queued end-of-turn crystal rolls from Incantation before level-ups.
     IncantationCrystalRolls,
     PrepareLevelUps,
+    /// Resolve deferred combat rewards after level-ups grant new Command tokens and before card draw-up.
+    CombatRewards,
     LevelUpRewards,
     AfterLongNight,
 }
@@ -378,6 +380,7 @@ enum SerializedEndTurnStage {
 #[serde(rename_all = "snake_case")]
 enum EndTurnContinuation {
     IncantationCrystalRolls,
+    CombatRewards,
     LevelUpRewards,
     AfterLongNight,
 }
@@ -393,6 +396,7 @@ impl From<EndTurnStage> for SerializedEndTurnStage {
                 Self::Continuation(EndTurnContinuation::IncantationCrystalRolls)
             }
             EndTurnStage::PrepareLevelUps => Self::LegacyStep(4),
+            EndTurnStage::CombatRewards => Self::Continuation(EndTurnContinuation::CombatRewards),
             EndTurnStage::LevelUpRewards => Self::Continuation(EndTurnContinuation::LevelUpRewards),
             EndTurnStage::AfterLongNight => Self::Continuation(EndTurnContinuation::AfterLongNight),
         }
@@ -412,6 +416,9 @@ impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
             SerializedEndTurnStage::LegacyStep(_) => Err("invalid end-turn stage"),
             SerializedEndTurnStage::Continuation(EndTurnContinuation::IncantationCrystalRolls) => {
                 Ok(Self::IncantationCrystalRolls)
+            }
+            SerializedEndTurnStage::Continuation(EndTurnContinuation::CombatRewards) => {
+                Ok(Self::CombatRewards)
             }
             SerializedEndTurnStage::Continuation(EndTurnContinuation::LevelUpRewards) => {
                 Ok(Self::LevelUpRewards)
@@ -2828,6 +2835,17 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EndTurnStage>(serialized).unwrap(),
             EndTurnStage::LevelUpRewards,
+        );
+    }
+
+    #[test]
+    fn paused_combat_rewards_uses_continuation_serde_encoding() {
+        let serialized = serde_json::to_value(EndTurnStage::CombatRewards).unwrap();
+        assert!(serde_json::from_value::<u8>(serialized.clone()).is_err());
+        assert_eq!(serialized, serde_json::json!("combat_rewards"));
+        assert_eq!(
+            serde_json::from_value::<EndTurnStage>(serialized).unwrap(),
+            EndTurnStage::CombatRewards,
         );
     }
 

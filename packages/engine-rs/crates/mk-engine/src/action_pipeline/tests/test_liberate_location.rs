@@ -130,14 +130,20 @@ fn graveyard_partial_victory_discards_guard_and_summon_then_rewards_only_the_ret
     assert_eq!(hex.site.as_ref().unwrap().owner.as_ref(), Some(&player.id));
     assert!(hex.site.as_ref().unwrap().is_conquered);
     assert_eq!(player.reputation, 1);
+    assert!(player.pending.active.is_none());
+    assert!(player.pending.deferred.iter().any(|d| matches!(
+        d,
+        mk_types::pending::DeferredPending::Rewards(r) if matches!(r.front(), Some(SiteReward::Spell { count: 1 }))
+    )));
+    assert_eq!(result.events.iter().filter(|e| matches!(e, GameEvent::SiteConquered { player_id, site_type: SiteType::Graveyard } if player_id == &player.id)).count(), 1);
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
     assert!(matches!(
-        player.pending.active,
+        state.players[0].pending.active,
         Some(ActivePending::SiteRewardChoice {
             reward: SiteReward::Spell { count: 1 },
             ..
         })
     ));
-    assert_eq!(result.events.iter().filter(|e| matches!(e, GameEvent::SiteConquered { player_id, site_type: SiteType::Graveyard } if player_id == &player.id)).count(), 1);
 }
 
 #[test]
@@ -185,6 +191,8 @@ fn lazy_guards_require_full_batch_and_draw_once_even_at_x_space() {
     defeat_first(&mut state, &mut undo);
     end_phase(&mut state, &mut undo);
     assert_eq!(state.players[0].reputation, -6);
+    assert!(state.players[0].pending.active.is_none());
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
     assert!(
         matches!(&state.players[0].pending.active, Some(ActivePending::ArtifactSelection(a)) if a.keep_count == 1 && a.choices.len() == 2)
     );
@@ -422,6 +430,8 @@ fn compound_liberation_reward_promotes_every_choice_in_order() {
     enter(&mut state, &mut undo);
     defeat_first(&mut state, &mut undo);
     end_phase(&mut state, &mut undo);
+    assert!(state.players[0].pending.active.is_none());
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
     for _ in 0..7 {
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::ResolveCrystalRollColor { .. })

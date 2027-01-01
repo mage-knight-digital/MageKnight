@@ -1527,10 +1527,22 @@ fn burn_monastery_victory_queues_artifact() {
 
     win_burn_monastery_combat(&mut state, &mut undo);
 
-    // Artifact should have been auto-drawn from artifact deck to top of deed deck
     assert!(
-        state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
-        "Artifact reward should be drawn to player's deck"
+        !state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND)
+            && !state.players[0].hand.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
+        "Artifact reward must stay deferred until EndTurn"
+    );
+    assert!(state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        DeferredPending::Rewards(r) if matches!(r.front(), Some(SiteReward::Artifact { count: 1 }))
+    )));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    // Auto-granted to top of deck in CombatRewards, then drawn during end-of-turn draw-up.
+    assert!(
+        state.players[0].hand.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
+        "Artifact reward should be drawn at end of turn"
     );
 }
 
@@ -1930,6 +1942,7 @@ fn select_reward_enumerated_for_aa_offer() {
 #[test]
 fn promote_site_reward_pops_first_deferred() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].end_turn_step = EndTurnStage::CombatRewards;
     // Set up deferred rewards
     state.players[0].pending.deferred.push(DeferredPending::Rewards(
         [SiteReward::Spell { count: 1 }, SiteReward::AdvancedAction { count: 1 }].into(),
@@ -1952,6 +1965,25 @@ fn promote_site_reward_pops_first_deferred() {
         })
         .sum::<usize>();
     assert_eq!(deferred_count, 1);
+}
+
+#[test]
+fn promote_site_reward_skips_deferred_rewards_before_combat_rewards_stage() {
+    for stage in [EndTurnStage::Start, EndTurnStage::PrepareLevelUps] {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].end_turn_step = stage;
+        state.players[0].pending.deferred.push(DeferredPending::Rewards(
+            [SiteReward::Spell { count: 1 }].into(),
+        ));
+
+        promote_site_reward(&mut state, 0);
+
+        assert!(
+            state.players[0].pending.active.is_none(),
+            "DeferredPending::Rewards must not pop during {stage:?}"
+        );
+        assert_eq!(state.players[0].pending.deferred.len(), 1);
+    }
 }
 
 #[test]
@@ -2797,11 +2829,17 @@ fn ruins_combat_victory_queues_reward() {
     setup_ruins_combat(&mut state, &mut undo);
     win_ruins_combat(&mut state, &mut undo);
 
-    // enemy_green_brown_artifact → Artifact reward → drawn from artifact deck
-    // (Artifact is auto-granted, so check player deck)
-    let has_artifact = state.players[0].deck.iter()
+    assert!(
+        !state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND)
+            && !state.players[0].hand.iter().any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
+        "Artifact reward must stay deferred until EndTurn"
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    // Auto-granted to top of deck during CombatRewards, then drawn during draw-up.
+    let has_artifact = state.players[0].hand.iter()
         .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND);
-    assert!(has_artifact, "Should have received artifact reward");
+    assert!(has_artifact, "Should have received artifact reward at end of turn");
 }
 
 #[test]
@@ -3078,6 +3116,13 @@ fn ruins_victory_spell_reward_queues_deferred() {
     let rng_before_victory = state.rng;
     win_ruins_combat(&mut state, &mut undo);
 
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].crystals, Crystals::default());
+    assert_eq!(state.rng, rng_before_victory);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
     assert!(
         matches!(
             state.players[0].pending.active,
@@ -3098,6 +3143,7 @@ fn ruins_victory_spell_reward_queues_deferred() {
         "Compound Spell + Crystals4 must not consume RNG"
     );
 
+    let hand_before = state.players[0].hand.len();
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3113,7 +3159,11 @@ fn ruins_victory_spell_reward_queues_deferred() {
     .unwrap();
     assert!(state.players[0].pending.active.is_none());
     assert!(state.players[0].pending.deferred.is_empty());
-    assert_eq!(state.players[0].deck[0].as_str(), CARD_FIREBALL);
+    assert_eq!(
+        state.players[0].hand[hand_before].as_str(),
+        CARD_FIREBALL,
+        "Selected Spell must be placed on top of deck and drawn first during draw-up"
+    );
     assert_eq!(
         state.players[0].crystals,
         Crystals {
@@ -3153,6 +3203,9 @@ fn ruins_victory_crystal_reward_grants_crystals() {
     );
     let rng_before_victory = state.rng;
     win_ruins_combat(&mut state, &mut undo);
+    assert_eq!(state.players[0].crystals, Crystals::default());
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     assert_eq!(
         state.players[0].crystals,
@@ -3203,6 +3256,17 @@ fn ruins_victory_crystals4_caps_at_three_without_overflow_or_fame() {
     );
     let rng_before_victory = state.rng;
     win_ruins_combat(&mut state, &mut undo);
+    assert_eq!(
+        state.players[0].crystals,
+        Crystals {
+            red: 3,
+            blue: 2,
+            green: 0,
+            white: 3,
+        }
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     assert_eq!(
         state.players[0].crystals,
@@ -3269,7 +3333,7 @@ fn compound_crystal_roll_gold_then_all_basic_crystals_does_not_deadlock() {
         .expect("Should find a seed that rolls Gold");
     state.rng = mk_types::rng::RngState::new(gold_seed);
 
-    queue_site_reward(
+    defer_combat_reward(
         &mut state,
         0,
         SiteReward::Compound {
@@ -3279,6 +3343,10 @@ fn compound_crystal_roll_gold_then_all_basic_crystals_does_not_deadlock() {
             ],
         },
     );
+    state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     // CrystalRoll(1) rolled Gold and installed CrystalRollColorChoice; AllBasicCrystals
     // must remain deferred so green stays at 2 and the choice never deadlocks with 0 actions.
@@ -3349,6 +3417,11 @@ fn ruins_victory_compound_reward_processes_both() {
         vec![("gray", &format_enemy_token_id(ENEMY_WEREWOLF, 1)), ("white", "zealots_1")],
     );
     win_ruins_combat(&mut state, &mut undo);
+    assert!(state.players[0].pending.active.is_none());
+    assert!(!state.players[0].deck.iter().any(|c| c.as_str() == CARD_BANNER_OF_COURAGE));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     // Artifact is auto-granted → should be in player's deck
     let has_artifact = state.players[0].deck.iter()
@@ -6843,6 +6916,10 @@ fn spawning_grounds_victory_preserves_artifact_selection_when_crystal_roll_hits_
     let hex_after = state.map.hexes.get(&coord.key()).unwrap();
     assert!(hex_after.site.as_ref().unwrap().is_conquered);
     assert!(hex_after.enemies.is_empty());
+    assert!(state.players[0].pending.active.is_none());
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     // First pending must be ArtifactSelection (not overwritten by CrystalRollColorChoice!).
     assert!(
@@ -7073,8 +7150,12 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
 
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.players[0].pending.active.is_none());
 
-    // Select artifact -> 3 crystal rolls auto-resolve immediately!
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    // Select artifact -> 3 crystal rolls auto-resolve and card draw-up finishes turn!
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -7087,7 +7168,10 @@ fn spawning_grounds_conquered_cannot_reenter_and_grants_three_crystals_plus_arti
     )
     .unwrap();
 
-    assert_eq!(state.players[0].deck[0].as_str(), "ring_of_flame");
+    assert!(
+        state.players[0].hand.iter().any(|c| c.as_str() == "ring_of_flame"),
+        "Selected artifact should be drawn during end-of-turn draw-up"
+    );
     assert_eq!(state.decks.artifact_deck.last().unwrap().as_str(), CARD_BANNER_OF_COMMAND);
     assert!(state.players[0].pending.active.is_none());
 
@@ -11362,6 +11446,10 @@ fn burn_monastery_level_1_solo_conquest_seed_5_offers_two_artifacts() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch).unwrap();
     win_burn_monastery_combat(&mut state, &mut undo);
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.players[0].pending.active.is_none());
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     assert!(state.decks.artifact_deck_initialized);
     assert_eq!(
@@ -11401,6 +11489,9 @@ fn level_1_multiplayer_burn_monastery_initializes_artifact_deck_once() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch).unwrap();
     win_burn_monastery_combat(&mut state, &mut undo);
+    assert!(!state.decks.artifact_deck_initialized);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     assert!(state.decks.artifact_deck_initialized);
     assert_eq!(
@@ -11456,6 +11547,9 @@ fn level_1_multiplayer_tomb_and_ruins_offer_artifacts() {
         let epoch = state.action_epoch;
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
         win_burn_monastery_combat(&mut state, &mut undo);
+        assert!(state.players[0].pending.active.is_none());
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(matches!(
             state.players[0].pending.active,
@@ -11522,6 +11616,9 @@ fn level_1_multiplayer_tomb_and_ruins_offer_artifacts() {
         let epoch = state.action_epoch;
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
         win_burn_monastery_combat(&mut state, &mut undo);
+        assert!(!state.decks.artifact_deck_initialized);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(state.decks.artifact_deck_initialized);
         assert_eq!(
@@ -11749,6 +11846,10 @@ fn two_artifact_ruins_reward_offers_draw_3_keep_2_single_draft() {
 
     let mut undo = UndoStack::new();
     win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.players[0].pending.active.is_none());
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
     assert!(state.decks.artifact_deck_initialized);
     assert_eq!(
@@ -11813,10 +11914,13 @@ fn two_artifact_ruins_reward_allows_either_order_and_preserves_fourth_card() {
             CardId::from(CARD_BANNER_OF_COMMAND),
             CardId::from(CARD_GOLDEN_GRAIL),
         ];
-        let deck_before = state.players[0].deck.len();
+        let hand_before = state.players[0].hand.len();
 
         let mut undo = UndoStack::new();
         win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+        assert!(state.players[0].pending.active.is_none());
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert_eq!(
             state.decks.artifact_deck,
@@ -11885,9 +11989,10 @@ fn two_artifact_ruins_reward_allows_either_order_and_preserves_fourth_card() {
 
         assert!(state.players[0].pending.active.is_none());
         assert!(state.players[0].pending.deferred.is_empty());
-        assert_eq!(state.players[0].deck.len(), deck_before + 2);
-        assert_eq!(state.players[0].deck[0].as_str(), second);
-        assert_eq!(state.players[0].deck[1].as_str(), first);
+        // Both picks were placed on top of deck ([second, first]) and then drawn during draw-up.
+        assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
+        assert_eq!(state.players[0].hand[hand_before].as_str(), second);
+        assert_eq!(state.players[0].hand[hand_before + 1].as_str(), first);
         assert_eq!(
             state.decks.artifact_deck,
             vec![CardId::from(CARD_GOLDEN_GRAIL), CardId::from(bottomed)],
@@ -11908,20 +12013,23 @@ fn two_artifact_ruins_reward_handles_small_and_exhausted_decks() {
             CardId::from(CARD_RUBY_RING),
             CardId::from(CARD_HORN_OF_WRATH),
         ];
-        let deck_before = state.players[0].deck.len();
 
         let mut undo = UndoStack::new();
         win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(state.decks.artifact_deck.len(), 2);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(state.players[0].pending.active.is_none());
         assert!(state.players[0].pending.deferred.is_empty());
         assert!(state.decks.artifact_deck.is_empty());
-        assert_eq!(state.players[0].deck.len(), deck_before + 2);
+        assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
         assert!(
-            state.players[0].deck[..2]
+            state.players[0].hand
                 .iter()
                 .any(|c| c.as_str() == CARD_RUBY_RING)
-                && state.players[0].deck[..2]
+                && state.players[0].hand
                     .iter()
                     .any(|c| c.as_str() == CARD_HORN_OF_WRATH)
         );
@@ -11932,16 +12040,18 @@ fn two_artifact_ruins_reward_handles_small_and_exhausted_decks() {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.decks.artifact_deck_initialized = true;
         state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
-        let deck_before = state.players[0].deck.len();
 
         let mut undo = UndoStack::new();
         win_ruins_token(&mut state, &mut undo, RUINS_TWO_ARTIFACT);
+        assert_eq!(state.decks.artifact_deck.len(), 1);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(state.players[0].pending.active.is_none());
         assert!(state.players[0].pending.deferred.is_empty());
         assert!(state.decks.artifact_deck.is_empty());
-        assert_eq!(state.players[0].deck.len(), deck_before + 1);
-        assert_eq!(state.players[0].deck[0].as_str(), CARD_RUBY_RING);
+        assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
+        assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_RUBY_RING));
     }
 
     // Exhausted deck: skips cleanly without re-initializing or touching RNG.
@@ -11950,6 +12060,7 @@ fn two_artifact_ruins_reward_handles_small_and_exhausted_decks() {
         state.decks.artifact_deck_initialized = true;
         state.decks.artifact_deck.clear();
         let deck_before = state.players[0].deck.len();
+        let hand_before = state.players[0].hand.len();
 
         let mut undo = UndoStack::new();
         let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
@@ -11964,11 +12075,16 @@ fn two_artifact_ruins_reward_handles_small_and_exhausted_decks() {
         apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
         let rng_before_win = state.rng;
         win_burn_monastery_combat(&mut state, &mut undo);
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(state.players[0].pending.active.is_none());
         assert!(state.players[0].pending.deferred.is_empty());
         assert!(state.decks.artifact_deck.is_empty());
-        assert_eq!(state.players[0].deck.len(), deck_before);
+        assert_eq!(
+            state.players[0].deck.len() + state.players[0].hand.len(),
+            deck_before + hand_before
+        );
         assert_eq!(state.rng, rng_before_win);
     }
 }
@@ -11989,6 +12105,9 @@ fn single_and_mixed_artifact_ruins_rewards_keep_draw_2_keep_1() {
 
         let mut undo = UndoStack::new();
         win_ruins_token(&mut state, &mut undo, RUINS_SINGLE_ARTIFACT);
+        assert!(state.players[0].pending.active.is_none());
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert!(state.players[0].pending.deferred.is_empty());
         assert_eq!(
@@ -12020,6 +12139,9 @@ fn single_and_mixed_artifact_ruins_rewards_keep_draw_2_keep_1() {
 
         let mut undo = UndoStack::new();
         win_ruins_token(&mut state, &mut undo, RUINS_ARTIFACT_SPELL);
+        assert!(state.players[0].pending.active.is_none());
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
 
         assert_eq!(state.players[0].pending.deferred.len(), 1);
         match &state.players[0].pending.active {
@@ -12058,4 +12180,798 @@ fn single_and_mixed_artifact_ruins_rewards_keep_draw_2_keep_1() {
         ));
     }
 }
+
+const RUINS_UNIT_GREEN_VIOLET: &str = "enemy_green_violet_artifact";
+
+fn add_player_unit(state: &mut GameState, instance_id: &str, unit_id: &str) {
+    let level = mk_data::units::get_unit(unit_id).map(|u| u.level).unwrap_or(1);
+    state.players[0].units.push(mk_types::state::PlayerUnit {
+        instance_id: mk_types::ids::UnitInstanceId::from(instance_id),
+        unit_id: mk_types::ids::UnitId::from(unit_id),
+        level,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+}
+
+#[test]
+fn ruins_unit_reward_defers_until_end_turn_so_level_5_command_token_applies() {
+    use mk_data::enemies::ENEMY_IRONCLADS;
+    use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS};
+
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        8462,
+        Hero::Tovak,
+        mk_data::scenarios::solo_conquest(),
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let stats_l4 = mk_data::levels::get_level_stats(4);
+    state.players[0].level = 4;
+    state.players[0].armor = stats_l4.armor;
+    state.players[0].hand_limit = stats_l4.hand_limit;
+    state.players[0].command_tokens = stats_l4.command_slots;
+    state.players[0].fame = 15;
+    state.players[0].units.clear();
+    add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+    add_player_unit(&mut state, "u2", UNIT_FORESTERS);
+    state.offers.units = vec![
+        mk_types::ids::UnitId::from(UNIT_SCOUTS),
+        mk_types::ids::UnitId::from(UNIT_THUGS),
+    ];
+
+    let mut undo = UndoStack::new();
+    let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+    state.map.hexes.get_mut(&coord.key()).unwrap().ruins_token =
+        Some(mk_types::state::RuinsToken {
+            token_id: mk_types::ids::RuinsTokenId::from(RUINS_UNIT_GREEN_VIOLET),
+            is_revealed: true,
+        });
+    state.enemy_tokens.green_draw = vec![format_enemy_token_id(ENEMY_IRONCLADS, 1).into()];
+    state.enemy_tokens.violet_draw = vec![format_enemy_token_id(ENEMY_MONKS, 1).into()];
+    state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+    let enemy_ids: Vec<CombatInstanceId> = state
+        .combat
+        .as_ref()
+        .unwrap()
+        .enemies
+        .iter()
+        .map(|e| e.instance_id.clone())
+        .collect();
+    assert_eq!(enemy_ids.len(), 2);
+    state.players[0].combat_accumulator.attack.siege = 20;
+    state.players[0].combat_accumulator.attack.siege_elements.fire = 20;
+    state.combat.as_mut().unwrap().declared_attack_targets = Some(enemy_ids);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Siege);
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Fame is awarded immediately (15 -> 23), crossing level 5 (threshold 21),
+    // while the Unit reward must wait until EndTurn.
+    assert_eq!(state.players[0].fame, 23);
+    assert_eq!(state.players[0].level, 4);
+    assert_eq!(state.players[0].command_tokens, 2);
+    assert!(
+        state.players[0].pending.active.is_none(),
+        "Combat Unit reward must be deferred until EndTurn, not activated mid-turn"
+    );
+    assert_eq!(state.players[0].units.len(), 2);
+    assert!(state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        DeferredPending::Rewards(rewards) if rewards.len() == 1 && matches!(rewards[0], SiteReward::Unit)
+    )));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.players[0].level, 5);
+    assert_eq!(state.players[0].command_tokens, 3);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::Unit,
+            ..
+        })
+    ));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::SelectReward { unit_id: Some(uid), .. } if uid.as_str() == UNIT_SCOUTS
+        )),
+        "Level 5 Command token must allow taking the rewarded Unit without disbanding"
+    );
+    assert!(
+        !legal
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::DisbandUnitForReward { .. })),
+        "Must not require disbanding when level 5 opened a Command slot"
+    );
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(UNIT_SCOUTS),
+            reward_index: 0,
+            unit_id: Some(mk_types::ids::UnitId::from(UNIT_SCOUTS)),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 3);
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn ruins_unit_reward_without_level_up_still_requires_disband_or_forfeit() {
+    use mk_data::units::{UNIT_FORESTERS, UNIT_PEASANTS, UNIT_SCOUTS, UNIT_THUGS};
+
+    for use_disband in [false, true] {
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_MARCH, CARD_MARCH]);
+        let stats_l2 = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].armor = stats_l2.armor;
+        state.players[0].hand_limit = stats_l2.hand_limit;
+        state.players[0].command_tokens = stats_l2.command_slots;
+        state.players[0].fame = 6;
+        state.players[0].units.clear();
+        add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+        state.offers.units = vec![
+            mk_types::ids::UnitId::from(UNIT_SCOUTS),
+            mk_types::ids::UnitId::from(UNIT_THUGS),
+            mk_types::ids::UnitId::from(UNIT_FORESTERS),
+        ];
+
+        // +1 Fame (6 -> 7, still below level 3 threshold 8) + deferred Unit reward.
+        let mut undo = UndoStack::new();
+        defer_combat_reward(
+            &mut state,
+            0,
+            SiteReward::Compound {
+                rewards: vec![SiteReward::Fame { amount: 1 }, SiteReward::Unit],
+            },
+        );
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+        assert_eq!(state.players[0].fame, 7);
+        assert_eq!(state.players[0].level, 2);
+        assert!(state.players[0].pending.active.is_none());
+
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].command_tokens, 1);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::SelectReward { .. })),
+            "Without a new Command token, SelectReward must NOT be offered at 1/1 capacity"
+        );
+        assert!(
+            legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DisbandUnitForReward { .. }))
+        );
+        assert!(
+            legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::ForfeitUnitReward))
+        );
+
+        let epoch = state.action_epoch;
+        if use_disband {
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::DisbandUnitForReward {
+                    unit_instance_id: mk_types::ids::UnitInstanceId::from("u1"),
+                    reward_unit_id: mk_types::ids::UnitId::from(UNIT_SCOUTS),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].units.len(), 1);
+            assert_eq!(state.players[0].units[0].unit_id.as_str(), UNIT_SCOUTS);
+        } else {
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ForfeitUnitReward, epoch)
+                .unwrap();
+            assert_eq!(state.players[0].units.len(), 1);
+            assert_eq!(state.players[0].units[0].unit_id.as_str(), UNIT_PEASANTS);
+        }
+        assert!(state.players[0].pending.active.is_none());
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    }
+}
+
+#[test]
+fn combat_artifact_reward_cannot_be_drawn_same_turn_by_tranquility() {
+    use mk_data::cards::{CARD_HORN_OF_WRATH, CARD_RUBY_RING, CARD_STAMINA, CARD_TRANQUILITY};
+
+    let mut state = setup_playing_game(vec![CARD_TRANQUILITY]);
+    state.players[0].deck = vec![CardId::from(CARD_STAMINA), CardId::from(CARD_MARCH)];
+    state.decks.artifact_deck_initialized = true;
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_RUBY_RING),
+        CardId::from(CARD_HORN_OF_WRATH),
+        CardId::from(CARD_BANNER_OF_COMMAND),
+    ];
+
+    let mut undo = UndoStack::new();
+    win_ruins_token(&mut state, &mut undo, RUINS_SINGLE_ARTIFACT);
+
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.decks.artifact_deck.len(), 3);
+    assert_eq!(state.players[0].deck[0].as_str(), CARD_STAMINA);
+
+    // Play Tranquility basic (auto-selects Draw 1 with no wounds) on the same turn after winning Ruins.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TRANQUILITY),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+
+    // Must draw pre-existing Stamina, NOT an Artifact.
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_STAMINA)]);
+    assert!(
+        !state
+            .players[0]
+            .deck
+            .iter()
+            .any(|c| c.as_str() == CARD_RUBY_RING || c.as_str() == CARD_HORN_OF_WRATH)
+    );
+
+    // EndTurn opens ArtifactSelection; picking Ruby Ring places it on top of deck and draws it.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::ArtifactSelection(_))
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectArtifact {
+            card_id: CardId::from(CARD_RUBY_RING),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(
+        state
+            .players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_RUBY_RING),
+        "Earned Artifact must be drawn during end-of-turn draw-up"
+    );
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn mixed_artifact_and_unit_rewards_with_multi_level_crossing_resolve_in_order() {
+    use mk_data::cards::{CARD_HORN_OF_WRATH, CARD_RUBY_RING};
+    use mk_data::units::{UNIT_PEASANTS, UNIT_SCOUTS};
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.scenario_config.skills_enabled = true;
+    state.decks.artifact_deck_initialized = true;
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_RUBY_RING),
+        CardId::from(CARD_HORN_OF_WRATH),
+        CardId::from(CARD_BANNER_OF_COMMAND),
+    ];
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+    state.players[0].remaining_hero_skills = vec![
+        SkillId::from(mk_data::skills::SKILL_ARYTHEA_DARK_PATHS),
+        SkillId::from(mk_data::skills::SKILL_ARYTHEA_BURNING_POWER),
+    ];
+    let stats_l2 = mk_data::levels::get_level_stats(2);
+    state.players[0].level = 2;
+    state.players[0].command_tokens = stats_l2.command_slots;
+    state.players[0].fame = 7;
+    state.players[0].units.clear();
+    add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+
+    // Cross level 3 (threshold 8, +1 Command token) and level 4 (threshold 14, skill+AA).
+    defer_combat_reward(
+        &mut state,
+        0,
+        SiteReward::Compound {
+            rewards: vec![
+                SiteReward::Fame { amount: 8 },
+                SiteReward::Artifact { count: 1 },
+                SiteReward::Unit,
+            ],
+        },
+    );
+    state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.players[0].level, 4);
+    assert_eq!(state.players[0].command_tokens, 2);
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::CombatRewards);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::ArtifactSelection(_))
+    ));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectArtifact {
+            card_id: CardId::from(CARD_RUBY_RING),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::Unit,
+            ..
+        })
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(UNIT_SCOUTS),
+            reward_index: 0,
+            unit_id: Some(mk_types::ids::UnitId::from(UNIT_SCOUTS)),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // After CombatRewards finishes, LevelUpRewards for level 4 activates before card draw-up.
+    assert_eq!(state.players[0].units.len(), 2);
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+    assert!(
+        !state
+            .players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_RUBY_RING),
+        "Draw-up must wait until LevelUpRewards finishes"
+    );
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::LevelUpReward(_))
+    ));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpAdvancedAction {
+            advanced_action_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    assert!(
+        state
+            .players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == CARD_RUBY_RING)
+    );
+}
+
+#[test]
+fn crystal_roll_black_die_level_up_applies_before_unit_reward_and_clears_overflow_mana() {
+    use mk_data::units::{UNIT_PEASANTS, UNIT_SCOUTS};
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let stats_l2 = mk_data::levels::get_level_stats(2);
+    state.players[0].level = 2;
+    state.players[0].command_tokens = stats_l2.command_slots;
+    state.players[0].fame = 7; // 1 Fame away from level 3 (threshold 8, 2 Command tokens).
+    state.players[0].crystals.red = crate::mana::MAX_CRYSTALS_PER_COLOR;
+    state.players[0].units.clear();
+    add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+    state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)];
+
+    // Find a seed whose rolls are Gold (4), Red (0, automatic overflow), then Black (5, +1 Fame).
+    let gold_red_black = (0..10_000u32)
+        .find(|&seed| {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            rng.next_int(0, 5) == 4 && rng.next_int(0, 5) == 0 && rng.next_int(0, 5) == 5
+        })
+        .expect("should find seed rolling Gold, Red, Black");
+    state.rng = mk_types::rng::RngState::new(gold_red_black);
+
+    defer_combat_reward(
+        &mut state,
+        0,
+        SiteReward::Compound {
+            rewards: vec![SiteReward::CrystalRoll { count: 3 }, SiteReward::Unit],
+        },
+    );
+    state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::CrystalRollColorChoice { remaining_rolls: 2 })
+    ));
+
+    // Pick uncapped Blue through legal enumeration; automatic Red roll creates overflow in
+    // pure_mana and automatic Black roll crosses level 3 before Unit choice opens.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ResolveCrystalRollColor {
+                color: BasicManaColor::Blue
+            }
+        )
+    });
+    assert_eq!(state.players[0].crystals.blue, 1);
+    assert!(
+        state
+            .players[0]
+            .pure_mana
+            .iter()
+            .any(|t| t.color == ManaColor::Red),
+        "Automatic Red roll at cap must produce overflow token before Unit choice"
+    );
+    assert_eq!(state.players[0].fame, 8);
+    assert_eq!(state.players[0].level, 3);
+    assert_eq!(state.players[0].command_tokens, 2);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::Unit,
+            ..
+        })
+    ));
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::SelectReward {
+                unit_id: Some(uid),
+                ..
+            } if uid.as_str() == UNIT_SCOUTS
+        )
+    });
+
+    assert_eq!(state.players[0].units.len(), 2);
+    assert!(
+        state.players[0].pure_mana.is_empty(),
+        "Overflow mana token gained during CombatRewards must not leak into the next turn"
+    );
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn crystal_roll_black_first_level_up_applies_before_unit_reward_and_finishes_level_up() {
+    use mk_data::units::{UNIT_PEASANTS, UNIT_SCOUTS};
+
+    let black_seed = (0..1000u32)
+        .find(|&seed| mk_types::rng::RngState::new(seed).next_int(0, 5) == 5)
+        .expect("should find seed rolling Black first");
+
+    // 1. Black roll (no Gold pause) followed immediately by Unit reward unlocks Command slot first.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let stats_l2 = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].command_tokens = stats_l2.command_slots;
+        state.players[0].fame = 7; // 1 Fame below level 3 (threshold 8, 2 Command tokens).
+        state.players[0].units.clear();
+        add_player_unit(&mut state, "u1", UNIT_PEASANTS);
+        state.offers.units = vec![mk_types::ids::UnitId::from(UNIT_SCOUTS)];
+        state.rng = mk_types::rng::RngState::new(black_seed);
+
+        defer_combat_reward(
+            &mut state,
+            0,
+            SiteReward::Compound {
+                rewards: vec![SiteReward::CrystalRoll { count: 1 }, SiteReward::Unit],
+            },
+        );
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].command_tokens, 2);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::SelectReward { unit_id: Some(uid), .. } if uid.as_str() == UNIT_SCOUTS
+            )),
+            "Black-first roll crossing level 3 must unlock direct Unit recruitment without disband"
+        );
+        assert!(
+            !legal
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::DisbandUnitForReward { .. }))
+        );
+    }
+
+    // 2. Black-only roll (no following choice) crossing level 4 still triggers LevelUpRewards.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.skills_enabled = true;
+        state.players[0].level = 3;
+        state.players[0].fame = 13; // 1 Fame below level 4 (threshold 14, skill + AA).
+        state.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+        state.players[0].remaining_hero_skills = vec![
+            SkillId::from(mk_data::skills::SKILL_ARYTHEA_DARK_PATHS),
+            SkillId::from(mk_data::skills::SKILL_ARYTHEA_BURNING_POWER),
+        ];
+        state.rng = mk_types::rng::RngState::new(black_seed);
+
+        defer_combat_reward(&mut state, 0, SiteReward::CrystalRoll { count: 1 });
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+        assert_eq!(state.players[0].fame, 14);
+        assert_eq!(state.players[0].level, 4);
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(_))
+        ));
+    }
+}
+
+#[test]
+fn multi_combat_turn_coalesces_rewards_into_single_fifo_deferred_entry() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.offers.spells = vec![CardId::from(CARD_FIREBALL)];
+    state.offers.advanced_actions = vec![CardId::from(CARD_MARCH)];
+
+    defer_combat_reward(&mut state, 0, SiteReward::Spell { count: 1 });
+    defer_combat_reward(&mut state, 0, SiteReward::AdvancedAction { count: 1 });
+    state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+
+    assert_eq!(state.players[0].pending.deferred.len(), 1);
+    match &state.players[0].pending.deferred[0] {
+        DeferredPending::Rewards(r) => assert_eq!(r.len(), 2),
+        other => panic!("Expected single coalesced DeferredPending::Rewards, got {:?}", other),
+    }
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::Spell { count: 1 },
+            ..
+        })
+    ));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(CARD_FIREBALL),
+            reward_index: 0,
+            unit_id: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::SiteRewardChoice {
+            reward: SiteReward::AdvancedAction { count: 1 },
+            ..
+        })
+    ));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectReward {
+            card_id: CardId::from(CARD_MARCH),
+            reward_index: 0,
+            unit_id: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+}
+
+#[test]
+fn banner_of_protection_steady_tempo_and_time_bending_order_with_combat_rewards() {
+    use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_STEADY_TEMPO};
+
+    // 1. Banner of Protection removes turn wounds before CombatRewards runs,
+    //    and Steady Tempo places itself on deck before CombatRewards puts Artifact on top.
+    {
+        let mut state = setup_playing_game(vec![CARD_WOUND]);
+        state.players[0].play_area = vec![CardId::from(CARD_STEADY_TEMPO)];
+        state.players[0].scheduled_card_effects.push(
+            mk_types::effect::ScheduledCardEffect {
+                source_card_id: CardId::from(CARD_STEADY_TEMPO),
+                effect: mk_types::effect::CardEndTurnEffect::OfferDeckPlacement {
+                    destination: mk_types::effect::CardDeckPosition::Top,
+                    requires_non_empty_deck: false,
+                },
+            },
+        );
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        state.players[0].wounds_received_this_turn.hand = 1;
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+        defer_combat_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CardEndTurnEffect(_))
+        ));
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: mk_types::legal_action::CardEndTurnDecision::Accept,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::BannerProtectionChoice)
+        ));
+        assert!(
+            state
+                .players[0]
+                .pending
+                .deferred
+                .iter()
+                .any(|d| matches!(d, DeferredPending::Rewards(_))),
+            "Combat reward must still be waiting while Banner of Protection resolves"
+        );
+
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveBannerProtection { remove_all: true },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+        assert!(
+            !state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+            "Banner of Protection must remove wound before turn completes"
+        );
+        // Artifact went on top of Steady Tempo; both drawn first before remaining deck cards.
+        assert_eq!(state.players[0].hand.len(), state.players[0].hand_limit as usize);
+        assert_eq!(
+            &state.players[0].hand[..2],
+            &[
+                CardId::from(CARD_BANNER_OF_PROTECTION),
+                CardId::from(CARD_STEADY_TEMPO),
+            ]
+        );
+    }
+
+    // 2. Time Bending still grants combat rewards onto deck before the extra turn begins.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].deck = vec![CardId::from(CARD_WOUND)];
+        state.players[0].flags.insert(PlayerFlags::HAS_COMBATTED_THIS_TURN);
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("tb_mod"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::RuleOverride {
+                rule: mk_types::modifier::RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+        state.decks.artifact_deck_initialized = true;
+        state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+        defer_combat_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+        assert_eq!(
+            state.players[0].deck[0].as_str(),
+            CARD_BANNER_OF_COMMAND,
+            "Time Bending must grant combat Artifact reward onto deck before the extra turn starts"
+        );
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    }
+}
+
+
 
