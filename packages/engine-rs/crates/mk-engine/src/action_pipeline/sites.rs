@@ -456,13 +456,7 @@ pub(super) fn apply_heal_unit_at_site(
 
     // Hook: Golden Grail basic — fame for healing points spent from card pool
     if plan.pool_used > 0 {
-        let fame_bonus = crate::effect_queue::consume_golden_grail_fame(
-            &mut state.active_modifiers,
-            plan.pool_used,
-        );
-        if fame_bonus > 0 {
-            crate::fame::award_fame(state, player_idx, fame_bonus);
-        }
+        crate::effect_queue::apply_golden_grail_fame(state, player_idx, plan.pool_used);
     }
 
     Ok(ApplyResult {
@@ -503,11 +497,7 @@ pub(super) fn apply_spend_healing_on_hero(
 
     // Hook: Golden Grail basic (fame) & powered (draw 1 per healed hand wound;
     // sets undo checkpoint only when a card is actually drawn).
-    let fame_bonus =
-        crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, healed);
-    if fame_bonus > 0 {
-        crate::fame::award_fame(state, player_idx, fame_bonus);
-    }
+    crate::effect_queue::apply_golden_grail_fame(state, player_idx, healed);
     crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
         state,
         player_idx,
@@ -564,11 +554,7 @@ pub(super) fn apply_spend_healing_on_unit(
     }
 
     // Hook: Golden Grail basic — fame for healing points spent from card pool
-    let fame_bonus =
-        crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, needed_hp);
-    if fame_bonus > 0 {
-        crate::fame::award_fame(state, player_idx, fame_bonus);
-    }
+    crate::effect_queue::apply_golden_grail_fame(state, player_idx, needed_hp);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

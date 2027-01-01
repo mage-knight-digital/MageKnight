@@ -482,10 +482,7 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
     // Hook: Golden Grail modifiers
     if healed > 0 {
         // GoldenGrailFameTracking: +1 fame per wound healed (up to remaining limit)
-        let fame_bonus = consume_golden_grail_fame(&mut state.active_modifiers, healed);
-        if fame_bonus > 0 {
-            crate::fame::award_fame(state, player_idx, fame_bonus);
-        }
+        apply_golden_grail_fame(state, player_idx, healed);
 
         // GoldenGrailDrawOnHeal: draw 1 card per wound healed
         if has_golden_grail_draw_on_heal(&state.active_modifiers, &state.players[player_idx].id) {
@@ -496,32 +493,55 @@ pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amoun
     ResolveResult::Applied
 }
 
-/// Consume GoldenGrailFameTracking modifier, awarding fame and decrementing the tracker.
-pub(crate) fn consume_golden_grail_fame(
+/// Consume GoldenGrailFameTracking modifiers applicable to `player_id` and return total fame awarded.
+fn consume_golden_grail_fame(
     modifiers: &mut Vec<ActiveModifier>,
+    player_id: &mk_types::ids::PlayerId,
     healed: u32,
 ) -> u32 {
-    let mod_idx = modifiers.iter().position(|m| {
-        matches!(&m.effect, ModifierEffect::GoldenGrailFameTracking { .. })
-    });
-
-    let Some(idx) = mod_idx else { return 0 };
-
-    let remaining = match &modifiers[idx].effect {
-        ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } => *remaining_healing_points,
-        _ => return 0,
-    };
-
-    let fame_awarded = healed.min(remaining);
-    let new_remaining = remaining - fame_awarded;
-
-    if new_remaining == 0 {
-        modifiers.remove(idx);
-    } else if let ModifierEffect::GoldenGrailFameTracking { ref mut remaining_healing_points } = modifiers[idx].effect {
-        *remaining_healing_points = new_remaining;
+    if healed == 0 {
+        return 0;
     }
+    let mut remaining_healed = healed;
+    let mut total_fame = 0;
+    while remaining_healed > 0 {
+        let mod_idx = modifiers.iter().position(|m| {
+            crate::modifiers::modifier_applies_to_player(m, player_id)
+                && matches!(&m.effect, ModifierEffect::GoldenGrailFameTracking { .. })
+        });
+        let Some(idx) = mod_idx else { break };
+        let remaining = match &modifiers[idx].effect {
+            ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points,
+            } => *remaining_healing_points,
+            _ => break,
+        };
+        let fame_awarded = remaining_healed.min(remaining);
+        let new_remaining = remaining - fame_awarded;
+        total_fame += fame_awarded;
+        remaining_healed -= fame_awarded;
+        if new_remaining == 0 {
+            modifiers.remove(idx);
+        } else if let ModifierEffect::GoldenGrailFameTracking {
+            ref mut remaining_healing_points,
+        } = modifiers[idx].effect
+        {
+            *remaining_healing_points = new_remaining;
+        }
+    }
+    total_fame
+}
 
-    fame_awarded
+/// Consume active `GoldenGrailFameTracking` modifiers for `player_idx` and award Fame.
+pub(crate) fn apply_golden_grail_fame(state: &mut GameState, player_idx: usize, amount: u32) {
+    if amount == 0 {
+        return;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    let fame_bonus = consume_golden_grail_fame(&mut state.active_modifiers, &player_id, amount);
+    if fame_bonus > 0 {
+        crate::fame::award_fame(state, player_idx, fame_bonus);
+    }
 }
 
 /// Check if GoldenGrailDrawOnHeal modifier is active for the given player.

@@ -512,7 +512,13 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             EffectMode::Basic => "Circlet of Proficiency: Choose a skill to use",
             EffectMode::Powered => "Circlet of Proficiency: Choose a skill to gain",
         }),
-        ActivePending::ArtifactSelection(_) => Cow::Borrowed("Select artifact to keep"),
+        ActivePending::ArtifactSelection(sel) => {
+            if sel.keep_count <= 1 {
+                Cow::Borrowed("Select artifact to keep")
+            } else {
+                Cow::Owned(format!("Select {} artifacts to keep", sel.keep_count))
+            }
+        }
         ActivePending::CrystalRollColorChoice { .. } => Cow::Borrowed("Choose crystal color"),
         ActivePending::CrystalChoice { remaining } => {
             Cow::Owned(format!("Choose crystal color ({remaining} remaining)"))

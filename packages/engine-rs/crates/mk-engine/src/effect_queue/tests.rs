@@ -10003,6 +10003,62 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     }
 
     #[test]
+    fn golden_grail_fame_tracking_scoped_to_owner_player() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[1].hand.push(CardId::from(CARD_WOUND));
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("gg_p0_only"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points: 2,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id,
+        });
+
+        let p0_initial_fame = state.players[0].fame;
+        let p1_initial_fame = state.players[1].fame;
+
+        // Player 1 healing must not gain Fame or consume player 0's tracker.
+        let mut q1 = EffectQueue::new();
+        q1.push(CardEffect::GainHealing { amount: 1 }, None);
+        q1.drain(&mut state, 1);
+
+        assert_eq!(state.players[1].fame, p1_initial_fame);
+        let remaining_after_p1 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p1, Some(2));
+
+        // Player 0 healing consumes 1 point from their own tracker and awards +1 Fame.
+        let mut q0 = EffectQueue::new();
+        q0.push(CardEffect::GainHealing { amount: 1 }, None);
+        q0.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].fame, p0_initial_fame + 1);
+        let remaining_after_p0 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p0, Some(1));
+    }
+
+    #[test]
     fn golden_grail_draw_on_heal_draws_cards() {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
