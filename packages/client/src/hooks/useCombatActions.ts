@@ -7,8 +7,13 @@
  */
 
 import { useMemo } from "react";
-import { ACTION_RESOLVE_ATTACK, ACTION_SUBSET_CONFIRM } from "../rust/types";
+import {
+  ACTION_RESOLVE_ATTACK,
+  ACTION_SUBSET_CONFIRM,
+  PENDING_KIND_ATTACK_TARGETS,
+} from "../rust/types";
 import { useGame } from "./useGame";
+import { useMyPlayer } from "./useMyPlayer";
 import {
   extractBlockActions,
   extractCumbersomeActions,
@@ -75,12 +80,15 @@ export interface CombatActions {
 
 export function useCombatActions(): CombatActions {
   const { legalActions, state } = useGame();
+  const myPlayer = useMyPlayer();
+  const pendingKind = myPlayer?.pending?.kind ?? null;
 
   return useMemo(() => {
     const turnOpts = extractTurnOptions(legalActions);
 
     const subsetSelectOptions = extractSubsetSelectOptions(legalActions);
     const subsetConfirmAction = findAction(legalActions, ACTION_SUBSET_CONFIRM);
+    const isTargetSubset = pendingKind === null || pendingKind === PENDING_KIND_ATTACK_TARGETS;
 
     const combat = state?.combat;
     const declaredTargets = combat?.declaredAttackTargets ?? null;
@@ -101,7 +109,7 @@ export function useCombatActions(): CombatActions {
 
       convertMoveToAttack: extractConvertMoveToAttack(legalActions),
 
-      isSelectingTargets: subsetSelectOptions.length > 0 || hasAction(legalActions, ACTION_SUBSET_CONFIRM),
+      isSelectingTargets: isTargetSubset && (subsetSelectOptions.length > 0 || hasAction(legalActions, ACTION_SUBSET_CONFIRM)),
       subsetSelectOptions,
       subsetConfirmAction,
 
@@ -116,5 +124,5 @@ export function useCombatActions(): CombatActions {
       damageToUnitOptions: extractDamageToUnitOptions(legalActions),
       thugsDamagePayment: extractThugsDamagePayment(legalActions),
     };
-  }, [legalActions, state?.combat]);
+  }, [legalActions, state?.combat, pendingKind]);
 }

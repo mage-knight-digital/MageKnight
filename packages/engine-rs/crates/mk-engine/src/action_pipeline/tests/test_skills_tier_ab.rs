@@ -1774,12 +1774,14 @@ fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             &LegalAction::RecruitUnit {
                 unit_id: UnitId::from(UNIT_FORESTERS),
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
         ],
         "With both normal and Bonds slots open, enumeration must emit normal then Bonds"
@@ -1811,6 +1813,7 @@ fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }],
         "2nd recruited unit must not receive -5 discount while Bonds slot is occupied"
     );
@@ -1902,6 +1905,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
         offer_index: 0,
         influence_cost: 5,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&normal_foresters));
     apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal.epoch).unwrap();
@@ -1919,6 +1923,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
         offer_index: 0,
         influence_cost: 0,
         use_bonds_of_loyalty: true,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&bonds_peasants));
     apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
@@ -1944,6 +1949,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
             offer_index: 0,
             influence_cost: 5,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }]
     );
 
@@ -1978,6 +1984,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             }]
         );
         let before_undo_depth = undo.depth();
@@ -1990,6 +1997,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             legal.epoch,
         );
@@ -2020,6 +2028,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             }]
         );
         let before_undo_depth = undo.depth();
@@ -2032,6 +2041,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             legal.epoch,
         );
@@ -2064,12 +2074,14 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
                 &LegalAction::RecruitUnit {
                     unit_id: UnitId::from(UNIT_THUGS),
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: true,
+                    discount_reputation_penalty: 0,
                 },
             ],
             "Both normal and Bonds slots must be offered even when normal_cost == bonds_cost == 0"
@@ -2110,6 +2122,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2126,6 +2139,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2144,6 +2158,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2170,6 +2185,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -4793,7 +4809,7 @@ fn puppet_master_attack_respects_modifiers_and_phase_gating() {
     activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
     assert_eq!(describe_active_pending(&state, 0).options[0].label, "2 ColdFire Attack");
     resolve_choice(&mut state, &mut undo, 0);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 0);
     assert_eq!(state.players[0].combat_accumulator.attack.siege_elements.cold_fire, 2);
 
     // DoublePhysicalAttacks doubles physical attack from Puppet Master during resolution.
@@ -4979,12 +4995,14 @@ fn puppet_master_cooldown_and_mysterious_box_keepable_gating() {
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
 
-    // Unrevealed Mysterious Box with non-empty artifact offer and Puppet Master in common skills
+    // Unrevealed Mysterious Box with non-empty artifact deck and Puppet Master in common skills
     // records keepable without inspecting hidden artifact order.
     let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_PUPPET_MASTER)];
-    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.decks.artifact_deck_initialized = true;
     state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX)];
     let t3 = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
     crate::combat::execute_enter_combat(
@@ -4999,11 +5017,13 @@ fn puppet_master_cooldown_and_mysterious_box_keepable_gating() {
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
 
-    // Unrevealed Mysterious Box with EMPTY artifact offer cannot reveal Circlet -> not keepable.
+    // Unrevealed Mysterious Box with exhausted artifact deck cannot reveal Circlet -> not keepable.
     let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_PUPPET_MASTER)];
     state.offers.artifacts.clear();
+    state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
     state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX)];
     let t4 = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
     crate::combat::execute_enter_combat(
@@ -5816,7 +5836,8 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     .unwrap();
     assert_eq!(state.players[0].move_points, 4);
 
-    // 4. Tirelessness powered -> Attack preserves DrawCards(1).
+    // 4. Tirelessness powered -> Attack preserves MovementCardBonus { amount: 1, remaining: None }
+    //    and does not draw a card; a subsequent Rage shapeshifted to Move receives +1 Move.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5825,7 +5846,10 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     state.source.dice.clear();
     state.players[0].crystals.blue = 1;
     state.players[0].deck = vec![CardId::from(CARD_MARCH)];
-    state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_TIRELESSNESS)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+        CardId::from(CARD_RAGE),
+    ];
     push_shapeshift_modifier(
         &mut state,
         CARD_WOLFHAWK_TIRELESSNESS,
@@ -5845,9 +5869,36 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
-    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+    assert_eq!(state.players[0].hand, vec![CardId::from(CARD_RAGE)]);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: None,
+        }
+    )));
+    // Rage shapeshifted to Move receives +1 Move from Tirelessness's active modifier.
+    state.combat = None;
+    push_shapeshift_modifier(
+        &mut state,
+        CARD_RAGE,
+        mk_types::modifier::ShapeshiftTarget::Move,
+    );
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RAGE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 3);
 
-    // 5. Savage Harvesting powered -> Attack preserves Rep -1.
+    // 5. Savage Harvesting powered -> Attack preserves SavageHarvesting modifier and Rep 0.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5876,7 +5927,11 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
-    assert_eq!(state.players[0].reputation, -1);
+    assert_eq!(state.players[0].reputation, 0);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::SavageHarvesting { remaining: None }
+    )));
 
     // 6. Battle Rage powered -> Block preserves TakeWound.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
@@ -5964,7 +6019,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         CardEffect::Choice { ref options }
             if options.iter().any(|o| matches!(
                 o,
-                CardEffect::Other { effect_type: mk_types::effect::EffectType::TerrainBasedBlock }
+                CardEffect::TerrainBasedBlock { .. }
             ))
     ));
     let axe = mk_data::cards::get_card(CARD_AXE_THROW).unwrap();
@@ -6119,7 +6174,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         1
     );
 
-    // 4. Swift Reflexes powered under -> Move in RangedSiege discards Move, so charge is NOT consumed.
+    // 4. Swift Reflexes powered under -> Block in RangedSiege drops the new Block 4 option, so charge is NOT consumed.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -6131,7 +6186,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
     push_shapeshift_modifier(
         &mut state,
         CARD_WOLFHAWK_SWIFT_REFLEXES,
-        mk_types::modifier::ShapeshiftTarget::Move,
+        mk_types::modifier::ShapeshiftTarget::Block,
     );
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -6146,14 +6201,14 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         epoch,
     )
     .unwrap();
-    // Swift Reflexes stays its untransformed Choice([Ranged 3, Block 3]); legal_actions keeps Ranged (0) in RangedSiege.
+    // Under -> Block, Move 4 becomes Block 4 (filtered out in RangedSiege), leaving [Ranged 3, ReduceAttack -2].
     let choice_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let choice_count = choice_legal
         .actions
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 1);
+    assert_eq!(choice_count, 2);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -6164,7 +6219,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
-    assert_eq!(state.players[0].move_points, 0);
+    assert_eq!(state.players[0].combat_accumulator.block, 0);
     assert_eq!(
         state.active_modifiers.iter().filter(|m| matches!(
             &m.effect,
@@ -6173,7 +6228,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         1
     );
 
-    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 3 option, so charge is NOT consumed.
+    // 5. Swift Reflexes powered under -> Attack in RangedSiege drops the new Melee 4 option, so charge is NOT consumed.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::RangedSiege,
@@ -6206,7 +6261,7 @@ fn shapeshift_excludes_ranged_siege_and_sideways_and_duplicate_consumption() {
         .iter()
         .filter(|a| matches!(a, LegalAction::ResolveChoice { .. }))
         .count();
-    assert_eq!(choice_count, 1);
+    assert_eq!(choice_count, 2);
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -6459,8 +6514,9 @@ fn shapeshift_type_select_labels_reflect_qualifying_modes() {
             0,
         )
     };
-    // Swift Reflexes offers [Move(0), Attack(1), Block(2)]; Move qualifies via powered Block 3 -> Move 3.
-    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("3 Move"));
+    // Swift Reflexes offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only labels.
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 0).as_deref(), Some("Attack"));
+    assert_eq!(label_for(CARD_WOLFHAWK_SWIFT_REFLEXES, 1).as_deref(), Some("Block"));
     // March offers [Attack(0), Block(1)] across Move 2 (basic) and Move 4 (powered) -> type-only label.
     assert_eq!(label_for(CARD_MARCH, 0).as_deref(), Some("Attack"));
     // Determination offers [Move(0), Attack(1)]; Attack qualifies via powered Block 5 -> Attack 5.

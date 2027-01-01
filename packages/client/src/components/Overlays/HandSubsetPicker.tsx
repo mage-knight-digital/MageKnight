@@ -15,6 +15,9 @@ interface HandSubsetPickerProps {
   readonly question: string;
   readonly note: string;
   readonly extraAction?: PickerButton;
+  readonly filterCard?: (cardId: string) => boolean;
+  readonly describeConfirm?: (count: number) => string;
+  readonly emptyNote?: string;
 }
 
 function describeSwap(count: number): string {
@@ -22,13 +25,24 @@ function describeSwap(count: number): string {
   return `Swap ${count} ${count === 1 ? "card" : "cards"}`;
 }
 
-export function HandSubsetPicker({ pendingKind, question, note, extraAction }: HandSubsetPickerProps) {
+export function HandSubsetPicker({
+  pendingKind,
+  question,
+  note,
+  extraAction,
+  filterCard,
+  describeConfirm = describeSwap,
+  emptyNote = "Your hand is empty.",
+}: HandSubsetPickerProps) {
   const { legalActions, sendAction } = useGame();
   const player = useMyPlayer();
 
   if (player?.pending?.kind !== pendingKind || legalActions.length === 0) return null;
 
   const hand = Array.isArray(player.hand) ? player.hand : [];
+  const entries = hand
+    .map((cardId, handIndex) => ({ cardId, handIndex }))
+    .filter(({ cardId }) => (filterCard ? filterCard(cardId) : true));
   const picked = new Set(player.pending.selected ?? []);
   const options = new Map(extractSubsetSelectOptions(legalActions).map((option) => [option.index, option.action]));
   const confirmAction = findAction(legalActions, ACTION_SUBSET_CONFIRM);
@@ -37,28 +51,28 @@ export function HandSubsetPicker({ pendingKind, question, note, extraAction }: H
     <PiecePicker
       testId={`${pendingKind}-overlay`}
       question={question}
-      note={hand.length > 0 ? note : "Your hand is empty."}
+      note={entries.length > 0 ? note : emptyNote}
       groups={[{
         id: pendingKind,
-        pieces: hand.map((cardId, index) => {
-          const action = options.get(index);
+        pieces: entries.map(({ cardId, handIndex }, poolIndex) => {
+          const action = options.get(poolIndex);
           const name = formatEntityName(cardId);
           return {
-            id: `${cardId}-${index}`,
+            id: `${cardId}-${handIndex}`,
             kind: PIECE_CARD,
             artId: cardId,
             name,
             caption: name,
-            ariaLabel: `${name} (Card ${index + 1})`,
-            handIndex: index,
-            testId: `${pendingKind}-card-${index}`,
-            isPicked: picked.has(index),
+            ariaLabel: `${name} (Card ${handIndex + 1})`,
+            handIndex,
+            testId: `${pendingKind}-card-${poolIndex}`,
+            isPicked: picked.has(poolIndex),
             onPick: action ? () => sendAction(action) : undefined,
           };
         }),
       }]}
       extraAction={extraAction}
-      confirm={confirmAction && { label: describeSwap(picked.size), onClick: () => sendAction(confirmAction) }}
+      confirm={confirmAction && { label: describeConfirm(picked.size), onClick: () => sendAction(confirmAction) }}
     />
   );
 }

@@ -58,6 +58,7 @@ export type {
   ClientPlayer,
   ClientPlayerUnit,
   ClientPursuingEnemy,
+  ClientRecruitDiscount,
   ClientPvpCombatState,
   ClientPvpTargetOption,
   ClientPvpTargetPickerData,
@@ -91,6 +92,7 @@ export type {
   HttpErrorResponse,
   InteractiveCombatRevealStatus,
   JoinGameRequest,
+  LearningDestination,
   LegalAction,
   LobbySlot,
   LobbyState,
@@ -142,6 +144,8 @@ export const PENDING_KIND_SOURCE_OPENING_REROLL = "source_opening_reroll" as con
 export const PENDING_KIND_UNIT_MAINTENANCE = "unit_maintenance" as const;
 export const PENDING_KIND_CARD_END_TURN = "card_end_turn_effect" as const;
 export const PENDING_KIND_REST_WOUND_DISCARD = "rest_wound_discard" as const;
+export const PENDING_KIND_ATTACK_TARGETS = "attack_targets" as const;
+export const PENDING_KIND_DISCARD_CARDS_FOR_ATTACK = "discard_cards_for_attack" as const;
 export const PENDING_KIND_TRAINING = "training" as const;
 export const PENDING_KIND_BOOK_OF_WISDOM = "book_of_wisdom" as const;
 export const PENDING_KIND_TOME_OF_ALL_SPELLS = "tome_of_all_spells" as const;
@@ -250,6 +254,7 @@ export const PVP_TARGET_PICKER_KNOW_YOUR_PREY = "know_your_prey_target" as const
 export const PVP_TARGET_PICKER_BURNING_SHIELD = "burning_shield_wound" as const;
 export const PVP_TARGET_PICKER_SHIELD_BASH = "shield_bash_armor" as const;
 export const PVP_TARGET_PICKER_WINGS_OF_NIGHT = "wings_of_night_target" as const;
+export const PVP_TARGET_PICKER_BANNER_OF_FEAR = "banner_of_fear_target" as const;
 export const PVP_TARGET_PICKER_POSSESS_ENEMY = "possess_enemy_target" as const;
 
 export const CLIENT_MSG_SELECT_TEAM = "select_team" as const;

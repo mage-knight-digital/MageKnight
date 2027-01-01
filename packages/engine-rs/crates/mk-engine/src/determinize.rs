@@ -274,7 +274,8 @@ fn is_hand_constrained_pending(pending: &ActivePending) -> bool {
         ActivePending::Training(t) => t.phase == BookOfWisdomPhase::SelectCard,
         ActivePending::TomeOfAllSpells(tome) => tome.phase == TomeOfAllSpellsPhase::SelectCard,
         ActivePending::SubsetSelection(ss) => match &ss.kind {
-            SubsetSelectionKind::RestWoundDiscard { .. } => true,
+            SubsetSelectionKind::RestWoundDiscard { .. }
+            | SubsetSelectionKind::DiscardCardsForAttack { .. } => true,
             SubsetSelectionKind::Rethink | SubsetSelectionKind::MidnightMeditation => {
                 !ss.selected.is_empty()
             }
@@ -323,6 +324,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::RitualOfPainDiscard { .. }
         | ChoiceResolution::DiscardForCrystalSelect { .. }
         | ChoiceResolution::MagicTalentDiscardSelect { .. }
+        | ChoiceResolution::MindReadRivalDiscard { .. }
         | ChoiceResolution::RegenerateMana { .. } => true,
         ChoiceResolution::PeacefulMomentConversion { option_map, .. } => option_map
             .iter()
@@ -358,6 +360,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::SourceOpeningDieSelect { .. }
         | ChoiceResolution::MasterOfChaosGoldChoice
         | ChoiceResolution::EnergyFlowTarget { .. }
+        | ChoiceResolution::EnergyFlowSpendRivalUnit { .. }
         | ChoiceResolution::ManaBoltTokenSelect { .. }
         | ChoiceResolution::SacrificePairSelect { .. }
         | ChoiceResolution::ManaClaimDieSelect { .. }
@@ -373,16 +376,23 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::BloodBasicAaSelect { .. }
         | ChoiceResolution::BloodPoweredWoundSelect
         | ChoiceResolution::BloodPoweredAaSelect
+        | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
         | ChoiceResolution::MagicTalentSpellSelect { .. }
         | ChoiceResolution::MagicTalentGainSelect { .. }
+        | ChoiceResolution::ManaMeltdownGainCrystal { .. }
         | ChoiceResolution::ManaMeltdownColorSelect { .. }
         | ChoiceResolution::MindReadColorSelect { .. }
+        | ChoiceResolution::MindStealSelect { .. }
         | ChoiceResolution::CallToArmsUnitSelect { .. }
         | ChoiceResolution::CallToArmsAbilitySelect { .. }
         | ChoiceResolution::FreeRecruitTarget { .. }
+        | ChoiceResolution::FreeRecruitDisband { .. }
+        | ChoiceResolution::BannerOfCommandAssign { .. }
         | ChoiceResolution::WingsOfNightTarget { .. }
+        | ChoiceResolution::BannerOfFearTarget { .. }
         | ChoiceResolution::PossessEnemyTarget { .. }
         | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+        | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }
         | ChoiceResolution::OrbOfTwilightColor { .. }
         | ChoiceResolution::MysticalMapSlot { .. }

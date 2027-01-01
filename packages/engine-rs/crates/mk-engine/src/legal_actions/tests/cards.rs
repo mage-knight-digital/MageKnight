@@ -1,9 +1,11 @@
 use super::*;
 use mk_data::cards::{
-    CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_CHARM, CARD_CHILL,
+    CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BANNER_OF_COURAGE,
+    CARD_BANNER_OF_FORTITUDE, CARD_CHARM, CARD_CHILL,
     CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_DIPLOMACY,
     CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
-    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_PROMISE, CARD_RAGE,
+    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MYSTERIOUS_BOX,
+    CARD_PROMISE, CARD_RAGE,
     CARD_RESTORATION, CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS,
     CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
     CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
@@ -424,6 +426,38 @@ fn concentration_powered_available_in_ranged_siege_with_ranged_target() {
         has_concentration_powered,
         "concentration powered should be available in RangedSiege when a boost target has ranged attack"
     );
+}
+
+#[test]
+fn swift_reflexes_attack_phase_prunes_reduce_attack_option() {
+    let (mut state, mut undo) = setup_card_combat(CARD_WOLFHAWK_SWIFT_REFLEXES, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // PendingChoice has [Ranged Attack 1 (idx 0), ReduceAttack -1 (idx 1)].
+    // Attack phase must prune ReduceAttack (idx 1), leaving only idx 0.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_indices: Vec<usize> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choice_indices, vec![0]);
 }
 
 #[test]
@@ -1799,51 +1833,33 @@ fn play_card_powered_uses_source_die_when_only_wrong_color_tokens() {
 }
 
 // =========================================================================
-// Crystal Joy (PoweredBy::AnyBasic) — multi-color powered card
+// Crystal Joy (PoweredBy::Single(Blue)) — Blue-only powered card
 // =========================================================================
 
 #[test]
-fn crystal_joy_emits_4_powered_actions_when_all_colors_affordable() {
+fn crystal_joy_only_blue_powers_it() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Give 4 different mana tokens so all colors are affordable
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Red,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Blue,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Green,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
-    state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::White,
-        source: ManaTokenSource::Effect,
-        cannot_power_spells: false,
-    });
+    state.source.dice.clear();
+    // Red, Green, and White tokens alone must NOT power Crystal Joy.
+    for color in [ManaColor::Red, ManaColor::Green, ManaColor::White] {
+        state.players[0].pure_mana.push(ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+    }
 
     let legal = enumerate_legal_actions(&state, 0);
-    let powered_count = legal
+    let powered_without_blue = legal
         .actions
         .iter()
         .filter(|a| {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
         .count();
-    assert_eq!(powered_count, 4, "Crystal Joy should emit 4 powered actions (one per basic color)");
-}
+    assert_eq!(powered_without_blue, 0, "Red/Green/White alone must not power Crystal Joy");
 
-#[test]
-fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
-    let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Clear source dice so only tokens matter
-    state.source.dice.clear();
-    // Only give a blue mana token
+    // Adding a Blue token emits exactly 1 powered action for Blue.
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
@@ -1858,7 +1874,7 @@ fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
         .collect();
-    assert_eq!(powered.len(), 1, "Only 1 powered action when only blue mana available");
+    assert_eq!(powered.len(), 1, "Only Blue powers Crystal Joy");
     match &powered[0] {
         LegalAction::PlayCardPowered { mana_color, .. } => {
             assert_eq!(*mana_color, Some(BasicManaColor::Blue));
@@ -1868,7 +1884,7 @@ fn crystal_joy_emits_1_powered_action_when_only_1_color_affordable() {
 }
 
 #[test]
-fn crystal_joy_powered_play_consumes_specified_color() {
+fn crystal_joy_powered_play_consumes_blue_and_rejects_red() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
     // Clear source dice so only tokens are mana sources
     state.source.dice.clear();
@@ -1877,24 +1893,27 @@ fn crystal_joy_powered_play_consumes_specified_color() {
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
+
+    // Red alone cannot pay for Blue-only Crystal Joy.
+    let err = crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Red));
+    assert!(err.is_err(), "Red alone must not power Crystal Joy");
+
+    // Adding Blue lets powered play consume Blue token and leave Red token intact.
     state.players[0].pure_mana.push(ManaToken {
-        color: ManaColor::Green,
+        color: ManaColor::Blue,
         source: ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
+    crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Blue)).unwrap();
 
-    // Play powered with Red override — single source for Red means auto-consume
-    crate::card_play::play_card(&mut state, 0, 0, true, Some(BasicManaColor::Red)).unwrap();
-
-    // Red token consumed, green token remains
     assert_eq!(state.players[0].pure_mana.len(), 1);
-    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
 }
 
 #[test]
-fn crystal_joy_gold_token_affords_all_colors() {
+fn crystal_joy_gold_token_affords_blue_only() {
     let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-    // Only a gold token — should still enable all 4 colors
+    state.source.dice.clear();
     state.players[0].pure_mana.push(ManaToken {
         color: ManaColor::Gold,
         source: ManaTokenSource::Effect,
@@ -1902,14 +1921,20 @@ fn crystal_joy_gold_token_affords_all_colors() {
     });
 
     let legal = enumerate_legal_actions(&state, 0);
-    let powered_count = legal
+    let powered: Vec<_> = legal
         .actions
         .iter()
         .filter(|a| {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
         })
-        .count();
-    assert_eq!(powered_count, 4, "Gold token should afford all 4 basic colors");
+        .collect();
+    assert_eq!(powered.len(), 1, "Gold token should power Blue-only Crystal Joy with 1 action");
+    match &powered[0] {
+        LegalAction::PlayCardPowered { mana_color, .. } => {
+            assert_eq!(*mana_color, Some(BasicManaColor::Blue));
+        }
+        _ => unreachable!(),
+    }
 }
 
 // =========================================================================
@@ -2192,6 +2217,38 @@ fn wings_of_night_available_in_ranged_siege_and_block_phases() {
 }
 
 #[test]
+fn banner_of_fear_powered_phase_gating() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    // Attack phase: pruned.
+    let (mut state, _undo) = setup_card_combat(CARD_BANNER_OF_FEAR, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+        )),
+        "banner_of_fear powered must be pruned during Attack phase"
+    );
+
+    // RangedSiege & Block phases: available (free powered).
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut state, _undo) = setup_card_combat(CARD_BANNER_OF_FEAR, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+            )),
+            "banner_of_fear powered should be available in {:?} phase",
+            phase
+        );
+    }
+}
+
+#[test]
 fn possess_enemy_available_in_attack_phase() {
 
     let (mut state, _undo) = setup_card_combat(CARD_CHARM, &[ENEMY_PROWLERS]);
@@ -2386,6 +2443,7 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
                 element: Element::Fire,
             },
         )],
+        destination: HandCardDestination::Removed,
     };
     assert!(!is_move_only(&discard_for_melee_attack));
     assert!(!is_influence_only(&discard_for_melee_attack));
@@ -2424,6 +2482,29 @@ fn classification_structural_wrappers_for_pure_utility_and_combat_phases() {
     assert!(!is_dominated_in_combat(&attack_ctx, &defeat_template));
     assert!(!is_dominated_in_combat(&rs_ctx, &skip_attack_template));
     assert!(!is_dominated_in_combat(&block_ctx, &skip_attack_template));
+
+    let attack_reduction_only_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            attack_change: -1,
+            attack_minimum: 0,
+            single_attack_only: true,
+            ..Default::default()
+        },
+    };
+    let attack_and_armor_template = CardEffect::SelectCombatEnemy {
+        template: SelectEnemyTemplate {
+            attack_change: -1,
+            attack_minimum: 0,
+            armor_change: -1,
+            armor_minimum: 1,
+            ..Default::default()
+        },
+    };
+    assert!(!is_dominated_in_combat(&rs_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&block_ctx, &attack_reduction_only_template));
+    assert!(is_dominated_in_combat(&attack_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&assign_ctx, &attack_reduction_only_template));
+    assert!(!is_dominated_in_combat(&attack_ctx, &attack_and_armor_template));
 
     assert!(is_dominated_in_combat(&rs_ctx, &peaceful_action));
     assert!(is_dominated_in_combat(&block_ctx, &peaceful_action));
@@ -2677,7 +2758,7 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
         mk_data::cards::CARD_WOUND,
     ]);
     state.source.dice.clear();
-    // Red + Green + White tokens: Crystal Joy emits [Red, Green, White] in ALL_BASIC_MANA_COLORS order;
+    // Red + Green + White tokens: Crystal Joy is Blue-only so it emits no powered actions;
     // March affords Green; Promise affords White; Endless Gem Pouch is Free; Horn of Wrath is combat-only.
     push_mana_token(&mut state, ManaColor::Red);
     push_mana_token(&mut state, ManaColor::Green);
@@ -2696,21 +2777,6 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
                 hand_index: 0,
                 card_id: CardId::from(CARD_MARCH),
                 mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Red),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -2767,21 +2833,6 @@ fn normal_turn_card_enumeration_pins_order_multiplicity_mana_and_hand_indices() 
             LegalAction::PlayCardPowered {
                 hand_index: 1,
                 card_id: CardId::from(CARD_PROMISE),
-                mana_color: Some(BasicManaColor::White),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Red),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::Green),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
@@ -2842,7 +2893,7 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
         ];
         state.source.dice.clear();
         // Blue + White tokens: Determination powered (Blue), Swiftness powered (White),
-        // Crystal Joy emits [Blue, White] in ALL_BASIC_MANA_COLORS order, Horn of Wrath is Free.
+        // Crystal Joy is Blue-only (emits [Blue]), Horn of Wrath is Free.
         push_mana_token(&mut state, ManaColor::Blue);
         push_mana_token(&mut state, ManaColor::White);
         state.combat.as_mut().unwrap().phase = phase;
@@ -2865,11 +2916,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -2902,11 +2948,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -2952,7 +2993,8 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
     );
 
     // 3. Block (with Cumbersome enemy): Swiftness basic Move unlocked at indices 0 & 5,
-    //    Determination basic+powered unlocked, Swiftness powered Ranged pruned, sideways Block emitted.
+    //    Determination basic+powered unlocked, Swiftness powered Ranged and Horn of Wrath
+    //    basic/powered pruned, sideways Block emitted.
     let block_cumb_state = build_combat_state(ENEMY_ZOMBIE_HORDE, CombatPhase::Block);
     assert_eq!(
         card_actions_only(&enumerate_legal_actions(&block_cumb_state, 0).actions),
@@ -2960,7 +3002,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
             LegalAction::PlayCardBasic { hand_index: 0, card_id: CardId::from(CARD_SWIFTNESS) },
             LegalAction::PlayCardBasic { hand_index: 1, card_id: CardId::from(CARD_DETERMINATION) },
             LegalAction::PlayCardBasic { hand_index: 2, card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY) },
-            LegalAction::PlayCardBasic { hand_index: 3, card_id: CardId::from(CARD_HORN_OF_WRATH) },
             LegalAction::PlayCardBasic { hand_index: 5, card_id: CardId::from(CARD_SWIFTNESS) },
             LegalAction::PlayCardPowered {
                 hand_index: 1,
@@ -2971,16 +3012,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 3,
-                card_id: CardId::from(CARD_HORN_OF_WRATH),
-                mana_color: None,
             },
             LegalAction::PlayCardSideways {
                 hand_index: 0,
@@ -3033,11 +3064,6 @@ fn combat_phases_card_enumeration_pins_order_multiplicity_mana_and_hand_indices(
                 hand_index: 2,
                 card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
                 mana_color: Some(BasicManaColor::Blue),
-            },
-            LegalAction::PlayCardPowered {
-                hand_index: 2,
-                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
-                mana_color: Some(BasicManaColor::White),
             },
             LegalAction::PlayCardPowered {
                 hand_index: 3,
@@ -3832,4 +3858,537 @@ fn dual_color_card_played_event_records_chosen_mana_color() {
         _ => None,
     });
     assert_eq!(played_color, Some(BasicManaColor::Blue));
+}
+
+#[test]
+fn power_of_crystals_basic_omitted_when_all_colors_owned() {
+    use mk_data::cards::CARD_POWER_OF_CRYSTALS;
+
+    let mut state = setup_game(vec![CARD_POWER_OF_CRYSTALS]);
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.blue = 1;
+    state.players[0].crystals.green = 1;
+    state.players[0].crystals.white = 1;
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+
+    assert!(
+        !legal.actions.contains(&LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+        }),
+        "Power of Crystals basic must not be enumerated when all 4 crystal colors are owned"
+    );
+    assert!(
+        legal.actions.contains(&LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            sideways_as: SidewaysAs::Move,
+        }),
+        "Power of Crystals sideways play must remain enumerated when all 4 crystal colors are owned"
+    );
+
+    state.players[0].crystals.white = 0;
+    let legal_unowned = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal_unowned.actions.contains(&LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+        }),
+        "Power of Crystals basic must be enumerated when at least one crystal color is unowned"
+    );
+}
+
+#[test]
+fn noop_banners_suppress_play_card_basic_across_windows() {
+    use mk_data::cards::{
+        CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY, CARD_BANNER_OF_PROTECTION,
+    };
+    use mk_data::units::UNIT_PEASANTS;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+
+    const NOOP_BANNERS: &[&str] = &[
+        CARD_BANNER_OF_COURAGE,
+        CARD_BANNER_OF_FORTITUDE,
+        CARD_BANNER_OF_PROTECTION,
+        CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_GLORY,
+    ];
+
+    for &banner_id in NOOP_BANNERS {
+        for window in [None, Some(PlayerFlags::IS_INTERACTING), Some(PlayerFlags::IS_RESTING)] {
+            let mut state = setup_game(vec![banner_id]);
+            state.players[0].units.push(PlayerUnit {
+                instance_id: UnitInstanceId::from("unit_0"),
+                unit_id: UnitId::from(UNIT_PEASANTS),
+                level: 1,
+                state: UnitState::Spent,
+                wounded: true,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+            if let Some(flag) = window {
+                state.players[0].flags.insert(flag);
+            }
+            let mut undo = UndoStack::new();
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+
+            assert!(
+                !legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} must not emit PlayCardBasic in window {window:?}"
+            );
+            let has_sideways = legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == banner_id
+            ));
+            let has_assign_banner = legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::AssignBanner { card_id, .. } if card_id.as_str() == banner_id
+            ));
+            if window == Some(PlayerFlags::IS_RESTING) {
+                assert!(
+                    !has_sideways,
+                    "{banner_id} must not emit PlayCardSideways while resting"
+                );
+                assert!(
+                    !has_assign_banner,
+                    "{banner_id} must not emit AssignBanner while resting"
+                );
+            } else {
+                assert!(
+                    has_sideways,
+                    "{banner_id} must still emit PlayCardSideways in window {window:?}"
+                );
+                assert!(
+                    has_assign_banner,
+                    "{banner_id} must still emit AssignBanner in window {window:?}"
+                );
+            }
+            // Non-combat-only Noop banners remain playable powered outside combat.
+            if matches!(
+                banner_id,
+                CARD_BANNER_OF_COURAGE
+                    | CARD_BANNER_OF_FORTITUDE
+                    | CARD_BANNER_OF_PROTECTION
+                    | CARD_BANNER_OF_GLORY
+            ) {
+                assert!(
+                    legal.actions.iter().any(|a| matches!(
+                        a,
+                        LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                    )),
+                    "{banner_id} must still emit PlayCardPowered in window {window:?}"
+                );
+            }
+
+            // Direct execution must fail without mutating state or undo stack.
+            let pre_snapshot = serde_json::to_string(&state).unwrap();
+            let pre_undo_depth = undo.depth();
+            let direct_err = crate::card_play::play_card_with_undo(
+                &mut state,
+                0,
+                0,
+                false,
+                None,
+                Some(&mut undo),
+            );
+            assert_eq!(
+                direct_err.unwrap_err(),
+                crate::card_play::CardPlayError::NoBasicEffect,
+                "play_card_with_undo must reject basic play for {banner_id} in window {window:?}"
+            );
+            let epoch = state.action_epoch;
+            let err = crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: CardId::from(banner_id),
+                },
+                epoch,
+            );
+            assert!(
+                err.is_err(),
+                "apply_legal_action(PlayCardBasic) must fail for {banner_id} in window {window:?}"
+            );
+            assert_eq!(
+                serde_json::to_string(&state).unwrap(),
+                pre_snapshot,
+                "state must remain untouched on error for {banner_id}"
+            );
+            assert_eq!(undo.depth(), pre_undo_depth, "undo stack must remain untouched on error");
+        }
+    }
+
+    // In combat, all 3 combat-oriented Noop banners remain playable powered and sideways, never basic.
+    for banner_id in [
+        CARD_BANNER_OF_PROTECTION,
+        CARD_BANNER_OF_FEAR,
+        CARD_BANNER_OF_GLORY,
+    ] {
+        let (mut state, mut undo) = setup_card_combat(banner_id, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == banner_id
+            )),
+            "{banner_id} must not emit PlayCardBasic in combat"
+        );
+        // Banner of Protection combat playability is tracked separately in #1765.
+        if matches!(banner_id, CARD_BANNER_OF_FEAR | CARD_BANNER_OF_GLORY) {
+            assert!(
+                legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} must still emit PlayCardPowered in combat"
+            );
+        }
+        assert!(
+            legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardSideways { card_id, .. } if card_id.as_str() == banner_id
+            )),
+            "{banner_id} must still emit PlayCardSideways in combat"
+        );
+        let pre_snapshot = serde_json::to_string(&state).unwrap();
+        let pre_undo_depth = undo.depth();
+        let epoch = state.action_epoch;
+        assert!(
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardBasic {
+                    hand_index: 0,
+                    card_id: CardId::from(banner_id),
+                },
+                epoch,
+            )
+            .is_err()
+        );
+        assert_eq!(serde_json::to_string(&state).unwrap(), pre_snapshot);
+        assert_eq!(undo.depth(), pre_undo_depth);
+    }
+
+    // Positive control: Banner of Command has basic_effect GainInfluence(4), so PlayCardBasic stays legal & works.
+    let mut state = setup_game(vec![CARD_BANNER_OF_COMMAND]);
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let cmd_basic = legal.actions.iter().find(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_COMMAND
+    )).cloned();
+    assert!(cmd_basic.is_some(), "Banner of Command must still emit PlayCardBasic when interacting");
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_legal_action(&mut state, &mut undo, 0, &cmd_basic.unwrap(), epoch)
+        .expect("Banner of Command PlayCardBasic must succeed");
+    assert_eq!(state.players[0].influence_points, 4);
+}
+
+#[test]
+fn banner_fortitude_powered_not_enumerated_with_only_spent_unwounded_unit() {
+    let mut state = setup_game(vec![CARD_BANNER_OF_FORTITUDE]);
+    let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, false);
+    unit.state = UnitState::Spent;
+    state.players[0].units.push(unit);
+
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FORTITUDE
+        )),
+        "Banner of Fortitude powered must not be enumerated when units are only spent and unwounded"
+    );
+}
+
+#[test]
+fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
+    use mk_types::ids::PlayerId;
+
+    let make_pvp = |p0: PlayerId, phase: PvpCombatPhase, sub_phase: PvpSubPhase| {
+        Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: PlayerId::from("player_1"),
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase,
+            sub_phase,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
+        })
+    };
+
+    for banner_id in [CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_COURAGE] {
+        // PvE: all 4 combat phases
+        for phase in [
+            CombatPhase::RangedSiege,
+            CombatPhase::Block,
+            CombatPhase::AssignDamage,
+            CombatPhase::Attack,
+        ] {
+            // Direct hand play must never emit PlayCardPowered
+            let (mut state, mut undo) = setup_card_combat(banner_id, &[ENEMY_PROWLERS]);
+            state.combat.as_mut().unwrap().phase = phase;
+            let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, banner_id == CARD_BANNER_OF_FORTITUDE);
+            unit.state = UnitState::Spent;
+            state.players[0].units.push(unit);
+
+            let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+            assert!(
+                !legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == banner_id
+                )),
+                "{banner_id} powered must not be playable from hand in PvE {phase:?}"
+            );
+
+            // MysteriousBox mid-combat exploit regression
+            let mut box_state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
+            box_state.combat = state.combat.clone();
+            box_state.players[0].units = state.players[0].units.clone();
+            box_state.decks.artifact_deck = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck_initialized = true;
+            let mut queue = crate::effect_queue::EffectQueue::new();
+            queue.push(CardEffect::MysteriousBox, None);
+            let drain = queue.drain(&mut box_state, 0);
+            let crate::effect_queue::DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } = drain
+            else {
+                panic!("Expected MysteriousBox NeedsChoice, got {drain:?}");
+            };
+            box_state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: Some(CardId::from(CARD_MYSTERIOUS_BOX)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: continuation
+                        .into_iter()
+                        .map(|q| mk_types::pending::ContinuationEntry {
+                            effect: q.effect,
+                            source_card_id: q.source_card_id,
+                        })
+                        .collect(),
+                    resolution,
+                    movement_bonus_applied: false,
+                },
+            ));
+            let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &undo);
+            assert!(
+                !box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+                "MysteriousBox({banner_id}) must not expose powered option 1 in PvE {phase:?}: {:?}",
+                box_legal.actions
+            );
+            assert!(
+                box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 2 }),
+                "MysteriousBox({banner_id}) must keep Skip option 2 in PvE {phase:?}: {:?}",
+                box_legal.actions
+            );
+            let _ = &mut undo;
+        }
+
+        // PvP: all 4 effective combat phases via RangedSiege & Melee
+        for (phase, sub_phase) in [
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Attack),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Block),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::AssignDamage),
+            (PvpCombatPhase::Melee, PvpSubPhase::Attack),
+            (PvpCombatPhase::Melee, PvpSubPhase::Block),
+            (PvpCombatPhase::Melee, PvpSubPhase::AssignDamage),
+        ] {
+            let mut box_state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
+            let p0 = box_state.players[0].id.clone();
+            box_state.pvp_combat = Some(make_pvp(p0, phase, sub_phase));
+            let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, banner_id == CARD_BANNER_OF_FORTITUDE);
+            unit.state = UnitState::Spent;
+            box_state.players[0].units.push(unit);
+            box_state.decks.artifact_deck = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck_initialized = true;
+
+            let mut queue = crate::effect_queue::EffectQueue::new();
+            queue.push(CardEffect::MysteriousBox, None);
+            let drain = queue.drain(&mut box_state, 0);
+            let crate::effect_queue::DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } = drain
+            else {
+                panic!("Expected MysteriousBox NeedsChoice, got {drain:?}");
+            };
+            box_state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: Some(CardId::from(CARD_MYSTERIOUS_BOX)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: continuation
+                        .into_iter()
+                        .map(|q| mk_types::pending::ContinuationEntry {
+                            effect: q.effect,
+                            source_card_id: q.source_card_id,
+                        })
+                        .collect(),
+                    resolution,
+                    movement_bonus_applied: false,
+                },
+            ));
+            let undo = UndoStack::new();
+            let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &undo);
+            assert!(
+                !box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+                "MysteriousBox({banner_id}) must not expose powered option 1 in PvP {phase:?}/{sub_phase:?}: {:?}",
+                box_legal.actions
+            );
+            assert!(
+                box_legal
+                    .actions
+                    .contains(&LegalAction::ResolveChoice { choice_index: 2 }),
+                "MysteriousBox({banner_id}) must keep Skip option 2 in PvP {phase:?}/{sub_phase:?}: {:?}",
+                box_legal.actions
+            );
+        }
+    }
+}
+
+#[test]
+fn ritual_attack_requires_another_matching_action_card() {
+    use mk_data::cards::{CARD_FIREBALL, CARD_RITUAL_ATTACK, CARD_RUBY_RING};
+
+    for (label, extra_cards, expected_playable) in [
+        ("solo", vec![], false),
+        ("with wound", vec![CARD_WOUND], false),
+        ("with spell", vec![CARD_FIREBALL], false),
+        ("with artifact", vec![CARD_RUBY_RING], false),
+        ("with second ritual attack", vec![CARD_RITUAL_ATTACK], true),
+        ("with action card", vec![CARD_RAGE], true),
+    ] {
+        let (mut state, _undo) = setup_card_combat(CARD_RITUAL_ATTACK, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        for card_id in extra_cards {
+            state.players[0].hand.push(CardId::from(card_id));
+        }
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let has_basic = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        let has_powered = legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_RITUAL_ATTACK)
+        });
+        assert_eq!(
+            has_basic, expected_playable,
+            "basic playability mismatch for case '{label}'"
+        );
+        assert_eq!(
+            has_powered, expected_playable,
+            "powered playability mismatch for case '{label}'"
+        );
+    }
+
+    // Concentration + Ritual Attack must reject when no third matching Action card remains.
+    let (mut state, mut undo) = setup_card_combat(CARD_CONCENTRATION, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].hand.push(CardId::from(CARD_RITUAL_ATTACK));
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        }),
+        "Concentration powered must not offer Ritual Attack when no other Action card remains"
+    );
+
+    // Adding a matching Action card enables Concentration + Ritual Attack specifically.
+    let ritual_powered = mk_data::cards::get_card(CARD_RITUAL_ATTACK)
+        .unwrap()
+        .powered_effect;
+    assert!(!crate::legal_actions::cards::discard_costs_payable_with_hand(
+        &ritual_powered,
+        &[]
+    ));
+    assert!(crate::legal_actions::cards::discard_costs_payable_with_hand(
+        &ritual_powered,
+        &[CardId::from(CARD_RAGE)]
+    ));
+    state.players[0].hand.push(CardId::from(CARD_RAGE));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    match &state.players[0].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::BoostTarget {
+                eligible_hand_indices,
+            } => {
+                let target_ids: Vec<&str> = eligible_hand_indices
+                    .iter()
+                    .map(|&idx| state.players[0].hand[idx].as_str())
+                    .collect();
+                assert!(
+                    target_ids.contains(&CARD_RITUAL_ATTACK),
+                    "expected Ritual Attack among BoostTarget choices, got {target_ids:?}"
+                );
+            }
+            other => panic!("Expected BoostTarget, got {other:?}"),
+        },
+        other => panic!("Expected pending Choice, got {other:?}"),
+    }
 }

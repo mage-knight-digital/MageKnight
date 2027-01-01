@@ -1,6 +1,6 @@
 //! Atomic effect handlers — simple state mutations.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_SPACE_BENDING, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -121,9 +121,21 @@ pub(super) fn apply_gain_move(
     state: &mut GameState,
     player_idx: usize,
     amount: u32,
+    source_card_id: Option<&CardId>,
+    movement_bonus_applied: &mut bool,
 ) -> ResolveResult {
-    state.players[player_idx].move_points += amount;
-    if amount > 0 {
+    let bonus = if amount > 0 && source_card_id.is_some() && !*movement_bonus_applied {
+        let applied = crate::card_play::consume_movement_card_bonus(state, player_idx);
+        if applied > 0 {
+            *movement_bonus_applied = true;
+        }
+        applied
+    } else {
+        0
+    };
+    let total = amount + bonus;
+    state.players[player_idx].move_points += total;
+    if total > 0 {
         record_mana_overload_target(state, player_idx, ManaOverloadTarget::Move);
     }
     ResolveResult::Applied
@@ -235,6 +247,65 @@ pub(super) fn apply_gain_attack(
         .result
 }
 
+/// Build Bow of Starsdawn (powered) transformation options when active in
+/// `RangedSiege` or `Attack` (covering PvP `RangedSiege` and `Melee`).
+///
+/// - Ranged `amount` -> `[Ranged(amount * 2), Siege(amount)]`
+/// - Siege `amount` -> `[Siege(amount), Ranged(amount * 2)]`
+pub(crate) fn bow_transformation_options(
+    state: &GameState,
+    player_idx: usize,
+    amount: u32,
+    combat_type: CombatType,
+    element: Element,
+) -> Option<Vec<CardEffect>> {
+    if !matches!(combat_type, CombatType::Ranged | CombatType::Siege)
+        || !matches!(
+            crate::pvp::combat_phase_for_state(state),
+            Some(CombatPhase::RangedSiege | CombatPhase::Attack)
+        )
+    {
+        return None;
+    }
+    let player_id = &state.players[player_idx].id;
+    let has_bow = crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| matches!(&m.effect, ModifierEffect::BowAttackTransformation));
+    if !has_bow {
+        return None;
+    }
+    let (opt0, opt1) = match combat_type {
+        CombatType::Ranged => (
+            CardEffect::GainAttackBowResolved {
+                amount: amount * 2,
+                combat_type: CombatType::Ranged,
+                element,
+            },
+            CardEffect::GainAttackBowResolved {
+                amount,
+                combat_type: CombatType::Siege,
+                element,
+            },
+        ),
+        CombatType::Siege => (
+            CardEffect::GainAttackBowResolved {
+                amount,
+                combat_type: CombatType::Siege,
+                element,
+            },
+            CardEffect::GainAttackBowResolved {
+                amount: amount * 2,
+                combat_type: CombatType::Ranged,
+                element,
+            },
+        ),
+        _ => unreachable!(),
+    };
+    Some(vec![opt0, opt1])
+}
+
 pub(super) fn apply_gain_attack_with_outcome(
     state: &mut GameState,
     player_idx: usize,
@@ -255,56 +326,21 @@ pub(super) fn apply_gain_attack_with_outcome(
     let combat_type = consume_single_card_ranged(state, player_idx, combat_type, source_card_id);
     let element = consume_single_card_elements(state, player_idx, element, source_card_id);
 
-    // BowAttackTransformation hook: during RangedSiege, Ranged/Siege attack → choice
-    if matches!(combat_type, CombatType::Ranged | CombatType::Siege)
-        && crate::pvp::combat_phase_for_state(state) == Some(CombatPhase::RangedSiege)
+    if let Some(options) =
+        bow_transformation_options(state, player_idx, amount, combat_type, element)
     {
         let player_id = &state.players[player_idx].id;
-        let has_bow = crate::modifiers::modifiers_for(
-            &state.active_modifiers,
-            crate::modifiers::ModifierTarget::Player(player_id),
-        )
-        .any(|m| matches!(&m.effect, ModifierEffect::BowAttackTransformation));
-        if has_bow {
-            let (opt0, opt1) = match combat_type {
-                CombatType::Ranged => (
-                    CardEffect::GainAttackBowResolved {
-                        amount: amount * 2,
-                        combat_type: CombatType::Ranged,
-                        element,
-                    },
-                    CardEffect::GainAttackBowResolved {
-                        amount,
-                        combat_type: CombatType::Siege,
-                        element,
-                    },
-                ),
-                CombatType::Siege => (
-                    CardEffect::GainAttackBowResolved {
-                        amount: amount * 2,
-                        combat_type: CombatType::Siege,
-                        element,
-                    },
-                    CardEffect::GainAttackBowResolved {
-                        amount,
-                        combat_type: CombatType::Ranged,
-                        element,
-                    },
-                ),
-                _ => unreachable!(),
-            };
-            let effective_element = if crate::combat::has_transform_attacks_cold_fire(state, player_id)
-            {
-                Element::ColdFire
-            } else {
-                element
-            };
-            return GainAttackOutcome {
-                result: ResolveResult::NeedsChoice(vec![opt0, opt1]),
-                effective_combat_type: combat_type,
-                effective_element,
-            };
-        }
+        let effective_element = if crate::combat::has_transform_attacks_cold_fire(state, player_id)
+        {
+            Element::ColdFire
+        } else {
+            element
+        };
+        return GainAttackOutcome {
+            result: ResolveResult::NeedsChoice(options),
+            effective_combat_type: combat_type,
+            effective_element,
+        };
     }
 
     let effective_element =
@@ -434,6 +470,13 @@ pub(crate) fn apply_golden_grail_draw_on_heal_direct(
 }
 
 pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amount: u32) -> ResolveResult {
+    // When an allowed wounded unit exists, bank Healing points so the player can
+    // allocate freely between hero Wounds and wounded Units (or pool across sources).
+    if crate::unit_eligibility::has_allowed_wounded_unit(state, player_idx) {
+        state.players[player_idx].healing_points += amount;
+        return ResolveResult::Applied;
+    }
+
     let healed = remove_wounds_from_hand(&mut state.players[player_idx], amount, true);
 
     // Hook: Golden Grail modifiers
@@ -569,6 +612,123 @@ pub(crate) fn add_wounds_to_hand(player: &mut PlayerState, count: u32) {
     );
 }
 
+/// Apply `count` non-enemy spell wounds directly to `player_idx`'s hand.
+///
+/// - Never consumes or is blocked by Veil of Mist (`WOUND_IMMUNITY_ACTIVE`).
+/// - When `respect_cloak` is true and the player is a participant in active combat
+///   (`combat` or `pvp_combat`), each active Cloak of Shielding (`IgnoreNextWound`)
+///   absorbs 1 wound.
+/// - Increments `wounds_received_this_turn.hand` and decrements `wound_pile_count`.
+/// - Updates combat/PvP `wounds_to_hand_by_player` (and `combat.wounds_this_combat`)
+///   and checks Knockout (discarding non-wounds from hand and checkpointing undo on
+///   newly triggered Knockout when combat wounds reach printed hand limit).
+/// - Triggers `RushOfAdrenalineActive` for the wounds actually added to hand.
+///
+/// Returns the number of wounds actually added to hand.
+pub(crate) fn apply_non_enemy_spell_wound(
+    state: &mut GameState,
+    player_idx: usize,
+    count: u32,
+    respect_cloak: bool,
+    mut undo: Option<&mut UndoStack>,
+) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    let player_id = state.players[player_idx].id.clone();
+    let is_turn_owner = crate::legal_actions::turn_owner_player_id(state) == Some(&player_id);
+    let in_pve_combat = state.combat.as_deref().is_some_and(|combat| {
+        if !combat.cooperative_participants.is_empty() {
+            combat.cooperative_participants.contains(&player_id)
+        } else {
+            is_turn_owner
+        }
+    });
+    let in_pvp_combat = state
+        .pvp_combat
+        .as_deref()
+        .is_some_and(|pvp| pvp.aggressor_idx == player_idx || pvp.defender_idx == player_idx);
+
+    let applied = if respect_cloak && (in_pve_combat || in_pvp_combat) {
+        let mut taken = 0u32;
+        for _ in 0..count {
+            if let Some(mod_id) = crate::combat_resolution::find_ignore_next_wound_modifier(
+                &state.active_modifiers,
+                &player_id,
+            ) {
+                state.active_modifiers.retain(|m| m.id != mod_id);
+            } else {
+                taken += 1;
+            }
+        }
+        taken
+    } else {
+        count
+    };
+
+    if applied == 0 {
+        return 0;
+    }
+
+    add_wounds_to_hand(&mut state.players[player_idx], applied);
+    state.players[player_idx].wounds_received_this_turn.hand += applied;
+    super::record_non_enemy_combat_hand_wound(state, player_idx);
+    if let Some(ref mut pile) = state.wound_pile_count {
+        *pile = pile.saturating_sub(applied);
+    }
+
+    let wounds_to_hand = if in_pve_combat {
+        state.combat.as_deref_mut().map(|combat| {
+            if is_turn_owner {
+                combat.wounds_this_combat += applied;
+            }
+            combat.wounds_added_to_hand_this_combat = true;
+            let entry = combat
+                .wounds_to_hand_by_player
+                .entry(player_id.clone())
+                .or_insert(0);
+            *entry += applied;
+            *entry
+        })
+    } else if in_pvp_combat {
+        state.pvp_combat.as_deref_mut().map(|pvp| {
+            let entry = pvp
+                .wounds_to_hand_by_player
+                .entry(player_id.clone())
+                .or_insert(0);
+            *entry += applied;
+            *entry
+        })
+    } else {
+        None
+    };
+
+    if let Some(total) = wounds_to_hand {
+        let player = &mut state.players[player_idx];
+        if crate::combat_resolution::is_knockout_triggered(
+            total,
+            crate::combat_resolution::printed_hand_limit(player),
+        ) {
+            let was_knocked_out = player.flags.contains(PlayerFlags::KNOCKED_OUT);
+            player.flags.insert(PlayerFlags::KNOCKED_OUT);
+            if !was_knocked_out {
+                crate::action_pipeline::discard_non_wounds_from_hand(player);
+                if let Some(stack) = undo.as_deref_mut() {
+                    stack.set_checkpoint();
+                }
+            }
+        }
+    }
+
+    super::advanced_actions::process_rush_of_adrenaline_on_wound(
+        state,
+        player_idx,
+        applied,
+        undo,
+    );
+    applied
+}
+
 pub(super) fn apply_take_wound(
     state: &mut GameState,
     player_idx: usize,
@@ -594,6 +754,7 @@ pub(super) fn apply_take_wound(
     }
     add_wounds_to_hand(&mut state.players[player_idx], 1);
     state.players[player_idx].wounds_received_this_turn.hand += 1;
+    super::record_non_enemy_combat_hand_wound(state, player_idx);
     super::advanced_actions::process_rush_of_adrenaline_on_wound(
         state,
         player_idx,
@@ -641,7 +802,22 @@ pub(super) fn apply_modifier(
     // faithful under Tome of All Spells / Magic Talent / Maximal Effect / Blood of Ancients.
     // Outside PvP, preserve the legacy `play_area.last()` attribution expected by PvE baselines.
     let play_area_top = || state.players[player_idx].play_area.last().cloned();
-    let source_card_id = if state.pvp_combat.is_some() {
+    let source_card_id = if matches!(
+        effect,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive
+        }
+    ) {
+        // Time Bending sets aside the casting card rather than the borrowed spell ID.
+        // Non-Space-Bending explicit sources (e.g. destroyed Tome of All Spells) take
+        // precedence so we do not misattribute to an earlier play-area card; otherwise
+        // prefer play_area.last() so Magic Talent (including ManaSourceSelect and PvP)
+        // attributes to the card played from hand.
+        match source_card_id {
+            Some(id) if id.as_str() != CARD_SPACE_BENDING => Some(id.clone()),
+            other => play_area_top().or_else(|| other.cloned()),
+        }
+    } else if state.pvp_combat.is_some() {
         source_card_id.cloned().or_else(play_area_top)
     } else {
         play_area_top()

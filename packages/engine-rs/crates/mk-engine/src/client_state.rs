@@ -36,6 +36,7 @@ const SUBSET_KIND_MIDNIGHT_MEDITATION: &str = "midnight_meditation";
 const SUBSET_KIND_MANA_SEARCH: &str = "mana_search";
 const SUBSET_KIND_ATTACK_TARGETS: &str = "attack_targets";
 const SUBSET_KIND_REST_WOUND_DISCARD: &str = "rest_wound_discard";
+const SUBSET_KIND_DISCARD_CARDS_FOR_ATTACK: &str = "discard_cards_for_attack";
 
 /// Canonical snake_case label for a `SubsetSelectionKind` shared by client state
 /// projection (`pending.kind`) and pipeline event synthesis.
@@ -46,6 +47,7 @@ pub(crate) fn subset_selection_kind_label(kind: &SubsetSelectionKind) -> &'stati
         SubsetSelectionKind::ManaSearch { .. } => SUBSET_KIND_MANA_SEARCH,
         SubsetSelectionKind::AttackTargets { .. } => SUBSET_KIND_ATTACK_TARGETS,
         SubsetSelectionKind::RestWoundDiscard { .. } => SUBSET_KIND_REST_WOUND_DISCARD,
+        SubsetSelectionKind::DiscardCardsForAttack { .. } => SUBSET_KIND_DISCARD_CARDS_FOR_ATTACK,
     }
 }
 
@@ -473,7 +475,28 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
                 wound_count: u.wound_count(),
             })
             .collect(),
-        attached_banners: player.attached_banners.to_vec(),
+        attached_banners: player
+            .attached_banners
+            .iter()
+            .map(|b| {
+                // Banner of Command sits face down over its unit while Spent and face up while Ready.
+                let is_used_this_round =
+                    if b.banner_id.as_str() == mk_data::cards::CARD_BANNER_OF_COMMAND {
+                        player
+                            .units
+                            .iter()
+                            .find(|u| u.instance_id == b.unit_instance_id)
+                            .is_some_and(|u| u.state == UnitState::Spent)
+                    } else {
+                        b.is_used_this_round
+                    };
+                BannerAttachment {
+                    banner_id: b.banner_id.clone(),
+                    unit_instance_id: b.unit_instance_id.clone(),
+                    is_used_this_round,
+                }
+            })
+            .collect(),
         bonds_of_loyalty_unit_instance_id: player.bonds_of_loyalty_unit_instance_id.clone(),
 
         skills: player.skills.clone(),
@@ -532,6 +555,13 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .flags
             .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
         site_interaction_blocked_by_reputation,
+        recruit_discounts: crate::commerce::active_recruit_discounts(state, &player.id)
+            .into_iter()
+            .map(|(_, discount, reputation_change)| ClientRecruitDiscount {
+                discount,
+                reputation_change,
+            })
+            .collect(),
         round_order_token_flipped: player
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
@@ -737,12 +767,8 @@ fn pending_pvp_target_picker(
             template,
             ..
         } => {
-            let source_card_color = card_id
-                .as_ref()
-                .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-                .map(|def| def.color);
             let excluded_resistance = crate::pvp::pvp_effective_exclude_resistance(
-                source_card_color,
+                card_id.as_ref().map(CardId::as_str),
                 *unit_mana_cost,
                 template.exclude_resistance,
             );
@@ -871,7 +897,23 @@ fn pending_pvp_target_picker(
                     targets_so_far,
                 },
             ..
+        })
+        | ActivePending::Choice(PendingChoice {
+            resolution:
+                ChoiceResolution::BannerOfFearTarget {
+                    eligible_enemy_ids,
+                    targets_so_far,
+                    ..
+                },
+            ..
         }) => {
+            let kind = match &active {
+                ActivePending::Choice(PendingChoice {
+                    resolution: ChoiceResolution::BannerOfFearTarget { .. },
+                    ..
+                }) => ClientPvpTargetPickerKind::BannerOfFearTarget,
+                _ => ClientPvpTargetPickerKind::WingsOfNightTarget,
+            };
             let mut options = Vec::with_capacity(eligible_enemy_ids.len() + 1);
             let offset = if *targets_so_far > 0 {
                 options.push(ClientPvpTargetOption {
@@ -889,7 +931,7 @@ fn pending_pvp_target_picker(
                 options.push(pvp_target_option_from_id(idx + offset, id, opponent));
             }
             Some(ClientPvpTargetPickerData {
-                kind: ClientPvpTargetPickerKind::WingsOfNightTarget,
+                kind,
                 excluded_resistance: None,
                 excluded_unit_ids: Vec::new(),
                 armor_reduction: None,
@@ -935,12 +977,13 @@ fn pending_card_ids(
             mk_types::pending::MeditationPhase::PlaceCards => Vec::new(),
         },
         ActivePending::CardEndTurnEffect(pending)
-            if matches!(
-                pending.effect,
-                mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
-            ) =>
+            if is_self
+                && matches!(
+                    pending.effect,
+                    mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
+                ) =>
         {
-            player.discard.clone()
+            player.hand.clone()
         }
         ActivePending::CardEndTurnEffect(pending)
             if is_self
@@ -1894,6 +1937,7 @@ mod tests {
                 movement_bonus_applied: false,
                 resolution: mk_types::pending::ChoiceResolution::DiscardThenContinue {
                     eligible_indices: vec![0, 1],
+                    destination: mk_types::enums::HandCardDestination::Discard,
                 },
             },
         ));
@@ -3894,6 +3938,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
 
         // Apply -1 armor modifier from CARD_SHIELD_BASH (Blue) to both Fire Mages and Ice Golems.
@@ -4162,6 +4207,37 @@ mod tests {
         assert_eq!(won_picker.options[1].choice_index, 1);
         assert_eq!(won_picker.options[1].unit_instance_id, Some(fire_uid.clone()));
 
+        // 5b. BannerOfFearTarget with targets_so_far > 0 emits leading Done option.
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![
+                mk_types::effect::CardEffect::Noop,
+                mk_types::effect::CardEffect::Noop,
+            ],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::BannerOfFearTarget {
+                eligible_enemy_ids: vec![fire_uid.as_str().to_string()],
+                targets_so_far: 1,
+                max_targets: 3,
+            },
+        }));
+        let bof_picker = to_client_state(&state, &p0).players[0]
+            .pending
+            .as_ref()
+            .unwrap()
+            .pvp_target_picker
+            .clone()
+            .unwrap();
+        assert_eq!(bof_picker.kind, ClientPvpTargetPickerKind::BannerOfFearTarget);
+        assert_eq!(bof_picker.targets_so_far, Some(1));
+        assert!(bof_picker.options[0].is_done);
+        assert_eq!(bof_picker.options[0].choice_index, 0);
+        assert_eq!(bof_picker.options[1].choice_index, 1);
+        assert_eq!(bof_picker.options[1].unit_instance_id, Some(fire_uid.clone()));
+
         // 6. PossessEnemyTarget.
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
@@ -4426,5 +4502,74 @@ mod tests {
             is_secret: false,
         });
         assert!(!to_client_state(&mp_state, &mp_self_id).players[0].site_interaction_blocked_by_reputation);
+    }
+
+    #[test]
+    fn client_player_recruit_discounts_reflect_active_modifiers_and_omit_when_empty() {
+        use mk_data::cards::CARD_CHARM;
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        let mut state = create_solo_game(42, Hero::Krang);
+        let player_id = state.players[0].id.clone();
+
+        // Empty when no RecruitDiscount modifiers are active (and omitted in JSON).
+        let empty_client = to_client_state(&state, &player_id);
+        assert!(empty_client.players[0].recruit_discounts.is_empty());
+        let empty_json = serde_json::to_value(&empty_client.players[0]).unwrap();
+        assert!(
+            empty_json.get("recruitDiscounts").is_none(),
+            "empty recruitDiscounts must be omitted from JSON"
+        );
+
+        // Zero-value discounts are ignored; first non-penalizing (Charm) and first penalizing
+        // (Ruthless Coercion) are preserved in order; extras of the same kind are skipped.
+        let push_discount = |state: &mut GameState, id: &str, discount: u32, rep: i32| {
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_CHARM),
+                    player_id: player_id.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::RecruitDiscount {
+                    discount,
+                    reputation_change: rep,
+                },
+                created_at_round: state.round,
+                created_by_player_id: player_id.clone(),
+            });
+        };
+        push_discount(&mut state, "mod_zero", 0, 0);
+        push_discount(&mut state, "mod_charm", 3, 0);
+        push_discount(&mut state, "mod_charm_extra", 5, 0);
+        push_discount(&mut state, "mod_coercion", 2, -1);
+        push_discount(&mut state, "mod_coercion_extra", 4, -2);
+
+        let client = to_client_state(&state, &player_id);
+        assert_eq!(
+            client.players[0].recruit_discounts,
+            vec![
+                ClientRecruitDiscount {
+                    discount: 3,
+                    reputation_change: 0,
+                },
+                ClientRecruitDiscount {
+                    discount: 2,
+                    reputation_change: -1,
+                },
+            ]
+        );
+        let json = serde_json::to_value(&client.players[0]).unwrap();
+        assert_eq!(
+            json.get("recruitDiscounts").unwrap(),
+            &serde_json::json!([
+                { "discount": 3, "reputationChange": 0 },
+                { "discount": 2, "reputationChange": -1 }
+            ])
+        );
     }
 }

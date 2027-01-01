@@ -48,17 +48,23 @@ impl UndoPolicy {
         let base = match action {
             LegalAction::Undo => return Self::Restore,
 
-            // Lazy creation saves; subsequent toggles only mutate selection indices.
+            // Lazy creation saves; auto-confirming DiscardCardsForAttack saves;
+            // intermediate toggles only mutate selection indices.
             LegalAction::SubsetSelect { .. } => {
-                if state.players[player_idx].pending.active.is_none() {
-                    Self::Save
-                } else {
-                    Self::NoOp
+                match &state.players[player_idx].pending.active {
+                    None => Self::Save,
+                    Some(ActivePending::SubsetSelection(ss))
+                        if matches!(ss.kind, SubsetSelectionKind::DiscardCardsForAttack { .. })
+                            && ss.selected.len() + 1 >= ss.max_selections =>
+                    {
+                        Self::Save
+                    }
+                    _ => Self::NoOp,
                 }
             }
 
-            // AttackTargets and RestWoundDiscard are reversible; Rethink,
-            // MidnightMeditation, and ManaSearch consume RNG.
+            // AttackTargets, RestWoundDiscard, and DiscardCardsForAttack are reversible;
+            // Rethink, MidnightMeditation, and ManaSearch consume RNG.
             LegalAction::SubsetConfirm => {
                 let is_reversible_subset = matches!(
                     &state.players[player_idx].pending.active,
@@ -67,6 +73,7 @@ impl UndoPolicy {
                             ss.kind,
                             SubsetSelectionKind::AttackTargets { .. }
                                 | SubsetSelectionKind::RestWoundDiscard { .. }
+                                | SubsetSelectionKind::DiscardCardsForAttack { .. }
                         )
                 );
                 if is_reversible_subset {
@@ -140,6 +147,7 @@ impl UndoPolicy {
             | LegalAction::EnterSite
             | LegalAction::AbandonMazeEntry
             | LegalAction::HealUnitAtSite { .. }
+            | LegalAction::SpendHealingOnHero
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
             | LegalAction::SkipFreeExplore
@@ -226,6 +234,7 @@ impl UndoPolicy {
             | LegalAction::BuyArtifact
             | LegalAction::BuyCityAdvancedAction { .. }
             | LegalAction::BuyCityAdvancedActionFromDeck
+            | LegalAction::BuyLearningAdvancedAction { .. }
             | LegalAction::AddEliteToOffer
             | LegalAction::AddRegularUnitToOffer
             | LegalAction::SelectArtifact { .. }

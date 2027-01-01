@@ -84,8 +84,10 @@ export const RestCompletionOverlay = memo(function RestCompletionOverlay({
   if (!firstAction) return null;
 
   const siteActions = extractSiteActions(legalActions);
-  const canHealUnits = Boolean(onOpenHealing) && (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
-  const healUnitButton = canHealUnits && onOpenHealing ? { label: HEAL_UNIT_LABEL, onClick: onOpenHealing } : undefined;
+  const canHealUnits = Boolean(onOpenHealing) && (siteActions.canHealAtSite || siteActions.canSpendHealingFromPool);
+  const healUnitButton = canHealUnits && onOpenHealing
+    ? { label: siteActions.spendHealingHeroAction ? "Heal" : HEAL_UNIT_LABEL, onClick: onOpenHealing }
+    : undefined;
 
   const pieces = restActions.flatMap((action) => {
     const handIndex = actionData(action)?.["discard_hand_index"] as number | null | undefined;

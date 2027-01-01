@@ -5,6 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor,
     ManaSourceType, MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
@@ -54,6 +58,9 @@ pub enum TacticDecisionData {
 pub enum CardEndTurnDecision {
     Accept,
     Skip,
+    /// Discard a card from hand (indexed by `discard_index` into `player.hand`)
+    /// to reclaim the source card from `play_area`.
+    /// Field/variant name is retained for wire and RL vocabulary compatibility (#1774).
     SelectDiscard { discard_index: Option<usize> },
 }
 
@@ -200,6 +207,9 @@ pub enum LegalAction {
     HealUnitAtSite {
         unit_instance_id: UnitInstanceId,
     },
+    /// Spend 1 accumulated healing_point to remove 1 Wound from the hero's hand.
+    /// Usable anytime outside combat, including while Resting.
+    SpendHealingOnHero,
     /// Spend accumulated healing_points (equal to unit level) to heal 1 wound on a unit.
     /// Usable anytime outside combat, including while Resting.
     SpendHealingOnUnit {
@@ -223,6 +233,10 @@ pub enum LegalAction {
         // and RL/commerce_search need no extra pending ply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         use_bonds_of_loyalty: bool,
+        /// Non-zero reputation delta incurred by opting into a penalizing
+        /// `RecruitDiscount` modifier (e.g. `-1` for Krang's *Ruthless Coercion*).
+        #[serde(default, skip_serializing_if = "is_zero_i32")]
+        discount_reputation_penalty: i32,
     },
     ActivateUnit {
         unit_instance_id: UnitInstanceId,
@@ -398,6 +412,12 @@ pub enum LegalAction {
     },
     /// Blind draw from AA deck at a conquered green city (6 influence).
     BuyCityAdvancedActionFromDeck,
+    /// Gain an Advanced Action from the main AA offer using an active `LearningDiscount` modifier.
+    BuyLearningAdvancedAction {
+        card_id: CardId,
+        offer_index: usize,
+        destination: crate::modifier::LearningDestination,
+    },
     /// Pay 2 Influence to add an elite unit from the unit deck to the offer (white city).
     AddEliteToOffer,
     /// Pay 1 Influence to add a regular (silver) unit from the unit deck to the offer

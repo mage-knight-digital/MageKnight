@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Profiler } from "react";
 import { getYoga, LayoutSystem } from "@pixi/layout";
 import { Assets, Container, Graphics, Rectangle, Sprite, Texture, TextureSource } from "pixi.js";
@@ -87,7 +87,7 @@ describe("Pass 4 Wave 5: Browser performance caches, memoization, and disposal g
     }
   });
 
-  afterEach(() => {
+  const resetPerfCaches = () => {
     setSoftwareWebGLRendererForTests(null);
     Assets.cache.reset();
     disposeAllTextures();
@@ -96,7 +96,10 @@ describe("Pass 4 Wave 5: Browser performance caches, memoization, and disposal g
     clearCroppedSpriteCache();
     disposeCircularTokenTextures();
     disposeCachedPixiTextTextures();
-  });
+  };
+
+  beforeEach(resetPerfCaches);
+  afterEach(resetPerfCaches);
 
   it("getRoundedCardTextureAsync pre-crops large sheets off-main-thread, caps SwiftShader height, deduplicates in-flight crops, and zeros backing canvases on dispose", async () => {
     const harness = createPixiDomHarness();

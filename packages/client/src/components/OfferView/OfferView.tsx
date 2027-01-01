@@ -39,7 +39,9 @@ import {
   type PieceKind,
 } from "../PiecePicker";
 import { getPieceSpriteData } from "../PiecePicker/pieceFace";
+import { ChoicePlates } from "../ChoicePlates";
 import { TableGlyph, TABLE_GLYPH_MANA } from "../TableGlyph";
+import { TableQuestion } from "../TableQuestion";
 import {
   RecruitSlotDialog,
   type RecruitSlotSelection,
@@ -52,6 +54,7 @@ import {
   OFFER_PANE_ADVANCED_ACTIONS,
   OFFER_PANE_SPELLS,
   OFFER_PANE_UNITS,
+  type OfferAcquireOption,
   type OfferCardData,
   type OfferPane,
   type RecruitCalloutAnchor,
@@ -203,6 +206,11 @@ function OfferTable({
   const [inspectedSlot, setInspectedSlot] = useState<InspectedRecruitSlot | null>(null);
   const [recruitSlotSelection, setRecruitSlotSelection] =
     useState<RecruitSlotSelection | null>(null);
+  const [aaOptionSelection, setAaOptionSelection] = useState<{
+    readonly cardId: string;
+    readonly options: readonly OfferAcquireOption[];
+    readonly epoch: number;
+  } | null>(null);
   const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
     isRewardMode ? epoch : null,
   );
@@ -213,6 +221,7 @@ function OfferTable({
     setSelection(null);
     setInspectedSlot(null);
     setRecruitSlotSelection(null);
+    setAaOptionSelection(null);
   }
   useRegisterOverlay(!isExiting);
   const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]", !isExiting);
@@ -220,6 +229,10 @@ function OfferTable({
   const activeRecruitSlotChoice =
     !isExiting && !isRewardMode && recruitSlotSelection?.epoch === epoch
       ? recruitSlotSelection
+      : null;
+  const activeAaOptionChoice =
+    !isExiting && !isRewardMode && aaOptionSelection?.epoch === epoch
+      ? aaOptionSelection
       : null;
 
   // Warm the active offer tab immediately, then defer sibling tabs by one frame on
@@ -269,11 +282,12 @@ function OfferTable({
     if (isExiting) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
-      if (activeRecruitSlotChoice) {
+      if (activeRecruitSlotChoice || activeAaOptionChoice) {
         if (isUnhandledEscapeKey(event)) {
           event.preventDefault();
           event.stopPropagation();
           setRecruitSlotSelection(null);
+          setAaOptionSelection(null);
         }
         return;
       }
@@ -291,7 +305,7 @@ function OfferTable({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isExiting, onClose, isRewardMode, activeRecruitSlotChoice]);
+  }, [isExiting, onClose, isRewardMode, activeRecruitSlotChoice, activeAaOptionChoice]);
 
   useEffect(() => {
     if (isRewardMode) return;
@@ -344,6 +358,15 @@ function OfferTable({
       setRecruitSlotSelection({
         unitId: card.id,
         options: card.recruitSlotOptions,
+        epoch,
+      });
+      return;
+    }
+    if (!isRewardMode && card.acquireOptions && card.acquireOptions.length > 1) {
+      playSound("uiClick");
+      setAaOptionSelection({
+        cardId: card.id,
+        options: card.acquireOptions,
         epoch,
       });
       return;
@@ -809,6 +832,30 @@ function OfferTable({
           }}
           onCancel={() => setRecruitSlotSelection(null)}
         />
+      )}
+      {activeAaOptionChoice && (
+        <TableQuestion testId="aa-acquire-option-dialog">
+          <ChoicePlates
+            question={`Acquire ${formatEntityName(activeAaOptionChoice.cardId)}`}
+            note="Choose how to gain this Advanced Action."
+            plates={activeAaOptionChoice.options.map((opt) => ({
+              id: opt.id,
+              text: opt.label,
+              testId: `aa-acquire-option-${opt.id}`,
+            }))}
+            onSelect={(id) => {
+              const picked = activeAaOptionChoice.options.find((opt) => opt.id === id);
+              const selectionEpoch = activeAaOptionChoice.epoch;
+              setAaOptionSelection(null);
+              if (picked) {
+                playSound("offerAcquire");
+                sendAction(picked.action, selectionEpoch);
+                onClose();
+              }
+            }}
+            onCancel={() => setAaOptionSelection(null)}
+          />
+        </TableQuestion>
       )}
     </>
   );

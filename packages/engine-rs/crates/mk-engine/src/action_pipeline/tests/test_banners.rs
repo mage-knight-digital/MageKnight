@@ -6,7 +6,7 @@ use mk_data::cards::{
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MINOTAUR, ENEMY_MUMMY, ENEMY_ORC_SUMMONERS,
-    ENEMY_PROWLERS,
+    ENEMY_PROWLERS, ENEMY_WOLF_RIDERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
@@ -291,6 +291,105 @@ fn banner_courage_cannot_use_twice() {
     assert!(result.is_err());
 }
 
+#[test]
+fn banner_courage_rejected_in_pve_and_pvp_combat() {
+    use mk_types::ids::{PlayerId, UnitInstanceId};
+
+    let unit_iid = UnitInstanceId::from("unit_0");
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::AssignDamage,
+        CombatPhase::Attack,
+    ] {
+        let (mut state, mut undo) = setup_game_with_banner_and_unit();
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+            unit_instance_id: unit_iid.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].units[0].state = UnitState::Spent;
+        state.players[0].hand.clear();
+        state.combat = Some(Box::new(CombatState {
+            phase,
+            ..CombatState::default()
+        }));
+
+        let epoch = state.action_epoch;
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::UseBannerCourage {
+                unit_instance_id: unit_iid.clone(),
+            },
+            epoch,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ApplyError::InternalError(_)),
+            "Expected InternalError in PvE {phase:?}, got {err:?}"
+        );
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    }
+
+    let (mut state, mut undo) = setup_game_with_banner_and_unit();
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.players[0].units[0].state = UnitState::Spent;
+    state.players[0].hand.clear();
+    let p0 = state.players[0].id.clone();
+    state.pvp_combat = Some(Box::new(PvpCombatState {
+        aggressor_id: p0.clone(),
+        aggressor_idx: 0,
+        defender_id: PlayerId::from("player_1"),
+        defender_idx: 1,
+        combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+        aggressor_origin: None,
+        is_at_fortified_site: false,
+        phase: PvpCombatPhase::Melee,
+        sub_phase: PvpSubPhase::Block,
+        current_attacker_id: Some(p0),
+        defender_attendance: Some(PvpDefenderAttendance::Full),
+        consecutive_passes: 0,
+        pre_attendance_plunder_checked: true,
+        pending_attack: None,
+        swiftness_removed: false,
+        current_attack_unit_ids: vec![],
+        current_attack_unit_pools: Default::default(),
+        current_block_unit_ids: vec![],
+        current_attack_mana_spent: 0,
+        last_block_reduced_to_zero_by: None,
+        blocked_units_by_player: Default::default(),
+        blocked_enemy_counts_by_player: Default::default(),
+        possessed_attacks: Default::default(),
+        deferred_melee_attacks: Default::default(),
+        wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
+    }));
+    let epoch = state.action_epoch;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerCourage {
+            unit_instance_id: unit_iid,
+        },
+        epoch,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ApplyError::InternalError(_)),
+        "Expected InternalError in PvP combat, got {err:?}"
+    );
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+}
+
 // =========================================================================
 // Step 7: Banner of Fortitude tests
 // =========================================================================
@@ -434,12 +533,122 @@ fn banner_fear_cancels_attack_and_grants_fame() {
 
     // Unit becomes spent
     assert_eq!(state.players[0].units[0].state, UnitState::Spent);
-    // Banner marked as used
-    assert!(state.players[0].attached_banners[0].is_used_this_round);
+    // Banner is NOT marked as used this round (no once-per-round cap; spending the unit is the only cost)
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
     // Enemy attack cancelled
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
     // +1 fame
     assert_eq!(state.players[0].fame, initial_fame + 1);
+}
+
+#[test]
+fn banner_fear_crossing_level_threshold_defers_armor_until_end_turn() {
+    let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
+    let prowlers_iid = CombatInstanceId::from("enemy_0");
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_WOLF_RIDERS]);
+    let mut undo = UndoStack::new();
+
+    // Level 2 hero at 7 Fame (1 shy of Level 3 threshold 8).
+    let l2_stats = mk_data::levels::get_level_stats(2);
+    state.players[0].level = 2;
+    state.players[0].armor = l2_stats.armor;
+    state.players[0].hand_limit = l2_stats.hand_limit;
+    state.players[0].command_tokens = l2_stats.command_slots;
+    state.players[0].fame = 7;
+
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let hand_before = state.players[0].hand.len();
+
+    let epoch = state.action_epoch;
+    let fear_res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: prowlers_iid,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Fame advances to 8 immediately, but level/armor/command_tokens stay at Level 2.
+    assert_eq!(state.players[0].fame, 8);
+    assert_eq!(state.players[0].level, 2);
+    assert_eq!(state.players[0].armor, 2);
+    assert_eq!(state.players[0].hand_limit, 5);
+    assert_eq!(state.players[0].command_tokens, 1);
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert!(!fear_res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+    // Advance Block -> AssignDamage and take Wolf Riders' unblocked Attack 3.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // With Armor 2 (not premature Armor 3), Attack 3 deals 2 Wounds instead of 1.
+    let wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(state.players[0].hand.len(), hand_before + 2);
+    assert_eq!(wounds, 2);
+    assert_eq!(state.players[0].level, 2);
+    assert_eq!(state.players[0].armor, 2);
+    assert_eq!(state.players[0].command_tokens, 1);
+
+    // Finish combat (AssignDamage -> Attack -> end combat) and end the turn.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    let epoch = state.action_epoch;
+    let eot_res =
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.players[0].level, 3);
+    assert_eq!(state.players[0].armor, 3);
+    assert_eq!(state.players[0].hand_limit, 5);
+    assert_eq!(state.players[0].command_tokens, 2);
+    assert!(eot_res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::LevelUp { .. })));
 }
 
 // =========================================================================
@@ -798,7 +1007,7 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
     // Attack is now cancelled
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
 
-    // Banner is now used — a second attempt should fail
+    // Attack is now cancelled (and unit is spent) — a second attempt on the same attack should fail
     let epoch2 = state.action_epoch;
     let result = apply_legal_action(
         &mut state, &mut undo, 0,
@@ -810,6 +1019,76 @@ fn banner_fear_cannot_use_on_already_cancelled_attack() {
         epoch2,
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn banner_fear_reusable_same_round_when_unit_readied() {
+    let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
+    let enemy0 = CombatInstanceId::from("enemy_0");
+    let enemy1 = CombatInstanceId::from("enemy_1");
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_DIGGERS]);
+    let mut undo = UndoStack::new();
+
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let initial_fame = state.players[0].fame;
+
+    // First use in Block phase succeeds, spends unit, and leaves is_used_this_round == false.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid.clone(),
+            enemy_instance_id: enemy0.clone(),
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+
+    // Ready the same unit again in the same round (e.g. ReadyUnit / Banner of Courage).
+    state.players[0].units[0].state = UnitState::Ready;
+
+    // Legal actions must offer UseBannerFear for the second enemy attack in the same round.
+    let legal = crate::legal_actions::enumerate_legal_actions(&state, 0);
+    let second_action = LegalAction::UseBannerFear {
+        unit_instance_id: unit_iid.clone(),
+        enemy_instance_id: enemy1.clone(),
+        attack_index: 0,
+    };
+    assert!(
+        legal.actions.contains(&second_action),
+        "UseBannerFear must be re-enumerated once the unit is readied in the same round"
+    );
+
+    // Second use succeeds in the same round!
+    let epoch2 = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &second_action, epoch2).unwrap();
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(!state.players[0].attached_banners[0].is_used_this_round);
+    assert!(state.combat.as_ref().unwrap().enemies[1].attacks_cancelled[0]);
+    assert_eq!(state.players[0].fame, initial_fame + 2);
 }
 
 #[test]
@@ -3639,6 +3918,10 @@ fn assign_banner_supports_all_six_banners_and_validates_before_mutating_undo() {
         state.players[0]
             .units
             .push(make_unit(&iid, UNIT_PEASANTS, 1, false));
+        // Banner of Command can only be assigned to a unit recruited this turn.
+        state.players[0]
+            .units_recruited_this_turn
+            .push(UnitInstanceId::from(iid));
     }
 
     let mut undo = UndoStack::new();
@@ -4056,3 +4339,910 @@ fn assign_banner_at_turn_start_offers_end_turn_and_declare_rest_and_undo_restore
     );
 }
 
+#[test]
+fn banner_of_protection_powered_playable_in_all_combat_phases_and_end_turn_flow() {
+    let banner_powered = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+        mana_color: None,
+    };
+
+    // Non-combat playability.
+    let non_combat = setup_playing_game(vec![CARD_BANNER_OF_PROTECTION]);
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&non_combat, 0, &undo);
+    assert!(
+        legal.actions.contains(&banner_powered),
+        "Banner of Protection powered must be playable outside combat"
+    );
+
+    // Enumerated in RangedSiege, Block, and Attack.
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+        state.combat.as_mut().unwrap().phase = phase;
+        let undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            legal.actions.contains(&banner_powered),
+            "Banner of Protection powered must be enumerated in combat phase {phase:?}"
+        );
+    }
+
+    // AssignDamage intentionally enumerates no card actions (pinned invariant).
+    {
+        let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+        state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+        let undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !legal.actions.contains(&banner_powered),
+            "AssignDamage preserves the no-card-play invariant"
+        );
+    }
+
+    // End-to-end: play powered during RangedSiege -> immediately moved to removed_cards,
+    // take a wound in AssignDamage, EndTurn offers BannerProtectionChoice, and declining
+    // keeps wounds AND leaves the banner in removed_cards.
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    let mut undo = UndoStack::new();
+    state.players[0].hand = vec![CardId::from(CARD_BANNER_OF_PROTECTION)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+    state.players[0].armor = 2;
+    state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &banner_powered, epoch).unwrap();
+    assert!(
+        state.players[0]
+            .removed_cards
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+        "Banner of Protection must move immediately to removed_cards when played powered"
+    );
+    assert!(
+        state.players[0].play_area.is_empty(),
+        "Banner of Protection must not remain in play_area after powered play"
+    );
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE));
+
+    // Advance RangedSiege -> Block -> AssignDamage (auto-assigned to Hero) -> Attack -> end combat.
+    for _ in 0..4 {
+        if state.combat.is_none() {
+            break;
+        }
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    }
+    assert!(state.combat.is_none());
+    let wounds_before = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(wounds_before, 2, "Prowlers 4 Physical vs Hero Armor 2 must deal 2 wounds");
+
+    // EndTurn offers BannerProtectionChoice.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(mk_types::pending::ActivePending::BannerProtectionChoice)
+    ));
+
+    // Declining keeps wounds AND leaves Banner of Protection in removed_cards.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveBannerProtection { remove_all: false },
+        epoch,
+    )
+    .unwrap();
+    let wounds_after = state.players[0]
+        .hand
+        .iter()
+        .chain(state.players[0].discard.iter())
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(wounds_after, wounds_before, "Declining must keep wounds");
+    assert!(
+        state.players[0]
+            .removed_cards
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+        "Banner of Protection must stay in removed_cards after declining wound removal"
+    );
+}
+
+#[test]
+fn banner_of_command_basic_recruits_at_limit_and_rejects_preexisting_unit() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COMMAND]);
+    state.players[0].level = 1; // 1 normal command slot
+    state.players[0]
+        .units
+        .push(make_unit("unit_existing", UNIT_PEASANTS, 1, false));
+    state.offers.units = vec![UnitId::from(UNIT_PEASANTS)];
+
+    // Pre-existing unit cannot receive Banner of Command via AssignBanner.
+    let mut undo = UndoStack::new();
+    let legal_before = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal_before.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignBanner { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_COMMAND
+        )),
+        "AssignBanner(CARD_BANNER_OF_COMMAND) must not be enumerated for pre-existing units"
+    );
+
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+                unit_instance_id: UnitInstanceId::from("unit_existing"),
+            },
+            epoch,
+        )
+        .is_err(),
+        "Direct AssignBanner(CARD_BANNER_OF_COMMAND) on pre-existing unit must be rejected"
+    );
+}
+
+fn setup_village_recruit_game(hand: Vec<&str>, offer_units: Vec<&str>) -> GameState {
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::UnitId;
+    use mk_types::state::Site;
+
+    let mut state = setup_playing_game(hand);
+    let pos = HexCoord::new(0, 0);
+    state.players[0].position = Some(pos);
+    state.map.hexes.entry(pos.key()).and_modify(|h| {
+        h.site = Some(Site {
+            site_type: SiteType::Village,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+            is_secret: false,
+        });
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.offers.units = offer_units.into_iter().map(UnitId::from).collect();
+    state
+}
+
+#[test]
+fn banner_of_command_basic_first_then_recruit_at_limit_auto_attaches() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+
+    let mut state = setup_village_recruit_game(vec![CARD_BANNER_OF_COMMAND], vec![UNIT_PEASANTS]);
+    state.players[0].level = 1; // 1 normal command slot
+    state.players[0]
+        .units
+        .push(make_unit("unit_existing", UNIT_PEASANTS, 1, false));
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 1);
+
+    let mut undo = UndoStack::new();
+    // Play Basic for Influence 4 -> card goes to play_area; no prompt because no unit recruited yet.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0]
+        .play_area
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND));
+
+    // Recruit Peasants (cost 4) using the temporary slot from play_area Banner of Command.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let recruit_action = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::RecruitUnit { unit_id, use_bonds_of_loyalty: false, .. }
+                    if unit_id.as_str() == UNIT_PEASANTS
+            )
+        })
+        .cloned()
+        .expect("RecruitUnit must be enumerated when Banner of Command Basic is in play_area");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &recruit_action, epoch).unwrap();
+
+    assert_eq!(state.players[0].units.len(), 2);
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 2);
+    let new_unit_id = state.players[0].units[1].instance_id.clone();
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].banner_id.as_str(),
+        CARD_BANNER_OF_COMMAND
+    );
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id,
+        new_unit_id
+    );
+    assert!(
+        !state.players[0]
+            .play_area
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
+        "Attached Banner of Command must leave play_area"
+    );
+    assert!(
+        !state.players[0]
+            .discard
+            .iter()
+            .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND),
+        "Attached Banner of Command must not enter discard"
+    );
+    assert!(state.players[0]
+        .units_recruited_this_turn
+        .contains(&new_unit_id));
+}
+
+#[test]
+fn banner_of_command_recruit_first_then_basic_and_hand_assign_and_end_turn_clear() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::pending::ChoiceResolution;
+
+    // 1. Recruit first, then play Banner of Command Basic -> offers BannerOfCommandAssign [new, Skip].
+    let mut state = setup_village_recruit_game(vec![CARD_BANNER_OF_COMMAND], vec![UNIT_PEASANTS]);
+    state.players[0].level = 1;
+    state.players[0].influence_points = 4;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let new_unit_id = state.players[0].units[0].instance_id.clone();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 4);
+    match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => {
+            assert_eq!(choice.options.len(), 2);
+            assert!(matches!(
+                &choice.resolution,
+                ChoiceResolution::BannerOfCommandAssign { eligible_unit_instance_ids }
+                    if eligible_unit_instance_ids == &vec![new_unit_id.clone()]
+            ));
+        }
+        other => panic!("Expected BannerOfCommandAssign choice, got {:?}", other),
+    }
+
+    // Choose option 0 to attach from play_area.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id,
+        new_unit_id
+    );
+    assert!(state.players[0].play_area.is_empty());
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 2);
+
+    // End-of-turn reset clears units_recruited_this_turn.
+    crate::end_turn::reset_player_turn(&mut state, 0);
+    assert!(state.players[0].units_recruited_this_turn.is_empty());
+
+    // 2. Recruit first, then AssignBanner directly from hand (forgoing Influence 4).
+    let mut state2 = setup_village_recruit_game(vec![CARD_BANNER_OF_COMMAND], vec![UNIT_PEASANTS]);
+    state2.players[0].level = 1;
+    state2.players[0].influence_points = 4;
+    let mut undo2 = UndoStack::new();
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let new_unit_2 = state2.players[0].units[0].instance_id.clone();
+
+    let legal = enumerate_legal_actions_with_undo(&state2, 0, &undo2);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignBanner { card_id, unit_instance_id, .. }
+            if card_id.as_str() == CARD_BANNER_OF_COMMAND && *unit_instance_id == new_unit_2
+    )));
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            unit_instance_id: new_unit_2.clone(),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state2.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state2.players[0].attached_banners[0].unit_instance_id,
+        new_unit_2
+    );
+    assert_eq!(crate::commerce::player_command_slots(&state2.players[0]), 2);
+}
+
+#[test]
+fn banner_of_command_open_slot_skip_then_second_recruit_auto_binds() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::pending::ChoiceResolution;
+
+    let mut state = setup_village_recruit_game(
+        vec![CARD_BANNER_OF_COMMAND],
+        vec![UNIT_PEASANTS, UNIT_PEASANTS],
+    );
+    state.players[0].level = 1; // 1 normal slot, 0 units
+    state.players[0].influence_points = 4; // +4 from Basic = 8 total (2x Peasants)
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+
+    // First recruit fits in the normal slot -> offers optional assignment.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        state.players[0].pending.active.as_ref(),
+        Some(ActivePending::Choice(c))
+            if matches!(c.resolution, ChoiceResolution::BannerOfCommandAssign { .. })
+    ));
+
+    // Skip attaching to unit 0 (choice_index = 1).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].attached_banners.is_empty());
+    assert!(state.players[0]
+        .play_area
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND));
+
+    // Second recruit uses the play_area Banner of Command slot and auto-binds to unit 1.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units.len(), 2);
+    assert_eq!(state.players[0].attached_banners.len(), 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id,
+        state.players[0].units[1].instance_id
+    );
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 2);
+}
+
+#[test]
+fn banner_of_command_bonds_of_loyalty_slot_invariant_and_replacement_rebinding() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
+    use mk_types::ids::{SkillId, UnitInstanceId};
+
+    let mut state = setup_village_recruit_game(
+        vec![CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_GLORY],
+        vec![UNIT_PEASANTS],
+    );
+    state.players[0].level = 1; // 1 normal slot
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)); // +1 Bonds slot
+    state.players[0]
+        .units
+        .push(make_unit("u_normal", UNIT_PEASANTS, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("u_boc", UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        unit_instance_id: UnitInstanceId::from("u_boc"),
+        is_used_this_round: false,
+    });
+
+    // Level 1 (1) + Banner of Command (1) + Bonds of Loyalty (1) = 3 slots; 2 normal units used.
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 3);
+    let slots = crate::commerce::recruit_slot_availability(&state.players[0]);
+    assert!(!slots.has_normal_slot);
+    assert!(slots.has_bonds_slot);
+    assert_eq!(
+        slots.has_normal_slot || slots.has_bonds_slot,
+        state.players[0].units.len() < crate::commerce::player_command_slots(&state.players[0])
+    );
+
+    // maybe_bind_overflow_to_bonds_slot must NOT bind the 2nd unit covered by Banner of Command.
+    crate::commerce::maybe_bind_overflow_to_bonds_slot(
+        &mut state.players[0],
+        UnitInstanceId::from("u_boc"),
+    );
+    assert!(state.players[0].bonds_of_loyalty_unit_instance_id.is_none());
+
+    // Replacing Banner of Command with Banner of Glory while Bonds slot is open succeeds AND binds u_boc to Bonds.
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignBanner {
+            hand_index: 1,
+            card_id: CardId::from(CARD_BANNER_OF_GLORY),
+            unit_instance_id: UnitInstanceId::from("u_boc"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(
+        state.players[0].bonds_of_loyalty_unit_instance_id,
+        Some(UnitInstanceId::from("u_boc"))
+    );
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 2);
+    assert!(state.players[0]
+        .discard
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND));
+
+    // Also verify recruiting with play_area Banner of Command when Bonds is unoccupied preserves Bonds slot.
+    let mut state2 = setup_village_recruit_game(vec![CARD_BANNER_OF_COMMAND], vec![UNIT_PEASANTS]);
+    state2.players[0].level = 1;
+    state2.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state2.players[0]
+        .units
+        .push(make_unit("u_normal", UNIT_PEASANTS, 1, false));
+    let mut undo2 = UndoStack::new();
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state2.action_epoch;
+    apply_legal_action(
+        &mut state2,
+        &mut undo2,
+        0,
+        &LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(crate::commerce::player_command_slots(&state2.players[0]), 3);
+    assert!(state2.players[0].bonds_of_loyalty_unit_instance_id.is_none());
+    assert!(crate::commerce::recruit_slot_availability(&state2.players[0]).has_bonds_slot);
+}
+
+#[test]
+fn replacing_banner_of_command_at_command_limit_rejected_and_combat_destroy_detaches() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_GLORY]);
+    state.players[0].level = 1; // 1 normal slot
+    state.players[0]
+        .units
+        .push(make_unit("u_normal", UNIT_PEASANTS, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("u_boc", UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        unit_instance_id: UnitInstanceId::from("u_boc"),
+        is_used_this_round: false,
+    });
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 2);
+
+    // Assigning Banner of Glory onto u_boc would drop command slots to 1 while holding 2 units -> rejected.
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignBanner { unit_instance_id, .. }
+                if unit_instance_id.as_str() == "u_boc"
+        )),
+        "Must not enumerate replacing Banner of Command at Command limit"
+    );
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::AssignBanner { unit_instance_id, .. }
+                if unit_instance_id.as_str() == "u_normal"
+        )),
+        "Replacing nothing on u_normal must remain legal"
+    );
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignBanner {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BANNER_OF_GLORY),
+                unit_instance_id: UnitInstanceId::from("u_boc"),
+            },
+            epoch,
+        )
+        .is_err(),
+        "Direct replacement of Banner of Command at Command limit must be rejected"
+    );
+
+    // Destroying u_boc via remove_player_unit detaches Banner of Command to discard and drops slots to 1.
+    crate::action_pipeline::remove_player_unit(&mut state, 0, 1);
+    assert_eq!(state.players[0].units.len(), 1);
+    assert!(state.players[0].attached_banners.is_empty());
+    assert!(state.players[0]
+        .discard
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND));
+    assert_eq!(crate::commerce::player_command_slots(&state.players[0]), 1);
+}
+
+#[test]
+fn banner_of_command_client_state_mirrors_unit_spent_ready() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::ids::UnitInstanceId;
+
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0]
+        .units
+        .push(make_unit("u_boc", UNIT_PEASANTS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        unit_instance_id: UnitInstanceId::from("u_boc"),
+        is_used_this_round: false,
+    });
+
+    let pid = state.players[0].id.clone();
+    let ready_view = crate::client_state::to_client_state(&state, &pid);
+    assert!(!ready_view.players[0].attached_banners[0].is_used_this_round);
+
+    state.players[0].units[0].state = UnitState::Spent;
+    let spent_view = crate::client_state::to_client_state(&state, &pid);
+    assert!(spent_view.players[0].attached_banners[0].is_used_this_round);
+    assert!(
+        !state.players[0].attached_banners[0].is_used_this_round,
+        "Raw GameState flag must stay false so round-reset semantics remain independent"
+    );
+
+    state.players[0].units[0].state = UnitState::Ready;
+    let readied_view = crate::client_state::to_client_state(&state, &pid);
+    assert!(!readied_view.players[0].attached_banners[0].is_used_this_round);
+}
+
+#[test]
+fn banner_of_command_powered_disbands_at_limit_awards_fame_and_respects_guards() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_data::skills::SKILL_NOROWAS_BONDS_OF_LOYALTY;
+    use mk_data::units::UNIT_DELPHANA_MASTERS;
+    use mk_types::ids::{SkillId, UnitId, UnitInstanceId};
+    use mk_types::pending::ChoiceResolution;
+
+    let mut state = setup_playing_game(vec![CARD_BANNER_OF_COMMAND]);
+    state.players[0].level = 1; // 1 normal slot
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY)); // +1 Bonds slot
+    state.players[0]
+        .units
+        .push(make_unit("u_bonds", UNIT_PEASANTS, 1, false));
+    state.players[0].bonds_of_loyalty_unit_instance_id = Some(UnitInstanceId::from("u_bonds"));
+    state.players[0]
+        .units
+        .push(make_unit("u_normal", UNIT_FORESTERS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COURAGE),
+        unit_instance_id: UnitInstanceId::from("u_normal"),
+        is_used_this_round: false,
+    });
+    state.offers.units = vec![
+        UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS),
+        UnitId::from(UNIT_DELPHANA_MASTERS),
+        UnitId::from(UNIT_HERBALIST),
+    ];
+
+    let fame_before = state.players[0].fame;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BANNER_OF_COMMAND),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Fame +2 already awarded before disband choice.
+    assert_eq!(state.players[0].fame, fame_before + 2);
+    // Explicit disband prompt opened even though only u_normal (index 1) is eligible (u_bonds excluded).
+    match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(c)) => {
+            assert!(matches!(
+                &c.resolution,
+                ChoiceResolution::FreeRecruitDisband { eligible_unit_indices }
+                    if eligible_unit_indices == &vec![1]
+            ));
+        }
+        other => panic!("Expected FreeRecruitDisband choice, got {:?}", other),
+    }
+
+    // Disbanding u_normal detaches Banner of Courage to discard and auto-recruits Herbalist
+    // (Magic Familiars and Delphana Masters remain excluded).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].units.len(), 2);
+    assert_eq!(state.players[0].units[0].instance_id.as_str(), "u_bonds");
+    assert_eq!(state.players[0].units[1].unit_id.as_str(), UNIT_HERBALIST);
+    assert!(state.players[0].attached_banners.is_empty());
+    assert!(state.players[0]
+        .discard
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COURAGE));
+    assert!(state.players[0]
+        .units_recruited_this_turn
+        .contains(&state.players[0].units[1].instance_id));
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::HAS_RECRUITED_UNIT_THIS_TURN),
+        "FreeRecruit must not set HAS_RECRUITED_UNIT_THIS_TURN"
+    );
+    assert_eq!(state.offers.units.len(), 2, "Offer must not replenish mid-round");
+}
+
+#[test]
+fn free_recruit_excludes_banner_of_command_unit_from_disband_and_preserves_continuation() {
+    use mk_data::cards::CARD_BANNER_OF_COMMAND;
+    use mk_types::effect::CardEffect;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+    use mk_types::pending::{ChoiceResolution, ContinuationEntry};
+
+    let mut state = setup_playing_game(vec![CARD_CALL_TO_ARMS]);
+    state.players[0].level = 1; // 1 normal slot
+    state.players[0]
+        .units
+        .push(make_unit("u_boc", UNIT_PEASANTS, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("u_normal", UNIT_FORESTERS, 1, false));
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_COMMAND),
+        unit_instance_id: UnitInstanceId::from("u_boc"),
+        is_used_this_round: false,
+    });
+    // OneUnit modifier on u_normal (index 1) and u_boc (index 0) to confirm reindexing.
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("mod_on_normal"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::OneUnit { unit_index: 1 },
+        effect: ModifierEffect::UnitCombatBonus {
+            attack_bonus: 1,
+            block_bonus: 0,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    state.offers.units = vec![UnitId::from(UNIT_HERBALIST), UnitId::from(UNIT_SHOCKTROOPS)];
+
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(CardEffect::FreeRecruit, Some(CardId::from(CARD_CALL_TO_ARMS)));
+    queue.push(CardEffect::GainFame { amount: 3 }, Some(CardId::from(CARD_CALL_TO_ARMS)));
+    match queue.drain(&mut state, 0) {
+        crate::effect_queue::DrainResult::NeedsChoice {
+            options,
+            resolution,
+            continuation,
+        } => {
+            assert_eq!(options.len(), 1);
+            assert!(matches!(
+                &resolution,
+                ChoiceResolution::FreeRecruitDisband { eligible_unit_indices }
+                    if eligible_unit_indices == &vec![1]
+            ));
+            state.players[0].pending.active = Some(ActivePending::Choice(
+                mk_types::pending::PendingChoice {
+                    card_id: Some(CardId::from(CARD_CALL_TO_ARMS)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: continuation
+                        .into_iter()
+                        .map(|entry| ContinuationEntry {
+                            effect: entry.effect,
+                            source_card_id: entry.source_card_id,
+                        })
+                        .collect(),
+                    movement_bonus_applied: false,
+                    resolution,
+                },
+            ));
+        }
+        other => panic!("Expected FreeRecruitDisband, got {:?}", other),
+    }
+
+    // Disbanding u_normal (index 1) transitions to FreeRecruitTarget [0, 1] preserving continuation.
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(c)) => {
+            assert!(matches!(
+                &c.resolution,
+                ChoiceResolution::FreeRecruitTarget { eligible_unit_indices }
+                    if eligible_unit_indices == &vec![0, 1]
+            ));
+            assert!(matches!(
+                c.continuation.as_slice(),
+                [ContinuationEntry { effect: CardEffect::GainFame { amount: 3 }, .. }]
+            ));
+        }
+        other => panic!("Expected FreeRecruitTarget, got {:?}", other),
+    }
+    assert!(
+        state.active_modifiers.is_empty(),
+        "OneUnit modifier on disbanded unit must be removed by remove_player_unit"
+    );
+
+    let fame_before = state.players[0].fame;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 }, // Shocktroops
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].units[1].unit_id.as_str(), UNIT_SHOCKTROOPS);
+    assert_eq!(state.players[0].fame, fame_before + 3);
+}

@@ -2,7 +2,7 @@
 //!
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
-use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
+use mk_data::cards::{action_card_colors, CardCategory, CARD_WOUND};
 use mk_data::enemies::attack_count;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::combat_resolution::{
@@ -201,18 +201,6 @@ pub(crate) fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
         return (0, 0);
     }
 
-    // Count remaining cards by basic mana color
-    let mut color_counts = [0u32; 4]; // red, blue, green, white
-    let mut colorless_count = 0u32;
-    for card_id in &dummy.deck {
-        if let Some(color) = get_card_color(card_id.as_str()) {
-            let idx = basic_color_index(color);
-            color_counts[idx] += 1;
-        } else {
-            colorless_count += 1;
-        }
-    }
-
     // Crystal counts by basic color
     let crystal_counts = [
         *dummy.crystals.get(&BasicManaColor::Red).unwrap_or(&0),
@@ -224,19 +212,40 @@ pub(crate) fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
     // --- MAX TURNS: avoid crystal matches at position 3 ---
     // If we can always place a non-matching card at position 3, each turn
     // flips exactly 3 cards with no bonus.
-    // A card is "safe" if it has no color or its color has 0 crystals.
-    let safe_count: u32 = colorless_count
-        + (0..4)
-            .filter(|&i| crystal_counts[i] == 0)
-            .map(|i| color_counts[i])
-            .sum::<u32>();
+    // A card is "safe" if it has no color or ALL of its colors have 0 crystals.
+    let safe_count = count_safe_dummy_cards(dummy, &crystal_counts);
 
     let max_turns = compute_max_turns(remaining as u32, safe_count);
 
-    // --- MIN TURNS: maximize crystal bonus every turn ---
-    let min_turns = compute_min_turns(remaining as u32, &crystal_counts);
+    // --- MIN TURNS: maximize crystal bonus each turn (summing both colors on dual-color cards) ---
+    let mut card_bonuses_desc: Vec<u32> = dummy
+        .deck
+        .iter()
+        .map(|card_id| {
+            action_card_colors(card_id.as_str())
+                .into_iter()
+                .map(|color| crystal_counts[basic_color_index(color)])
+                .sum()
+        })
+        .collect();
+    card_bonuses_desc.sort_unstable_by(|a, b| b.cmp(a));
+    let min_turns = compute_min_turns(remaining as u32, &card_bonuses_desc);
 
     (min_turns, max_turns)
+}
+
+/// Count cards in Dummy's deck that cannot trigger a crystal match: colorless cards
+/// or action cards where ALL printed colors have 0 crystals.
+pub(crate) fn count_safe_dummy_cards(dummy: &DummyPlayer, crystal_counts: &[u32; 4]) -> u32 {
+    dummy
+        .deck
+        .iter()
+        .filter(|card_id| {
+            action_card_colors(card_id.as_str())
+                .into_iter()
+                .all(|color| crystal_counts[basic_color_index(color)] == 0)
+        })
+        .count() as u32
 }
 
 /// Max turns: greedily place safe (non-matching) cards at position 3.
@@ -266,30 +275,30 @@ fn compute_max_turns(total_remaining: u32, total_safe: u32) -> u32 {
     turns
 }
 
-/// Min turns: greedily arrange for max crystal bonus each turn.
-fn compute_min_turns(total_remaining: u32, crystal_counts: &[u32; 4]) -> u32 {
+/// Min turns: greedily arrange for max per-card crystal bonus each turn.
+/// `card_bonuses_desc` holds each remaining card's combined matching crystal count, sorted descending;
+/// taking the top bonus once per turn guarantees `min_turns <= actual_turns`.
+fn compute_min_turns(total_remaining: u32, card_bonuses_desc: &[u32]) -> u32 {
     let mut rem = total_remaining;
-    let mut turns = 0;
+    let mut turns = 0usize;
 
     while rem > 0 {
         let base = rem.min(3);
         rem -= base;
 
         if base >= 3 {
-            // Pick the crystal color with the highest count for max bonus
-            let best_bonus = crystal_counts
-                .iter()
+            let best_bonus = card_bonuses_desc
+                .get(turns)
                 .copied()
-                .map(|c| c.min(rem))
-                .max()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .min(rem);
             rem -= best_bonus;
         }
 
         turns += 1;
     }
 
-    turns
+    turns as u32
 }
 
 fn basic_color_index(color: BasicManaColor) -> usize {
@@ -1357,12 +1366,120 @@ mod tests {
         apply_legal_action(&mut siege_state, &mut siege_undo, 0, &play_rage_siege, legal.epoch).unwrap();
 
         // Orc Stonethrowers: Fortified, Physical resistant, armor 2.
-        // Rage powered = 4 Physical mirrored into Siege (4 normal + 4 siege).
+        // Rage powered = 4 Physical routed directly to Siege (4 siege).
         // Must NOT double-count (8 -> 4); effective siege vs Physical resistance = 4 / 2 = 2.
         let siege_features = encode_state(&siege_state, 0);
         let st = &siege_features.combat_enemy_scalars[0];
         assert_eq!(st[13], scale(2.0, 20.0), "AddSiegeToAttacks must not double-count (4 / 2 = 2)");
         assert_eq!(st[14], 1.0, "2 >= 2 defeats Orc Stonethrowers");
+
+        // 4. RangedSiege with AddSiegeToAttacks + Ranged 3 vs unfortified Cursed Hags (armor 5)
+        // must report 3 (not 6) and cannot defeat.
+        use mk_data::cards::CARD_SWIFTNESS;
+        use mk_data::enemies::{ENEMY_CURSED_HAGS, ENEMY_PROWLERS};
+        let mut unfort_state = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut unfort_state);
+        unfort_state.round_phase = RoundPhase::PlayerTurns;
+        unfort_state.source.dice.clear();
+        unfort_state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        unfort_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let pid = unfort_state.players[0].id.clone();
+        unfort_state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_ADD_SIEGE),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_SWIFTNESS),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::AddSiegeToAttacks,
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+        let hags_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 1));
+        execute_enter_combat_entries(
+            &mut unfort_state,
+            0,
+            &[CombatEnemyEntry::encounter_only(hags_tok, false)],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        let mut unfort_undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&unfort_state, 0, &unfort_undo);
+        let play_swift = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::White), .. }
+                    if card_id.as_str() == CARD_SWIFTNESS
+                )
+            })
+            .cloned()
+            .unwrap();
+        apply_legal_action(&mut unfort_state, &mut unfort_undo, 0, &play_swift, legal.epoch).unwrap();
+        let unfort_features = encode_state(&unfort_state, 0);
+        let hags = &unfort_features.combat_enemy_scalars[0];
+        assert_eq!(hags[13], scale(3.0, 20.0), "Ranged 3 + AddSiegeToAttacks vs unfortified must be 3, not 6");
+        assert_eq!(hags[14], 0.0, "3 < 5 cannot defeat Cursed Hags");
+        assert!((hags[15] - 0.6).abs() < 1e-6, "damage_progress = 3/5");
+
+        // 5. Attack phase with Ranged 3 (Swiftness powered) reports 3 vs Prowlers (armor 3, defeated)
+        // and Minotaur (armor 5, 3/5).
+        let mut atk_rs = create_solo_game(42, Hero::Arythea);
+        place_initial_tiles(&mut atk_rs);
+        atk_rs.round_phase = RoundPhase::PlayerTurns;
+        atk_rs.source.dice.clear();
+        atk_rs.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        atk_rs.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: mk_types::state::ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let prowlers_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        let minotaur_tok = EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1));
+        execute_enter_combat_entries(
+            &mut atk_rs,
+            0,
+            &[
+                CombatEnemyEntry::encounter_only(prowlers_tok, false),
+                CombatEnemyEntry::encounter_only(minotaur_tok, false),
+            ],
+            false,
+            None,
+            EnterCombatOptions::default(),
+        )
+        .unwrap();
+        atk_rs.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let mut atk_undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&atk_rs, 0, &atk_undo);
+        let play_swift = legal
+            .actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, mana_color: Some(BasicManaColor::White), .. }
+                    if card_id.as_str() == CARD_SWIFTNESS
+                )
+            })
+            .cloned()
+            .unwrap();
+        apply_legal_action(&mut atk_rs, &mut atk_undo, 0, &play_swift, legal.epoch).unwrap();
+        let atk_features = encode_state(&atk_rs, 0);
+        assert_eq!(atk_features.combat_enemy_scalars[0][13], scale(3.0, 20.0));
+        assert_eq!(atk_features.combat_enemy_scalars[0][14], 1.0);
+        assert_eq!(atk_features.combat_enemy_scalars[0][15], 1.0);
+        assert_eq!(atk_features.combat_enemy_scalars[1][13], scale(3.0, 20.0));
+        assert_eq!(atk_features.combat_enemy_scalars[1][14], 0.0);
+        assert!((atk_features.combat_enemy_scalars[1][15] - 0.6).abs() < 1e-6);
     }
 
     #[test]
@@ -2160,6 +2277,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
 
         assert_eq!(crate::mode_derivation::derive_mode_str(&state, 0), "combat");

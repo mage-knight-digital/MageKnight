@@ -1,3 +1,4 @@
+use arrayvec::ArrayVec;
 use mk_data::cards::{
     get_card, CardCategory, CardDefinition, PoweredBy, CARD_SPACE_BENDING, CARD_WOUND,
 };
@@ -63,17 +64,6 @@ fn is_ghostly_elixir_card(card_def: &CardDefinition, card_id: &CardId) -> bool {
         && card_id.as_str() != mk_data::cards::CARD_MAXIMAL_EFFECT
 }
 
-/// Check if the player has an active modifier that converts/mirrors Ranged attacks
-/// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
-fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
-    has_player_modifier(state, player_idx, |effect| {
-        matches!(
-            effect,
-            ModifierEffect::AddSiegeToAttacks | ModifierEffect::BowAttackTransformation
-        )
-    })
-}
-
 /// Check if the combat has any undefeated cumbersome enemy (native or modifier-granted).
 fn has_cumbersome_enemy(state: &GameState, player_idx: usize) -> bool {
     state.combat.as_ref().is_some_and(|combat| {
@@ -97,6 +87,8 @@ struct NormalPlayabilityContext {
     has_rested: bool,
     is_interacting: bool,
     can_use_influence_for_explore: bool,
+    has_learning_discount: bool,
+    min_spent_allowed_unit_level: Option<u8>,
     has_taken_action: bool,
     has_combatted: bool,
     pursuit_resolved: bool,
@@ -109,6 +101,7 @@ impl NormalPlayabilityContext {
         let is_resting = player.flags.contains(PlayerFlags::IS_RESTING);
         let has_rested = player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN);
         let is_interacting = crate::card_play::is_player_interacting(player);
+        let in_maze_entry = player.maze_entry.is_some();
         Self {
             is_resting,
             has_rested,
@@ -117,12 +110,17 @@ impl NormalPlayabilityContext {
                 state,
                 player_idx,
             ),
+            has_learning_discount: !in_maze_entry
+                && crate::commerce::has_active_learning_discount(state, player_idx),
+            min_spent_allowed_unit_level: crate::unit_eligibility::min_spent_allowed_unit_level(
+                state, player_idx,
+            ),
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
             pursuit_resolved: player
                 .flags
                 .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
-            in_maze_entry: player.maze_entry.is_some(),
+            in_maze_entry,
         }
     }
 
@@ -137,9 +135,15 @@ impl NormalPlayabilityContext {
         } else {
             is_combat_only(categories)
         };
-        (!self.is_interacting
+        let influence_useless = !self.is_interacting
             && !self.can_use_influence_for_explore
-            && is_influence_only(effect))
+            && !self.has_learning_discount;
+        (influence_useless
+            && (is_influence_only(effect)
+                || ready_units_for_influence_max_level(effect).is_some_and(|max_level| {
+                    self.min_spent_allowed_unit_level
+                        .is_none_or(|lvl| lvl > max_level)
+                })))
             || (!self.in_maze_entry
                 && (self.is_interacting
                     || self.is_resting
@@ -153,18 +157,24 @@ impl NormalPlayabilityContext {
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - After combat or Pursuit movement end (outside Maze entry): skip sideways Move.
-    /// - Otherwise: Move only (no influence outside site interaction).
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    /// - Otherwise: Move (unless after combat or Pursuit movement end outside Maze entry)
+    ///   plus Influence when an active `LearningDiscount` modifier is present outside Maze entry.
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
+        let mut allowed = ArrayVec::new();
         if self.is_resting || self.has_rested {
-            None
-        } else if self.is_interacting {
-            Some(SidewaysAs::Influence)
-        } else if self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry) {
-            None
-        } else {
-            Some(SidewaysAs::Move)
+            return allowed;
         }
+        if self.is_interacting {
+            allowed.push(SidewaysAs::Influence);
+            return allowed;
+        }
+        if !(self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry)) {
+            allowed.push(SidewaysAs::Move);
+        }
+        if self.has_learning_discount {
+            allowed.push(SidewaysAs::Influence);
+        }
+        allowed
     }
 }
 
@@ -175,6 +185,7 @@ pub(crate) struct CombatPlayabilityContext {
     is_pvp: bool,
     allow_sideways: bool,
     siege_only: bool,
+    pve_ranged_blocked: bool,
     has_siege_add: bool,
     has_ranged_to_siege: bool,
     has_attack_conversion: bool,
@@ -197,13 +208,23 @@ impl CombatPlayabilityContext {
         let in_block = phase == CombatPhase::Block;
         let has_siege_add =
             in_ranged_siege && crate::combat::has_add_siege_to_attacks(state, player_idx);
-        let has_ranged_to_siege = in_ranged_siege && has_ranged_to_siege_modifier(state, player_idx);
+        let has_ranged_to_siege =
+            in_ranged_siege && crate::combat::has_ranged_to_siege_modifier(state, player_idx);
         let pvp_fortified_attack = in_ranged_siege
             && state.pvp_combat.as_deref().is_some_and(|pvp| {
                 pvp.sub_phase == mk_types::enums::PvpSubPhase::Attack
                     && crate::pvp::is_pvp_fortified_for_player(state, pvp, player_idx)
             });
         let combat = state.combat.as_deref();
+        let pve_ranged_blocked = in_ranged_siege
+            && combat.is_some_and(|c| {
+                super::units::attack_type_blocked_in_rangedsiege(
+                    state,
+                    player_idx,
+                    c,
+                    CombatType::Ranged,
+                )
+            });
         let has_ranged_hittable_enemy = in_ranged_siege
             && (combat.is_some_and(|c| {
                 let attack_type = if has_ranged_to_siege {
@@ -239,6 +260,7 @@ impl CombatPlayabilityContext {
             is_pvp: state.pvp_combat.is_some(),
             allow_sideways: !crate::pvp::is_pvp_sideways_blocked(state),
             siege_only: pvp_fortified_attack,
+            pve_ranged_blocked,
             has_siege_add,
             has_ranged_to_siege,
             has_attack_conversion: in_ranged_siege
@@ -262,9 +284,20 @@ impl CombatPlayabilityContext {
         }
     }
 
-    fn is_card_effect_dominated(&self, effect: &CardEffect) -> bool {
-        // Healing cards cannot be played face-up in any combat phase (MK rules).
-        contains_healing_effect(effect) || is_dominated_in_combat(self, effect)
+    fn is_card_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+        // Healing and non-combat artifact effects cannot be played face-up in any combat phase,
+        // except Choice cards carrying CardCategory::Combat (e.g. One With The Land), whose
+        // GainHealing option is filtered out during choice resolution.
+        let forbidden = if matches!(effect, CardEffect::Choice { .. })
+            && categories.contains(&CardCategory::Combat)
+        {
+            contains_primary_leaf(effect, is_non_combat_unit_leaf)
+        } else {
+            contains_combat_forbidden_effect(effect)
+        };
+        let attack_phase_only_blocked = self.phase != CombatPhase::Attack
+            && contains_attack_phase_only_effect(effect);
+        forbidden || attack_phase_only_blocked || is_dominated_in_combat(self, effect)
     }
 
     /// Combat sideways rules:
@@ -272,16 +305,20 @@ impl CombatPlayabilityContext {
     /// - RangedSiege phase: Attack only when modifiers convert melee → ColdFire or Siege.
     /// - Block phase: Block.
     /// - AssignDamage phase: none.
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
+        let mut allowed = ArrayVec::new();
         if !self.allow_sideways {
-            return None;
+            return allowed;
         }
         match self.phase {
-            CombatPhase::Attack => Some(SidewaysAs::Attack),
-            CombatPhase::RangedSiege if self.has_attack_conversion => Some(SidewaysAs::Attack),
-            CombatPhase::Block => Some(SidewaysAs::Block),
-            CombatPhase::RangedSiege | CombatPhase::AssignDamage => None,
+            CombatPhase::Attack => allowed.push(SidewaysAs::Attack),
+            CombatPhase::RangedSiege if self.has_attack_conversion => {
+                allowed.push(SidewaysAs::Attack)
+            }
+            CombatPhase::Block => allowed.push(SidewaysAs::Block),
+            CombatPhase::RangedSiege | CombatPhase::AssignDamage => {}
         }
+        allowed
     }
 }
 
@@ -318,11 +355,11 @@ impl CardEnumerationMode {
     ) -> bool {
         match self {
             Self::Normal(ctx) => ctx.is_effect_dominated(effect, categories, transformed),
-            Self::Combat(ctx) => ctx.is_card_effect_dominated(effect),
+            Self::Combat(ctx) => ctx.is_card_effect_dominated(effect, categories),
         }
     }
 
-    fn allowed_sideways(&self) -> Option<SidewaysAs> {
+    fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
         match self {
             Self::Normal(ctx) => ctx.allowed_sideways(),
             Self::Combat(ctx) => ctx.allowed_sideways(),
@@ -397,8 +434,9 @@ fn enumerate_hand_cards(
 
             let card_mode = mode.for_card(&card_def, card_id);
 
-            // Category 2: PlayCardBasic — allowed during rest (FAQ S3).
-            if !card_mode.is_effect_dominated(
+            // Category 2: PlayCardBasic — allowed during rest (FAQ S3), suppressed when basic effect is Noop (e.g. unit-assigned banners).
+            if !matches!(&*basic_effect, CardEffect::Noop)
+                && !card_mode.is_effect_dominated(
                 &basic_effect,
                 card_def.basic_categories,
                 matches!(basic_effect, std::borrow::Cow::Owned(_)),
@@ -416,7 +454,7 @@ fn enumerate_hand_cards(
                 hand_index,
                 &basic_effect,
                 card_mode.combat_ctx(),
-                Some(card_def.color),
+                Some(card_id.as_str()),
             ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
@@ -429,8 +467,10 @@ fn enumerate_hand_cards(
         }
 
         // Category 4: PlayCardSideways.
-        if let Some(sideways_as) = allowed_sideways {
-            if effective_sideways_value_for_card(state, player_idx, &card_def, is_wound) > 0 {
+        if !allowed_sideways.is_empty()
+            && effective_sideways_value_for_card(state, player_idx, &card_def, is_wound) > 0
+        {
+            for &sideways_as in &allowed_sideways {
                 sideways_actions.push(LegalAction::PlayCardSideways {
                     hand_index,
                     card_id: card_id.clone(),
@@ -478,7 +518,7 @@ fn enumerate_powered_card(
             entry.hand_index,
             &powered_effect,
             mode.combat_ctx(),
-            Some(entry.card_def.color),
+            Some(entry.card_id.as_str()),
         )
     {
         return;
@@ -568,7 +608,7 @@ fn is_effect_playable_with_ctx(
     source_hand_index: usize,
     effect: &CardEffect,
     combat_ctx: Option<&CombatPlayabilityContext>,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
 ) -> bool {
     match effect {
         CardEffect::CardBoost { .. } => has_playable_card_boost_target(
@@ -583,7 +623,7 @@ fn is_effect_playable_with_ctx(
             player_idx,
             effect,
             Some(source_hand_index),
-            source_card_color,
+            source_card_id,
         ),
     }
 }
@@ -597,7 +637,7 @@ pub(crate) fn is_combat_effect_dominated(
     effect: &CardEffect,
 ) -> bool {
     CombatPlayabilityContext::from_state(state, player_idx, combat_phase)
-        .is_card_effect_dominated(effect)
+        .is_card_effect_dominated(effect, &[])
 }
 
 /// Whether `player.hand` contains any other Basic/Advanced Action card that could
@@ -687,7 +727,7 @@ fn has_playable_card_boost_target(
                 player_idx,
                 &target_powered,
                 source_hand_index,
-                Some(target_def.color),
+                Some(target_card_id.as_str()),
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,
@@ -756,6 +796,13 @@ pub(super) fn discard_costs_payable_with_hand(
         | CardEffect::CardBoost { .. } => {
             !crate::effect_queue::eligible_action_hand_indices(remaining_hand).is_empty()
         }
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => crate::effect_queue::has_eligible_discard_for_attack_card(
+            remaining_hand,
+            None,
+            attacks_by_color,
+        ),
         CardEffect::Choice { options } => options
             .iter()
             .any(|option| discard_costs_payable_with_hand(option, remaining_hand)),
@@ -811,15 +858,18 @@ enum EffectLeafClass {
     Healing,
     /// `Disease`: neutral for move/influence gating; useful in Block and Attack, not RangedSiege.
     Disease,
-    /// `WingsOfNight` / `SkipBlockAndDamage`: skips enemy attacks — Block only in PvP, RangedSiege & Block in PvE.
+    /// `WingsOfNight` / `BannerOfFearPowered` / `SkipBlockAndDamage`: skips enemy attacks — Block only in PvP, RangedSiege & Block in PvE.
     SkipEnemyAttack,
     /// `PossessEnemy`: Block only in PvP, all combat phases in PvE.
     PossessEnemy,
+    /// `DodgeAndWeave`: RangedSiege, Block, and Attack (gated by Gate 2 on pre-attack wounds).
+    DodgeAndWeave,
     /// `SelectCombatEnemy`: defeat-only templates (e.g. Whirlwind powered) are Attack-phase only;
-    /// `skip_attack` templates are Block-only in PvP.
+    /// `skip_attack` templates are Block-only in PvP; attack-reduction-only templates are pruned in Attack.
     SelectCombatEnemy {
         defeat_only: bool,
         skip_attack: bool,
+        attack_reduction_only: bool,
     },
     /// `SelectCombatEnemy` / `ApplyModifier` that only strips enemy fortifications or
     /// resistances (blocked by `ArcaneImmunity`).
@@ -827,7 +877,8 @@ enum EffectLeafClass {
     /// Always-useful resource/card-flow effects (`GainMana`, `DrawCards`, `CardBoost`).
     ResourceFlow,
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
-    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`).
+    /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`,
+    /// `ActivateBannerProtection`).
     NeutralCombatUseful,
     /// Neutral for move/influence gating and not tactically useful on its own in combat
     /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, unit/banner/hand-limit effects).
@@ -868,6 +919,7 @@ impl EffectLeafClass {
                 | Self::Block
                 | Self::SkipEnemyAttack
                 | Self::PossessEnemy
+                | Self::DodgeAndWeave
                 | Self::SelectCombatEnemy { .. }
                 | Self::StripFortificationOrResistance
         )
@@ -889,9 +941,11 @@ impl EffectLeafClass {
                     combat_type: CombatType::Ranged,
                     bow_resolved,
                 } => {
-                    !ctx.siege_only
-                        || ctx.has_siege_add
-                        || (!bow_resolved && ctx.has_ranged_to_siege)
+                    if bow_resolved {
+                        !(ctx.siege_only || ctx.pve_ranged_blocked) || ctx.has_siege_add
+                    } else {
+                        !ctx.siege_only || ctx.has_ranged_to_siege
+                    }
                 }
                 Self::Attack {
                     combat_type: CombatType::Melee,
@@ -906,11 +960,13 @@ impl EffectLeafClass {
                 Self::RangedOrMeleeSpellAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
-                | Self::SpecialAlwaysPlayable => true,
+                | Self::SpecialAlwaysPlayable
+                | Self::DodgeAndWeave => true,
                 Self::SkipEnemyAttack | Self::PossessEnemy => !ctx.is_pvp,
                 Self::SelectCombatEnemy {
                     defeat_only,
                     skip_attack,
+                    ..
                 } => !(defeat_only || (skip_attack && ctx.is_pvp)),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Move => ctx.move_cards_in_combat,
@@ -922,6 +978,7 @@ impl EffectLeafClass {
                 | Self::Disease
                 | Self::SkipEnemyAttack
                 | Self::PossessEnemy
+                | Self::DodgeAndWeave
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
@@ -938,11 +995,16 @@ impl EffectLeafClass {
                 Self::Attack { .. }
                 | Self::RangedOrMeleeSpellAttack
                 | Self::Disease
+                | Self::DodgeAndWeave
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
                 | Self::SpecialAlwaysPlayable => true,
                 Self::PossessEnemy => !ctx.is_pvp,
-                Self::SelectCombatEnemy { skip_attack, .. } => !(skip_attack && ctx.is_pvp),
+                Self::SelectCombatEnemy {
+                    skip_attack,
+                    attack_reduction_only,
+                    ..
+                } => !(attack_reduction_only || (skip_attack && ctx.is_pvp)),
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
                 Self::Influence
                 | Self::InfluenceWithUtility
@@ -992,18 +1054,26 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::DiscardForBonus { choice_options, .. } => {
             ClassifiedEffect::DiscardForBonus(choice_options)
         }
-        CardEffect::DiscardForAttack { attacks_by_color } => {
-            ClassifiedEffect::DiscardForAttack(attacks_by_color)
-        }
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => ClassifiedEffect::DiscardForAttack(attacks_by_color),
 
         // === Influence leaves ===
-        CardEffect::GainInfluence { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
-        CardEffect::PeacefulMomentAction { .. } => {
-            ClassifiedEffect::Leaf(EffectLeafClass::InfluenceWithUtility)
-        }
+        CardEffect::GainInfluence { .. }
+        | CardEffect::ApplyModifier {
+            effect: ModifierEffect::RecruitDiscount { .. },
+            ..
+        } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
+        CardEffect::PeacefulMomentAction { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. }
+        | CardEffect::ApplyModifier {
+            effect: ModifierEffect::LearningDiscount { .. },
+            ..
+        } => ClassifiedEffect::Leaf(EffectLeafClass::InfluenceWithUtility),
 
         // === Movement leaves ===
         CardEffect::GainMove { .. }
+        | CardEffect::DruidicStaffMove
         | CardEffect::SongOfWindPowered
         | CardEffect::SelectHexForCostReduction { .. }
         | CardEffect::SelectTerrainForCostReduction { .. } => {
@@ -1012,7 +1082,8 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
 
         // === Combat attack / block / targeting leaves ===
         CardEffect::GainAttack { combat_type, .. }
-        | CardEffect::AttackWithDefeatBonus { combat_type, .. } => {
+        | CardEffect::AttackWithDefeatBonus { combat_type, .. }
+        | CardEffect::DiscardCardsForAttack { combat_type, .. } => {
             ClassifiedEffect::Leaf(EffectLeafClass::Attack {
                 combat_type: *combat_type,
                 bow_resolved: false,
@@ -1028,6 +1099,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::RangedOrMeleeSpellAttack)
         }
         CardEffect::GainBlock { .. }
+        | CardEffect::TerrainBasedBlock { .. }
         | CardEffect::ApplyModifier {
             effect: ModifierEffect::ColdToughnessBlock { .. },
             ..
@@ -1036,10 +1108,13 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
             ClassifiedEffect::Leaf(EffectLeafClass::Healing)
         }
         CardEffect::Disease => ClassifiedEffect::Leaf(EffectLeafClass::Disease),
-        CardEffect::WingsOfNight | CardEffect::SkipBlockAndDamage => {
+        CardEffect::WingsOfNight
+        | CardEffect::BannerOfFearPowered
+        | CardEffect::SkipBlockAndDamage => {
             ClassifiedEffect::Leaf(EffectLeafClass::SkipEnemyAttack)
         }
         CardEffect::PossessEnemy => ClassifiedEffect::Leaf(EffectLeafClass::PossessEnemy),
+        CardEffect::DodgeAndWeave { .. } => ClassifiedEffect::Leaf(EffectLeafClass::DodgeAndWeave),
         CardEffect::SelectCombatEnemy { template } => {
             if is_strip_fortification_or_resistance_template(template) {
                 ClassifiedEffect::Leaf(EffectLeafClass::StripFortificationOrResistance)
@@ -1047,6 +1122,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
                 ClassifiedEffect::Leaf(EffectLeafClass::SelectCombatEnemy {
                     defeat_only: template.defeat,
                     skip_attack: template.skip_attack,
+                    attack_reduction_only: is_attack_reduction_only_template(template),
                 })
             }
         }
@@ -1077,7 +1153,8 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         CardEffect::GainCrystal { .. }
         | CardEffect::ConvertManaToCrystal
         | CardEffect::ApplyModifier { .. }
-        | CardEffect::FamePerEnemyDefeated { .. } => {
+        | CardEffect::FamePerEnemyDefeated { .. }
+        | CardEffect::ActivateBannerProtection => {
             ClassifiedEffect::Leaf(EffectLeafClass::NeutralCombatUseful)
         }
 
@@ -1091,12 +1168,12 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::HealUnit { .. }
         | CardEffect::ReadyAllUnits
         | CardEffect::HealAllUnits
-        | CardEffect::ActivateBannerProtection
         | CardEffect::GrantWoundImmunity
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::EnergyFlow { .. }
         | CardEffect::ReadyUnitsBudget { .. }
         | CardEffect::SelectUnitForModifier { .. }
+        | CardEffect::RollDieForWound { .. }
         | CardEffect::Cure { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Neutral),
 
         // === Complex / multi-purpose special leaves ===
@@ -1109,7 +1186,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::Sacrifice
         | CardEffect::ManaClaim { .. }
         | CardEffect::PowerOfCrystalsBasic
-        | CardEffect::PowerOfCrystalsPowered
+        | CardEffect::PowerOfCrystalsPowered { .. }
         | CardEffect::CrystalMasteryBasic
         | CardEffect::CrystalMasteryPowered
         | CardEffect::ManaStormBasic
@@ -1126,8 +1203,6 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::CallToArms
         | CardEffect::FreeRecruit
         | CardEffect::Meditation { .. }
-        | CardEffect::RollDieForWound { .. }
-        | CardEffect::ChooseBonusWithRisk { .. }
         | CardEffect::RollForCrystals { .. }
         | CardEffect::BookOfWisdom { .. }
         | CardEffect::TomeOfAllSpells { .. }
@@ -1230,6 +1305,50 @@ pub(crate) fn is_influence_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
+/// If `effect` is composed solely of `ReadyUnitsForInfluence` paired with
+/// influence/neutral leaves (no move/attack/block/etc.), returns the maximum
+/// `max_level` across its `ReadyUnitsForInfluence` leaves.
+///
+/// Outside site interaction (with no explore-with-influence or Learning discount),
+/// such an effect (e.g. *Ruthless Coercion* powered) is pruned unless the player
+/// controls at least one Maze-allowed spent unit at or below that level.
+fn ready_units_for_influence_max_level(effect: &CardEffect) -> Option<u8> {
+    fn visit(effect: &CardEffect, max_level: &mut Option<u8>) -> bool {
+        match effect {
+            CardEffect::ReadyUnitsForInfluence { max_level: cap, .. } => {
+                *max_level = Some(max_level.map_or(*cap, |prev| prev.max(*cap)));
+                true
+            }
+            CardEffect::Compound { effects } => effects.iter().all(|e| visit(e, max_level)),
+            CardEffect::Choice { options } => options.iter().all(|o| visit(o, max_level)),
+            CardEffect::Conditional {
+                then_effect,
+                else_effect,
+                ..
+            } => {
+                visit(then_effect, max_level)
+                    && else_effect.as_deref().is_none_or(|e| visit(e, max_level))
+            }
+            CardEffect::Scaling { base_effect, .. }
+            | CardEffect::DiscardCost {
+                then_effect: base_effect,
+                ..
+            } => visit(base_effect, max_level),
+            other => match classify_effect(other) {
+                ClassifiedEffect::Leaf(class) => class.allows_influence_only(),
+                _ => false,
+            },
+        }
+    }
+
+    let mut max_level = None;
+    if visit(effect, &mut max_level) {
+        max_level
+    } else {
+        None
+    }
+}
+
 /// Returns true if the effect tree produces only movement (no influence/attack/block/other value)
 /// AND contains at least one move-producing leaf.
 ///
@@ -1253,21 +1372,66 @@ fn is_effect_combat_only(effect: &CardEffect) -> bool {
     .is_pure()
 }
 
-/// Returns true if the effect tree contains `GainHealing` as a primary component.
-/// Cards with healing effects cannot be played face-up in combat (MK rules: healing icon).
-/// Checks top-level effects and direct Choice/Compound children only — does not flag cards
-/// where healing is deeply nested in a Conditional/Scaling subtree.
-fn contains_healing_effect(effect: &CardEffect) -> bool {
+fn is_non_combat_unit_leaf(effect: &CardEffect) -> bool {
+    matches!(
+        effect,
+        CardEffect::HealAllUnits | CardEffect::ReadyAllUnits
+    )
+}
+
+fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
+    matches!(effect, CardEffect::GainHealing { .. }) || is_non_combat_unit_leaf(effect)
+}
+
+fn contains_primary_leaf(effect: &CardEffect, predicate: fn(&CardEffect) -> bool) -> bool {
     match effect {
-        CardEffect::GainHealing { .. } => true,
-        CardEffect::Choice { options } => options
-            .iter()
-            .any(|o| matches!(o, CardEffect::GainHealing { .. })),
-        CardEffect::Compound { effects } => effects
-            .iter()
-            .any(|e| matches!(e, CardEffect::GainHealing { .. })),
+        e if predicate(e) => true,
+        CardEffect::Choice { options } => options.iter().any(predicate),
+        CardEffect::Compound { effects } => effects.iter().any(predicate),
         _ => false,
     }
+}
+
+/// Returns true if the effect tree contains a combat-forbidden effect
+/// (`GainHealing`, `HealAllUnits`, or `ReadyAllUnits`) as a primary component.
+/// Cards/choices with these effects cannot be played face-up in combat (MK rules).
+/// Checks top-level effects and direct Choice/Compound children only — does not flag cards
+/// where the effect is deeply nested in a Conditional/Scaling subtree.
+pub(super) fn contains_combat_forbidden_effect(effect: &CardEffect) -> bool {
+    contains_primary_leaf(effect, is_combat_forbidden_leaf)
+}
+
+fn is_attack_phase_only_leaf(effect: &CardEffect) -> bool {
+    matches!(
+        effect,
+        CardEffect::SelectCombatEnemy { template } if template.defeat
+    )
+}
+
+/// Returns true if the effect requires the Attack phase (e.g. Tornado or Disintegrate).
+fn contains_attack_phase_only_effect(effect: &CardEffect) -> bool {
+    match effect {
+        e if is_attack_phase_only_leaf(e) => true,
+        CardEffect::Compound { effects } => effects.iter().any(is_attack_phase_only_leaf),
+        _ => false,
+    }
+}
+
+/// Whether a `SelectEnemyTemplate` only reduces enemy attack (no other effects).
+fn is_attack_reduction_only_template(template: &SelectEnemyTemplate) -> bool {
+    template.attack_change < 0
+        && !template.skip_attack
+        && template.armor_change == 0
+        && template.fortified_armor_change.is_none()
+        && !template.armor_per_resistance
+        && !template.nullify_fortified
+        && !template.remove_resistances
+        && !template.remove_fire_resistance
+        && !template.defeat_if_blocked
+        && !template.defeat
+        && !template.nullify_all_attack_abilities
+        && !template.damage_redirect_from_unit
+        && template.bundled_ranged_attack == 0
 }
 
 /// Whether a `SelectEnemyTemplate` only strips fortifications or resistances (no other actions).
@@ -1374,7 +1538,7 @@ pub(crate) fn is_pending_option_dominated(
     combat_ctx: Option<&CombatPlayabilityContext>,
 ) -> bool {
     if let Some(ctx) = combat_ctx {
-        is_dominated_in_combat(ctx, option)
+        contains_combat_forbidden_effect(option) || is_dominated_in_combat(ctx, option)
     } else {
         (!is_interacting && !allow_influence_outside_interaction && is_influence_only(option))
             || (is_interacting && is_move_only(option))
@@ -1397,15 +1561,60 @@ mod tests {
                 is_combat_only(def.basic_categories),
                 "basic combat-only mismatch for {id}"
             );
-            // Pre-existing catalog quirk: wolfhawk_swift_reflexes powered_categories includes
-            // Movement even though powered_effect is strictly Choice([Ranged 3, Block 3]).
-            if id != mk_data::cards::CARD_WOLFHAWK_SWIFT_REFLEXES {
-                assert_eq!(
-                    is_effect_combat_only(&def.powered_effect),
-                    is_combat_only(def.powered_categories),
-                    "powered combat-only mismatch for {id}"
-                );
-            }
+            assert_eq!(
+                is_effect_combat_only(&def.powered_effect),
+                is_combat_only(def.powered_categories),
+                "powered combat-only mismatch for {id}"
+            );
         }
+    }
+
+    #[test]
+    fn combat_category_only_relaxes_gain_healing_in_choices() {
+        let state = crate::setup::create_solo_game(1, mk_types::enums::Hero::Braevalar);
+        let ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
+        let combat_cats = [CardCategory::Combat, CardCategory::Healing];
+        let block = CardEffect::GainBlock {
+            amount: 2,
+            element: Element::Physical,
+        };
+        let heal = CardEffect::GainHealing { amount: 1 };
+
+        // Choice with HealAllUnits / ReadyAllUnits stays rejected even with CardCategory::Combat.
+        for unit_effect in [CardEffect::HealAllUnits, CardEffect::ReadyAllUnits] {
+            let effect = CardEffect::Choice {
+                options: vec![block.clone(), unit_effect],
+            };
+            assert!(
+                ctx.is_card_effect_dominated(&effect, &combat_cats),
+                "Choice containing HealAllUnits/ReadyAllUnits must stay forbidden in combat"
+            );
+        }
+
+        // Compound with GainHealing stays rejected even with CardCategory::Combat.
+        let compound = CardEffect::Compound {
+            effects: vec![block, heal.clone()],
+        };
+        assert!(
+            ctx.is_card_effect_dominated(&compound, &combat_cats),
+            "Compound containing GainHealing must stay forbidden in combat"
+        );
+
+        // Top-level GainHealing stays rejected even with CardCategory::Combat.
+        assert!(
+            ctx.is_card_effect_dominated(&heal, &combat_cats),
+            "Top-level GainHealing must stay forbidden in combat"
+        );
+
+        // Choice with GainHealing and Block IS allowed when CardCategory::Combat is present.
+        let owtl = CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 4 },
+                heal,
+                CardEffect::TerrainBasedBlock { bonus: 0 },
+            ],
+        };
+        assert!(!ctx.is_card_effect_dominated(&owtl, &combat_cats));
+        assert!(ctx.is_card_effect_dominated(&owtl, &[CardCategory::Healing]));
     }
 }

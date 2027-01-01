@@ -113,6 +113,7 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
                     mk_types::pending::SubsetSelectionKind::Rethink
                     | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "meditation.select",
                     mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => "normal.turn.complete_rest",
+                    mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => "pending_choice.index",
                 }
             } else if in_combat {
                 // Lazy attack target selection: no pending yet, but in combat attack phase
@@ -147,8 +148,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::EnterMazePath { .. } => SOURCE_MAZE_PATH,
         LegalAction::AbandonMazeEntry => SOURCE_MAZE_ABANDON,
         LegalAction::InteractSite { .. }
-        | LegalAction::HealUnitAtSite { .. }
-        | LegalAction::SpendHealingOnUnit { .. } => "normal.site.interact",
+        | LegalAction::HealUnitAtSite { .. } => "normal.site.interact",
+        LegalAction::SpendHealingOnHero => crate::vocab::SOURCE_NORMAL_HEALING_POOL_HERO,
+        LegalAction::SpendHealingOnUnit { .. } => crate::vocab::SOURCE_NORMAL_HEALING_POOL_UNIT,
         LegalAction::PlunderSite => "plunder_decision.plunder",
         LegalAction::DeclinePlunder => "plunder_decision.decline",
         LegalAction::ResolveGladeWound { choice } => {
@@ -251,6 +253,8 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::LearnAdvancedAction { .. } => "normal.site.buy_aa",
         LegalAction::BuyArtifact => "normal.site.buy_artifact",
         LegalAction::BuyCityAdvancedAction { .. } => "normal.site.buy_city_aa",
+        // WHY: Reuse existing SOURCE_VOCAB entry to keep FEATURE_VOCABULARY_VERSION = 30.
+        LegalAction::BuyLearningAdvancedAction { .. } => "normal.site.buy_city_aa",
         LegalAction::BuyCityAdvancedActionFromDeck => "normal.site.buy_city_aa_deck",
         LegalAction::AddEliteToOffer => "normal.site.add_elite_to_offer",
         LegalAction::AddRegularUnitToOffer => crate::vocab::SOURCE_ADD_REGULAR_UNIT_TO_OFFER,
@@ -434,7 +438,8 @@ fn effect_to_source_str(effect: &CardEffect) -> &'static str {
         CardEffect::Noop => "pending_choice.noop",
         CardEffect::CardBoost { .. } => "pending_choice.card_boost",
         CardEffect::ReadyUnit { .. }
-        | CardEffect::ReadyUnitsBudget { .. } => "pending_choice.ready_unit",
+        | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. } => "pending_choice.ready_unit",
         CardEffect::Compound { .. } => "pending_choice.compound",
         CardEffect::Conditional { .. } => "pending_choice.conditional",
         CardEffect::Scaling { .. } => "pending_choice.scaling",
@@ -533,6 +538,10 @@ mod tests {
             LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
             LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
+            LegalAction::SpendHealingOnHero,
+            LegalAction::SpendHealingOnUnit {
+                unit_instance_id: UnitInstanceId::from("u0"),
+            },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },
@@ -562,12 +571,14 @@ mod tests {
                 offer_index: 0,
                 influence_cost: 3,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),
@@ -680,6 +691,16 @@ mod tests {
                 offer_index: 0,
             },
             LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Discard,
+            },
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card_id.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Hand,
+            },
             LegalAction::AddEliteToOffer,
             LegalAction::AddRegularUnitToOffer,
             LegalAction::PursueStragglers {
@@ -922,6 +943,13 @@ mod tests {
             SubsetSelectionKind::Rethink,
             SubsetSelectionKind::RestWoundDiscard {
                 wound_hand_indices: vec![],
+            },
+            SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: vec![],
+                attack_per_card: 3,
+                combat_type: CombatType::Melee,
+                element: mk_types::enums::Element::Physical,
+                source_card_id: None,
             },
         ] {
             let mut s = base_state(false);

@@ -14,23 +14,20 @@ use crate::undo::UndoStack;
 pub(crate) use super::card_queries::{
     colored_card_offer_entries, eligible_action_hand_indices, eligible_colored_hand_cards,
     eligible_hand_card_indices, hand_card_effect_choices, hand_indices_matching_offer_spells,
-    is_action_card, ColoredHandCardScope,
+    has_eligible_discard_for_attack_card, is_action_card, is_eligible_discard_for_attack_card,
+    offer_entries_matching_any_color, offer_entries_matching_color, ColoredHandCardScope,
 };
 
 use super::{
     ResolveResult, MAX_CRYSTALS_PER_COLOR,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HandCardDestination {
-    Discard,
-    Removed,
-}
+pub(crate) use mk_types::enums::HandCardDestination;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CrystalGainEligibility {
-    AnyBelowMaximum,
     ExistingBelowMaximum,
+    NotOwned,
 }
 
 /// Return crystal colors eligible for a card that gains one crystal.
@@ -42,8 +39,12 @@ pub(crate) fn eligible_crystal_gain_colors(
         .into_iter()
         .filter(|&color| {
             let count = crystal_count(crystals, color);
-            count < MAX_CRYSTALS_PER_COLOR
-                && (eligibility == CrystalGainEligibility::AnyBelowMaximum || count > 0)
+            match eligibility {
+                CrystalGainEligibility::ExistingBelowMaximum => {
+                    count > 0 && count < MAX_CRYSTALS_PER_COLOR
+                }
+                CrystalGainEligibility::NotOwned => count == 0,
+            }
         })
         .collect()
 }
@@ -72,7 +73,9 @@ pub(crate) fn free_recruit_unit_indices(
         return Vec::new();
     }
 
-    eligible_unit_offer_indices(unit_offer, |unit| !unit.restricted_from_free_recruit)
+    eligible_unit_offer_indices(unit_offer, |unit| {
+        !unit.restricted_from_free_recruit && unit.id != mk_data::units::UNIT_DELPHANA_MASTERS
+    })
 }
 
 /// Return untaken, undepleted basic-color source dice with their mana colors.
@@ -126,6 +129,25 @@ pub(crate) fn resolve_choice_options<T>(
     }
 }
 
+/// Remove the card at `hand_idx` from `player.hand` and place it in `destination`.
+/// Discarding sets `PlayerFlags::DISCARDED_CARD_THIS_TURN`; throwing away does not.
+pub(crate) fn move_hand_card_to_destination(
+    player: &mut PlayerState,
+    hand_idx: usize,
+    destination: HandCardDestination,
+) {
+    let card_id = player.hand.remove(hand_idx);
+    match destination {
+        HandCardDestination::Discard => {
+            player.discard.push(card_id);
+            player.flags.insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+        }
+        HandCardDestination::Removed => {
+            player.removed_cards.push(card_id);
+        }
+    }
+}
+
 pub(crate) fn select_colored_hand_card(
     player: &mut PlayerState,
     hand_index: usize,
@@ -163,16 +185,6 @@ pub(crate) fn can_pay_blue_lake_mana(state: &GameState, player_idx: usize) -> bo
 /// returning the consumed `ManaColor` (`Blue` or `Gold`) when successful.
 pub(crate) fn consume_blue_lake_mana(state: &mut GameState, player_idx: usize) -> Option<ManaColor> {
     crate::mana::consume_mana_cost(state, player_idx, ManaColor::Blue)
-}
-
-pub(super) fn increment_crystal(c: &mut Crystals, color: BasicManaColor) {
-    let slot = match color {
-        BasicManaColor::Red => &mut c.red,
-        BasicManaColor::Blue => &mut c.blue,
-        BasicManaColor::Green => &mut c.green,
-        BasicManaColor::White => &mut c.white,
-    };
-    *slot += 1;
 }
 
 /// Replenish the spell offer from the deck. Returns true if a new spell was revealed.
@@ -268,6 +280,9 @@ pub(super) fn scale_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             amount: amount + bonus,
             element: *element,
         },
+        CardEffect::TerrainBasedBlock { bonus: existing } => CardEffect::TerrainBasedBlock {
+            bonus: existing + bonus,
+        },
         CardEffect::GainHealing { amount } => CardEffect::GainHealing {
             amount: amount + bonus,
         },
@@ -362,6 +377,9 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             amount: amount + bonus,
             element: *element,
         },
+        CardEffect::TerrainBasedBlock { bonus: existing } => CardEffect::TerrainBasedBlock {
+            bonus: existing + bonus,
+        },
         CardEffect::AttackWithDefeatBonus {
             amount,
             combat_type,
@@ -395,6 +413,9 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
         } => CardEffect::PeacefulMomentAction {
             influence: influence + bonus,
             allow_refresh: *allow_refresh,
+        },
+        CardEffect::PowerOfCrystalsPowered { move_boost } => CardEffect::PowerOfCrystalsPowered {
+            move_boost: move_boost + bonus,
         },
 
         // Structural recursion
@@ -451,11 +472,15 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             max_discards: *max_discards,
             discard_filter: *discard_filter,
         },
-        CardEffect::DiscardForAttack { attacks_by_color } => CardEffect::DiscardForAttack {
+        CardEffect::DiscardForAttack {
+            attacks_by_color,
+            destination,
+        } => CardEffect::DiscardForAttack {
             attacks_by_color: attacks_by_color
                 .iter()
                 .map(|(color, attack)| (*color, boost_card_effect(attack, bonus)))
                 .collect(),
+            destination: *destination,
         },
 
         // Non-qualifying effects (Heal, Mana, Draw, Fame, Reputation, Crystal, modifiers, etc.)

@@ -4,7 +4,9 @@ use mk_types::modifier::RuleOverride;
 use mk_types::state::{GameState, PlayerFlags};
 
 use crate::card_play::is_rule_active;
-use crate::movement::{evaluate_move_step, find_adjacent_rampaging_hexes};
+use crate::movement::{
+    evaluate_move_step, find_adjacent_rampaging_hexes, is_space_bending_move_distance,
+};
 
 use super::utils::all_wounds_blocks_turn;
 
@@ -69,11 +71,11 @@ pub(super) fn enumerate_moves(
     let space_bending = is_rule_active(state, player_idx, RuleOverride::SpaceBendingAdjacency);
 
     if space_bending {
-        // SpaceBendingAdjacency: can move to any passable hex on the map.
+        // SpaceBendingAdjacency: can move to any passable hex within distance 2.
         for hex_state in state.map.hexes.values() {
             let coord = hex_state.coord;
-            if coord == pos {
-                continue; // Can't move to current position
+            if !is_space_bending_move_distance(pos, coord) {
+                continue;
             }
             let entry = evaluate_move_step(state, player_idx, pos, coord);
             if entry.block_reason.is_some() {

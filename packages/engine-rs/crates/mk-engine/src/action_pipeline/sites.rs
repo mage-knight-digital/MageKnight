@@ -1,7 +1,8 @@
 //! Site interactions: enter, interact, plunder, commerce, banners, rewards.
 
 use mk_data::cards::{
-    BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR, CARD_WOUND,
+    BANNER_CARD_IDS, CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
+    CARD_WOUND,
 };
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::{take_from_offer, take_from_offer_at};
@@ -471,12 +472,62 @@ pub(super) fn apply_heal_unit_at_site(
     })
 }
 
+pub(super) fn apply_spend_healing_on_hero(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_in_any_combat(state) {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: cannot heal during combat".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    if player.healing_points < 1 {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: not enough healing points".into(),
+        ));
+    }
+    if !player.hand.iter().any(|c| c.as_str() == CARD_WOUND) {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: no wound in hand".into(),
+        ));
+    }
+
+    let healed = {
+        let player = &mut state.players[player_idx];
+        player.healing_points -= 1;
+        crate::effect_queue::remove_wounds_from_hand(player, 1, false)
+    };
+
+    // Hook: Golden Grail basic (fame) & powered (draw 1 per healed hand wound;
+    // sets undo checkpoint only when a card is actually drawn).
+    let fame_bonus =
+        crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, healed);
+    if fame_bonus > 0 {
+        crate::fame::award_fame(state, player_idx, fame_bonus);
+    }
+    crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+        state,
+        player_idx,
+        healed,
+        Some(undo_stack),
+    );
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
 pub(super) fn apply_spend_healing_on_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return Err(ApplyError::InternalError(
             "SpendHealingOnUnit: cannot heal during combat".into(),
         ));
@@ -799,7 +850,7 @@ pub(super) fn apply_altar_tribute(
     let plan = mana::validate_mana_sources_for_costs(state, player_idx, &costs, mana_sources)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
-    mana::consume_mana_payment_plan(state, player_idx, &plan)
+    mana::consume_mana_payment_plan_for_costs(state, player_idx, &plan, &costs)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
     // Grant fame
@@ -824,9 +875,6 @@ pub(super) fn apply_altar_tribute(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
-
-    // Check for level-ups from fame gain
-    crate::end_turn::process_level_ups_pub(state, player_idx);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -974,19 +1022,41 @@ pub(super) fn apply_assign_banner(
             unit_instance_id.as_str()
         )));
     }
+    if card_id.as_str() == CARD_BANNER_OF_COMMAND
+        && !commerce::can_assign_banner_of_command_to_unit(player, unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: Banner of Command can only be assigned to a unit recruited this turn (got '{}')",
+            unit_instance_id.as_str()
+        )));
+    }
     let replaces_existing = player
         .attached_banners
         .iter()
         .any(|b| b.unit_instance_id == *unit_instance_id);
+    if replaces_existing && !commerce::banner_replacement_keeps_command_limit(player, unit_instance_id)
+    {
+        return Err(ApplyError::InternalError(format!(
+            "AssignBanner: replacing Banner of Command on unit '{}' would exceed command limit",
+            unit_instance_id.as_str()
+        )));
+    }
     if !replaces_existing && player.attached_banners.is_full() {
         return Err(ApplyError::InternalError(
             "AssignBanner: attached banner capacity reached".into(),
         ));
     }
 
+    let replaced_banner_of_command = player.attached_banners.iter().any(|b| {
+        b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+    });
+
     let player = &mut state.players[player_idx];
     // Rulebook 8a: assigning another Banner to the same Unit sends the previous Banner to discard.
     super::units::detach_banners_for_unit(player, unit_instance_id);
+    if replaced_banner_of_command {
+        commerce::maybe_bind_overflow_to_bonds_slot(player, unit_instance_id.clone());
+    }
 
     // Move banner directly from hand to attached_banners (kept out of play_area recycling).
     let card = player.hand.remove(hand_index);
@@ -1017,6 +1087,11 @@ pub(super) fn apply_use_banner_courage(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_in_any_combat(state) {
+        return Err(ApplyError::InternalError(
+            "UseBannerCourage: cannot be used during combat".into(),
+        ));
+    }
     if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
         state,
         player_idx,
@@ -1084,11 +1159,10 @@ pub(super) fn apply_use_banner_fear(
             .position(|b| {
                 b.banner_id.as_str() == CARD_BANNER_OF_FEAR
                     && b.unit_instance_id == *unit_instance_id
-                    && !b.is_used_this_round
             })
             .ok_or_else(|| {
                 ApplyError::InternalError(format!(
-                    "UseBannerFear: no unused fear banner on unit '{}'",
+                    "UseBannerFear: no fear banner on unit '{}'",
                     unit_instance_id.as_str()
                 ))
             })?;
@@ -1113,8 +1187,8 @@ pub(super) fn apply_use_banner_fear(
                 enemy_instance_id.as_str()
             )));
         }
+        let _ = banner_idx;
         let player = &mut state.players[player_idx];
-        player.attached_banners[banner_idx].is_used_this_round = true;
         player.units[unit_idx].state = UnitState::Spent;
         crate::pvp::deduct_pvp_unit_contribution(
             state,
@@ -1141,23 +1215,19 @@ pub(super) fn apply_use_banner_fear(
             ));
         }
     }
-    let (banner_idx, unit_idx) = {
+    let unit_idx = {
         let player = &state.players[player_idx];
-        let banner_idx = player
-            .attached_banners
-            .iter()
-            .position(|b| {
-                b.banner_id.as_str() == CARD_BANNER_OF_FEAR
-                    && b.unit_instance_id == *unit_instance_id
-                    && !b.is_used_this_round
-            })
-            .ok_or_else(|| {
-                ApplyError::InternalError(format!(
-                    "UseBannerFear: no unused fear banner on unit '{}'",
-                    unit_instance_id.as_str()
-                ))
-            })?;
-        let unit_idx = player
+        let has_banner = player.attached_banners.iter().any(|b| {
+            b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+                && b.unit_instance_id == *unit_instance_id
+        });
+        if !has_banner {
+            return Err(ApplyError::InternalError(format!(
+                "UseBannerFear: no fear banner on unit '{}'",
+                unit_instance_id.as_str()
+            )));
+        }
+        player
             .units
             .iter()
             .position(|u| {
@@ -1170,8 +1240,7 @@ pub(super) fn apply_use_banner_fear(
                     "UseBannerFear: unit '{}' not ready, wounded, or not found",
                     unit_instance_id.as_str()
                 ))
-            })?;
-        (banner_idx, unit_idx)
+            })?
     };
 
     let enemy_idx = {
@@ -1242,10 +1311,8 @@ pub(super) fn apply_use_banner_fear(
         idx
     };
 
-    // Mark banner as used this round and spend the unit
-    let player = &mut state.players[player_idx];
-    player.attached_banners[banner_idx].is_used_this_round = true;
-    player.units[unit_idx].state = UnitState::Spent;
+    // Spend the unit (Banner of Fear has no once-per-round cap).
+    state.players[player_idx].units[unit_idx].state = UnitState::Spent;
 
     // Cancel the enemy attack
     let combat = state.combat.as_mut().ok_or_else(|| {
@@ -1257,9 +1324,8 @@ pub(super) fn apply_use_banner_fear(
         enemy.attacks_cancelled[attack_index] = true;
     }
 
-    // Grant +1 fame
+    // Grant +1 fame without triggering mid-combat level-up.
     crate::fame::award_fame(state, player_idx, 1);
-    crate::end_turn::process_level_ups_pub(state, player_idx);
 
     crate::skills::skills_complex::mark_dueling_unit_involvement(
         state,
@@ -1317,6 +1383,8 @@ pub(super) fn apply_buy_artifact(
 
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
+
+    crate::setup::ensure_artifact_deck_initialized(state);
 
     // Draw up to 2 from artifact deck
     let first = state.decks.artifact_deck.remove(0);
@@ -1376,6 +1444,48 @@ pub(super) fn apply_buy_city_advanced_action(
     state.players[player_idx]
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: vec![],
+    })
+}
+
+pub(super) fn apply_buy_learning_advanced_action(
+    state: &mut GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+    destination: mk_types::modifier::LearningDestination,
+) -> Result<ApplyResult, ApplyError> {
+    let plan = commerce::validate_buy_learning_advanced_action(
+        state,
+        player_idx,
+        card_id,
+        offer_index,
+        destination,
+    )
+    .map_err(ApplyError::InternalError)?;
+
+    // Learning is a card effect, not a site interaction: never apply reputation
+    // bonuses/penalties and never set HAS_TAKEN_ACTION_THIS_TURN or MOVEMENT_ENDED_THIS_TURN.
+    let player = &mut state.players[player_idx];
+    player.influence_points -= plan.influence_cost;
+    match plan.destination {
+        mk_types::modifier::LearningDestination::Discard => player.discard.push(card_id.clone()),
+        mk_types::modifier::LearningDestination::Hand => player.hand.push(card_id.clone()),
+    }
+
+    take_from_offer_at(
+        &mut state.offers.advanced_actions,
+        &mut state.decks.advanced_action_deck,
+        plan.offer_index,
+    );
+
+    state
+        .active_modifiers
+        .retain(|m| m.id != plan.modifier_id);
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1526,6 +1636,7 @@ pub(super) fn apply_select_reward(
     player_idx: usize,
     card_id: &CardId,
     unit_id: Option<&mk_types::ids::UnitId>,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player = &mut state.players[player_idx];
 
@@ -1619,8 +1730,9 @@ pub(super) fn apply_select_reward(
         }
     }
 
-    // Promote next reward if any
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1634,14 +1746,16 @@ pub(super) fn apply_select_reward(
 // Site reward queueing & promotion
 // =============================================================================
 
-/// Queue a site reward for the player. Auto-grants immediate rewards when no active
-/// pending exists, or defers rewards until the current active pending resolves.
-pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+fn route_site_reward(
+    state: &mut GameState,
+    player_idx: usize,
+    reward: SiteReward,
+    always_defer: bool,
+) {
     match reward {
         SiteReward::Compound { rewards } => {
-            // Flatten compound rewards — process each sub-reward in order
             for sub in rewards {
-                queue_site_reward(state, player_idx, sub);
+                route_site_reward(state, player_idx, sub, always_defer);
             }
         }
         SiteReward::Fame { amount } => {
@@ -1655,7 +1769,7 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
         | SiteReward::Spell { .. }
         | SiteReward::AdvancedAction { .. }
         | SiteReward::Unit => {
-            if state.players[player_idx].pending.active.is_some() {
+            if always_defer || state.players[player_idx].pending.active.is_some() {
                 push_deferred_reward(&mut state.players[player_idx], reward);
             } else {
                 activate_or_resolve_site_reward(state, player_idx, reward);
@@ -1665,6 +1779,20 @@ pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward
             }
         }
     }
+}
+
+/// Defer combat-earned rewards until `EndTurnStage::CombatRewards` so end-of-turn
+/// level-up Command tokens unlock before Unit rewards and gained cards cannot be
+/// drawn on the same turn. `SiteReward::Fame` is granted immediately so it feeds
+/// end-of-turn level-ups.
+pub(crate) fn defer_combat_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    route_site_reward(state, player_idx, reward, true);
+}
+
+/// Queue a site reward for the player. Auto-grants immediate rewards when no active
+/// pending exists, or defers rewards until the current active pending resolves.
+pub(crate) fn queue_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    route_site_reward(state, player_idx, reward, false);
 }
 
 fn push_deferred_reward(player: &mut PlayerState, reward: SiteReward) {
@@ -1694,13 +1822,8 @@ fn pop_next_deferred_reward(player: &mut PlayerState) -> Option<SiteReward> {
 
 fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
     match reward {
-        SiteReward::Compound { rewards } => {
-            for sub in rewards {
-                queue_site_reward(state, player_idx, sub);
-            }
-        }
-        SiteReward::Fame { amount } => {
-            crate::fame::award_fame(state, player_idx, amount);
+        SiteReward::Compound { .. } | SiteReward::Fame { .. } => {
+            route_site_reward(state, player_idx, reward, false);
         }
         SiteReward::AllBasicCrystals => {
             grant_all_basic_crystals(state, player_idx);
@@ -1729,6 +1852,7 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
             }
         }
         SiteReward::Artifact { count } => {
+            crate::setup::ensure_artifact_deck_initialized(state);
             // Draw count+1 from artifact deck, keep count, return rest to deck bottom.
             let deck_len = state.decks.artifact_deck.len() as u32;
             let draw_count = (count + 1).min(deck_len);
@@ -1790,12 +1914,19 @@ pub(super) fn queue_free_explores(state: &mut GameState, player_idx: usize, coun
     promote_site_reward(state, player_idx);
 }
 
-/// Promote deferred site rewards (and then Free Explores) until an active pending is created or none remain.
-pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
+/// Promote deferred site rewards (only during `EndTurnStage::CombatRewards`) and Free Explores
+/// until an active pending is created or none remain.
+pub(crate) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     while state.players[player_idx].pending.active.is_none() {
-        if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
-            activate_or_resolve_site_reward(state, player_idx, reward);
-            continue;
+        if state.players[player_idx].end_turn_step == EndTurnStage::CombatRewards {
+            if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
+                activate_or_resolve_site_reward(state, player_idx, reward);
+                // Process level-ups immediately after each deferred reward so an automatic
+                // CrystalRoll black die (or all-capped gold die) unlocks Command tokens before
+                // a subsequent Unit reward activates, or queues LevelUpRewards before draw-up.
+                crate::end_turn::process_level_ups_pub(state, player_idx);
+                continue;
+            }
         }
         let free_pos = state.players[player_idx]
             .pending
@@ -1812,6 +1943,36 @@ pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
             state.players[player_idx].pending.active =
                 Some(ActivePending::FreeExplore { remaining: count });
         }
+    }
+}
+
+pub(super) fn resume_end_turn_if_active(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Option<Result<ApplyResult, ApplyError>> {
+    if state.players[player_idx].pending.active.is_none()
+        && state.players[player_idx].end_turn_step != EndTurnStage::Start
+    {
+        undo_stack.set_checkpoint();
+        return Some(super::turn_flow::end_turn_result_to_apply(
+            crate::end_turn::end_turn(state, player_idx),
+            state,
+        ));
+    }
+    None
+}
+
+fn promote_or_resume_after_reward(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Option<Result<ApplyResult, ApplyError>> {
+    if state.players[player_idx].end_turn_step == EndTurnStage::Start {
+        promote_site_reward(state, player_idx);
+        None
+    } else {
+        resume_end_turn_if_active(state, player_idx, undo_stack)
     }
 }
 
@@ -1899,16 +2060,8 @@ pub(super) fn apply_resolve_crystal_roll_color(
             ));
         }
     }
-    promote_site_reward(state, player_idx);
-
-    if state.players[player_idx].pending.active.is_none()
-        && state.players[player_idx].end_turn_step != EndTurnStage::Start
-    {
-        undo_stack.set_checkpoint();
-        return super::turn_flow::end_turn_result_to_apply(
-            crate::end_turn::end_turn(state, player_idx),
-            state,
-        );
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
     }
 
     Ok(ApplyResult {
@@ -2070,6 +2223,7 @@ pub(super) fn apply_select_artifact(
     state: &mut GameState,
     player_idx: usize,
     card_id: &CardId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
         ApplyError::InternalError("SelectArtifact: no active pending".into())
@@ -2115,8 +2269,9 @@ pub(super) fn apply_select_artifact(
             }
         }
 
-        // Promote next reward if any
-        promote_site_reward(state, player_idx);
+        if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+            return res;
+        }
     }
 
     Ok(ApplyResult {
@@ -2130,6 +2285,7 @@ pub(super) fn apply_select_artifact(
 pub(super) fn apply_forfeit_unit_reward(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
         ApplyError::InternalError("ForfeitUnitReward: no active pending".into())
@@ -2144,7 +2300,9 @@ pub(super) fn apply_forfeit_unit_reward(
         }
     }
 
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -2159,6 +2317,7 @@ pub(super) fn apply_disband_unit_for_reward(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     reward_unit_id: &mk_types::ids::UnitId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::SiteRewardChoice { reward: SiteReward::Unit, .. }) => {}
@@ -2236,8 +2395,9 @@ pub(super) fn apply_disband_unit_for_reward(
     // Unit offer is NOT replenished mid-round (rulebook Gain Effects 3b);
     // it is replenished at the start of the next Round.
 
-    // Promote next reward
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -2273,12 +2433,8 @@ pub(super) fn apply_resolve_glade_wound(
     // Clear pending
     player.pending.active = None;
 
-    if state.players[player_idx].end_turn_step != EndTurnStage::Start {
-        undo_stack.set_checkpoint();
-        return super::turn_flow::end_turn_result_to_apply(
-            crate::end_turn::end_turn(state, player_idx),
-            state,
-        );
+    if let Some(res) = resume_end_turn_if_active(state, player_idx, undo_stack) {
+        return res;
     }
 
     Ok(ApplyResult {

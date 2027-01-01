@@ -179,6 +179,9 @@ function describeSelection(kind: string | undefined, count: number | undefined):
       return "chose who to attack";
     case "rest_wound_discard":
       return count === 0 ? "kept their Wounds while resting" : "discarded Wounds while resting";
+    case "discard_cards_for_attack":
+      if (count === 0) return "kept their cards";
+      return count === 1 ? "discarded 1 card for attack" : `discarded ${count} cards for attack`;
     default:
       return "made a selection";
   }
@@ -242,6 +245,8 @@ function describeAction(actionType: string): string | null {
       return "hunted Volkare's stragglers!";
     case "BuyCityAdvancedActionFromDeck":
       return "drew an advanced action";
+    case "BuyLearningAdvancedAction":
+      return "learned an advanced action";
     case "PayHeroesAssaultInfluence":
       return "paid influence for Heroes";
     case "MeditationDoneSelecting":
@@ -312,6 +317,8 @@ function describeAction(actionType: string): string | null {
       return "used the Banner of Fear";
     case "BeginPeacefulMomentHealing":
       return "turned Influence into Healing";
+    case "SpendHealingOnHero":
+      return "healed a Wound";
     case "SpendHealingOnUnit":
     case "HealUnitAtSite":
       return "healed a Unit";
@@ -643,6 +650,17 @@ export function narrateRustEvent(
       const cardId = field(event, "card_id", "cardId") as string | undefined;
       const cardLabel = cardId ? formatEntityName(cardId) : "a card";
       return msg(`${name} gained ${cardLabel}`, EVENT_CATEGORY.CARDS, pid);
+    }
+
+    case "handRevealed": {
+      const name = pid ? heroName(players, pid) : "Hero";
+      const rawCards = event["cards"];
+      const cards = Array.isArray(rawCards)
+        ? rawCards.filter((card): card is string => typeof card === "string")
+        : [];
+      const handSummary =
+        cards.length > 0 ? cards.map(formatEntityName).join(", ") : "empty hand";
+      return msg(`${name} revealed hand: ${handSummary}`, EVENT_CATEGORY.CARDS, pid);
     }
 
     // ---- Movement ----

@@ -4,7 +4,8 @@
 //! rules, healing/commerce/recruitment calculations, and full transaction
 //! validation shared between `legal_actions` and `action_pipeline`.
 
-use mk_data::cards::{get_spell_color, CARD_WOUND};
+use arrayvec::ArrayVec;
+use mk_data::cards::{get_spell_color, CARD_BANNER_OF_COMMAND, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
     acts_as_magical_glade, healing_cost, is_inhabited, CITY_AA_PURCHASE_COST,
@@ -18,7 +19,7 @@ use mk_types::enums::{BasicManaColor, GamePhase, RecruitSite, RoundPhase, SiteTy
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, ModifierId, PlayerId, UnitId, UnitInstanceId};
 use mk_types::legal_action::LegalAction;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::modifier::{LearningDestination, ModifierEffect, RuleOverride};
 use mk_types::state::{
     GameState, PlayerFlags, PlayerState, PlayerUnit, Site, VolkareCoopPhase,
 };
@@ -762,6 +763,116 @@ pub(crate) fn validate_buy_city_advanced_action(
     })
 }
 
+/// Validated plan for `BuyLearningAdvancedAction`.
+pub(crate) struct LearningPurchasePlan {
+    pub(crate) offer_index: usize,
+    pub(crate) influence_cost: u32,
+    pub(crate) destination: LearningDestination,
+    pub(crate) modifier_id: ModifierId,
+}
+
+/// Whether `player_idx` currently has any active `LearningDiscount` modifier.
+pub(crate) fn has_active_learning_discount(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|m| {
+        matches!(m.effect, ModifierEffect::LearningDiscount { .. })
+            && crate::modifiers::modifier_applies_to_player(m, player_id)
+    })
+}
+
+fn can_use_learning_discount_now(state: &GameState, player_idx: usize) -> Result<(), String> {
+    if state.phase != GamePhase::Round
+        || state.game_ended
+        || state.round_phase != RoundPhase::PlayerTurns
+    {
+        return Err("BuyLearningAA: not during player turns".into());
+    }
+    if !crate::legal_actions::is_active_player(state, player_idx) {
+        return Err("BuyLearningAA: not active player".into());
+    }
+    if crate::pvp::is_in_any_combat(state) {
+        return Err("BuyLearningAA: cannot buy during combat".into());
+    }
+    let player = &state.players[player_idx];
+    if player.flags.intersects(
+        PlayerFlags::IS_RESTING | PlayerFlags::HAS_RESTED_THIS_TURN | PlayerFlags::KNOCKED_OUT,
+    ) {
+        return Err("BuyLearningAA: cannot buy while resting or knocked out".into());
+    }
+    if player.maze_entry.is_some() {
+        return Err("BuyLearningAA: cannot buy during maze entry".into());
+    }
+    Ok(())
+}
+
+/// Enumerate deduplicated `BuyLearningAdvancedAction` actions for `player_idx`.
+pub(crate) fn enumerate_learning_advanced_actions(
+    state: &GameState,
+    player_idx: usize,
+    actions: &mut Vec<LegalAction>,
+) {
+    if state.offers.advanced_actions.is_empty()
+        || can_use_learning_discount_now(state, player_idx).is_err()
+    {
+        return;
+    }
+    let raw_influence = state.players[player_idx].influence_points;
+    for destination in [LearningDestination::Discard, LearningDestination::Hand] {
+        if crate::modifiers::find_learning_discount_modifier(
+            state,
+            player_idx,
+            destination,
+            Some(raw_influence),
+        )
+        .is_some()
+        {
+            for (offer_index, card_id) in state.offers.advanced_actions.iter().enumerate() {
+                actions.push(LegalAction::BuyLearningAdvancedAction {
+                    card_id: card_id.clone(),
+                    offer_index,
+                    destination,
+                });
+            }
+        }
+    }
+}
+
+/// Validate `BuyLearningAdvancedAction` before mutating state or undo stack.
+pub(crate) fn validate_buy_learning_advanced_action(
+    state: &GameState,
+    player_idx: usize,
+    card_id: &CardId,
+    offer_index: usize,
+    destination: LearningDestination,
+) -> Result<LearningPurchasePlan, String> {
+    can_use_learning_discount_now(state, player_idx)?;
+
+    if state.offers.advanced_actions.get(offer_index) != Some(card_id) {
+        return Err(format!(
+            "BuyLearningAA: card '{}' not found in advanced action offer at index {}",
+            card_id.as_str(),
+            offer_index
+        ));
+    }
+
+    let raw_influence = state.players[player_idx].influence_points;
+    let Some((modifier_id, influence_cost)) = crate::modifiers::find_learning_discount_modifier(
+        state,
+        player_idx,
+        destination,
+        Some(raw_influence),
+    ) else {
+        return Err("BuyLearningAA: no affordable matching LearningDiscount modifier active".into());
+    };
+
+    Ok(LearningPurchasePlan {
+        offer_index,
+        influence_cost,
+        destination,
+        modifier_id,
+    })
+}
+
 /// Validate `BuyCityAdvancedActionFromDeck` (Green City blind draw).
 pub(crate) fn validate_buy_city_aa_from_deck(
     state: &GameState,
@@ -798,7 +909,7 @@ pub(crate) fn validate_buy_artifact(state: &GameState, player_idx: usize) -> Res
         return Err("BuyArtifact: insufficient influence".into());
     }
 
-    if state.decks.artifact_deck.is_empty() {
+    if !crate::setup::has_available_artifacts(&state.decks) {
         return Err("BuyArtifact: artifact deck empty".into());
     }
 
@@ -970,9 +1081,38 @@ pub(crate) fn violates_hero_thug_exclusion(unit_id: &str, units_recruited: &[Uni
     false
 }
 
-/// Effective command slot count for `player` (includes Bonds of Loyalty +1 slot).
+/// Number of `CARD_BANNER_OF_COMMAND` banners currently attached to `player`'s units.
+pub(crate) fn attached_banner_of_command_count(player: &PlayerState) -> usize {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_COMMAND)
+        .count()
+}
+
+/// Whether `player` has an unattached `CARD_BANNER_OF_COMMAND` sitting in `play_area`
+/// (after playing its Basic effect this turn).
+pub(crate) fn has_unattached_banner_of_command_in_play_area(player: &PlayerState) -> bool {
+    player
+        .play_area
+        .iter()
+        .any(|c| c.as_str() == CARD_BANNER_OF_COMMAND)
+}
+
+/// Normal (non-Bonds of Loyalty) command slots for `player` (level slots + attached Banner of Command).
+pub(crate) fn normal_command_slots(player: &PlayerState) -> usize {
+    get_level_stats(player.level).command_slots as usize + attached_banner_of_command_count(player)
+}
+
+/// Count of `player`'s units occupying normal (non-Bonds of Loyalty) command slots.
+pub(crate) fn normal_units_used(player: &PlayerState) -> usize {
+    let bonds_occupied = has_bonds_of_loyalty(player) && player.bonds_of_loyalty_unit_instance_id.is_some();
+    player.units.len().saturating_sub(usize::from(bonds_occupied))
+}
+
+/// Effective command slot count for `player` (includes attached Banner of Command and Bonds of Loyalty +1 slots).
 pub(crate) fn player_command_slots(player: &PlayerState) -> usize {
-    let mut command_slots = get_level_stats(player.level).command_slots as usize;
+    let mut command_slots = normal_command_slots(player);
     if has_bonds_of_loyalty(player) {
         command_slots += 1;
     }
@@ -1005,30 +1145,107 @@ pub(crate) fn recruit_slot_availability(player: &PlayerState) -> RecruitSlotAvai
             has_bonds_slot: false,
         };
     }
-    let normal_slots = get_level_stats(player.level).command_slots as usize;
+    let normal_slots = normal_command_slots(player);
     let has_bonds = has_bonds_of_loyalty(player);
     let bonds_occupied = has_bonds && player.bonds_of_loyalty_unit_instance_id.is_some();
     let has_bonds_slot = has_bonds && !bonds_occupied;
-    let normal_units_used = player.units.len().saturating_sub(usize::from(bonds_occupied));
-    let has_normal_slot = normal_units_used < normal_slots;
+    let has_normal_slot = normal_units_used(player) < normal_slots;
     RecruitSlotAvailability {
         has_normal_slot,
         has_bonds_slot,
     }
 }
 
+/// Like `recruit_slot_availability`, but also allows a `RecruitUnit` into the temporary
+/// slot offered by an unattached `CARD_BANNER_OF_COMMAND` in `play_area` (auto-binding it
+/// on recruitment when normal slots are full).
+pub(crate) fn recruit_slot_availability_with_play_area_banner(
+    player: &PlayerState,
+) -> RecruitSlotAvailability {
+    let mut slots = recruit_slot_availability(player);
+    if !slots.has_normal_slot
+        && !player.units.is_full()
+        && !player.attached_banners.is_full()
+        && has_unattached_banner_of_command_in_play_area(player)
+    {
+        slots.has_normal_slot = true;
+    }
+    slots
+}
+
 /// Bind `inst_id` to the Bonds of Loyalty slot when `player` has exceeded their
-/// normal level command slots and the Bonds slot is currently empty.
+/// normal command slots (level + attached Banner of Command) and the Bonds slot is currently empty.
 pub(crate) fn maybe_bind_overflow_to_bonds_slot(
     player: &mut PlayerState,
     inst_id: mk_types::ids::UnitInstanceId,
 ) {
-    if player.bonds_of_loyalty_unit_instance_id.is_none() && has_bonds_of_loyalty(player) {
-        let normal_slots = get_level_stats(player.level).command_slots as usize;
-        if player.units.len() > normal_slots {
-            player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
-        }
+    if player.bonds_of_loyalty_unit_instance_id.is_none()
+        && has_bonds_of_loyalty(player)
+        && player.units.len() > normal_command_slots(player)
+    {
+        player.bonds_of_loyalty_unit_instance_id = Some(inst_id);
     }
+}
+
+/// Indices of `player.units` eligible to be disbanded first during `FreeRecruit` at Command limit:
+/// excludes the Bonds of Loyalty unit and any unit whose attached `CARD_BANNER_OF_COMMAND`
+/// provides the slot needed so that disbanding it would leave zero open slots.
+pub(crate) fn disbandable_unit_indices_for_free_recruit(player: &PlayerState) -> Vec<usize> {
+    let current_slots = player_command_slots(player);
+    let current_units = player.units.len();
+    player
+        .units
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, unit)| {
+            if player.bonds_of_loyalty_unit_instance_id.as_ref() == Some(&unit.instance_id) {
+                return None;
+            }
+            let lost_slots = player
+                .attached_banners
+                .iter()
+                .filter(|b| {
+                    b.unit_instance_id == unit.instance_id
+                        && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+                })
+                .count();
+            let slots_after = current_slots.saturating_sub(lost_slots);
+            (current_units.saturating_sub(1) < slots_after).then_some(idx)
+        })
+        .collect()
+}
+
+/// Whether `CARD_BANNER_OF_COMMAND` may be assigned to `unit_instance_id` (only units
+/// recruited during the current turn are eligible).
+pub(crate) fn can_assign_banner_of_command_to_unit(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    player
+        .units_recruited_this_turn
+        .iter()
+        .any(|id| id == unit_instance_id)
+}
+
+/// Whether replacing every banner currently attached to `unit_instance_id` leaves enough
+/// command slots for `player.units` (prevents displacing `CARD_BANNER_OF_COMMAND` at limit).
+pub(crate) fn banner_replacement_keeps_command_limit(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> bool {
+    let lost_slots = player
+        .attached_banners
+        .iter()
+        .filter(|b| {
+            b.unit_instance_id == *unit_instance_id
+                && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+        })
+        .count();
+    if lost_slots == 0 {
+        return true;
+    }
+    let slots_after = player_command_slots(player).saturating_sub(lost_slots);
+    player.units.len() <= slots_after
 }
 
 /// Check if a unit can be recruited at `recruit_site` and/or via an adjacent
@@ -1069,7 +1286,7 @@ pub(crate) fn compute_unit_recruit_cost(
     effective_influence: u32,
     use_bonds_of_loyalty: bool,
 ) -> u32 {
-    compute_camp_or_site_recruit_cost(
+    compute_camp_or_site_recruit_cost_options(
         state,
         player_idx,
         Some(site),
@@ -1077,39 +1294,70 @@ pub(crate) fn compute_unit_recruit_cost(
         unit,
         effective_influence,
         use_bonds_of_loyalty,
-    )
+    )[0]
+    .influence_cost
 }
 
-/// Compute the influence cost to recruit `unit` at an optional `site` (`recruit_site`),
-/// supporting empty hexes and `VolkaresCamp` when adjacent to a conquered Camp (#499).
-pub(crate) fn compute_camp_or_site_recruit_cost(
+/// One legal pricing option for recruiting a unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecruitCostOption {
+    pub influence_cost: u32,
+    /// Non-zero reputation penalty shown on `LegalAction::RecruitUnit` when
+    /// opting into a penalizing `RecruitDiscount` modifier (`reputation_change < 0`).
+    pub reputation_penalty: i32,
+    pub consumed_recruit_discount: Option<(ModifierId, i32)>,
+}
+
+/// Return the first non-penalizing (`reputation_change >= 0`) and first penalizing
+/// (`reputation_change < 0`) active `RecruitDiscount` modifiers with `discount > 0`
+/// applicable to `player_id`.
+pub(crate) fn active_recruit_discounts(
     state: &GameState,
-    player_idx: usize,
-    site: Option<&Site>,
-    recruit_site: Option<RecruitSite>,
-    unit: &UnitDefinition,
-    effective_influence: u32,
-    use_bonds_of_loyalty: bool,
-) -> u32 {
-    compute_camp_or_site_recruit_cost_with_discount(
+    player_id: &PlayerId,
+) -> ArrayVec<(ModifierId, u32, i32), 2> {
+    let mut non_penalizing = None;
+    let mut penalizing = None;
+    for m in crate::modifiers::modifiers_for_in_state(
         state,
-        player_idx,
-        site,
-        recruit_site,
-        unit,
-        effective_influence,
-        use_bonds_of_loyalty,
-    )
-    .0
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
+        if let ModifierEffect::RecruitDiscount {
+            discount,
+            reputation_change,
+        } = m.effect
+        {
+            if discount == 0 {
+                continue;
+            }
+            if reputation_change >= 0 && non_penalizing.is_none() {
+                non_penalizing = Some((m.id.clone(), discount, reputation_change));
+            } else if reputation_change < 0 && penalizing.is_none() {
+                penalizing = Some((m.id.clone(), discount, reputation_change));
+            }
+            if non_penalizing.is_some() && penalizing.is_some() {
+                break;
+            }
+        }
+    }
+    let mut result = ArrayVec::new();
+    if let Some(entry) = non_penalizing {
+        result.push(entry);
+    }
+    if let Some(entry) = penalizing {
+        result.push(entry);
+    }
+    result
 }
 
-/// Compute the influence cost to recruit `unit` together with the single
-/// active `RecruitDiscount` modifier that would be consumed (`(id, reputation_change)`),
-/// if any.
+/// Compute all legal pricing options for recruiting `unit`:
+/// - Index 0 is always the non-penalizing option (auto-applying the first active
+///   `RecruitDiscount` with `discount > 0 && reputation_change >= 0`, if any).
+/// - If an active penalizing `RecruitDiscount` (`discount > 0 && reputation_change < 0`)
+///   strictly lowers cost below index 0, index 1 offers that opt-in discounted option.
 ///
 /// Bonds of Loyalty (-5) is applied first; if the pre-discount cost is already `0`,
 /// no `RecruitDiscount` modifier is applied or consumed.
-pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
+pub(crate) fn compute_camp_or_site_recruit_cost_options(
     state: &GameState,
     player_idx: usize,
     site: Option<&Site>,
@@ -1117,7 +1365,7 @@ pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
     unit: &UnitDefinition,
     effective_influence: u32,
     use_bonds_of_loyalty: bool,
-) -> (u32, Option<(ModifierId, i32)>) {
+) -> ArrayVec<RecruitCostOption, 2> {
     let player = &state.players[player_idx];
     let has_recruited_hero = player
         .units_recruited_this_interaction
@@ -1168,26 +1416,53 @@ pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
         total_cost = total_cost.saturating_sub(5);
     }
 
-    // Consume at most one matching RecruitDiscount (e.g. Charm) when pre-discount cost > 0.
-    let mut consumed_recruit_discount = None;
-    if total_cost > 0 {
-        if let Some((mod_id, discount, reputation_change)) = crate::modifiers::modifiers_for_in_state(
-            state,
-            crate::modifiers::ModifierTarget::Player(&player.id),
-        )
-        .find_map(|m| match m.effect {
-            ModifierEffect::RecruitDiscount {
-                discount,
-                reputation_change,
-            } if discount > 0 => Some((m.id.clone(), discount, reputation_change)),
-            _ => None,
-        }) {
-            total_cost = total_cost.saturating_sub(discount);
-            consumed_recruit_discount = Some((mod_id, reputation_change));
+    let mut options = ArrayVec::new();
+    if total_cost == 0 {
+        options.push(RecruitCostOption {
+            influence_cost: 0,
+            reputation_penalty: 0,
+            consumed_recruit_discount: None,
+        });
+        return options;
+    }
+
+    let mut non_penalizing = None;
+    let mut penalizing = None;
+    for (mod_id, discount, reputation_change) in active_recruit_discounts(state, &player.id) {
+        if reputation_change >= 0 {
+            non_penalizing = Some((mod_id, discount, reputation_change));
+        } else {
+            penalizing = Some((mod_id, discount, reputation_change));
         }
     }
 
-    (total_cost, consumed_recruit_discount)
+    let base_option = match non_penalizing {
+        Some((mod_id, discount, reputation_change)) => RecruitCostOption {
+            influence_cost: total_cost.saturating_sub(discount),
+            reputation_penalty: 0,
+            consumed_recruit_discount: Some((mod_id, reputation_change)),
+        },
+        None => RecruitCostOption {
+            influence_cost: total_cost,
+            reputation_penalty: 0,
+            consumed_recruit_discount: None,
+        },
+    };
+    let base_cost_after_auto = base_option.influence_cost;
+    options.push(base_option);
+
+    if let Some((mod_id, discount, reputation_change)) = penalizing {
+        let discounted_cost = total_cost.saturating_sub(discount);
+        if discounted_cost < base_cost_after_auto {
+            options.push(RecruitCostOption {
+                influence_cost: discounted_cost,
+                reputation_penalty: reputation_change,
+                consumed_recruit_discount: Some((mod_id, reputation_change)),
+            });
+        }
+    }
+
+    options
 }
 
 /// Validated unit recruitment transaction (`RecruitUnit`).
@@ -1208,6 +1483,7 @@ pub(crate) fn validate_recruit_unit(
     offer_index: usize,
     expected_cost: u32,
     use_bonds_of_loyalty: bool,
+    discount_reputation_penalty: i32,
 ) -> Result<RecruitUnitPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
     if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
@@ -1224,7 +1500,7 @@ pub(crate) fn validate_recruit_unit(
         return Err("RecruitUnit: site does not allow recruitment".into());
     }
 
-    let slots = recruit_slot_availability(player);
+    let slots = recruit_slot_availability_with_play_area_banner(player);
     if !slots.has_normal_slot && !slots.has_bonds_slot {
         return Err("RecruitUnit: command limit reached".into());
     }
@@ -1274,7 +1550,7 @@ pub(crate) fn validate_recruit_unit(
         ));
     }
 
-    let (computed_cost, consumed_recruit_discount) = compute_camp_or_site_recruit_cost_with_discount(
+    let options = compute_camp_or_site_recruit_cost_options(
         state,
         player_idx,
         ctx.site,
@@ -1283,25 +1559,31 @@ pub(crate) fn validate_recruit_unit(
         ctx.effective_influence,
         use_bonds_of_loyalty,
     );
-    if expected_cost != computed_cost {
-        return Err(format!(
-            "RecruitUnit: cost mismatch for '{}' (expected {}, computed {})",
-            unit_id.as_str(),
-            expected_cost,
-            computed_cost
-        ));
-    }
+    let selected = options
+        .into_iter()
+        .find(|opt| {
+            opt.influence_cost == expected_cost
+                && opt.reputation_penalty == discount_reputation_penalty
+        })
+        .ok_or_else(|| {
+            format!(
+                "RecruitUnit: cost/penalty mismatch for '{}' (expected cost {} rep {})",
+                unit_id.as_str(),
+                expected_cost,
+                discount_reputation_penalty
+            )
+        })?;
 
-    if ctx.effective_influence < computed_cost {
+    if ctx.effective_influence < selected.influence_cost {
         return Err("RecruitUnit: insufficient influence".into());
     }
 
     Ok(RecruitUnitPlan {
         offer_index,
-        influence_cost: computed_cost,
+        influence_cost: selected.influence_cost,
         level: unit_def.level,
         use_bonds_of_loyalty,
-        consumed_recruit_discount,
+        consumed_recruit_discount: selected.consumed_recruit_discount,
     })
 }
 
@@ -1372,11 +1654,11 @@ mod tests {
         );
 
         let unit_id = UnitId::from(UNIT_UTEM_GUARDSMEN);
-        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false).is_ok());
+        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0).is_ok());
 
         // Teammate enters the same Keep -> shared non-exempt hex guard rejects recruitment.
         state.players[1].position = Some(keep_hex);
-        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false)
+        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0)
             .expect_err("recruitment must fail on shared non-exempt hex");
         assert!(
             err.contains("sharing a non-exempt hex"),

@@ -151,6 +151,38 @@ pub(crate) fn resolve(
                         choice_index,
                     );
                 }
+                EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+                    amount,
+                    minimum,
+                    unit_index,
+                } => {
+                    let num_attacks = state
+                        .combat
+                        .as_deref()
+                        .and_then(|c| c.enemies.iter().find(|e| e.instance_id.as_str() == eid))
+                        .and_then(crate::combat_resolution::enemy_definition)
+                        .map(mk_data::enemies::attack_count)
+                        .unwrap_or(1);
+                    if choice_index >= num_attacks {
+                        return Err(format!(
+                            "EnemyAttackIndex: invalid choice_index {choice_index} (attacks {num_attacks})"
+                        ));
+                    }
+                    let source = crate::select_enemy::select_enemy_modifier_source(
+                        state.players[player_idx].id.clone(),
+                        choice.card_id.as_ref(),
+                        *unit_index,
+                    );
+                    crate::select_enemy::push_single_attack_reduction_modifier(
+                        state,
+                        player_idx,
+                        &eid,
+                        source,
+                        *amount,
+                        *minimum,
+                        choice_index,
+                    );
+                }
             }
         }
         ChoiceResolution::ForkedLightningTarget {

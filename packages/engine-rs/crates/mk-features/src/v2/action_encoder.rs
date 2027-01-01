@@ -2,7 +2,7 @@
 //! resolves exact primary, secondary, and multi-target CSR entity pointers
 //! into `StateFeaturesV2.entities` via `EntityIndexMap`.
 
-use mk_data::cards::{get_card_color, CARD_WOUND};
+use mk_data::cards::{card_has_color, CARD_WOUND};
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_engine::choice_description::{
     describe_choice_resolution_semantics, ChoiceResolutionOptionSemantics,
@@ -373,7 +373,8 @@ pub fn resolve_action_entity_pointers(
                 .get(&(OfferKind::MonasteryAdvancedAction, *offer_index))
                 .copied(),
         ),
-        LegalAction::BuyCityAdvancedAction { offer_index, .. } => {
+        LegalAction::BuyCityAdvancedAction { offer_index, .. }
+        | LegalAction::BuyLearningAdvancedAction { offer_index, .. } => {
             ActionEntityPointers::primary_only(
                 index_map
                     .offer_by_kind_and_index
@@ -696,10 +697,7 @@ pub fn resolve_action_entity_pointers(
             CardEndTurnDecision::SelectDiscard {
                 discard_index: Some(idx),
             } => ActionEntityPointers::primary_only(
-                player
-                    .discard
-                    .get(*idx)
-                    .and_then(|cid| index_map.discard_by_card_id.get(cid.as_str()).copied()),
+                index_map.hand_by_index.get(*idx).copied(),
             ),
             CardEndTurnDecision::Accept
             | CardEndTurnDecision::Skip
@@ -818,6 +816,7 @@ pub fn resolve_action_entity_pointers(
         | LegalAction::ActivateTactic
         | LegalAction::InitiateManaSearch
         | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::SpendHealingOnHero
         | LegalAction::AbandonMazeEntry
         | LegalAction::DeclinePlunder
         | LegalAction::SkipFreeExplore
@@ -939,9 +938,13 @@ fn resolve_subset_select_pointers(
                 ActionEntityPointers::primary_only(index_map.hand_by_index.get(index).copied())
             }
             SubsetSelectionKind::RestWoundDiscard {
-                wound_hand_indices,
+                wound_hand_indices: hand_indices,
+            }
+            | SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: hand_indices,
+                ..
             } => {
-                let idx = wound_hand_indices
+                let idx = hand_indices
                     .get(index)
                     .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied());
                 ActionEntityPointers::primary_only(idx)
@@ -1015,13 +1018,17 @@ fn resolve_subset_confirm_pointers(
             ActionEntityPointers::multi(targets)
         }
         SubsetSelectionKind::RestWoundDiscard {
-            wound_hand_indices,
+            wound_hand_indices: hand_indices,
+        }
+        | SubsetSelectionKind::DiscardCardsForAttack {
+            eligible_hand_indices: hand_indices,
+            ..
         } => {
             let targets: Vec<i32> = ss
                 .selected
                 .iter()
                 .filter_map(|&sel_idx| {
-                    wound_hand_indices
+                    hand_indices
                         .get(sel_idx)
                         .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied())
                         .and_then(ptr_some)
@@ -1151,12 +1158,18 @@ fn resolve_choice_resolution_pointers(
 
     match resolution {
         // === Hand card targets ===
-        ChoiceResolution::DiscardThenContinue { eligible_indices }
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices, ..
+        }
         | ChoiceResolution::BoostTarget {
             eligible_hand_indices: eligible_indices,
         }
         | ChoiceResolution::MagicTalentDiscardSelect {
             eligible_hand_indices: eligible_indices,
+        }
+        | ChoiceResolution::MindReadRivalDiscard {
+            eligible_hand_indices: eligible_indices,
+            ..
         } => {
             let idx = eligible_indices
                 .get(choice_index)
@@ -1185,6 +1198,7 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids,
             optional,
+            ..
         } => {
             if *optional && choice_index == 0 {
                 ActionEntityPointers::none()
@@ -1216,12 +1230,40 @@ fn resolve_choice_resolution_pointers(
         }
         | ChoiceResolution::SelectUnitModifier {
             eligible_unit_indices,
+        }
+        | ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
         } => ActionEntityPointers::primary_only(unit_ptr_by_player_idx(
             player,
             eligible_unit_indices.get(choice_index).copied(),
             index_map,
         )),
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => ActionEntityPointers::primary_only(
+            eligible_unit_instance_ids
+                .get(choice_index)
+                .and_then(|iid| index_map.unit_by_instance_id.get(iid.as_str()).copied()),
+        ),
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id, ..
+        } => {
+            if choice_index == 0 {
+                ActionEntityPointers::none()
+            } else {
+                ActionEntityPointers::primary_only(
+                    index_map
+                        .other_player_by_id
+                        .get(rival_player_id.as_str())
+                        .copied(),
+                )
+            }
+        }
         ChoiceResolution::ReadyUnitsBudgetSelect {
+            eligible_unit_indices,
+            ..
+        }
+        | ChoiceResolution::ReadyUnitsForInfluenceSelect {
             eligible_unit_indices,
             ..
         } => {
@@ -1302,7 +1344,7 @@ fn resolve_choice_resolution_pointers(
                 .advanced_actions
                 .iter()
                 .enumerate()
-                .filter(|(_, cid)| get_card_color(cid.as_str()) == Some(*color))
+                .filter(|(_, cid)| card_has_color(cid.as_str(), *color))
                 .nth(choice_index)
                 .and_then(|(offer_idx, _)| {
                     index_map
@@ -1395,6 +1437,11 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
+        }
+        | ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            ..
         } => {
             if *targets_so_far > 0 && choice_index == 0 {
                 ActionEntityPointers::none()
@@ -1410,6 +1457,15 @@ fn resolve_choice_resolution_pointers(
                     });
                 ActionEntityPointers::primary_only(idx)
             }
+        }
+        ChoiceResolution::DodgeAndWeaveAttackTarget { targets, .. } => {
+            let idx = targets.get(choice_index).and_then(|(id, _)| {
+                index_map
+                    .combat_enemy_by_instance_id
+                    .get(id.as_str())
+                    .copied()
+            });
+            ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::ForkedLightningTarget { .. } => {
             let idx = describe_choice_resolution_semantics(
@@ -1506,8 +1562,10 @@ fn resolve_choice_resolution_pointers(
         | ChoiceResolution::ManaStormDieSelect { .. }
         | ChoiceResolution::BloodBasicManaSelect { .. }
         | ChoiceResolution::BloodPoweredWoundSelect
+        | ChoiceResolution::ManaMeltdownGainCrystal { .. }
         | ChoiceResolution::ManaMeltdownColorSelect { .. }
         | ChoiceResolution::MindReadColorSelect { .. }
+        | ChoiceResolution::MindStealSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }
         | ChoiceResolution::OrbOfTwilightColor { .. } => ActionEntityPointers::none(),
     }

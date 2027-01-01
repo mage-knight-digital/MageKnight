@@ -4,7 +4,7 @@
  * Supports:
  * - Site healing at Villages (3 Inf/HP) and Monasteries (2 Inf/HP), combined with any
  *   accumulated healing points from cards/skills/units.
- * - Pool-only healing (SpendHealingOnUnit) anywhere outside combat, including while Resting.
+ * - Pool-only healing (SpendHealingOnHero / SpendHealingOnUnit) anywhere outside combat, including while Resting.
  * - Multi-level units (cost = unit level per wound) and poisoned units (2 wounds, partial or full).
  * - Multi-step dispatch across sequential Rust engine epochs on Confirm.
  */
@@ -357,7 +357,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
           {isAtSite
             ? `You have ${Math.max(0, budget.effectiveInfluence - evaluation.influenceCost)} Influence left to spend.`
             : `You have ${evaluation.remainingPoints} healing left to give.`}
-          {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards covers unit wounds first.`}
+          {isAtSite && budget.poolHealingPoints > 0 && ` ${budget.poolHealingPoints} healing from your cards can heal your Wounds or your Units.`}
           {isAtSite && budget.reputationBonusPending !== 0 && " Your Reputation is already counted."}
         </p>
 
@@ -377,7 +377,7 @@ function HealingAllocationDialog({ onClose }: { onClose: () => void }) {
           {budget.heroWoundsInHand > 0 && (
             <HealRow
               name={`${countWounds(budget.heroWoundsInHand)} in your hand`}
-              detail={budget.canHealHero ? price(1) : "Only healing bought at a site can remove these here"}
+              detail={budget.canHealHero ? price(1) : "No healing available for your Wounds"}
               count={draft.heroWounds}
               countTestId="hero-heal-count"
               canAdd={canIncrementHero}

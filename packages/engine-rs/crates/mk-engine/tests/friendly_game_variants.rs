@@ -2,7 +2,7 @@
 
 use mk_data::cards::{
     CARD_ARYTHEA_MANA_PULL, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_STORM, CARD_MARCH,
-    CARD_RAGE, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_RAGE, CARD_RUSH_OF_ADRENALINE, CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::faction_tokens::ORB_OF_TWILIGHT;
@@ -449,15 +449,17 @@ fn friendly_mana_gold_die_vs_gold_token_cards_units_buy_spell_and_night_exemptio
     // Stored Gold die (shared budget exhausted) while Red die is unused in Source:
     // - Rage (Red) CANNOT be powered with Gold die (neither enumerated nor directly playable)
     // - Swiftness (White) CAN be powered with Gold die
-    // - Crystal Joy (AnyBasic) enumerates Blue/Green/White and NOT Red
+    // - Rush of Adrenaline (Either Red/Green) enumerates Green and NOT Red
+    // - Crystal Joy (Blue) enumerates Blue and NOT Red/Green/White
     let (mut stored, mut stored_undo) = setup_stored_gold_with_unused_red_in_source(TimeOfDay::Day);
     stored.players[0].hand = vec![
         CardId::from(CARD_RAGE),
         CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RUSH_OF_ADRENALINE),
         CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
     ];
     let normal_actions = enumerate_legal_actions(&stored, 0).actions;
-    let joy_colors: Vec<Option<BasicManaColor>> = normal_actions
+    let rush_colors: Vec<Option<BasicManaColor>> = normal_actions
         .iter()
         .filter_map(|a| match a {
             LegalAction::PlayCardPowered {
@@ -468,10 +470,20 @@ fn friendly_mana_gold_die_vs_gold_token_cards_units_buy_spell_and_night_exemptio
             _ => None,
         })
         .collect();
-    assert!(!joy_colors.contains(&Some(BasicManaColor::Red)));
-    assert!(joy_colors.contains(&Some(BasicManaColor::Blue)));
-    assert!(joy_colors.contains(&Some(BasicManaColor::Green)));
-    assert!(joy_colors.contains(&Some(BasicManaColor::White)));
+    assert!(!rush_colors.contains(&Some(BasicManaColor::Red)));
+    assert!(rush_colors.contains(&Some(BasicManaColor::Green)));
+    let joy_colors: Vec<Option<BasicManaColor>> = normal_actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::PlayCardPowered {
+                hand_index: 3,
+                mana_color,
+                ..
+            } => Some(*mana_color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(joy_colors, vec![Some(BasicManaColor::Blue)]);
 
     stored.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,

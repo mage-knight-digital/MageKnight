@@ -79,6 +79,10 @@ pub struct SelectEnemyTemplate {
     pub fortified_armor_change: Option<i32>,
     pub attack_change: i32,     // 0 = no change
     pub attack_minimum: u32,
+    /// When true and `attack_change != 0`, reduce only a single chosen attack
+    /// on multi-attack enemies via `ChoiceResolution::EnemyAttackIndex`.
+    #[serde(default)]
+    pub single_attack_only: bool,
     pub nullify_fortified: bool,
     pub remove_resistances: bool,
     /// Remove only fire resistance (chill basic).
@@ -116,6 +120,7 @@ impl SelectEnemyTemplate {
             fortified_armor_change: None,
             attack_change: 0,
             attack_minimum: 0,
+            single_attack_only: false,
             nullify_fortified: false,
             remove_resistances: false,
             remove_fire_resistance: false,
@@ -259,12 +264,19 @@ pub struct MagicTalentSpellEntry {
     pub mode: EffectMode,
 }
 
-/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`).
+/// Discriminator for multi-attack enemy index selection (`Curse`, `Nature's Vengeance`, `Wolf's Howl`,
+/// or single-attack `SelectCombatEnemy` templates such as `Swift Reflexes`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EnemyAttackIndexTarget {
     Curse,
     NaturesVengeance { is_return: bool },
     WolfsHowl,
+    /// Single-attack `SelectCombatEnemy` reduction; `card_id` / `unit_instance_id` live on `PendingChoice`.
+    SelectEnemyAttackReduction {
+        amount: i32,
+        minimum: u32,
+        unit_index: Option<u32>,
+    },
 }
 
 /// A legal destination hex and movement cost for Goldyx's Flight skill.
@@ -284,9 +296,13 @@ pub enum ChoiceResolution {
     BorrowedSkill,
     /// Crystallize: consume a matching mana token before gaining the crystal.
     CrystallizeConsume,
-    /// Discard a card before enqueueing the then_effect.
-    /// `eligible_indices` are the hand indices eligible for discard.
-    DiscardThenContinue { eligible_indices: Vec<usize> },
+    /// Discard or throw away a card before enqueueing the then_effect.
+    /// `eligible_indices` are the hand indices eligible for removal.
+    DiscardThenContinue {
+        eligible_indices: Vec<usize>,
+        #[serde(default)]
+        destination: HandCardDestination,
+    },
     /// ManaDrawPowered step 1: choose which Source die to take (depleted dice included).
     /// One entry per distinguishable die (same color and depletion are interchangeable).
     ManaDrawDieSelect {
@@ -429,11 +445,21 @@ pub enum ChoiceResolution {
     DiscardForCrystalSelect {
         eligible_card_ids: Vec<CardId>,
         optional: bool,
+        #[serde(default)]
+        consume_savage_harvesting: bool,
     },
     /// Energy Flow: ready (+ optionally heal) the unit at the selected index.
     EnergyFlowTarget {
         eligible_unit_indices: Vec<usize>,
         heal: bool,
+    },
+    /// Energy Flow / Energy Steal: optionally spend one ready rival unit (level <= max_level).
+    /// Index 0 = Skip this rival; indices 1..=N correspond to `eligible_unit_indices[index - 1]`.
+    EnergyFlowSpendRivalUnit {
+        rival_player_id: PlayerId,
+        eligible_unit_indices: Vec<usize>,
+        remaining_rival_ids: Vec<PlayerId>,
+        max_level: u8,
     },
     /// Mana Bolt: consume a token and apply the corresponding attack.
     ManaBoltTokenSelect {
@@ -465,6 +491,8 @@ pub enum ChoiceResolution {
         effect: CardEffect,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         basic: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_color: Option<BasicManaColor>,
     },
 
     // === Advanced Action ChoiceResolutions ===
@@ -475,7 +503,7 @@ pub enum ChoiceResolution {
     SelectUnitModifier {
         eligible_unit_indices: Vec<usize>,
     },
-    /// Power of Crystals basic: gain crystal of chosen missing/below-cap color.
+    /// Power of Crystals basic: gain crystal of chosen unowned color.
     PowerOfCrystalsGainColor {
         eligible_colors: Vec<BasicManaColor>,
     },
@@ -519,6 +547,13 @@ pub enum ChoiceResolution {
     BloodPoweredWoundSelect,
     /// Blood of Ancients powered: select AA from offer to use its powered effect.
     BloodPoweredAaSelect,
+    /// Dodge and Weave: select an eligible enemy attack (PvE) or opponent attack
+    /// contribution (PvP) to reduce by 2. Powered mode uses `remaining = 2` sequential
+    /// picks so the same attack can be picked twice for -4 while still above 0.
+    DodgeAndWeaveAttackTarget {
+        targets: Vec<(String, usize)>,
+        remaining: u8,
+    },
     /// Magic Talent basic step 1: select colored hand card to discard.
     MagicTalentDiscardSelect {
         /// Hand indices of colored cards with at least one castable matching-color offer spell.
@@ -536,13 +571,35 @@ pub enum ChoiceResolution {
 
     // === Spell ChoiceResolutions ===
 
-    /// Mana Meltdown powered (Mana Radiance solo): choose crystal color to sacrifice + gain.
+    /// Mana Meltdown basic: caster chooses 1 crystal color lost by rivals (or Skip when optional).
+    ManaMeltdownGainCrystal {
+        lost_colors: Vec<BasicManaColor>,
+        optional: bool,
+    },
+    /// Mana Meltdown powered (Mana Radiance): choose any basic mana color.
     ManaMeltdownColorSelect {
         available_colors: Vec<BasicManaColor>,
     },
-    /// Mind Read (solo): choose color for crystal gain.
+    /// Mind Read / Mind Steal step 1: choose a basic mana color for crystal gain and rival targeting.
     MindReadColorSelect {
         eligible_colors: Vec<BasicManaColor>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        powered: bool,
+    },
+    /// Mind Read / Mind Steal step 2: rival chooses a matching-color Spell or Action card to discard.
+    MindReadRivalDiscard {
+        caster_idx: usize,
+        color: BasicManaColor,
+        powered: bool,
+        eligible_hand_indices: Vec<usize>,
+        remaining_rival_indices: Vec<usize>,
+        discarded_action_cards: Vec<(usize, CardId)>,
+        caster_source_card_id: Option<CardId>,
+        caster_continuation: Vec<ContinuationEntry>,
+    },
+    /// Mind Steal step 3: caster optionally steals one discarded Action card permanently into hand.
+    MindStealSelect {
+        discarded_action_cards: Vec<(usize, CardId)>,
     },
     /// Call to Arms basic: choose unit from offer to borrow ability.
     CallToArmsUnitSelect {
@@ -561,10 +618,28 @@ pub enum ChoiceResolution {
         /// Indices into the unit offer.
         eligible_unit_indices: Vec<usize>,
     },
+    /// Free Recruit disband-first: choose an existing non-Bonds unit whose removal
+    /// opens a command slot before recruiting from the offer.
+    FreeRecruitDisband {
+        /// Indices into `player.units` eligible to be disbanded.
+        eligible_unit_indices: Vec<usize>,
+    },
+    /// Banner of Command (Basic): optionally assign the played card from `play_area`
+    /// to a unit recruited this turn. The final option (`choice_index == eligible_unit_instance_ids.len()`) skips.
+    BannerOfCommandAssign {
+        /// Instance IDs of units recruited this turn eligible to receive Banner of Command.
+        eligible_unit_instance_ids: Vec<UnitInstanceId>,
+    },
     /// Wings of Night: iterative enemy targeting (skip attack for move cost).
     WingsOfNightTarget {
         eligible_enemy_ids: Vec<String>,
         targets_so_far: u32,
+    },
+    /// Banner of Fear (powered): iterative enemy targeting (skip up to `max_targets` attacks, 0 move cost).
+    BannerOfFearTarget {
+        eligible_enemy_ids: Vec<String>,
+        targets_so_far: u32,
+        max_targets: u32,
     },
     /// Possess Enemy: select enemy to possess.
     PossessEnemyTarget {
@@ -574,6 +649,13 @@ pub enum ChoiceResolution {
     ReadyUnitsBudgetSelect {
         eligible_unit_indices: Vec<usize>,
         remaining_levels: u32,
+    },
+    /// Ready Units for Influence: iterative unit selection paying `cost_per_level * level`
+    /// Influence per unit. Index 0 is always "Done".
+    ReadyUnitsForInfluenceSelect {
+        eligible_unit_indices: Vec<usize>,
+        max_level: u8,
+        cost_per_level: u32,
     },
 
     // === Artifact ChoiceResolutions ===
@@ -859,6 +941,16 @@ pub enum SubsetSelectionKind {
     RestWoundDiscard {
         /// Hand indices that contain wounds (pool indices map to these).
         wound_hand_indices: Vec<usize>,
+    },
+    /// Sword of Justice / Bow of Starsdawn basic: discard 0..N non-Wound hand cards
+    /// for a single combined attack.
+    DiscardCardsForAttack {
+        /// Hand indices that are non-Wound cards (pool indices map to these).
+        eligible_hand_indices: Vec<usize>,
+        attack_per_card: u32,
+        combat_type: CombatType,
+        element: Element,
+        source_card_id: Option<CardId>,
     },
 }
 
@@ -1251,6 +1343,8 @@ pub enum DeferredPending {
     AttackDefeatFame(ArrayVec<AttackDefeatFameTracker, MAX_ATTACK_DEFEAT_FAME>),
     /// Hidden Valley: deferred free non-adjacent tile explores queued until after site rewards.
     FreeExplores(u32),
+    /// Krang Savage Harvesting: deferred until `ChallengeRampagingSelection` finishes.
+    SavageHarvesting,
 }
 
 // =============================================================================
@@ -1413,6 +1507,7 @@ mod tests {
                 armor_reduction_per_defeat: None,
             }])),
             DeferredPending::FreeExplores(2),
+            DeferredPending::SavageHarvesting,
         ];
 
         for variant in &variants {

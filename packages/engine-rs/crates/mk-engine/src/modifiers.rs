@@ -236,17 +236,37 @@ pub fn expire_modifiers_combat(modifiers: &mut Vec<ActiveModifier>) {
     modifiers.retain(|m| m.duration != ModifierDuration::Combat);
 }
 
-/// Expire `Turn` duration modifiers created by the given player.
+fn clear_mana_curse_trigger(modifier: &mut ActiveModifier, player_id: &PlayerId) {
+    if let ModifierEffect::ManaCurse {
+        wounded_player_ids_this_turn,
+        ..
+    } = &mut modifier.effect
+    {
+        wounded_player_ids_this_turn.retain(|pid| pid != player_id);
+    }
+}
+
+/// Expire `Turn` duration modifiers created by the given player, and clear
+/// per-turn `ManaCurse` trigger tracking for `player_id`.
 pub fn expire_modifiers_turn_end(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
-    modifiers.retain(|m| {
-        !(m.duration == ModifierDuration::Turn && m.created_by_player_id == *player_id)
+    modifiers.retain_mut(|m| {
+        if m.duration == ModifierDuration::Turn && m.created_by_player_id == *player_id {
+            return false;
+        }
+        clear_mana_curse_trigger(m, player_id);
+        true
     });
 }
 
-/// Expire `UntilNextTurn` modifiers created by the given player (at their turn start).
+/// Expire `UntilNextTurn` modifiers created by the given player (at their turn start),
+/// and clear per-turn `ManaCurse` trigger tracking for `player_id`.
 pub fn expire_modifiers_turn_start(modifiers: &mut Vec<ActiveModifier>, player_id: &PlayerId) {
-    modifiers.retain(|m| {
-        !(m.duration == ModifierDuration::UntilNextTurn && m.created_by_player_id == *player_id)
+    modifiers.retain_mut(|m| {
+        if m.duration == ModifierDuration::UntilNextTurn && m.created_by_player_id == *player_id {
+            return false;
+        }
+        clear_mana_curse_trigger(m, player_id);
+        true
     });
 }
 
@@ -347,7 +367,8 @@ pub(crate) fn possess_restricted_elements(
 }
 
 /// Sum `(normal, siege)` attack elements granted by *Possess* restrictions that
-/// cannot be spent against `targets`.
+/// cannot be spent against `targets`. When `also_siege` is true (`AddSiegeToAttacks`
+/// routed the attack directly to `siege`), only the `siege` pool is excluded.
 pub(crate) fn possess_excluded_elements(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
@@ -370,11 +391,12 @@ pub(crate) fn possess_excluded_elements(
             {
                 let restricted =
                     possess_restricted_elements(*attack_amount, *element, *elements);
-                excluded_normal =
-                    crate::combat_resolution::add_elements(&excluded_normal, &restricted);
                 if *also_siege {
                     excluded_siege =
                         crate::combat_resolution::add_elements(&excluded_siege, &restricted);
+                } else {
+                    excluded_normal =
+                        crate::combat_resolution::add_elements(&excluded_normal, &restricted);
                 }
             }
         }
@@ -391,7 +413,7 @@ pub(crate) fn consume_possess_attack_restrictions(
     in_ranged_siege: bool,
     attack_type: CombatType,
 ) {
-    modifiers.retain_mut(|modifier| {
+    modifiers.retain(|modifier| {
         if !modifier_applies_to_player(modifier, player_id) {
             return true;
         }
@@ -399,7 +421,7 @@ pub(crate) fn consume_possess_attack_restrictions(
             possessed_enemy_id,
             also_siege,
             ..
-        } = &mut modifier.effect
+        } = &modifier.effect
         else {
             return true;
         };
@@ -410,12 +432,38 @@ pub(crate) fn consume_possess_attack_restrictions(
             return true;
         }
         if in_ranged_siege {
-            *also_siege = false;
-            true
+            !*also_siege
         } else {
             attack_type != CombatType::Melee
         }
     });
+}
+
+/// Find the lowest-cost active `LearningDiscount` modifier applying to `player_idx`
+/// for `destination`, optionally capped by `max_cost`.
+pub fn find_learning_discount_modifier(
+    state: &GameState,
+    player_idx: usize,
+    destination: mk_types::modifier::LearningDestination,
+    max_cost: Option<u32>,
+) -> Option<(ModifierId, u32)> {
+    let player_id = &state.players[player_idx].id;
+    state
+        .active_modifiers
+        .iter()
+        .filter_map(|m| match m.effect {
+            ModifierEffect::LearningDiscount {
+                cost,
+                destination: mod_dest,
+            } if mod_dest == destination
+                && modifier_applies_to_player(m, player_id)
+                && max_cost.is_none_or(|cap| cost <= cap) =>
+            {
+                Some((m.id.clone(), cost))
+            }
+            _ => None,
+        })
+        .min_by_key(|(_, cost)| *cost)
 }
 
 #[cfg(test)]

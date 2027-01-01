@@ -96,6 +96,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::AbandonMazeEntry => "AbandonMazeEntry",
         LegalAction::InteractSite { .. } => "InteractSite",
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite",
+        LegalAction::SpendHealingOnHero => "SpendHealingOnHero",
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",
         LegalAction::PlunderSite => "PlunderSite",
         LegalAction::DeclinePlunder => "DeclinePlunder",
@@ -147,6 +148,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::BuyArtifact => "BuyArtifact",
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction",
         LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck",
+        LegalAction::BuyLearningAdvancedAction { .. } => "BuyLearningAdvancedAction",
         LegalAction::AddEliteToOffer => "AddEliteToOffer",
         LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer",
         LegalAction::PursueStragglers { .. } => "PursueStragglers",
@@ -316,6 +318,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::HealUnitAtSite {
             unit_instance_id: unit_instance_id.clone(),
         },
+        LegalAction::SpendHealingOnHero,
         LegalAction::SpendHealingOnUnit {
             unit_instance_id: unit_instance_id.clone(),
         },
@@ -354,12 +357,14 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         LegalAction::RecruitUnit {
             unit_id: unit_id.clone(),
             offer_index: 0,
             influence_cost: 0,
             use_bonds_of_loyalty: true,
+            discount_reputation_penalty: 0,
         },
         LegalAction::ActivateUnit {
             unit_instance_id: unit_instance_id.clone(),
@@ -496,10 +501,20 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         },
         LegalAction::BuyArtifact,
         LegalAction::BuyCityAdvancedAction {
-            card_id,
+            card_id: card_id.clone(),
             offer_index: 0,
         },
         LegalAction::BuyCityAdvancedActionFromDeck,
+        LegalAction::BuyLearningAdvancedAction {
+            card_id: card_id.clone(),
+            offer_index: 0,
+            destination: mk_types::modifier::LearningDestination::Discard,
+        },
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            offer_index: 0,
+            destination: mk_types::modifier::LearningDestination::Hand,
+        },
         LegalAction::AddEliteToOffer,
         LegalAction::AddRegularUnitToOffer,
         LegalAction::PursueStragglers {
@@ -576,7 +591,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 117);
+    assert_eq!(unique_tags.len(), 119);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();
@@ -624,6 +639,7 @@ fn game_event_tag(event: &GameEvent) -> &'static str {
         GameEvent::SiteConquered { .. } => "siteConquered",
         GameEvent::RewardSelected { .. } => "rewardSelected",
         GameEvent::CardGained { .. } => "cardGained",
+        GameEvent::HandRevealed { .. } => "handRevealed",
         GameEvent::Rested { .. } => "rested",
         GameEvent::RestCompleted { .. } => "restCompleted",
         GameEvent::SkillUsed { .. } => "skillUsed",

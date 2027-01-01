@@ -26,7 +26,31 @@ pub enum ResolveChoiceError {
     InternalError(String),
 }
 
-fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
+fn try_install_energy_flow_rival_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice: PendingChoice,
+    remaining_rival_ids: &[mk_types::ids::PlayerId],
+    max_level: u8,
+) -> Option<PendingChoice> {
+    let Some((options, next_resolution)) =
+        super::spells::next_energy_flow_rival_choice(state, remaining_rival_ids, max_level)
+    else {
+        return Some(choice);
+    };
+    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: choice.card_id,
+        skill_id: choice.skill_id,
+        unit_instance_id: choice.unit_instance_id,
+        options,
+        continuation: choice.continuation,
+        movement_bonus_applied: choice.movement_bonus_applied,
+        resolution: next_resolution,
+    }));
+    None
+}
+
+pub(super) fn restore_choice_interrupted_turn_start_pending(state: &mut GameState, player_idx: usize) {
     // Encounter-wide stashes (Volkare attack, sequential coop assault, and coop Step 8)
     // keep their own stash across multiple actions and restore only when control returns.
     if !crate::cooperative_assault::is_turn_start_pending_deferred(state, player_idx) {
@@ -78,7 +102,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
     }
 
     let chosen_effect = choice.options[choice_index].clone();
-    let source_card_id = choice.card_id.clone();
+    let mut source_card_id = choice.card_id.clone();
     let resolution = choice.resolution.clone();
 
     // Apply resolution-specific side-effects before enqueueing the chosen effect
@@ -92,17 +116,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 }
             }
         }
-        ChoiceResolution::DiscardThenContinue { eligible_indices } => {
-            // Discard the card at the eligible index corresponding to the choice
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        } => {
             if choice_index < eligible_indices.len() {
                 let hand_idx = eligible_indices[choice_index];
                 let player = &mut state.players[player_idx];
                 if hand_idx < player.hand.len() {
-                    let discarded = player.hand.remove(hand_idx);
-                    player.discard.push(discarded);
-                    player
-                        .flags
-                        .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                    move_hand_card_to_destination(player, hand_idx, *destination);
                 }
             }
         }
@@ -157,7 +179,11 @@ pub(crate) fn resolve_pending_choice_with_undo(
             eligible_hand_indices,
         } => {
             if let Some(&hand_idx) = eligible_hand_indices.get(choice_index) {
-                super::multi_step::move_boost_target_to_play_area(state, player_idx, hand_idx);
+                if let Some(boosted_card_id) =
+                    super::multi_step::move_boost_target_to_play_area(state, player_idx, hand_idx)
+                {
+                    source_card_id = Some(boosted_card_id);
+                }
             }
         }
         ChoiceResolution::ReadyUnitTarget {
@@ -278,15 +304,17 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::DiscardForCrystalSelect {
             ref eligible_card_ids,
             optional,
+            consume_savage_harvesting,
         } => {
             // If optional and choice_index == 0, this is "skip"
             let card_offset = if *optional { 1 } else { 0 };
             if *optional && choice_index == 0 {
-                // Skip — no discard, just continue
+                // Skip — no discard, do not consume Savage Harvesting charge
             } else {
                 let card_idx = choice_index - card_offset;
                 if card_idx < eligible_card_ids.len() {
                     let cid = eligible_card_ids[card_idx].clone();
+                    let mut discarded = false;
                     let player = &mut state.players[player_idx];
                     if let Some(idx) = player.hand.iter().position(|c| *c == cid) {
                         let removed = player.hand.remove(idx);
@@ -294,29 +322,36 @@ pub(crate) fn resolve_pending_choice_with_undo(
                         player
                             .flags
                             .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                        discarded = true;
+                    }
+                    if discarded && *consume_savage_harvesting {
+                        super::spells::consume_one_savage_harvesting(state, player_idx);
                     }
                     if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-                        if let Some(basic) = def.color.to_basic_mana_color() {
-                            crate::mana::gain_crystal(&mut state.players[player_idx], basic);
-                        } else {
-                            // Colorless artifact — present 4-color crystal choice
-                            let options = vec![
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
-                            ];
-                            state.players[player_idx].pending.active =
-                                Some(ActivePending::Choice(PendingChoice {
-                                    card_id: source_card_id,
-                                    skill_id: None,
-                                    unit_instance_id: None,
-                                    options,
-                                    continuation: choice.continuation.into_iter().collect(),
-                                    movement_bonus_applied: false,
-                                    resolution: ChoiceResolution::Standard,
-                                }));
-                            return Ok(());
+                        let colors = super::spells::discard_crystal_colors(&def);
+                        match colors.as_slice() {
+                            [only] => {
+                                crate::mana::gain_crystal(&mut state.players[player_idx], *only);
+                            }
+                            _ => {
+                                // Empty (Artifact/Ring/colorless) -> 4-color choice; dual-color -> 2-color choice.
+                                let options = if colors.is_empty() {
+                                    super::spells::four_color_crystal_options()
+                                } else {
+                                    super::spells::crystal_choice_options(&colors)
+                                };
+                                state.players[player_idx].pending.active =
+                                    Some(ActivePending::Choice(PendingChoice {
+                                        card_id: source_card_id,
+                                        skill_id: None,
+                                        unit_instance_id: None,
+                                        options,
+                                        continuation: choice.continuation.into_iter().collect(),
+                                        movement_bonus_applied: false,
+                                        resolution: ChoiceResolution::Standard,
+                                    }));
+                                return Ok(());
+                            }
                         }
                     }
                 }
@@ -326,18 +361,52 @@ pub(crate) fn resolve_pending_choice_with_undo(
             ref eligible_unit_indices,
             heal,
         } => {
-            if choice_index < eligible_unit_indices.len() {
-                let unit_idx = eligible_unit_indices[choice_index];
-                let player = &mut state.players[player_idx];
-                if unit_idx < player.units.len() {
-                    player.units[unit_idx].state = UnitState::Ready;
-                    if *heal && player.units[unit_idx].heal_one_wound() {
-                        let iid = player.units[unit_idx].instance_id.clone();
-                        if !player.units_healed_this_turn.contains(&iid) {
-                            player.units_healed_this_turn.push(iid);
-                        }
+            if choice_index >= eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            let unit_idx = eligible_unit_indices[choice_index];
+            let heal = *heal;
+            let max_level = super::spells::energy_flow_rival_max_level(heal);
+            super::spells::ready_caster_unit_for_energy_flow(state, player_idx, unit_idx, heal);
+            let rivals = super::spells::energy_flow_rival_order(state, player_idx);
+            match try_install_energy_flow_rival_choice(state, player_idx, choice, &rivals, max_level)
+            {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
+        }
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id,
+            eligible_unit_indices,
+            remaining_rival_ids,
+            max_level,
+        } => {
+            if choice_index > eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            if choice_index > 0 {
+                let rival_unit_idx = eligible_unit_indices[choice_index - 1];
+                if let Some(rival) = state
+                    .players
+                    .iter_mut()
+                    .find(|p| p.id == *rival_player_id)
+                {
+                    if let Some(unit) = rival.units.get_mut(rival_unit_idx) {
+                        unit.state = UnitState::Spent;
                     }
                 }
+            }
+            match try_install_energy_flow_rival_choice(
+                state,
+                player_idx,
+                choice,
+                remaining_rival_ids,
+                *max_level,
+            ) {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
             }
         }
         ChoiceResolution::ManaBoltTokenSelect { ref token_options } => {
@@ -372,7 +441,12 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 Some(unhandled) => choice = unhandled,
             }
         }
-        ChoiceResolution::ManaSourceSelect { payments, effect, basic } => {
+        ChoiceResolution::ManaSourceSelect {
+            payments,
+            effect,
+            basic,
+            target_color,
+        } => {
             use mk_types::pending::EffectMode;
 
             let mode = if *basic { EffectMode::Basic } else { EffectMode::Powered };
@@ -394,6 +468,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                         mode,
                         effect: effect.clone(),
                         payment: Some(payment),
+                        target_color: *target_color,
                     },
                     choice.continuation,
                     undo,
@@ -525,6 +600,9 @@ pub(crate) fn resolve_pending_choice_with_undo(
         | ChoiceResolution::BloodPoweredAaSelect => {
             return super::blood_of_ancients::resolve_choice(state, player_idx, choice_index, choice, undo);
         }
+        ChoiceResolution::DodgeAndWeaveAttackTarget { .. } => {
+            return super::dodge_and_weave::resolve_choice(state, player_idx, choice_index, choice, undo);
+        }
         ChoiceResolution::MagicTalentDiscardSelect { .. }
         | ChoiceResolution::MagicTalentSpellSelect { .. }
         | ChoiceResolution::MagicTalentGainSelect { .. } => {
@@ -533,6 +611,20 @@ pub(crate) fn resolve_pending_choice_with_undo(
 
         // === Spell ChoiceResolutions ===
 
+        ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors,
+            optional,
+        } => {
+            if let Some(&color) = lost_colors.get(choice_index) {
+                apply_gain_crystal_color(state, player_idx, color);
+                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                return Ok(());
+            }
+            if *optional && choice_index == lost_colors.len() {
+                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                return Ok(());
+            }
+        }
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => {
             if choice_index < available_colors.len() {
                 let color = available_colors[choice_index];
@@ -541,16 +633,91 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Ok(());
             }
         }
-        ChoiceResolution::MindReadColorSelect { eligible_colors } => {
-            if let Some(&color) = eligible_colors.get(choice_index) {
-                apply_gain_crystal_color(state, player_idx, color);
-                resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
-                return Ok(());
-            }
+        ChoiceResolution::MindReadColorSelect {
+            eligible_colors,
+            powered,
+        } => {
+            return super::spells::resolve_mind_read_color_choice(
+                state,
+                player_idx,
+                choice_index,
+                eligible_colors,
+                *powered,
+                choice,
+                undo,
+            );
+        }
+        ChoiceResolution::MindReadRivalDiscard { .. } => {
+            return super::spells::resolve_mind_read_rival_discard_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo,
+            );
+        }
+        ChoiceResolution::MindStealSelect {
+            discarded_action_cards,
+        } => {
+            return super::spells::resolve_mind_steal_select_choice(
+                state,
+                player_idx,
+                choice_index,
+                discarded_action_cards,
+                choice,
+                undo,
+            );
         }
         ChoiceResolution::CallToArmsUnitSelect { .. }
         | ChoiceResolution::CallToArmsAbilitySelect { .. } => {
             return super::call_to_arms::resolve_choice(state, player_idx, choice_index, choice, undo);
+        }
+        ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
+        } => {
+            if choice_index >= eligible_unit_indices.len() {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            }
+            let unit_idx = eligible_unit_indices[choice_index];
+            if !crate::commerce::disbandable_unit_indices_for_free_recruit(
+                &state.players[player_idx],
+            )
+            .contains(&unit_idx)
+            {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "FreeRecruitDisband: unit is no longer eligible to disband".into(),
+                ));
+            }
+            crate::action_pipeline::remove_player_unit(state, player_idx, unit_idx);
+            let eligible_offer_indices = free_recruit_unit_indices(&state.offers.units, true);
+            match eligible_offer_indices.len() {
+                0 => {
+                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                }
+                1 => {
+                    execute_free_recruit(state, player_idx, eligible_offer_indices[0]);
+                    resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+                }
+                _ => {
+                    let options = vec![CardEffect::Noop; eligible_offer_indices.len()];
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                        PendingChoice {
+                            card_id: choice.card_id,
+                            skill_id: choice.skill_id,
+                            unit_instance_id: choice.unit_instance_id,
+                            options,
+                            continuation: choice.continuation,
+                            movement_bonus_applied: choice.movement_bonus_applied,
+                            resolution: ChoiceResolution::FreeRecruitTarget {
+                                eligible_unit_indices: eligible_offer_indices,
+                            },
+                        },
+                    ));
+                }
+            }
+            return Ok(());
         }
         ChoiceResolution::FreeRecruitTarget { eligible_unit_indices } => {
             if choice_index < eligible_unit_indices.len() {
@@ -560,8 +727,39 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 return Ok(());
             }
         }
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => {
+            if choice_index < eligible_unit_instance_ids.len() {
+                let target_id = &eligible_unit_instance_ids[choice_index];
+                if !crate::action_pipeline::attach_banner_of_command_from_play_area(
+                    &mut state.players[player_idx],
+                    target_id,
+                ) {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "BannerOfCommandAssign: failed to attach Banner of Command from play_area"
+                            .into(),
+                    ));
+                }
+            }
+            resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+            return Ok(());
+        }
         ChoiceResolution::WingsOfNightTarget { .. } => {
             match super::spells::resolve_wings_of_night_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
+        }
+        ChoiceResolution::BannerOfFearTarget { .. } => {
+            match super::spells::resolve_banner_of_fear_choice(
                 state,
                 player_idx,
                 choice_index,
@@ -582,6 +780,18 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
         ChoiceResolution::ReadyUnitsBudgetSelect { .. } => {
             match super::spells::resolve_ready_units_budget_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
+        }
+        ChoiceResolution::ReadyUnitsForInfluenceSelect { .. } => {
+            match super::spells::resolve_ready_units_for_influence_choice(
                 state,
                 player_idx,
                 choice_index,
@@ -754,15 +964,55 @@ pub(crate) fn resolve_pending_choice_with_undo(
         }
     }
 
+    let movement_bonus_applied = choice.movement_bonus_applied;
     let attribution = if let Some(card_id) = source_card_id.clone() {
         super::continuation::PendingChoiceAttribution::card(card_id)
-    } else if let Some(skill_id) = choice.skill_id {
+    } else if let Some(skill_id) = choice.skill_id.clone() {
         super::continuation::PendingChoiceAttribution::skill(skill_id)
-    } else if let Some(unit_id) = choice.unit_instance_id {
+    } else if let Some(unit_id) = choice.unit_instance_id.clone() {
         super::continuation::PendingChoiceAttribution::unit(unit_id)
     } else {
         super::continuation::PendingChoiceAttribution::none()
-    };
+    }
+    .with_movement_bonus_applied(movement_bonus_applied);
+
+    // For a unit-originated Bow transformation choice, execute GainAttackBowResolved
+    // before any parked continuation so PvP unit delta attribution records only the
+    // unit's post-Bow attack contribution.
+    if source_card_id.is_none()
+        && choice.skill_id.is_none()
+        && matches!(chosen_effect, CardEffect::GainAttackBowResolved { .. })
+    {
+        if let Some(uid) = choice.unit_instance_id {
+            let pre_acc = state.players[player_idx].combat_accumulator.attack;
+            super::continuation::run_effect(
+                state,
+                player_idx,
+                QueuedEffect {
+                    effect: chosen_effect,
+                    source_card_id,
+                },
+                Vec::new(),
+                attribution,
+                undo.as_deref_mut(),
+            );
+            let post_acc = state.players[player_idx].combat_accumulator.attack;
+            let delta = crate::combat_resolution::attack_accumulator_delta(&pre_acc, &post_acc);
+            crate::pvp::record_pvp_unit_attack_delta(state, &uid, delta);
+            if !choice.continuation.is_empty() {
+                super::continuation::run_continuation(
+                    state,
+                    player_idx,
+                    choice.continuation,
+                    super::continuation::PendingChoiceAttribution::none()
+                        .with_movement_bonus_applied(movement_bonus_applied),
+                    undo,
+                );
+            }
+            restore_choice_interrupted_turn_start_pending(state, player_idx);
+            return Ok(());
+        }
+    }
 
     // Build a new queue with the chosen option + continuation
     super::continuation::run_effect(

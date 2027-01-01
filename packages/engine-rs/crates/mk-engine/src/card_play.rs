@@ -2,7 +2,7 @@
 //!
 //! Matches TS `playCardCommand.ts` and `playCardSidewaysCommand.ts`.
 
-use mk_data::cards::{get_card, CARD_WOUND};
+use mk_data::cards::{get_card, PoweredBy, CARD_BANNER_OF_COMMAND, CARD_WOUND};
 #[cfg(test)]
 use mk_data::skills::SKILL_ARYTHEA_POWER_OF_PAIN;
 use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
@@ -33,6 +33,7 @@ pub enum CardPlayError {
     CardNotInHand,
     InvalidHandIndex,
     CardNotFound,
+    NoBasicEffect,
     NotPowerable,
     ManaSourceRequired,
     InvalidManaSource,
@@ -91,6 +92,11 @@ pub(crate) fn play_card_with_undo(
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
 
     let mode = if powered { EffectMode::Powered } else { EffectMode::Basic };
+    if mode == EffectMode::Basic
+        && matches!(card_payment::card_mode_effect(&card_def, mode), CardEffect::Noop)
+    {
+        return Err(CardPlayError::NoBasicEffect);
+    }
     if powered
         && card_id.as_str() == mk_data::cards::CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx)
@@ -120,10 +126,16 @@ pub(crate) fn play_card_with_undo(
     let effect = card_payment::card_mode_effect(&card_def, mode).clone();
 
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.hand.remove(hand_index);
     player.play_area.push(card_id.clone());
     player.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
     player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
+
+    let target_color = match (mode, card_def.powered_by) {
+        (EffectMode::Powered, PoweredBy::AnyBasic | PoweredBy::Either(..)) => override_mana_color,
+        _ => None,
+    };
 
     if payments.len() > 1 {
         let options = vec![CardEffect::Noop; payments.len()];
@@ -138,13 +150,24 @@ pub(crate) fn play_card_with_undo(
                 payments,
                 effect,
                 basic: !powered,
+                target_color,
             },
         }));
         return Ok(CardPlayResult::PendingChoice);
     }
 
-    Ok(resolve_paid_card(
-        state, player_idx, card_id, mode, effect, payments.first(), undo,
+    Ok(resolve_paid_card_with_continuation(
+        state,
+        player_idx,
+        PaidCardCast {
+            card_id,
+            mode,
+            effect,
+            payment: payments.first(),
+            target_color,
+        },
+        Vec::new(),
+        undo,
     ))
 }
 
@@ -154,30 +177,9 @@ pub(crate) struct PaidCardCast<'a> {
     pub mode: EffectMode,
     pub effect: CardEffect,
     pub payment: Option<&'a CardManaPayment>,
-}
-
-/// Finish a cast after a complete payment has been validated.
-pub(crate) fn resolve_paid_card(
-    state: &mut GameState,
-    player_idx: usize,
-    card_id: CardId,
-    mode: EffectMode,
-    effect: CardEffect,
-    payment: Option<&CardManaPayment>,
-    undo: Option<&mut UndoStack>,
-) -> CardPlayResult {
-    resolve_paid_card_with_continuation(
-        state,
-        player_idx,
-        PaidCardCast {
-            card_id,
-            mode,
-            effect,
-            payment,
-        },
-        Vec::new(),
-        undo,
-    )
+    /// Target basic color selected for `PoweredBy::AnyBasic` / `PoweredBy::Either`
+    /// cards so Gold-as-wild payments trigger the substituted color's `ManaCurse`.
+    pub target_color: Option<BasicManaColor>,
 }
 
 /// Finish a cast after a complete payment has been validated, preserving any
@@ -187,19 +189,32 @@ pub(crate) fn resolve_paid_card_with_continuation(
     player_idx: usize,
     cast: PaidCardCast<'_>,
     continuation: Vec<ContinuationEntry>,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) -> CardPlayResult {
     let PaidCardCast {
         card_id,
         mode,
         effect,
         payment,
+        target_color,
     } = cast;
     let definition = (payment.is_some() || mode == EffectMode::Powered)
         .then(|| get_card(card_id.as_str()))
         .flatten();
     if let Some(payment) = payment {
-        card_payment::spend(state, player_idx, payment);
+        let effective_target_color = target_color.or_else(|| {
+            definition.as_ref().and_then(|card| match card.powered_by {
+                PoweredBy::Single(color) => Some(color),
+                _ => None,
+            })
+        });
+        card_payment::spend(
+            state,
+            player_idx,
+            payment,
+            effective_target_color,
+            undo.as_deref_mut(),
+        );
     }
 
     let effect = crate::skills::skills_complex::consume_shapeshift_for_card(
@@ -257,6 +272,21 @@ pub(crate) fn resolve_paid_card_with_continuation(
     }
     for nested_color in nested_mana_spent {
         check_mana_enhancement_trigger(state, player_idx, nested_color);
+    }
+
+    if mode == EffectMode::Basic
+        && card_id.as_str() == CARD_BANNER_OF_COMMAND
+        && matches!(outcome, continuation::ContinuationOutcome::Complete)
+        && state.players[player_idx].pending.active.is_none()
+        && crate::action_pipeline::maybe_offer_banner_of_command_assignment(
+            state,
+            player_idx,
+            Vec::new(),
+            None,
+            None,
+        )
+    {
+        return CardPlayResult::PendingChoice;
     }
 
     match outcome {
@@ -527,6 +557,7 @@ pub(crate) fn play_card_sideways_with_value(
 
     // Move card from hand to play area
     let player = &mut state.players[player_idx];
+    player.flags.remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.hand.remove(hand_index);
     player.play_area.push(card_id);
     player
@@ -639,10 +670,49 @@ pub(crate) fn consume_attack_card_bonus(state: &mut GameState, player_idx: usize
     })
 }
 
-/// Consume one-shot bonus modifiers for sideways plays.
+/// Sum all positive `MovementCardBonus` modifiers applying to `player_idx` for a
+/// Move-providing card (normal, powered, choice, discard-for-bonus, or sideways).
+///
+/// Finite charges (`remaining: Some(n)` with `n > 0`) are decremented and removed
+/// when reaching zero; unlimited turn modifiers (`remaining: None`) persist.
+/// Modifiers with `amount <= 0` or `remaining: Some(0)` are left untouched.
+pub(crate) fn consume_movement_card_bonus(state: &mut GameState, player_idx: usize) -> u32 {
+    let pid = state.players[player_idx].id.clone();
+    let mut total = 0u32;
+    state.active_modifiers.retain_mut(|modifier| {
+        if !crate::modifiers::modifier_applies_to_player(modifier, &pid) {
+            return true;
+        }
+        let ModifierEffect::MovementCardBonus { amount, remaining } = &mut modifier.effect else {
+            return true;
+        };
+        if *amount <= 0 {
+            return true;
+        }
+        match remaining {
+            None => {
+                total = total.saturating_add(*amount as u32);
+                true
+            }
+            Some(0) => true,
+            Some(n) => {
+                total = total.saturating_add(*amount as u32);
+                if *n == 1 {
+                    false
+                } else {
+                    *n -= 1;
+                    true
+                }
+            }
+        }
+    });
+    total
+}
+
+/// Consume bonus modifiers for sideways plays.
 ///
 /// - `AttackBlockCardBonus` (from Ambush, Deadly Aim): consumed on sideways Attack or Block
-/// - `MovementCardBonus` (from Path Finding etc.): consumed on sideways Move
+/// - `MovementCardBonus` (from Tirelessness, Path Finding, etc.): applied on sideways Move
 ///
 /// Returns the bonus amount to add to the sideways value.
 fn consume_sideways_bonus(
@@ -660,12 +730,7 @@ fn consume_sideways_bonus(
             };
             (*block_bonus > 0).then_some(*block_bonus as u32)
         }),
-        SidewaysAs::Move => consume_first_player_bonus(state, &pid, |effect| {
-            let ModifierEffect::MovementCardBonus { amount, .. } = effect else {
-                return None;
-            };
-            Some((*amount).max(0) as u32)
-        }),
+        SidewaysAs::Move => consume_movement_card_bonus(state, player_idx),
         SidewaysAs::Influence => 0, // no bonus modifiers for influence
     }
 }
@@ -768,14 +833,16 @@ mod tests {
         CARD_AMBUSH, CARD_AMULET_OF_DARKNESS, CARD_AMULET_OF_THE_SUN, CARD_BURNING_SHIELD,
         CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_FROST_BRIDGE,
         CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS, CARD_ICE_SHIELD, CARD_IMPROVISATION,
-        CARD_IN_NEED, CARD_KRANG_RUTHLESS_COERCION, CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM,
-        CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING, CARD_PEACEFUL_MOMENT, CARD_PROMISE,
-        CARD_PURE_MAGIC, CARD_RAGE, CARD_REFRESHING_WALK, CARD_RESTORATION, CARD_RITUAL_ATTACK,
-        CARD_RUBY_RING, CARD_STAMINA, CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_THREATEN,
-        CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
+        CARD_IN_NEED, CARD_KRANG_RUTHLESS_COERCION, CARD_MANA_DRAW, CARD_MARCH,
+        CARD_MAXIMAL_EFFECT, CARD_MIST_FORM, CARD_MYSTERIOUS_BOX, CARD_PATH_FINDING,
+        CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_PURE_MAGIC, CARD_RAGE, CARD_REFRESHING_WALK,
+        CARD_RESTORATION, CARD_RITUAL_ATTACK, CARD_RUBY_RING, CARD_STAMINA, CARD_STOUT_RESOLVE,
+        CARD_SWIFTNESS, CARD_THREATEN, CARD_TRANQUILITY, CARD_WOLFHAWK_SWIFT_REFLEXES,
+        CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
     };
     use mk_data::enemies::{
-        ENEMY_CRYSTAL_SPRITES, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_WAR_BEASTS, ENEMY_PROWLERS,
+        ENEMY_CRYSTAL_SPRITES, ENEMY_HYDRA, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_WAR_BEASTS,
+        ENEMY_PROWLERS, ENEMY_SHADOW,
     };
     use mk_types::ids::CardId;
 
@@ -829,13 +896,13 @@ mod tests {
         use crate::effect_queue::resolve_pending_choice;
 
         let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-        give_mana(&mut state, ManaColor::Red);
+        give_mana(&mut state, ManaColor::Blue);
         let result = play_card(
             &mut state,
             0,
             0,
             true,
-            Some(mk_types::enums::BasicManaColor::Red),
+            Some(mk_types::enums::BasicManaColor::Blue),
         )
         .unwrap();
         assert!(matches!(result, CardPlayResult::PendingChoice));
@@ -1059,12 +1126,15 @@ mod tests {
 
     #[test]
     fn krang_ruthless_coercion_powered_compound() {
+        let def = mk_data::cards::get_card(CARD_KRANG_RUTHLESS_COERCION).unwrap();
+        assert_eq!(def.powered_categories, &[mk_data::cards::CardCategory::Influence]);
+
         let mut state = setup_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
         give_mana(&mut state, ManaColor::Red); // krang_ruthless_coercion powered by red
 
         play_card(&mut state, 0, 0, true, None).unwrap();
-        assert_eq!(state.players[0].influence_points, 7);
-        assert_eq!(state.players[0].reputation, -2);
+        assert_eq!(state.players[0].influence_points, 6);
+        assert_eq!(state.players[0].reputation, -1);
     }
 
     #[test]
@@ -1140,21 +1210,28 @@ mod tests {
         if let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active {
             assert_eq!(choice.options.len(), 2);
             let mut saw_attack = false;
-            let mut saw_block = false;
+            let mut saw_reduce_attack = false;
             for opt in &choice.options {
                 match opt {
-                    CardEffect::GainAttack { amount, .. } => {
+                    CardEffect::GainAttack {
+                        amount,
+                        combat_type,
+                        ..
+                    } => {
                         saw_attack = true;
+                        assert_eq!(*combat_type, CombatType::Ranged);
                         assert_eq!(*amount, 5); // Swift Reflexes powered 3 + Concentration bonus 2
                     }
-                    CardEffect::GainBlock { amount, .. } => {
-                        saw_block = true;
-                        assert_eq!(*amount, 5); // Swift Reflexes powered 3 + Concentration bonus 2
+                    CardEffect::SelectCombatEnemy { template } => {
+                        saw_reduce_attack = true;
+                        assert_eq!(template.attack_change, -2); // unboosted by Concentration
+                        assert_eq!(template.attack_minimum, 0);
+                        assert!(template.single_attack_only);
                     }
                     other => panic!("Unexpected boosted swift reflexes option: {:?}", other),
                 }
             }
-            assert!(saw_attack && saw_block);
+            assert!(saw_attack && saw_reduce_attack);
         } else {
             panic!("Expected pending choice from boosted Swift Reflexes in combat");
         }
@@ -1163,6 +1240,451 @@ mod tests {
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 5);
         assert!(!state.players[0].pending.has_active());
+    }
+
+    #[test]
+    fn swift_reflexes_basic_and_powered_outside_combat_grant_move() {
+        let mut basic_state = setup_game(vec![CARD_WOLFHAWK_SWIFT_REFLEXES]);
+        let basic_result = play_card(&mut basic_state, 0, 0, false, None).unwrap();
+        assert!(matches!(basic_result, CardPlayResult::Complete));
+        assert_eq!(basic_state.players[0].move_points, 2);
+        assert!(!basic_state.players[0].pending.has_active());
+
+        let mut powered_state = setup_game(vec![CARD_WOLFHAWK_SWIFT_REFLEXES]);
+        give_mana(&mut powered_state, ManaColor::White);
+        let powered_result = play_card(&mut powered_state, 0, 0, true, None).unwrap();
+        assert!(matches!(powered_result, CardPlayResult::Complete));
+        assert_eq!(powered_state.players[0].move_points, 4);
+        assert!(!powered_state.players[0].pending.has_active());
+    }
+
+    fn make_test_combat_enemy(instance_id: &str, enemy_id: &str) -> CombatEnemy {
+        CombatEnemy {
+            instance_id: mk_types::ids::CombatInstanceId::from(instance_id),
+            enemy_id: EnemyId::from(enemy_id),
+            is_blocked: false,
+            is_defeated: false,
+            damage_assigned: false,
+            is_required_for_conquest: true,
+            summoned_by_instance_id: None,
+            is_summoner_hidden: false,
+            attacks_blocked: vec![],
+            attacks_damage_assigned: vec![],
+            attacks_cancelled: vec![],
+            origin: mk_types::state::CombatEnemyOrigin::default(),
+        }
+    }
+
+    fn hydra_attack_damages(state: &GameState, instance_id: &str) -> [u32; 3] {
+        let combat = state.combat.as_deref().unwrap();
+        let enemy = combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == instance_id)
+            .unwrap();
+        let def = mk_data::enemies::get_enemy(enemy.enemy_id.as_str()).unwrap();
+        let player_id = &state.players[0].id;
+        [0, 1, 2].map(|idx| {
+            crate::combat_resolution::effective_enemy_attack(
+                combat,
+                enemy,
+                def,
+                idx,
+                &state.active_modifiers,
+                player_id,
+            )
+            .damage
+        })
+    }
+
+    #[test]
+    fn swift_reflexes_ranged_siege_single_hydra_reduces_only_selected_attack() {
+        use crate::effect_queue::resolve_pending_choice;
+        use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget};
+
+        for (powered, expected_mid) in [(false, 1u32), (true, 0u32)] {
+            let mut state = setup_game(vec![CARD_WOLFHAWK_SWIFT_REFLEXES]);
+            if powered {
+                give_mana(&mut state, ManaColor::White);
+            }
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::RangedSiege,
+                enemies: vec![make_test_combat_enemy("hydra_0", ENEMY_HYDRA)],
+                ..CombatState::default()
+            }));
+
+            let res = play_card(&mut state, 0, 0, powered, None).unwrap();
+            assert!(matches!(res, CardPlayResult::PendingChoice));
+
+            // In RangedSiege, Move is filtered out, leaving [Ranged Attack, ReduceAttack].
+            match state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => assert_eq!(choice.options.len(), 2),
+                other => panic!("Expected 2-option combat choice, got {other:?}"),
+            }
+
+            // Pick ReduceAttack (index 1); single Hydra auto-selects and opens EnemyAttackIndex(0..3).
+            resolve_pending_choice(&mut state, 0, 1).unwrap();
+            match state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(choice.options.len(), 3);
+                    assert_eq!(choice.card_id.as_ref().map(|c| c.as_str()), Some(CARD_WOLFHAWK_SWIFT_REFLEXES));
+                    assert!(matches!(
+                        choice.resolution,
+                        ChoiceResolution::EnemyAttackIndex {
+                            ref enemy_instance_id,
+                            target: EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+                                amount,
+                                minimum: 0,
+                                unit_index: None,
+                            },
+                        } if enemy_instance_id == "hydra_0"
+                            && amount == if powered { -2 } else { -1 }
+                    ));
+                }
+                other => panic!("Expected EnemyAttackIndex choice, got {other:?}"),
+            }
+
+            // Choose attack #1; attacks #0 and #2 remain at full Hydra damage (2).
+            resolve_pending_choice(&mut state, 0, 1).unwrap();
+            assert!(!state.players[0].pending.has_active());
+            assert_eq!(hydra_attack_damages(&state, "hydra_0"), [2, expected_mid, 2]);
+        }
+    }
+
+    #[test]
+    fn swift_reflexes_two_enemies_prompts_enemy_then_attack_index() {
+        use crate::effect_queue::resolve_pending_choice;
+        use mk_types::pending::{ChoiceResolution, EnemyAttackIndexTarget};
+
+        let mut state = setup_game(vec![CARD_WOLFHAWK_SWIFT_REFLEXES]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![
+                make_test_combat_enemy("hydra_0", ENEMY_HYDRA),
+                make_test_combat_enemy("prowlers_0", ENEMY_PROWLERS),
+            ],
+            ..CombatState::default()
+        }));
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        // Pick ReduceAttack (index 1).
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        match state.players[0].pending.active.as_ref() {
+            Some(ActivePending::SelectCombatEnemy {
+                eligible_enemy_ids, ..
+            }) => {
+                assert_eq!(eligible_enemy_ids, &vec!["hydra_0".to_string(), "prowlers_0".to_string()]);
+            }
+            other => panic!("Expected SelectCombatEnemy pending, got {other:?}"),
+        }
+
+        // Pick Hydra (index 0) -> opens EnemyAttackIndex.
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        match state.players[0].pending.active.as_ref() {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 3);
+                assert!(matches!(
+                    choice.resolution,
+                    ChoiceResolution::EnemyAttackIndex {
+                        ref enemy_instance_id,
+                        target: EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+                            amount: -1,
+                            minimum: 0,
+                            unit_index: None,
+                        },
+                    } if enemy_instance_id == "hydra_0"
+                ));
+            }
+            other => panic!("Expected EnemyAttackIndex choice after selecting Hydra, got {other:?}"),
+        }
+
+        // Resolve final card-attributed EnemyAttackIndex via checked pipeline.
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 2 },
+            epoch,
+        )
+        .unwrap();
+        assert!(!state.players[0].pending.has_active());
+        assert_eq!(hydra_attack_damages(&state, "hydra_0"), [2, 2, 1]);
+    }
+
+    #[test]
+    fn swift_reflexes_bypasses_arcane_immunity_and_clamps_damage_to_zero() {
+        use crate::effect_queue::resolve_pending_choice;
+
+        let mut state = setup_game(vec![
+            CARD_WOLFHAWK_SWIFT_REFLEXES,
+            CARD_WOLFHAWK_SWIFT_REFLEXES,
+        ]);
+        give_mana(&mut state, ManaColor::White);
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![make_test_combat_enemy("shadow_0", ENEMY_SHADOW)],
+            ..CombatState::default()
+        }));
+
+        // Shadow has ArcaneImmunity and 4 ColdFire attack. Powered -2 -> 2.
+        play_card(&mut state, 0, 0, true, None).unwrap();
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        let combat = state.combat.as_deref().unwrap();
+        let def = mk_data::enemies::get_enemy(ENEMY_SHADOW).unwrap();
+        let atk = crate::combat_resolution::effective_enemy_attack(
+            combat,
+            &combat.enemies[0],
+            def,
+            0,
+            &state.active_modifiers,
+            &state.players[0].id,
+        );
+        assert_eq!(atk.damage, 2);
+
+        // Clamp check: reducing Hydra's 2-damage attack by 2 then 1 stays 0.
+        let mut clamp_state = setup_game(vec![
+            CARD_WOLFHAWK_SWIFT_REFLEXES,
+            CARD_WOLFHAWK_SWIFT_REFLEXES,
+        ]);
+        give_mana(&mut clamp_state, ManaColor::White);
+        clamp_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![make_test_combat_enemy("hydra_0", ENEMY_HYDRA)],
+            ..CombatState::default()
+        }));
+        play_card(&mut clamp_state, 0, 0, true, None).unwrap();
+        resolve_pending_choice(&mut clamp_state, 0, 1).unwrap();
+        resolve_pending_choice(&mut clamp_state, 0, 1).unwrap();
+        assert_eq!(hydra_attack_damages(&clamp_state, "hydra_0"), [2, 0, 2]);
+        play_card(&mut clamp_state, 0, 0, false, None).unwrap();
+        resolve_pending_choice(&mut clamp_state, 0, 1).unwrap();
+        resolve_pending_choice(&mut clamp_state, 0, 1).unwrap();
+        assert_eq!(hydra_attack_damages(&clamp_state, "hydra_0"), [2, 0, 2]);
+    }
+
+    #[test]
+    fn swift_reflexes_attack_index_preserves_compound_and_maximal_effect_continuations() {
+        use crate::effect_queue::{resolve_pending_choice, EffectQueue};
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::SelectEnemyTemplate;
+
+        // 1. Compound: SelectCombatEnemy(single_attack_only) followed by GainAttack(Ranged, 4).
+        let mut state = setup_game(vec![]);
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![make_test_combat_enemy("hydra_0", ENEMY_HYDRA)],
+            ..CombatState::default()
+        }));
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::Compound {
+                effects: vec![
+                    CardEffect::SelectCombatEnemy {
+                        template: SelectEnemyTemplate {
+                            attack_change: -1,
+                            attack_minimum: 0,
+                            single_attack_only: true,
+                            ..SelectEnemyTemplate::new()
+                        },
+                    },
+                    CardEffect::GainAttack {
+                        amount: 4,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Physical,
+                    },
+                ],
+            },
+            Some(CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)),
+        );
+        let drain = queue.drain(&mut state, 0);
+        assert!(matches!(drain, crate::effect_queue::DrainResult::PendingSet));
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 0);
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(hydra_attack_damages(&state, "hydra_0"), [2, 1, 2]);
+        assert_eq!(state.players[0].combat_accumulator.attack.ranged, 4);
+
+        // 2. MaximalEffect repeating Swift Reflexes twice in RangedSiege vs Hydra.
+        let mut max_state = setup_game(vec![CARD_MAXIMAL_EFFECT, CARD_WOLFHAWK_SWIFT_REFLEXES]);
+        let mut max_undo = crate::undo::UndoStack::new();
+        max_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![make_test_combat_enemy("hydra_0", ENEMY_HYDRA)],
+            ..CombatState::default()
+        }));
+        let res = play_card(&mut max_state, 0, 0, false, None).unwrap();
+        assert!(matches!(res, CardPlayResult::PendingChoice));
+        assert!(matches!(
+            max_state.players[0].pending.active,
+            Some(ActivePending::MaximalEffect(_))
+        ));
+        let epoch = max_state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut max_state,
+            &mut max_undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveMaximalEffect { hand_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        // First copy: choose ReduceAttack (1), then attack #0 (0).
+        resolve_pending_choice(&mut max_state, 0, 1).unwrap();
+        resolve_pending_choice(&mut max_state, 0, 0).unwrap();
+        assert_eq!(hydra_attack_damages(&max_state, "hydra_0"), [1, 2, 2]);
+        // Second copy must still be queued and run after the first EnemyAttackIndex resolves!
+        assert!(max_state.players[0].pending.has_active());
+        resolve_pending_choice(&mut max_state, 0, 1).unwrap();
+        resolve_pending_choice(&mut max_state, 0, 2).unwrap();
+        assert_eq!(hydra_attack_damages(&max_state, "hydra_0"), [1, 2, 1]);
+        // Third copy (basic Maximal Effect repeats 3x) must also remain queued!
+        assert!(max_state.players[0].pending.has_active());
+        resolve_pending_choice(&mut max_state, 0, 1).unwrap();
+        resolve_pending_choice(&mut max_state, 0, 1).unwrap();
+        assert!(!max_state.players[0].pending.has_active());
+        assert_eq!(hydra_attack_damages(&max_state, "hydra_0"), [1, 1, 1]);
+
+        // 3. Two-enemy Compound (Hydra + Prowlers): continuation must survive
+        // SelectCombatEnemy -> EnemyAttackIndex via action_pipeline/units.rs park_continuation.
+        let mut two_state = setup_game(vec![]);
+        two_state.round_phase = RoundPhase::PlayerTurns;
+        let mut two_undo = crate::undo::UndoStack::new();
+        two_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            enemies: vec![
+                make_test_combat_enemy("hydra_0", ENEMY_HYDRA),
+                make_test_combat_enemy("prowlers_0", ENEMY_PROWLERS),
+            ],
+            ..CombatState::default()
+        }));
+        let mut two_queue = EffectQueue::new();
+        two_queue.push(
+            CardEffect::Compound {
+                effects: vec![
+                    CardEffect::SelectCombatEnemy {
+                        template: SelectEnemyTemplate {
+                            attack_change: -1,
+                            attack_minimum: 0,
+                            single_attack_only: true,
+                            ..SelectEnemyTemplate::new()
+                        },
+                    },
+                    CardEffect::GainAttack {
+                        amount: 4,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Physical,
+                    },
+                ],
+            },
+            Some(CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)),
+        );
+        let two_drain = two_queue.drain(&mut two_state, 0);
+        assert!(matches!(two_drain, crate::effect_queue::DrainResult::PendingSet));
+        assert!(matches!(
+            two_state.players[0].pending.active,
+            Some(ActivePending::SelectCombatEnemy { .. })
+        ));
+        // Pick Hydra (index 0); Ranged 4 must remain parked behind EnemyAttackIndex.
+        let epoch = two_state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut two_state,
+            &mut two_undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(two_state.players[0].combat_accumulator.attack.ranged, 0);
+        // Pick attack #1 (index 1); now both the reduction AND Ranged 4 resolve exactly once.
+        let epoch = two_state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut two_state,
+            &mut two_undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 1 },
+            epoch,
+        )
+        .unwrap();
+        assert!(!two_state.players[0].pending.has_active());
+        assert_eq!(hydra_attack_damages(&two_state, "hydra_0"), [2, 1, 2]);
+        assert_eq!(two_state.players[0].combat_accumulator.attack.ranged, 4);
+    }
+
+    #[test]
+    fn swift_reflexes_pvp_reduces_without_attack_index_prompt() {
+        use crate::effect_queue::resolve_pending_choice;
+        use crate::setup::create_two_player_game;
+        use mk_types::enums::{PvpDefenderAttendance, UnitState};
+        use mk_types::ids::{PlayerId, UnitId, UnitInstanceId};
+        use mk_types::state::{PlayerUnit, PvpCombatState};
+
+        let mut state = create_two_player_game(42, Hero::Wolfhawk, Hero::Tovak);
+        state.source.dice.clear();
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        state.players[0].hand = vec![CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES)];
+        let opp_unit_id = UnitInstanceId::from("p1_unit_0");
+        state.players[1].units.push(PlayerUnit {
+            instance_id: opp_unit_id.clone(),
+            unit_id: UnitId::from(mk_data::units::UNIT_PEASANTS),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1,
+            defender_idx: 1,
+            combat_hex_coord: mk_types::hex::HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::Block,
+            current_attacker_id: Some(PlayerId::from(state.players[1].id.as_str())),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![opp_unit_id.clone()],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
+        }));
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        // In Block phase, pick ReduceAttack (index 1); PvP unit has 1 attack so no EnemyAttackIndex prompt.
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert!(!state.players[0].pending.has_active());
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::EnemyStat {
+                stat: mk_types::modifier::EnemyStat::Attack,
+                amount: -1,
+                attack_index: None,
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -1282,13 +1804,21 @@ mod tests {
             }));
             give_mana(&mut state, ManaColor::Green);
             play_card(&mut state, 0, 0, true, None).unwrap();
-            // Pick Ritual Attack (index 0); Rage (Red) is auto-discarded -> Fire Attack 8.
+            // Pick Ritual Attack (index 0); Rage (Red) is auto-thrown-away -> Fire Attack 8.
             resolve_pending_choice(&mut state, 0, 0).unwrap();
             assert_eq!(state.players[0].combat_accumulator.attack.normal, 8);
             assert_eq!(
                 state.players[0].combat_accumulator.attack.normal_elements.fire,
                 8
             );
+            assert_eq!(
+                state.players[0].removed_cards,
+                vec![CardId::from(CARD_RAGE)]
+            );
+            assert!(state.players[0].discard.is_empty());
+            assert!(!state.players[0]
+                .flags
+                .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
         }
 
         // 3. Pure Magic: powered 7 + boost 2 = 9 (pay Green -> Move 9).
@@ -2448,7 +2978,12 @@ mod tests {
         });
     }
 
-    fn push_movement_bonus(state: &mut GameState, player_idx: usize, amount: i32) {
+    fn push_movement_bonus(
+        state: &mut GameState,
+        player_idx: usize,
+        amount: i32,
+        remaining: Option<u32>,
+    ) {
         use mk_types::modifier::*;
         use mk_types::ids::ModifierId;
         let pid = state.players[player_idx].id.clone();
@@ -2460,10 +2995,7 @@ mod tests {
             },
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
-            effect: ModifierEffect::MovementCardBonus {
-                amount,
-                remaining: None,
-            },
+            effect: ModifierEffect::MovementCardBonus { amount, remaining },
             created_at_round: state.round,
             created_by_player_id: pid,
         });
@@ -2539,16 +3071,146 @@ mod tests {
     fn sideways_move_consumes_movement_bonus() {
         let mut state = setup_game(vec![CARD_MARCH]);
         state.round_phase = RoundPhase::PlayerTurns;
-        push_movement_bonus(&mut state, 0, 2);
+        push_movement_bonus(&mut state, 0, 2, Some(1));
 
         play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
 
         // Base 1 + movement_bonus 2 = 3
         assert_eq!(state.players[0].move_points, 3);
-        // Modifier consumed
+        // Finite one-shot modifier consumed
         assert!(!state.active_modifiers.iter().any(|m|
             matches!(&m.effect, ModifierEffect::MovementCardBonus { .. })
         ));
+    }
+
+    #[test]
+    fn sideways_move_preserves_unlimited_movement_bonus() {
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 2, None);
+
+        play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
+        assert_eq!(state.players[0].move_points, 3);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+
+        play_card_sideways(&mut state, 0, 0, SidewaysAs::Move).unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+    }
+
+    #[test]
+    fn movement_bonus_stacks_and_decrements_finite_remaining() {
+        let mut state = setup_game(vec![CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 1, Some(2));
+        push_movement_bonus(&mut state, 0, 2, None);
+
+        // 1st Move: 2 + (1 + 2) = 5; finite modifier decrements 2 -> 1.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 5);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 1,
+                remaining: Some(1),
+            }
+        )));
+
+        // 2nd Move: 2 + (1 + 2) = 5 (total 10); finite modifier removed.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 10);
+        assert!(!state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                remaining: Some(_),
+                ..
+            }
+        )));
+
+        // 3rd Move: 2 + 2 = 4 (total 14); unlimited modifier persists.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 14);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 2,
+                remaining: None,
+            }
+        )));
+    }
+
+    #[test]
+    fn movement_bonus_ignores_zero_amount_zero_remaining_and_other_player() {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::*;
+
+        let mut state = setup_game(vec![CARD_MARCH]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 0, Some(1));
+        push_movement_bonus(&mut state, 0, 3, Some(0));
+        let other_pid = mk_types::ids::PlayerId::from("other_player");
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("other_player_move_bonus"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+                player_id: other_pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::MovementCardBonus {
+                amount: 5,
+                remaining: Some(1),
+            },
+            created_at_round: state.round,
+            created_by_player_id: other_pid,
+        });
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 2);
+        assert_eq!(
+            state
+                .active_modifiers
+                .iter()
+                .filter(|m| matches!(&m.effect, ModifierEffect::MovementCardBonus { .. }))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn gain_move_skips_bonus_when_zero_or_no_source_card() {
+        let mut state = setup_game(vec![CARD_MARCH]);
+        state.round_phase = RoundPhase::PlayerTurns;
+        push_movement_bonus(&mut state, 0, 1, Some(1));
+
+        let mut queue = crate::effect_queue::EffectQueue::new();
+        queue.push(
+            CardEffect::GainMove { amount: 0 },
+            Some(CardId::from(CARD_MARCH)),
+        );
+        queue.push(CardEffect::GainMove { amount: 2 }, None);
+        queue.drain_with_undo(&mut state, 0, None);
+
+        assert_eq!(state.players[0].move_points, 2);
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::MovementCardBonus {
+                amount: 1,
+                remaining: Some(1),
+            }
+        )));
     }
 
     // =========================================================================
@@ -2851,6 +3513,24 @@ mod tests {
     // =========================================================================
     // Free-powered artifacts (no mana required)
     // =========================================================================
+
+    #[test]
+    fn tirelessness_basic_buffs_only_next_move_card() {
+        let mut state = setup_game(vec![CARD_WOLFHAWK_TIRELESSNESS, CARD_MARCH, CARD_STAMINA]);
+        state.round_phase = RoundPhase::PlayerTurns;
+
+        // Tirelessness Basic: Move 2, next Move-providing card gets +1 this turn.
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 2);
+
+        // March Basic: 2 + 1 bonus = 3 (total 5).
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 5);
+
+        // Stamina Basic: bonus already consumed -> +2 (total 7).
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].move_points, 7);
+    }
 
     #[test]
     fn artifact_free_powered_play_without_mana() {

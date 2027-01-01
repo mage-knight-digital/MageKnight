@@ -76,6 +76,7 @@ import {
   PVP_SUB_PHASE_ASSIGN_DAMAGE,
   PVP_SUB_PHASE_ATTACK,
   PVP_SUB_PHASE_BLOCK,
+  PVP_TARGET_PICKER_BANNER_OF_FEAR,
   PVP_TARGET_PICKER_BURNING_SHIELD,
   PVP_TARGET_PICKER_KNOW_YOUR_PREY,
   PVP_TARGET_PICKER_POSSESS_ENEMY,
@@ -466,6 +467,13 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
         sparingActions,
         <GameView />,
         async ({ host, dispatched, rerender }) => {
+          await act(async () => {
+            // GameView mounts PvpCombatOverlays behind React.lazy; await the dynamic
+            // import explicitly so Suspense never races React's act() flush on slow I/O.
+            await import("../src/components/Pvp/PvpCombatOverlays");
+            await Promise.resolve();
+            await Promise.resolve();
+          });
           expect(host.querySelectorAll('[data-testid="pvp-attendance-modal"]')).toHaveLength(1);
           expect(host.querySelectorAll(".table-question")).toHaveLength(1);
           expect(host.textContent).toContain("Put one more under it");
@@ -817,7 +825,7 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
     }
   });
 
-  it("renders all 6 PvpTargetPicker kinds, excludes resisted units, and suppresses ChoiceSelection/UnifiedCardMenu", async () => {
+  it("renders all 7 PvpTargetPicker kinds, excludes resisted units, and suppresses ChoiceSelection/UnifiedCardMenu", async () => {
     const pickerCases = [
       {
         kind: PVP_TARGET_PICKER_SELECT_COMBAT_ENEMY,
@@ -857,6 +865,15 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
           { choiceIndex: 1, unitInstanceId: "u_fire", isOpponentAttack: false, isDone: false, label: "Fire Mages" },
         ],
         expectedHeading: "Wings of Night",
+      },
+      {
+        kind: PVP_TARGET_PICKER_BANNER_OF_FEAR,
+        targetsSoFar: 1,
+        options: [
+          { choiceIndex: 0, isOpponentAttack: false, isDone: true, label: "Done" },
+          { choiceIndex: 1, unitInstanceId: "u_fire", isOpponentAttack: false, isDone: false, label: "Fire Mages" },
+        ],
+        expectedHeading: "Banner of Fear",
       },
       {
         kind: PVP_TARGET_PICKER_POSSESS_ENEMY,
@@ -938,7 +955,10 @@ describe("PvP client UI overlays and interactive target pickers (#1578)", () => 
           if (testCase.kind === PVP_TARGET_PICKER_KNOW_YOUR_PREY) {
             await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pvp-target-opponent-attack"]')?.click());
             expect(dispatched).toEqual([{ ResolveChoice: { choice_index: 1 } }]);
-          } else if (testCase.kind === PVP_TARGET_PICKER_WINGS_OF_NIGHT) {
+          } else if (
+            testCase.kind === PVP_TARGET_PICKER_WINGS_OF_NIGHT ||
+            testCase.kind === PVP_TARGET_PICKER_BANNER_OF_FEAR
+          ) {
             await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pvp-target-done-btn"]')?.click());
             expect(dispatched).toEqual([{ ResolveChoice: { choice_index: 0 } }]);
           } else {

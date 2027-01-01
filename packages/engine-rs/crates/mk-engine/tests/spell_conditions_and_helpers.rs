@@ -25,10 +25,10 @@ use mk_data::cards::{
     CARD_SONG_OF_WIND, CARD_SWIFTNESS, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::{
-    ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_ELEMENTAL_PRIESTS, ENEMY_FIRE_MAGES,
-    ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_MAGES, ENEMY_LIGHTNING_DRAGON,
-    ENEMY_MAGIC_FAMILIARS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
-    ENEMY_SHADOW,
+    ENEMY_CRYSTAL_SPRITES, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER, ENEMY_ELEMENTAL_PRIESTS,
+    ENEMY_FIRE_MAGES, ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_MAGES,
+    ENEMY_LIGHTNING_DRAGON, ENEMY_MAGIC_FAMILIARS, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS,
+    ENEMY_PROWLERS, ENEMY_SHADOW,
 };
 use mk_data::skills::{
     SKILL_BRAEVALAR_SECRET_WAYS, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD,
@@ -309,13 +309,216 @@ fn wings_of_night_multi_target_done_and_continue_end_to_end() {
     }
 }
 
+#[test]
+fn banner_of_fear_powered_up_to_three_done_cap_and_exclusions() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    const ENEMY_3: &str = "enemy_3";
+
+    let skipped_by_card = |state: &GameState, target: &str, card_id: &str| {
+        state.active_modifiers.iter().any(|m| {
+            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
+                && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == target)
+                && matches!(&m.source, ModifierSource::Card { card_id: cid, .. } if cid.as_str() == card_id)
+        })
+    };
+
+    // 1. Phase gating: rejected in Attack, offered in RangedSiege & Block.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let mut s = combat_block_state(
+            &[CARD_BANNER_OF_FEAR],
+            vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+        );
+        s.combat.as_mut().unwrap().phase = phase;
+        assert!(find_powered_play(&s, CARD_BANNER_OF_FEAR).is_some());
+    }
+    let mut s_attack = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+    );
+    s_attack.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    assert!(find_powered_play(&s_attack, CARD_BANNER_OF_FEAR).is_none());
+
+    // 2. Against 4 enemies: picks 3 with 0 move cost, stops automatically after 3rd (4th still attacks).
+    let four_enemies = || {
+        let mut s = combat_block_state(
+            &[CARD_BANNER_OF_FEAR],
+            vec![
+                make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_1, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_2, ENEMY_ORC_STONETHROWERS),
+                make_enemy(ENEMY_3, ENEMY_ORC_STONETHROWERS),
+            ],
+        );
+        s.players[0].move_points = 0;
+        s
+    };
+
+    let mut s_three = four_enemies();
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_three, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_three, &mut undo, &cast);
+    // Target 1: no Done option (4 enemies).
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 4);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    // Target 2: Done + 3 remaining.
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 4);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    // Target 3: Done + 2 remaining.
+    assert_eq!(enumerate_legal_actions(&s_three, 0).actions.len(), 3);
+    apply_action(&mut s_three, &mut undo, &LegalAction::ResolveChoice { choice_index: 1 });
+    // Automatically stopped after 3rd target!
+    assert!(s_three.players[0].pending.active.is_none());
+    assert_eq!(s_three.players[0].move_points, 0);
+    for target in [ENEMY_0, ENEMY_1, ENEMY_2] {
+        assert!(skipped_by_card(&s_three, target, CARD_BANNER_OF_FEAR));
+    }
+    assert!(!skipped_by_card(&s_three, ENEMY_3, CARD_BANNER_OF_FEAR));
+
+    // 3. Against 4 enemies: picks 1 then chooses Done (index 0); other 3 still attack.
+    let mut s_early_done = four_enemies();
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_early_done, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_early_done, &mut undo, &cast);
+    apply_action(&mut s_early_done, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    apply_action(&mut s_early_done, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 }); // Done
+    assert!(s_early_done.players[0].pending.active.is_none());
+    assert!(skipped_by_card(&s_early_done, ENEMY_0, CARD_BANNER_OF_FEAR));
+    for target in [ENEMY_1, ENEMY_2, ENEMY_3] {
+        assert!(!skipped_by_card(&s_early_done, target, CARD_BANNER_OF_FEAR));
+    }
+
+    // 4. Arcane Immune + hidden summoner + already-skipped + already-cancelled exclusions:
+    //    only the single normal eligible enemy is prompted, and picking it ends immediately.
+    let mut hidden_summoner = make_enemy(ENEMY_1, ENEMY_ORC_SUMMONERS);
+    hidden_summoner.is_summoner_hidden = true;
+    let mut cancelled = make_enemy(ENEMY_2, ENEMY_ORC_STONETHROWERS);
+    cancelled.attacks_cancelled = vec![true];
+    let mut s_excl = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_SHADOW), // Arcane Immunity
+            hidden_summoner,
+            cancelled,
+            make_enemy(ENEMY_3, ENEMY_ORC_STONETHROWERS), // Only eligible enemy
+        ],
+    );
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&s_excl, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut s_excl, &mut undo, &cast);
+    let first_choices = enumerate_legal_actions(&s_excl, 0).actions;
+    assert_eq!(first_choices, vec![LegalAction::ResolveChoice { choice_index: 0 }]);
+    apply_action(&mut s_excl, &mut undo, &first_choices[0]);
+    assert!(s_excl.players[0].pending.active.is_none());
+    assert!(skipped_by_card(&s_excl, ENEMY_3, CARD_BANNER_OF_FEAR));
+    assert!(!skipped_by_card(&s_excl, ENEMY_0, CARD_BANNER_OF_FEAR));
+
+    // 5. Already skipped by Wings of Night: Banner of Fear Powered is not offered.
+    let mut s_won_skipped = combat_block_state(
+        &[CARD_WINGS_OF_WIND, CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_STONETHROWERS)],
+    );
+    let mut undo = UndoStack::new();
+    let won = find_powered_play(&s_won_skipped, CARD_WINGS_OF_WIND).unwrap();
+    apply_action(&mut s_won_skipped, &mut undo, &won);
+    apply_action(&mut s_won_skipped, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(
+        find_powered_play(&s_won_skipped, CARD_BANNER_OF_FEAR).is_none(),
+        "Banner of Fear powered must not be playable when the only enemy was already skipped by Wings of Night"
+    );
+}
+
+#[test]
+fn resolve_summons_skips_banner_of_fear_skipped_summoner_but_not_unskipped_or_arcane_immune() {
+    use mk_data::cards::CARD_BANNER_OF_FEAR;
+
+    // 1. Orc Summoners skipped by Banner of Fear powered in RangedSiege must NOT summon at Block start.
+    let mut skipped_state = combat_block_state(
+        &[CARD_BANNER_OF_FEAR],
+        vec![make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS)],
+    );
+    skipped_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+    let cast = find_powered_play(&skipped_state, CARD_BANNER_OF_FEAR).unwrap();
+    apply_action(&mut skipped_state, &mut undo, &cast);
+    apply_action(
+        &mut skipped_state,
+        &mut undo,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+    );
+    assert!(
+        skipped_state.players[0].pending.active.is_none(),
+        "Banner of Fear powered should finish after selecting the sole summoner"
+    );
+    apply_action(
+        &mut skipped_state,
+        &mut undo,
+        &LegalAction::EndCombatPhase,
+    );
+    let combat = skipped_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        !combat.enemies[0].is_summoner_hidden,
+        "skipped Orc Summoners must not become hidden by summoning"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        1,
+        "skipped Orc Summoners must not add summoned enemies"
+    );
+
+    // 2. Unskipped Orc Summoners still summons normally at Block start.
+    let mut unskipped_state =
+        combat_block_state(&[], vec![make_enemy(ENEMY_0, ENEMY_ORC_SUMMONERS)]);
+    unskipped_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    let mut undo = UndoStack::new();
+    apply_action(
+        &mut unskipped_state,
+        &mut undo,
+        &LegalAction::EndCombatPhase,
+    );
+    let combat = unskipped_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        combat.enemies[0].is_summoner_hidden,
+        "unskipped Orc Summoners should become hidden after summoning"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        2,
+        "unskipped Orc Summoners should add 1 summoned enemy"
+    );
+
+    // 3. Arcane Immune Dragon Summoner cannot be skipped by Banner of Fear and still summons.
+    let mut arcane_state =
+        combat_block_state(&[CARD_BANNER_OF_FEAR], vec![make_enemy(ENEMY_0, ENEMY_DRAGON_SUMMONER)]);
+    arcane_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    assert!(
+        find_powered_play(&arcane_state, CARD_BANNER_OF_FEAR).is_none(),
+        "Banner of Fear powered must not target Arcane Immune Dragon Summoner"
+    );
+    let mut undo = UndoStack::new();
+    apply_action(&mut arcane_state, &mut undo, &LegalAction::EndCombatPhase);
+    let combat = arcane_state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::Block);
+    assert!(
+        combat.enemies[0].is_summoner_hidden,
+        "Arcane Immune Dragon Summoner must still summon at Block start"
+    );
+    assert_eq!(
+        combat.enemies.len(),
+        3,
+        "Arcane Immune Dragon Summoner should summon 2 enemies"
+    );
+}
+
 // =========================================================================
 // 3. MindRead basic & powered end-to-end with maxed crystal color
 // =========================================================================
 
 #[test]
 fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
-    // Basic: red maxed → 3 choices [Blue, Green, White]; index 0 gains Blue.
+    // Basic: red maxed → all 4 choices [Red, Blue, Green, White]; index 0 overflows to Red token.
     let mut basic_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Day);
     basic_state.players[0].crystals.red = 3;
     basic_state.players[0].pure_mana = vec![make_token(ManaColor::White, false)];
@@ -323,12 +526,13 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
     let play_basic = find_basic_play(&basic_state, CARD_MIND_READ).expect("Mind Read basic playable");
     apply_action(&mut basic_state, &mut undo, &play_basic);
     let choices = enumerate_legal_actions(&basic_state, 0).actions;
-    assert_eq!(choices.len(), 3);
+    assert_eq!(choices.len(), 4);
     apply_action(&mut basic_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
-    assert_eq!(basic_state.players[0].crystals.blue, 1);
-    assert!(basic_state.players[0].pure_mana.is_empty());
+    assert_eq!(basic_state.players[0].crystals.red, 3);
+    assert_eq!(basic_state.players[0].pure_mana.len(), 1);
+    assert_eq!(basic_state.players[0].pure_mana[0].color, ManaColor::Red);
 
-    // Powered: red maxed → index 2 gains White with no overflow tokens.
+    // Powered: red maxed → index 3 gains White with no overflow tokens.
     let mut powered_state = solo_turn_state(&[CARD_MIND_READ], TimeOfDay::Night);
     powered_state.players[0].crystals.red = 3;
     powered_state.players[0].pure_mana = vec![
@@ -340,8 +544,8 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
         find_powered_play(&powered_state, CARD_MIND_READ).expect("Mind Read powered playable");
     apply_action(&mut powered_state, &mut undo, &play_powered);
     let choices = enumerate_legal_actions(&powered_state, 0).actions;
-    assert_eq!(choices.len(), 3);
-    apply_action(&mut powered_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 2 });
+    assert_eq!(choices.len(), 4);
+    apply_action(&mut powered_state, &mut undo, &LegalAction::ResolveChoice { choice_index: 3 });
     assert_eq!(powered_state.players[0].crystals.white, 1);
     assert!(powered_state.players[0].pure_mana.is_empty());
 }
@@ -352,7 +556,7 @@ fn mind_read_basic_and_powered_respect_eligible_color_order_end_to_end() {
 
 #[test]
 fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
-    // Multiplayer basic: steals 1 crystal of each color from opponent, capped at 3 on caster.
+    // Multiplayer basic: steals 1 random crystal from opponent and auto-gains it when only 1 color is lost.
     let mut mp_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     mp_state.round_phase = RoundPhase::PlayerTurns;
     mp_state.source.dice.clear();
@@ -364,21 +568,51 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
     mp_state.players[1].crystals.blue = 1;
     mp_state.players[1].crystals.green = 1;
 
-    // Note: is_resolvable for ManaMeltdown basic returns false in solo simplification;
-    // execute directly via EffectQueue to verify the multiplayer crystal-steal helper path.
-    let mut queue = mk_engine::effect_queue::EffectQueue::new();
-    queue.push(mk_types::effect::CardEffect::ManaMeltdown { powered: false }, None);
-    queue.drain(&mut mp_state, 0);
-    assert_eq!(mp_state.players[1].crystals.red, 1);
-    assert_eq!(mp_state.players[1].crystals.blue, 0);
-    assert_eq!(mp_state.players[1].crystals.green, 0);
+    let mut mp_undo = UndoStack::new();
+    let play_basic = enumerate_legal_actions(&mp_state, 0)
+        .actions
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN
+            )
+        })
+        .expect("Mana Meltdown basic must be enumerable in multiplayer");
+    let mp_epoch = mp_state.action_epoch;
+    apply_legal_action(&mut mp_state, &mut mp_undo, 0, &play_basic, mp_epoch)
+        .expect("Mana Meltdown basic must succeed");
+    // Both Red token and Red crystal can pay basic cost; pick index 0 (Red token).
+    if matches!(
+        mp_state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaSourceSelect { .. })
+    ) {
+        let pay_epoch = mp_state.action_epoch;
+        apply_legal_action(
+            &mut mp_state,
+            &mut mp_undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            pay_epoch,
+        )
+        .expect("selecting Red token payment must succeed");
+    }
+    let p1_lost_red = 2 - mp_state.players[1].crystals.red;
+    let p1_lost_blue = 1 - mp_state.players[1].crystals.blue;
+    let p1_lost_green = 1 - mp_state.players[1].crystals.green;
+    assert_eq!(p1_lost_red + p1_lost_blue + p1_lost_green, 1);
     assert_eq!(mp_state.players[0].crystals.red, 3, "caster red capped at 3");
-    assert_eq!(mp_state.players[0].crystals.blue, 2);
-    assert_eq!(mp_state.players[0].crystals.green, 1);
+    assert_eq!(mp_state.players[0].crystals.blue, 1 + p1_lost_blue);
+    assert_eq!(mp_state.players[0].crystals.green, p1_lost_green);
+    if p1_lost_red == 1 {
+        assert_eq!(mp_state.players[0].pure_mana.len(), 1, "capped red overflows to token");
+        assert_eq!(mp_state.players[0].pure_mana[0].color, ManaColor::Red);
+    }
+    assert!(!mp_undo.can_undo(), "random crystal selection must checkpoint undo");
 
     // Powered (Mana Radiance) end-to-end: 2 red + 1 blue crystals + red/black tokens.
     // Because both Red token and Red crystal can pay for Red, PlayCardPowered prompts
-    // ManaSourceSelect first (index 0 = pay Red token + Black token), then ManaMeltdownColorSelect.
+    // ManaSourceSelect first (index 0 = pay Red token + Black token), then ManaMeltdownColorSelect (4 colors).
     let mut solo = solo_turn_state(&[CARD_MANA_MELTDOWN], TimeOfDay::Night);
     solo.players[0].pure_mana = vec![
         make_token(ManaColor::Red, false),
@@ -400,14 +634,421 @@ fn mana_meltdown_multiplayer_and_mana_radiance_end_to_end() {
         Some(ActivePending::Choice(ref c)) if matches!(c.resolution, ChoiceResolution::ManaMeltdownColorSelect { .. })
     ));
     let color_choices = enumerate_legal_actions(&solo, 0).actions;
-    assert_eq!(color_choices.len(), 2);
+    assert_eq!(color_choices.len(), 4);
     apply_action(&mut solo, &mut undo, &LegalAction::ResolveChoice { choice_index: 0 });
     assert_eq!(solo.players[0].crystals.red, 3);
     assert_eq!(
         solo.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
         2
     );
-    assert!(solo.players[0].pure_mana.is_empty(), "capped crystal must not overflow to token");
+    assert_eq!(solo.players[0].pure_mana.len(), 1, "capped red crystal overflows to token");
+    assert_eq!(solo.players[0].pure_mana[0].color, ManaColor::Red);
+}
+
+#[test]
+fn mana_meltdown_basic_multiplayer_enumerates_and_steals_one_random_crystal() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+    state.players[1].crystals.red = 3;
+    state.players[1].crystals.blue = 1;
+
+    let legal = enumerate_legal_actions(&state, 0).actions;
+    let play_basic = legal
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN
+            )
+        })
+        .expect("Mana Meltdown basic must be enumerable in multiplayer");
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &play_basic, epoch)
+        .expect("Mana Meltdown basic must apply");
+    let p1_total = state.players[1].crystals.red
+        + state.players[1].crystals.blue
+        + state.players[1].crystals.green
+        + state.players[1].crystals.white;
+    assert_eq!(p1_total, 3, "rival must lose exactly 1 random crystal");
+    assert!(!undo.can_undo(), "random crystal selection must checkpoint undo");
+}
+
+#[test]
+fn mana_meltdown_4p_mix_weighted_rng_optional_choice_and_undo_policy() {
+    use mk_data::scenarios::{full_conquest_4p, SCENARIO_FULL_CONQUEST_4P};
+    use mk_engine::setup::create_multiplayer_game;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    let build_4p = |seed: u32| {
+        let mut state = create_multiplayer_game(
+            seed,
+            &heroes,
+            full_conquest_4p(),
+            SCENARIO_FULL_CONQUEST_4P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.source.dice.clear();
+        state.wound_pile_count = Some(10);
+        state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+        state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+        state.players[0].crystals = Default::default();
+        // P1: 3 Red + 1 Blue (weighted 75% Red / 25% Blue)
+        state.players[1].crystals = Default::default();
+        state.players[1].crystals.red = 3;
+        state.players[1].crystals.blue = 1;
+        // P2: 1 Green (deterministic)
+        state.players[2].crystals = Default::default();
+        state.players[2].crystals.green = 1;
+        // P3: 0 crystals (takes 1 Wound)
+        state.players[3].crystals = Default::default();
+        state
+    };
+
+    // Weighted token sampling across 200 seeds: Red should strongly dominate Blue.
+    let mut red_losses = 0usize;
+    let mut blue_losses = 0usize;
+    for seed in 1..=200 {
+        let mut state = build_4p(seed);
+        let mut undo = UndoStack::new();
+        let play_basic = LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        };
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &play_basic, epoch).unwrap();
+        assert_eq!(state.players[2].crystals.green, 0);
+        assert_eq!(
+            state.players[3].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+            1
+        );
+        assert_eq!(state.players[3].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.wound_pile_count, Some(9));
+        assert!(!undo.can_undo(), "RNG crystal pick must checkpoint undo");
+        if state.players[1].crystals.red == 2 {
+            red_losses += 1;
+        } else if state.players[1].crystals.blue == 0 {
+            blue_losses += 1;
+        } else {
+            panic!("P1 must lose either 1 Red or 1 Blue");
+        }
+    }
+    assert!(
+        red_losses > 110 && blue_losses > 20,
+        "expected ~75/25 weighted split, got red={red_losses} blue={blue_losses}"
+    );
+
+    // Optional choice: pick 1 lost color OR Skip (index 2).
+    let mut pick_state = build_4p(7);
+    let mut undo = UndoStack::new();
+    let epoch = pick_state.action_epoch;
+    apply_legal_action(
+        &mut pick_state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        epoch,
+    )
+    .unwrap();
+    let Some(ActivePending::Choice(ref choice)) = pick_state.players[0].pending.active else {
+        panic!("expected ManaMeltdownGainCrystal choice");
+    };
+    let ChoiceResolution::ManaMeltdownGainCrystal {
+        ref lost_colors,
+        optional,
+    } = choice.resolution
+    else {
+        panic!("expected ManaMeltdownGainCrystal");
+    };
+    assert!(optional);
+    assert_eq!(lost_colors.len(), 2);
+    assert_eq!(choice.options.len(), 3);
+    let chosen_color = lost_colors[0];
+
+    // Pick first lost color -> gains strictly 1 crystal.
+    let mut skip_state = pick_state.clone();
+    let mut skip_undo = UndoStack::new();
+    let epoch = pick_state.action_epoch;
+    apply_legal_action(
+        &mut pick_state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    let caster_total = pick_state.players[0].crystals.red
+        + pick_state.players[0].crystals.blue
+        + pick_state.players[0].crystals.green
+        + pick_state.players[0].crystals.white;
+    assert_eq!(caster_total, 1);
+    assert_eq!(
+        match chosen_color {
+            BasicManaColor::Red => pick_state.players[0].crystals.red,
+            BasicManaColor::Blue => pick_state.players[0].crystals.blue,
+            BasicManaColor::Green => pick_state.players[0].crystals.green,
+            BasicManaColor::White => pick_state.players[0].crystals.white,
+        },
+        1
+    );
+
+    // Pick Skip (index 2) -> gains 0 crystals.
+    let skip_epoch = skip_state.action_epoch;
+    apply_legal_action(
+        &mut skip_state,
+        &mut skip_undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 2 },
+        skip_epoch,
+    )
+    .unwrap();
+    assert_eq!(skip_state.players[0].crystals, Default::default());
+
+    // Deterministic case (rival holds only 1 distinct crystal color): undo remains available.
+    let mut det_state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    det_state.round_phase = RoundPhase::PlayerTurns;
+    det_state.source.dice.clear();
+    det_state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    det_state.players[0].pure_mana = vec![make_token(ManaColor::Red, false)];
+    det_state.players[0].crystals = Default::default();
+    det_state.players[1].crystals = Default::default();
+    det_state.players[1].crystals.green = 2;
+    let rng_before = det_state.rng.clone();
+    let mut det_undo = UndoStack::new();
+    let det_epoch = det_state.action_epoch;
+    apply_legal_action(
+        &mut det_state,
+        &mut det_undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        det_epoch,
+    )
+    .unwrap();
+    assert_eq!(det_state.rng, rng_before, "single-color rival must not consume RNG");
+    assert!(det_undo.can_undo(), "deterministic Mana Meltdown must preserve undo");
+    assert_eq!(det_state.players[1].crystals.green, 1);
+    assert_eq!(det_state.players[0].crystals.green, 1);
+}
+
+#[test]
+fn mana_meltdown_processes_rivals_in_cyclic_turn_order() {
+    use mk_data::scenarios::{full_conquest_4p, SCENARIO_FULL_CONQUEST_4P};
+    use mk_engine::setup::create_multiplayer_game;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas];
+    // Find a deterministic seed where cyclic order [P3, P1] produces a strictly different
+    // crystal-loss outcome from ascending order [P1, P3] (P3 has 3R+1B, P1 has 1R+1B).
+    let (seed, expected_p3_red, expected_p1_red) = (1u32..=100)
+        .find_map(|seed| {
+            let base = create_multiplayer_game(
+                seed,
+                &heroes,
+                full_conquest_4p(),
+                SCENARIO_FULL_CONQUEST_4P,
+            );
+            let mut cyc_rng = base.rng.clone();
+            let cyc_p3 = cyc_rng.random_index(4).unwrap();
+            let cyc_p1 = cyc_rng.random_index(2).unwrap();
+            let mut asc_rng = base.rng.clone();
+            let asc_p1 = asc_rng.random_index(2).unwrap();
+            let asc_p3 = asc_rng.random_index(4).unwrap();
+            let cyc_p3_red = if cyc_p3 < 3 { 2 } else { 3 };
+            let cyc_p1_red = if cyc_p1 == 0 { 0 } else { 1 };
+            let asc_p3_red = if asc_p3 < 3 { 2 } else { 3 };
+            let asc_p1_red = if asc_p1 == 0 { 0 } else { 1 };
+            (cyc_p3_red != asc_p3_red || cyc_p1_red != asc_p1_red)
+                .then_some((seed, cyc_p3_red, cyc_p1_red))
+        })
+        .expect("must find a seed distinguishing cyclic vs ascending RNG draw order");
+
+    let mut state = create_multiplayer_game(
+        seed,
+        &heroes,
+        full_conquest_4p(),
+        SCENARIO_FULL_CONQUEST_4P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.turn_order = vec![
+        state.players[0].id.clone(),
+        state.players[1].id.clone(),
+        state.players[2].id.clone(),
+        state.players[3].id.clone(),
+    ];
+    // Caster is P2: cyclic order after P2 is [P3, P0, P1] (NOT ascending [P0, P1, P3]).
+    state.current_player_index = 2;
+    state.players[2].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    state.players[2].pure_mana = vec![make_token(ManaColor::Red, false)];
+    state.players[2].crystals = Default::default();
+    state.players[0].crystals = Default::default();
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.red = 1;
+    state.players[1].crystals.blue = 1;
+    state.players[3].crystals = Default::default();
+    state.players[3].crystals.red = 3;
+    state.players[3].crystals.blue = 1;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        2,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MANA_MELTDOWN),
+        },
+        epoch,
+    )
+    .expect("Mana Meltdown basic by P2 must succeed");
+
+    assert_eq!(
+        state.players[3].crystals.red, expected_p3_red,
+        "P3 must receive the FIRST RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[1].crystals.red, expected_p1_red,
+        "P1 must receive the SECOND RNG draw (cyclic order after P2)"
+    );
+    assert_eq!(
+        state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1
+    );
+}
+
+#[test]
+fn mana_radiance_multiplayer_zero_crystals_hits_all_active_players_and_emits_events() {
+    use mk_data::scenarios::{full_conquest_3p, SCENARIO_FULL_CONQUEST_3P};
+    use mk_engine::setup::create_multiplayer_game;
+    use mk_types::events::GameEvent;
+
+    let heroes = [Hero::Arythea, Hero::Tovak, Hero::Goldyx];
+    let mut state = create_multiplayer_game(
+        42,
+        &heroes,
+        full_conquest_3p(),
+        SCENARIO_FULL_CONQUEST_3P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    // Caster pays their last crystal (Red) + Black token -> 0 crystals remaining!
+    state.players[0].crystals = Default::default();
+    state.players[0].crystals.red = 1;
+    state.players[0].pure_mana = vec![make_token(ManaColor::Black, false)];
+    // Rivals hold Blue crystals (2 and 3)
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.blue = 2;
+    state.players[2].crystals = Default::default();
+    state.players[2].crystals.blue = 3;
+
+    let mut undo = UndoStack::new();
+    let play_radiance = find_powered_play(&state, CARD_MANA_MELTDOWN)
+        .expect("Mana Radiance must be playable even when payment consumes last crystal");
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &play_radiance, epoch).unwrap();
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::Choice(ref c))
+            if matches!(&c.resolution, ChoiceResolution::ManaMeltdownColorSelect { available_colors } if available_colors.len() == 4)
+    ));
+    // Index 1 is Blue in ALL_BASIC_MANA_COLORS.
+    let epoch = state.action_epoch;
+    let res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 0);
+    assert_eq!(state.players[0].crystals.blue, 2);
+    assert_eq!(state.players[1].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+    assert_eq!(state.players[2].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 3);
+    let wound_events = res
+        .events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::WoundTaken { .. }))
+        .count();
+    assert_eq!(wound_events, 5, "expected WoundTaken event for each rival wound");
+
+    // Pre-gain wound count check: caster owning 1 Red takes 1 wound (NOT 3), ends with 3 Red.
+    let mut pre_gain = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    pre_gain.round_phase = RoundPhase::PlayerTurns;
+    pre_gain.time_of_day = TimeOfDay::Night;
+    pre_gain.source.dice.clear();
+    pre_gain.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    pre_gain.players[0].crystals = Default::default();
+    pre_gain.players[0].crystals.red = 1;
+    pre_gain.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    pre_gain.players[1].crystals = Default::default();
+    let mut pg_undo = UndoStack::new();
+    let play = find_powered_play(&pre_gain, CARD_MANA_MELTDOWN).unwrap();
+    apply_action(&mut pre_gain, &mut pg_undo, &play);
+    // Pay Red token + Black token (keeps Red crystal).
+    apply_action(&mut pre_gain, &mut pg_undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    // Choose Red (index 0).
+    apply_action(&mut pre_gain, &mut pg_undo, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(
+        pre_gain.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1,
+        "wounds must be counted before gaining +2 crystals"
+    );
+    assert_eq!(pre_gain.players[0].crystals.red, 3);
+}
+
+#[test]
+fn mana_meltdown_and_radiance_solo_vs_multiplayer_enumeration_gate() {
+    let mut solo = solo_turn_state(&[CARD_MANA_MELTDOWN], TimeOfDay::Night);
+    solo.players[0].crystals = Default::default();
+    solo.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    let solo_actions = enumerate_legal_actions(&solo, 0).actions;
+    assert!(
+        !solo_actions.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "solo must omit Mana Meltdown basic"
+    );
+    assert!(
+        solo_actions.iter().any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "solo must allow Mana Radiance with 0 crystals"
+    );
+
+    let mut mp = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    mp.round_phase = RoundPhase::PlayerTurns;
+    mp.time_of_day = TimeOfDay::Night;
+    mp.source.dice.clear();
+    mp.players[0].hand = vec![CardId::from(CARD_MANA_MELTDOWN)];
+    mp.players[0].crystals = Default::default();
+    mp.players[0].pure_mana = vec![
+        make_token(ManaColor::Red, false),
+        make_token(ManaColor::Black, false),
+    ];
+    let mp_actions = enumerate_legal_actions(&mp, 0).actions;
+    assert!(
+        mp_actions.iter().any(|a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "multiplayer must include Mana Meltdown basic"
+    );
+    assert!(
+        mp_actions.iter().any(|a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MANA_MELTDOWN)),
+        "multiplayer must include Mana Radiance with 0 crystals"
+    );
 }
 
 // =========================================================================
@@ -1284,7 +1925,7 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
         find_powered_play(&state, CARD_SWIFTNESS).expect("Swiftness powered should be playable");
     apply_action(&mut state, &mut undo, &play_swiftness);
 
-    // Choice 0 = doubled Ranged (6), transformed to ColdFire + mirrored as Siege ColdFire (6).
+    // Choice 0 = doubled Ranged (6), transformed to ColdFire and routed directly to Siege (6).
     let mut branch_ranged = state.clone();
     let mut undo_ranged = undo.clone();
     apply_action(
@@ -1293,8 +1934,8 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
         &LegalAction::ResolveChoice { choice_index: 0 },
     );
     let atk = &branch_ranged.players[0].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 6);
-    assert_eq!(atk.ranged_elements.cold_fire, 6);
+    assert_eq!(atk.ranged, 0);
+    assert_eq!(atk.ranged_elements.cold_fire, 0);
     assert_eq!(atk.siege, 6);
     assert_eq!(atk.siege_elements.cold_fire, 6);
 
@@ -1672,7 +2313,7 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     while deferred.combat.as_ref().unwrap().phase != CombatPhase::Attack {
         apply_action(&mut deferred, &mut deferred_undo, &LegalAction::EndCombatPhase);
     }
-    assert_eq!(deferred.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(deferred.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         deferred.players[0].combat_accumulator.attack.siege_elements.physical,
         4
@@ -1696,11 +2337,9 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     );
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     install_self_modifier(&mut state, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
-    // Simulate a Siege-copied Possess restriction directly inside RangedSiege to exercise
-    // the Siege pool exclusion and preservation path.
+    // Simulate a siege-routed Possess restriction directly inside RangedSiege to exercise
+    // the Siege pool exclusion, preservation, and complete consumption path.
     let pid = state.players[0].id.clone();
-    state.players[0].combat_accumulator.attack.normal = 4;
-    state.players[0].combat_accumulator.attack.normal_elements.physical = 4;
     state.players[0].combat_accumulator.attack.siege = 4;
     state.players[0].combat_accumulator.attack.siege_elements.physical = 4;
     state.active_modifiers.push(ActiveModifier {
@@ -1723,7 +2362,7 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     });
     let mut undo = UndoStack::new();
 
-    // Possess's siege copy must not defeat enemy_0 alone or in a group.
+    // Possess's siege pool must not defeat enemy_0 alone or in a group.
     let mut solo = state.clone();
     let mut solo_undo = undo.clone();
     declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
@@ -1751,15 +2390,12 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
         ModifierEffect::PossessAttackRestriction { also_siege: true, .. }
     )));
 
-    // Preserved 4 Physical Siege defeats fortified enemy_1 and clears only also_siege.
+    // Preserved 4 Physical Siege defeats fortified enemy_1 and consumes the restriction completely.
     declare_targets(&mut state, &mut undo, 0, &[0]);
     assert!(has_resolve_attack(&state, 0));
     apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
     assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
-    assert!(state.active_modifiers.iter().any(|m| matches!(
-        &m.effect,
-        ModifierEffect::PossessAttackRestriction { also_siege: false, .. }
-    )));
+    assert_eq!(possess_restriction_count(&state), 0);
 }
 
 #[test]
@@ -2861,4 +3497,84 @@ fn possess_deferred_multi_element_and_blue_city_bonuses_survive_to_attack() {
             ..
         }
     )));
+}
+
+#[test]
+fn possess_add_siege_leaves_preexisting_normal_untouched_and_consumes_in_ranged_siege() {
+    // Pre-existing unrestricted normal 3 Physical (added before AddSiegeToAttacks) must NOT be
+    // subtracted by a Possess restriction created while AddSiegeToAttacks is active.
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // Fortified, armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    install_self_modifier(&mut state, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+    );
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 4);
+
+    // Pre-existing normal 3 defeats possessed enemy_0 while keeping Possess's siege 4 reserved.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    let unspent = mk_engine::combat_resolution::unspent_attack(&state.players[0].combat_accumulator);
+    assert_eq!(unspent.normal, 0);
+    assert_eq!(unspent.siege, 4);
+
+    // In RangedSiege, spending the siege-routed Possess attack against enemy_1 consumes the
+    // restriction completely instead of leaving a stale normal-pool restriction.
+    let mut rs = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // Fortified, armor 3
+        ],
+    );
+    rs.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    install_self_modifier(&mut rs, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let pid = rs.players[0].id.clone();
+    rs.players[0].combat_accumulator.attack.siege = 4;
+    rs.players[0].combat_accumulator.attack.siege_elements.physical = 4;
+    rs.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_POSSESS_SIEGE_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHARM),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id: ENEMY_0.to_string(),
+            attack_amount: 4,
+            element: Element::Physical,
+            elements: None,
+            also_siege: true,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    let mut rs_undo = UndoStack::new();
+    declare_targets(&mut rs, &mut rs_undo, 0, &[1]);
+    assert!(has_resolve_attack(&rs, 0));
+    apply_action(&mut rs, &mut rs_undo, &LegalAction::ResolveAttack);
+    assert!(rs.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert_eq!(
+        possess_restriction_count(&rs),
+        0,
+        "spending siege-routed Possess attack in RangedSiege must consume restriction completely"
+    );
 }

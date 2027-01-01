@@ -37,6 +37,27 @@ pub fn create_ruins_token_piles(rng: &mut RngState) -> RuinsTokenPiles {
     }
 }
 
+/// Return `true` when at least one Artifact remains or the deck has not been initialized yet.
+pub(crate) fn has_available_artifacts(decks: &GameDecks) -> bool {
+    !decks.artifact_deck.is_empty() || !decks.artifact_deck_initialized
+}
+
+/// Lazily populate and shuffle `decks.artifact_deck` once before first Artifact draw or purchase.
+///
+/// Preserves a preloaded non-empty deck even when `artifact_deck_initialized` is `false` so
+/// fixtures and legacy states are marked initialized without overwriting or reshuffling.
+pub(crate) fn ensure_artifact_deck_initialized(state: &mut GameState) {
+    if !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty() {
+        state.decks.artifact_deck = mk_data::cards::ARTIFACT_IDS
+            .iter()
+            .copied()
+            .map(CardId::from)
+            .collect();
+        state.rng.shuffle(&mut state.decks.artifact_deck);
+    }
+    state.decks.artifact_deck_initialized = true;
+}
+
 /// Create the mana source dice pool with optional all-basic Round 1 reroll rules.
 ///
 /// `dice_count = player_count + 2 + extra_dice`. After initial roll, rerolls any
@@ -188,6 +209,7 @@ fn create_placeholder_player(
         units_healed_this_turn: Vec::new(),
         units_attacked_or_blocked_this_turn: Vec::new(),
         units_recruited_this_interaction: Vec::new(),
+        units_recruited_this_turn: Vec::new(),
         spell_colors_cast_this_turn: Vec::new(),
         spells_cast_by_color_this_turn: BTreeMap::new(),
         meditation_hand_limit_bonus: 0,

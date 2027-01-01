@@ -46,7 +46,13 @@ use mk_types::enums::{ALL_SITE_TYPES, ALL_TERRAINS, SiteType, Terrain};
 /// - v28: Auctioning the Heroes `PickAuctionHero`, `BidHeroAuction`, `PassHeroAuction`, mode, and sources (`#475`)
 /// - v29: Drafting at the Start variant InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources (`#493`)
 /// - v30: Action Upgrades deck-building variant action, mode, and sources (`#492`)
-pub const FEATURE_VOCABULARY_VERSION: u32 = 30;
+/// - v31: dedicated pooled healing action types and sources (`#1845`)
+pub const FEATURE_VOCABULARY_VERSION: u32 = 31;
+
+pub(crate) const ACTION_SPEND_HEALING_ON_HERO: &str = "SPEND_HEALING_ON_HERO";
+pub(crate) const ACTION_SPEND_HEALING_ON_UNIT: &str = "SPEND_HEALING_ON_UNIT";
+pub(crate) const SOURCE_NORMAL_HEALING_POOL_HERO: &str = "normal.healing_pool.hero";
+pub(crate) const SOURCE_NORMAL_HEALING_POOL_UNIT: &str = "normal.healing_pool.unit";
 
 pub(crate) const ACTION_RESOLVE_ACTION_UPGRADES: &str = "RESOLVE_ACTION_UPGRADES";
 pub(crate) const MODE_PENDING_ACTION_UPGRADES: &str = "pending_action_upgrades";
@@ -439,6 +445,8 @@ define_vocab!(ACTION_TYPE_VOCAB, ACTION_TYPE_VOCAB_NAME, [
     ACTION_UNDERGROUND_TRAVEL,
     "SELECT_ARTIFACT", "SELECT_REWARD", "SELECT_TACTIC",
     ACTION_SKIP_FREE_EXPLORE,
+    ACTION_SPEND_HEALING_ON_HERO,
+    ACTION_SPEND_HEALING_ON_UNIT,
     "SPEND_MOVE_ON_CUMBERSOME",
     "UNDO", "USE_BANNER_FEAR", "USE_FACTION_TOKEN", "USE_SKILL",
     "ADD_ELITE_TO_OFFER", ACTION_ADD_REGULAR_UNIT_TO_OFFER, "BUY_ARTIFACT",
@@ -545,6 +553,8 @@ define_vocab!(SOURCE_VOCAB, SOURCE_VOCAB_NAME, [
     "normal.play_card.sideways.move", "normal.play_card.sideways.influence",
     "normal.play_card.sideways.attack", "normal.play_card.sideways.block",
     "normal.begin_peaceful_moment_healing",
+    SOURCE_NORMAL_HEALING_POOL_HERO,
+    SOURCE_NORMAL_HEALING_POOL_UNIT,
     "normal.site.add_elite_to_offer", SOURCE_ADD_REGULAR_UNIT_TO_OFFER, "normal.site.altar_tribute",
     SOURCE_PURSUE_STRAGGLERS,
     "normal.site.begin_interaction",
@@ -643,15 +653,15 @@ mod tests {
     }
 
     #[test]
-    fn golden_vocab_fingerprints_match_v30() {
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
+    fn golden_vocab_fingerprints_match_v31() {
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 31);
         let expected: [(&str, usize, u64); 9] = [
             (CARD_VOCAB_NAME, 135, 0xdd0b_4247_1945_7df2),
             (UNIT_VOCAB_NAME, 32, 0x09d1_66a0_17bd_1d3c),
             (ENEMY_VOCAB_NAME, 75, 0x9130_b1fd_1eb6_1dc1),
-            (ACTION_TYPE_VOCAB_NAME, 113, 0x00d3_06a2_f24c_61f0),
+            (ACTION_TYPE_VOCAB_NAME, 115, 0xf3bf_6493_4810_e682),
             (MODE_VOCAB_NAME, 42, 0xa61e_5ce8_d0f6_c348),
-            (SOURCE_VOCAB_NAME, 187, 0x8e68_dded_b736_7d3e),
+            (SOURCE_VOCAB_NAME, 189, 0xf221_7c61_fc6e_42ec),
             (SITE_VOCAB_NAME, 22, 0x106b_dd49_ab65_b845),
             (TERRAIN_VOCAB_NAME, 10, 0x592f_e2aa_6ec2_72d7),
             (SKILL_VOCAB_NAME, 71, 0x45f7_11fb_c266_1cbd),
@@ -770,7 +780,7 @@ mod tests {
             "pending_discard_for_crystal",
         ];
 
-        assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
+        assert_eq!(FEATURE_VOCABULARY_VERSION, 31);
         for &entry in RETIRED_ACTION_TYPES {
             assert_eq!(ACTION_TYPE_VOCAB.encode(entry), 0, "retired action type '{entry}' still present");
         }

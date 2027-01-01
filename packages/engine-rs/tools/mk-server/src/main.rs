@@ -2650,7 +2650,7 @@ mod tests {
             mk_types::ids::CardId::from(CARD_WOUND),
             mk_types::ids::CardId::from(CARD_MARCH),
         ];
-        session.state.players[0].play_area =
+        session.state.players[0].removed_cards =
             vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         session.state.players[0]
             .flags
@@ -2710,7 +2710,7 @@ mod tests {
             apply_wire_action_json(&mut session, &keep_action, epoch + 1).unwrap_err();
         assert_eq!(illegal_err, CheckedApplyError::ActionNotLegal);
 
-        // Keep path (`remove_all: false`): keeps wounds and Banner of Protection, advances turn
+        // Keep path (`remove_all: false`): keeps wounds; Banner of Protection was already destroyed at cast time
         let mut keep_session = GameSession::new_solo_scenario(
             42,
             Hero::Arythea,
@@ -2727,7 +2727,7 @@ mod tests {
             mk_types::ids::CardId::from(CARD_WOUND),
             mk_types::ids::CardId::from(CARD_MARCH),
         ];
-        keep_session.state.players[0].play_area =
+        keep_session.state.players[0].removed_cards =
             vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
         keep_session.state.players[0]
             .flags
@@ -2749,11 +2749,11 @@ mod tests {
         assert_eq!(after_keep["epoch"].as_u64().unwrap(), keep_epoch + 1);
         assert!(keep_session.state.players[0].pending.active.is_none());
         assert!(
-            !keep_session.state.players[0]
+            keep_session.state.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
-            "Banner of Protection must NOT be destroyed when remove_all is false"
+            "Banner of Protection stays in removed_cards (destroyed at cast time) when remove_all is false"
         );
         let kept_wounds = keep_session.state.players[0]
             .hand
@@ -3034,17 +3034,8 @@ mod tests {
             .clone();
         let snap3 = apply_wire_action_json(&mut session, &pick_charm, epoch2).unwrap();
         assert_eq!(session.state.players[0].influence_points, 4);
-        // Resolve Charm's site-bonus choice (player starts on Portal hex) so the turn is clear.
-        let epoch3 = snap3["epoch"].as_u64().unwrap();
-        let pick_charm_bonus = snap3["legal_actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["ResolveChoice"]["choice_index"] == 0)
-            .expect("Charm at Portal hex opens a bonus choice")
-            .clone();
-        let snap3_done = apply_wire_action_json(&mut session, &pick_charm_bonus, epoch3).unwrap();
-        assert!(snap3_done["state"]["players"][0]["pending"].is_null());
+        // Without IS_INTERACTING (merely standing on Portal hex), Charm must not open a bonus choice.
+        assert!(snap3["state"]["players"][0]["pending"].is_null());
 
         // 2. Circlet of Proficiency live wire
         session.state.players[0].hand = vec![mk_types::ids::CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
@@ -3926,7 +3917,7 @@ mod tests {
                     mk_types::ids::CardId::from(CARD_WOUND),
                     mk_types::ids::CardId::from(CARD_MARCH),
                 ];
-                state.players[0].play_area =
+                state.players[0].removed_cards =
                     vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
@@ -3981,13 +3972,12 @@ mod tests {
             .await
             .mutate_room_game_and_broadcast(&game_id, |state, _| {
                 state.current_player_index = 0;
-                state.players[0].removed_cards.clear();
                 state.players[0].discard.clear();
                 state.players[0].hand = vec![
                     mk_types::ids::CardId::from(CARD_WOUND),
                     mk_types::ids::CardId::from(CARD_MARCH),
                 ];
-                state.players[0].play_area =
+                state.players[0].removed_cards =
                     vec![mk_types::ids::CardId::from(CARD_BANNER_OF_PROTECTION)];
                 state.players[0]
                     .flags
@@ -4014,7 +4004,7 @@ mod tests {
         assert_eq!(p0_after_keep["epoch"].as_u64().unwrap(), keep_epoch + 1);
         assert!(p0_after_keep["state"]["players"][0]["pending"].is_null());
         assert!(registry.lock().await.inspect_room_game(&game_id, |s| {
-            !s.players[0]
+            s.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)

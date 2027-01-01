@@ -29,7 +29,7 @@ use mk_types::events::{
 pub use mk_types::events::GAME_ENDED_REASON_CONCEDED;
 use mk_types::hex::HexCoord;
 use mk_types::ids::*;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::modifier::{ModifierEffect, ModifierSource, RuleOverride};
 use mk_types::pending::{
     ActivePending, DeferredPending, PendingLevelUpReward, PendingQueue, PendingTacticDecision,
     MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS,
@@ -173,6 +173,7 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                     if matches!(
                         scheduled.effect,
                         mk_types::effect::CardEndTurnEffect::OfferDeckPlacement { .. }
+                            | mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { .. }
                     ) && !player.play_area.contains(&scheduled.source_card_id)
                     {
                         continue;
@@ -222,6 +223,21 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 // Return the Source dice before reward selection, retaining turn effects for draw.
                 return_player_dice(state, player_idx);
                 reset_player_turn_mana(&mut state.players[player_idx]);
+                EndTurnStage::CombatRewards
+            }
+            EndTurnStage::CombatRewards => {
+                // Re-run level-ups in case a CrystalRoll black die (or all-capped gold die)
+                // granted +1 Fame crossing a threshold before the next Unit reward or draw-up.
+                process_level_ups(state, player_idx);
+                if state.players[player_idx].pending.active.is_none() {
+                    crate::action_pipeline::sites::promote_site_reward(state, player_idx);
+                    if state.players[player_idx].pending.active.is_some() {
+                        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                    }
+                }
+                // Clear overflow mana tokens created by crystal rewards during this stage so
+                // they cannot leak into the next turn.
+                state.players[player_idx].pure_mana.clear();
                 EndTurnStage::LevelUpRewards
             }
             EndTurnStage::LevelUpRewards => {
@@ -507,7 +523,7 @@ fn compute_mountain_lore_bonus(state: &GameState, player_idx: usize) -> usize {
 // Level-up processing
 // =============================================================================
 
-/// Public wrapper for process_level_ups (used by movement.rs on explore fame).
+/// Public wrapper for `process_level_ups` (retained for test setup only).
 pub fn process_level_ups_pub(state: &mut GameState, player_idx: usize) {
     process_level_ups(state, player_idx);
 }
@@ -961,18 +977,46 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) -> CardFlowOutcom
     }
 }
 
-/// Time Bending card flow: return played cards to hand (except Space Bending),
-/// set aside Space Bending, skip draw phase.
+/// Resolve the card ID to set aside for an active `TimeBendingActive` modifier,
+/// falling back to `CARD_SPACE_BENDING` if no card-sourced modifier is found.
+fn time_bending_set_aside_card_id(state: &GameState, player_idx: usize) -> &str {
+    let target = crate::modifiers::ModifierTarget::Player(&state.players[player_idx].id);
+    state
+        .active_modifiers
+        .iter()
+        .rev()
+        .find_map(|m| {
+            if !crate::modifiers::modifier_applies_to_in_state(state, m, target) {
+                return None;
+            }
+            if matches!(
+                m.effect,
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::TimeBendingActive
+                }
+            ) {
+                if let ModifierSource::Card { ref card_id, .. } = m.source {
+                    return Some(card_id.as_str());
+                }
+            }
+            None
+        })
+        .unwrap_or(CARD_SPACE_BENDING)
+}
+
+/// Time Bending card flow: return played cards to hand (except the casting card),
+/// set aside at most one matching copy of the casting card, skip draw phase.
 ///
 /// Matches TS `processTimeBendingCardFlow()` in `cardFlow.ts`.
 fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
+    let set_aside_card_id = time_bending_set_aside_card_id(state, player_idx).to_owned();
     let player = &mut state.players[player_idx];
 
-    // Separate Space Bending from other play area cards
+    // Separate at most one matching casting card from other play area cards
     let mut return_to_hand = Vec::new();
     let mut set_aside = Vec::new();
     for card in player.play_area.drain(..) {
-        if card.as_str() == CARD_SPACE_BENDING {
+        if set_aside.is_empty() && card.as_str() == set_aside_card_id {
             set_aside.push(card);
         } else {
             return_to_hand.push(card);
@@ -982,7 +1026,7 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
     // Return other played cards to hand
     player.hand.append(&mut return_to_hand);
 
-    // Set aside Space Bending (returned at round end)
+    // Set aside the casting card (returned at round end)
     player.time_bending_set_aside_cards.append(&mut set_aside);
 
     // No draw phase — player keeps their current hand
@@ -1082,6 +1126,9 @@ fn reset_player_turn_inner(
     player
         .flags
         .remove(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+    player
+        .flags
+        .remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.flags.remove(PlayerFlags::SPARING_POWER_USED_THIS_TURN);
     player.flags.remove(PlayerFlags::HAS_LEFT_TURN_START);
     player.last_move_from = None;
@@ -1098,6 +1145,7 @@ fn reset_player_turn_inner(
     player.units_healed_this_turn.clear();
     player.units_attacked_or_blocked_this_turn.clear();
     player.units_recruited_this_interaction.clear();
+    player.units_recruited_this_turn.clear();
     player.spell_colors_cast_this_turn.clear();
     player.spells_cast_by_color_this_turn.clear();
     if clear_hand_limit_bonus {
@@ -1523,6 +1571,7 @@ fn advance_turn(
         let owner_id = state.players[current_player_idx].id.clone();
         crate::skills::skills_interactive::expire_interactive_skills_for_player(state, &owner_id);
         if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            grant_mana_claim_sustained_tokens(state, current_player_idx);
             apply_turn_start_site_mana(state, current_player_idx);
         }
         return EndTurnResult::NextPlayer {
@@ -1544,6 +1593,7 @@ fn advance_turn(
         player.skill_cooldowns.used_this_turn.clear();
         player.skill_cooldowns.used_this_combat.clear();
         if !crate::ghostly_attacks::maybe_trigger_for_turn_slot(state, current_player_idx, true) {
+            grant_mana_claim_sustained_tokens(state, current_player_idx);
             apply_turn_start_site_mana(state, current_player_idx);
             maybe_offer_sparing_power(state, current_player_idx);
         }
@@ -1773,6 +1823,7 @@ pub(crate) fn finish_ghostly_limited_combat(
         begin_player_turn_at_slot(state, player_idx);
     } else {
         refresh_or_clear_turn_start_tactic_pending(state, player_idx);
+        grant_mana_claim_sustained_tokens(state, player_idx);
         apply_turn_start_site_mana(state, player_idx);
         maybe_offer_sparing_power(state, player_idx);
     }
@@ -2824,7 +2875,7 @@ pub(crate) fn start_player_turn(state: &mut GameState, player_idx: usize) {
 
 /// Grant Mana Claim sustained tokens: for each ManaClaimSustained modifier owned by the player,
 /// grant 1 mana token of the claimed die's color.
-fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
+pub(crate) fn grant_mana_claim_sustained_tokens(state: &mut GameState, player_idx: usize) {
     let player_id = &state.players[player_idx].id;
 
     // Collect colors to grant (to avoid borrowing conflicts)
@@ -5095,9 +5146,173 @@ mod tests {
     // =========================================================================
 
     #[test]
+    fn crystal_joy_reclaim_full_turn_privacy_and_hand_swap() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::client_state::to_client_state;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::{CardEndTurnDecision, LegalAction};
+        use mk_types::state::{ManaToken, ManaTokenSource};
+
+        let mut state = crate::setup::create_multiplayer_game(
+            1,
+            &[Hero::Goldyx, Hero::Tovak],
+            mk_data::scenarios::full_conquest_2p(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.time_of_day = TimeOfDay::Day;
+        state.current_player_index = 0;
+        state.players[0].hand = vec![
+            CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_WOUND),
+        ];
+        state.players[0].discard = vec![CardId::from(CARD_STAMINA)];
+        state.players[0].deck = (0..6).map(|i| CardId::from(format!("deck_{i}"))).collect();
+        state.players[0].hand_limit = 5;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+
+        state.source.dice.clear();
+        // Play Crystal Joy Basic (converts Blue mana token to Blue crystal).
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert!(state.players[0]
+            .play_area
+            .contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)));
+
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(result, EndTurnResult::AwaitingEndTurnChoice));
+
+        // Privacy: owner sees hand card IDs, opponent sees empty cardIds.
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let self_view = to_client_state(&state, &p0_id);
+        let opp_view = to_client_state(&state, &p1_id);
+        let self_pending = self_view.players[0].pending.as_ref().unwrap();
+        let opp_pending = opp_view.players[0].pending.as_ref().unwrap();
+        assert_eq!(
+            self_pending.card_ids,
+            vec![CardId::from(CARD_RAGE), CardId::from(CARD_WOUND)]
+        );
+        assert!(
+            opp_pending.card_ids.is_empty(),
+            "opponent must not see hidden hand cards during Crystal Joy reclaim"
+        );
+
+        // Basic mode: only non-Wound hand card (CARD_RAGE at hand index 0) + Skip are offered.
+        let legal = enumerate_legal_actions(&state, 0);
+        let reclaim_actions: Vec<_> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::ResolveCardEndTurnEffect { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(
+            reclaim_actions,
+            vec![
+                LegalAction::ResolveCardEndTurnEffect {
+                    decision: CardEndTurnDecision::SelectDiscard {
+                        discard_index: Some(0)
+                    },
+                },
+                LegalAction::ResolveCardEndTurnEffect {
+                    decision: CardEndTurnDecision::Skip,
+                },
+            ]
+        );
+
+        // Passing discard_index: None must return InternalError and restore pending.active.
+        let mut undo = UndoStack::new();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: None,
+                },
+            },
+            legal.epoch,
+        );
+        assert!(err.is_err(), "discard_index: None must fail");
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CardEndTurnEffect(_))
+        ));
+
+        // Passing Wound index in Basic mode must fail and restore pending.active.
+        let wound_err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(1),
+                },
+            },
+            legal.epoch,
+        );
+        assert!(wound_err.is_err(), "Basic reclaim must reject Wound");
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CardEndTurnEffect(_))
+        ));
+
+        // Resolve: discard CARD_RAGE (hand index 0) to reclaim Crystal Joy from play_area to hand.
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0),
+                },
+            },
+            legal.epoch,
+        )
+        .unwrap();
+
+        let p0 = &state.players[0];
+        assert!(
+            p0.hand.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+            "Crystal Joy must return to hand"
+        );
+        assert!(
+            p0.hand.contains(&CardId::from(CARD_WOUND)),
+            "unselected hand card stays in hand"
+        );
+        assert!(
+            !p0.hand.contains(&CardId::from(CARD_RAGE)),
+            "discarded hand card must leave hand"
+        );
+        assert!(
+            p0.discard.contains(&CardId::from(CARD_RAGE)),
+            "discarded hand card must move to discard"
+        );
+        assert!(
+            !p0.discard.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+            "Crystal Joy must not be duplicated in discard"
+        );
+        assert_eq!(
+            p0.hand.len(),
+            5,
+            "reclaimed Crystal Joy counts toward hand_limit (drew 3 cards to reach 5)"
+        );
+        assert_eq!(p0.deck.len(), 3);
+    }
+
+    #[test]
     fn crystal_joy_creates_pending_on_end_turn() {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
 
         play_card(&mut state, 0, 0, false, None).unwrap();
@@ -5118,20 +5333,21 @@ mod tests {
     fn crystal_joy_reclaim_basic_non_wound_only() {
         use crate::legal_actions::enumerate_legal_actions;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let mut state = setup_playing_game(vec![
+            CARD_MARCH,
+            CARD_RAGE,
+            CARD_WOUND,
+            CARD_STAMINA,
+        ]);
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![
-            CardId::from(CARD_RAGE),
-            CardId::from(CARD_WOUND),
-            CardId::from(CARD_STAMINA),
-        ];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
 
         // Enumerate legal actions
         let legal = enumerate_legal_actions(&state, 0);
-        // Should have: rage(0), stamina(2) as eligible, plus skip, plus Undo
+        // Should have: rage(0), stamina(2) as eligible from hand, plus skip, plus Undo
         let reclaim_actions: Vec<_> = legal
             .actions
             .iter()
@@ -5148,12 +5364,9 @@ mod tests {
     fn crystal_joy_reclaim_powered_all_eligible() {
         use crate::legal_actions::enumerate_legal_actions;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_WOUND]);
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, true);
-        state.players[0].discard = vec![
-            CardId::from(CARD_RAGE),
-            CardId::from(CARD_WOUND),
-        ];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -5167,7 +5380,7 @@ mod tests {
                 mk_types::legal_action::LegalAction::ResolveCardEndTurnEffect { .. }
             ))
             .collect();
-        // Powered: all cards eligible (rage + wound) + skip = 3
+        // Powered: all hand cards eligible (rage + wound) + skip = 3
         assert_eq!(reclaim_actions.len(), 3, "Powered: 2 cards + 1 skip");
     }
 
@@ -5178,10 +5391,10 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE, CARD_STAMINA]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![CardId::from(CARD_RAGE), CardId::from(CARD_STAMINA)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -5190,21 +5403,40 @@ mod tests {
         let legal = enumerate_legal_actions(&state, 0);
         let mut undo = UndoStack::new();
 
-        // Resolve: pick rage (index 0)
+        // Resolve: discard rage (hand index 0) to reclaim Crystal Joy to hand
         let action = LegalAction::ResolveCardEndTurnEffect {
             decision: mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index: Some(0) },
         };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
-        // rage should be in hand now
         assert!(
             state.players[0]
                 .hand
                 .iter()
-                .any(|c| c.as_str() == CARD_RAGE),
-            "Reclaimed card should be in hand"
+                .any(|c| c.as_str() == CARD_GOLDYX_CRYSTAL_JOY),
+            "Crystal Joy should be reclaimed to hand"
         );
-        // stamina stays in discard (moved to discard by card flow)
+        assert!(
+            state.players[0]
+                .discard
+                .iter()
+                .any(|c| c.as_str() == CARD_RAGE),
+            "Discarded hand card should be in discard"
+        );
+        assert!(
+            !state.players[0]
+                .discard
+                .iter()
+                .any(|c| c.as_str() == CARD_GOLDYX_CRYSTAL_JOY),
+            "Crystal Joy must not also be in discard"
+        );
+        assert!(
+            state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_STAMINA),
+            "Unselected hand card should remain in hand"
+        );
         assert!(!state.players[0].pending.has_active());
     }
 
@@ -5215,10 +5447,10 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
-        state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
@@ -5226,19 +5458,26 @@ mod tests {
         let legal = enumerate_legal_actions(&state, 0);
         let mut undo = UndoStack::new();
 
-        // Resolve: skip (None)
+        // Resolve: skip
         let action = LegalAction::ResolveCardEndTurnEffect {
             decision: mk_types::legal_action::CardEndTurnDecision::Skip,
         };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
-        // No card reclaimed, rage should be in discard (from card flow)
+        // No card reclaimed: rage stays in hand and Crystal Joy goes to discard via card flow.
+        assert!(
+            state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_RAGE),
+            "rage should stay in hand after skip"
+        );
         assert!(
             state.players[0]
                 .discard
                 .iter()
-                .any(|c| c.as_str() == CARD_RAGE),
-            "rage should stay in discard after skip"
+                .any(|c| c.as_str() == CARD_GOLDYX_CRYSTAL_JOY),
+            "Crystal Joy should go to discard after skip"
         );
         assert!(!state.players[0].pending.has_active());
     }
@@ -5521,27 +5760,43 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        let mut state =
+            setup_playing_game(vec![CARD_MARCH, CARD_WOUND, CARD_BANNER_OF_PROTECTION]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
-        state.players[0]
-            .flags
-            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
         state.players[0].wounds_received_this_turn = WoundsReceived {
             hand: 1,
             discard: 1,
         };
         state.players[0].discard.push(CardId::from(CARD_WOUND));
-        state.players[0]
-            .play_area
-            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+                mana_color: None,
+            },
+            legal.epoch,
+        )
+        .unwrap();
+        assert!(
+            state.players[0]
+                .removed_cards
+                .iter()
+                .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
+            "Banner of Protection is destroyed immediately at cast time"
+        );
+        assert!(state.players[0].play_area.is_empty());
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
         // Pending BannerProtectionChoice
 
         let legal = enumerate_legal_actions(&state, 0);
-        let mut undo = UndoStack::new();
-
         let action = LegalAction::ResolveBannerProtection { remove_all: true };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
@@ -5550,16 +5805,17 @@ mod tests {
             !state.players[0]
                 .hand
                 .iter()
+                .chain(state.players[0].discard.iter())
                 .any(|c| c.as_str() == CARD_WOUND),
-            "Wounds should be removed from hand"
+            "Wounds should be removed from hand and discard"
         );
-        // banner_of_protection should be in removed_cards
+        // banner_of_protection stays in removed_cards
         assert!(
             state.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
-            "Banner should be destroyed (removed_cards)"
+            "Banner should remain destroyed (removed_cards)"
         );
     }
 
@@ -5570,36 +5826,51 @@ mod tests {
         use crate::undo::UndoStack;
         use mk_types::legal_action::LegalAction;
 
-        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        let mut state =
+            setup_playing_game(vec![CARD_MARCH, CARD_WOUND, CARD_BANNER_OF_PROTECTION]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
-        state.players[0]
-            .flags
-            .insert(PlayerFlags::BANNER_OF_PROTECTION_ACTIVE);
         state.players[0].wounds_received_this_turn = WoundsReceived {
             hand: 1,
             discard: 0,
         };
-        state.players[0]
-            .play_area
-            .push(CardId::from(CARD_BANNER_OF_PROTECTION));
+
+        let mut undo = UndoStack::new();
+        let legal = enumerate_legal_actions(&state, 0);
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: 2,
+                card_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+                mana_color: None,
+            },
+            legal.epoch,
+        )
+        .unwrap();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         end_turn(&mut state, 0).unwrap();
 
         let legal = enumerate_legal_actions(&state, 0);
-        let mut undo = UndoStack::new();
-
         let action = LegalAction::ResolveBannerProtection { remove_all: false };
         apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
 
-        // Wound stays in hand (drawn back from card flow)
-        // banner_of_protection NOT destroyed (goes through normal card flow → discard)
+        // Wound stays in hand/discard and Banner of Protection remains destroyed from cast time.
         assert!(
-            !state.players[0]
+            state.players[0]
+                .hand
+                .iter()
+                .chain(state.players[0].discard.iter())
+                .any(|c| c.as_str() == CARD_WOUND),
+            "Wound should be kept on decline"
+        );
+        assert!(
+            state.players[0]
                 .removed_cards
                 .iter()
                 .any(|c| c.as_str() == CARD_BANNER_OF_PROTECTION),
-            "Banner should NOT be destroyed on decline"
+            "Banner was already destroyed at cast time and must remain in removed_cards on decline"
         );
     }
 
@@ -5618,6 +5889,7 @@ mod tests {
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Set both crystal joy and steady tempo
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
         schedule_test_deck_placement(
             &mut state,
@@ -5810,38 +6082,210 @@ mod tests {
     // =========================================================================
 
     #[test]
-    fn crystal_joy_empty_discard_offers_skip_only() {
+    fn crystal_joy_empty_hand_offers_skip_only() {
+        use crate::legal_actions::enumerate_legal_actions;
+        use mk_types::legal_action::{CardEndTurnDecision, LegalAction};
+
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
-        // Set Crystal Joy version to basic
+        // Set Crystal Joy version to basic; after playing MARCH, hand is empty.
         schedule_crystal_joy_reclaim(&mut state, false);
         state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
-        // Empty discard
-        state.players[0].discard.clear();
 
         play_card(&mut state, 0, 0, false, None).unwrap();
-        let result = end_turn(&mut state, 0);
+        assert!(state.players[0].hand.is_empty());
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(result, EndTurnResult::AwaitingEndTurnChoice));
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CardEndTurnEffect(ref reclaim))
+                if matches!(reclaim.effect, mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds: false })
+        ));
+        let reclaim_actions: Vec<_> = enumerate_legal_actions(&state, 0)
+            .actions
+            .into_iter()
+            .filter(|a| matches!(a, LegalAction::ResolveCardEndTurnEffect { .. }))
+            .collect();
+        assert_eq!(
+            reclaim_actions,
+            vec![LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::Skip,
+            }]
+        );
+    }
 
-        // End turn should create pending, but no eligible cards → auto-skips or only skip option
-        match result {
-            Ok(EndTurnResult::AwaitingEndTurnChoice) => {
-                // Pending was created — verify it has basic mode
-                let pending = &state.players[0].pending.active;
-                if let Some(ActivePending::CardEndTurnEffect(reclaim)) = pending {
-                    assert!(matches!(
-                        reclaim.effect,
-                        mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds: false }
-                    ));
-                } else {
-                    panic!("Expected a scheduled discard reclaim pending");
-                }
-            }
-            Ok(EndTurnResult::NextPlayer { .. } | EndTurnResult::RoundEnded { .. }) => {
-                // Auto-skipped because no eligible cards — also acceptable
-            }
-            other => panic!("Unexpected result: {:?}", other),
-        }
+    #[test]
+    fn crystal_joy_basic_wound_only_hand_offers_skip_only() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::{CardEndTurnDecision, LegalAction};
+
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
+        schedule_crystal_joy_reclaim(&mut state, false);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let reclaim_actions: Vec<_> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::ResolveCardEndTurnEffect { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(
+            reclaim_actions,
+            vec![LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::Skip,
+            }]
+        );
+
+        let mut undo = UndoStack::new();
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0),
+                },
+            },
+            legal.epoch,
+        );
+        assert!(err.is_err());
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::CardEndTurnEffect(_))
+        ));
+    }
+
+    #[test]
+    fn crystal_joy_powered_discards_wound_and_reclaims_from_play_area() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::{CardEndTurnDecision, LegalAction};
+
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_WOUND]);
+        state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
+        schedule_crystal_joy_reclaim(&mut state, true);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let mut undo = UndoStack::new();
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0),
+                },
+            },
+            legal.epoch,
+        )
+        .unwrap();
+
+        let p0 = &state.players[0];
+        assert!(p0.hand.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)));
+        assert!(!p0.hand.contains(&CardId::from(CARD_WOUND)));
+        assert!(p0.discard.contains(&CardId::from(CARD_WOUND)));
+        assert!(!p0.discard.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)));
+        assert_eq!(p0.hand.len(), 5);
+    }
+
+    #[test]
+    fn crystal_joy_missing_from_play_area_skips_scheduling() {
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+        state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
+        // Scheduled without Crystal Joy in play_area — must skip scheduling cleanly.
+        schedule_crystal_joy_reclaim(&mut state, false);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(!matches!(result, EndTurnResult::AwaitingEndTurnChoice));
+        assert!(!state.players[0].pending.has_active());
+        assert!(state.players[0].scheduled_card_effects.is_empty());
+    }
+
+    #[test]
+    fn crystal_joy_reclaim_with_time_bending_does_not_double_return() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::{CardEndTurnDecision, LegalAction};
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            RuleOverride,
+        };
+
+        let mut state = setup_playing_game(vec![CARD_MARCH, CARD_RAGE]);
+        state.players[0].deck = (0..5).map(|i| CardId::from(format!("tb_deck_{i}"))).collect();
+        state.players[0].hand_limit = 5;
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
+        schedule_crystal_joy_reclaim(&mut state, false);
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("time_bending_test"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+                player_id: state.players[0].id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: state.round,
+            created_by_player_id: state.players[0].id.clone(),
+        });
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+
+        let legal = enumerate_legal_actions(&state, 0);
+        let mut undo = UndoStack::new();
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveCardEndTurnEffect {
+                decision: CardEndTurnDecision::SelectDiscard {
+                    discard_index: Some(0),
+                },
+            },
+            legal.epoch,
+        )
+        .unwrap();
+
+        let joy_count_in_hand = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_GOLDYX_CRYSTAL_JOY)
+            .count();
+        assert_eq!(joy_count_in_hand, 1, "Crystal Joy must appear exactly once in hand");
+        assert!(
+            state.players[0].hand.contains(&CardId::from(CARD_MARCH)),
+            "Time Bending must return played March to hand"
+        );
+        assert_eq!(
+            state.players[0].hand.len(),
+            2,
+            "Time Bending must keep only reclaimed Crystal Joy and returned March (no draw)"
+        );
+        assert_eq!(
+            state.players[0].deck.len(),
+            5,
+            "Time Bending must skip end-of-turn draw"
+        );
+        assert!(state.players[0].discard.contains(&CardId::from(CARD_RAGE)));
+        assert!(!state.players[0].discard.contains(&CardId::from(CARD_GOLDYX_CRYSTAL_JOY)));
     }
 
     // =========================================================================
@@ -5917,8 +6361,9 @@ mod tests {
             used_as: mk_types::state::MysteriousBoxUsage::Powered,
             played_card_from_hand_before_play: false,
         });
-        // The revealed artifact should go back to deck
-        state.offers.artifacts.clear(); // clear so we can verify it was returned
+        // The revealed artifact should go back to the bottom of artifact_deck
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
 
         play_card(&mut state, 0, 0, false, None).unwrap();
         let _result = end_turn(&mut state, 0);
@@ -5928,6 +6373,7 @@ mod tests {
             state.players[0].removed_cards.iter().any(|c| c.as_str() == CARD_MYSTERIOUS_BOX),
             "Powered Mysterious Box should go to removed_cards"
         );
+        assert_eq!(state.decks.artifact_deck, vec![CardId::from(CARD_RUBY_RING)]);
         assert!(state.players[0].mysterious_box_state.is_none());
     }
 
@@ -6001,6 +6447,7 @@ mod tests {
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
         // Both active
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
         schedule_test_deck_placement(
             &mut state,
@@ -6061,6 +6508,7 @@ mod tests {
         let mut state = setup_playing_game(vec![CARD_MARCH]);
         state.players[0].deck = (0..5).map(|i| CardId::from(format!("c{}", i))).collect();
 
+        state.players[0].play_area.push(CardId::from(CARD_GOLDYX_CRYSTAL_JOY));
         schedule_crystal_joy_reclaim(&mut state, false);
         state.players[0].discard = vec![CardId::from(CARD_RAGE)];
 
@@ -9271,5 +9719,431 @@ mod tests {
             2,
             "Camp non-leader with 0 keeps (+0) next to led City (+2) must take max(0, 2) = 2"
         );
+    }
+
+    fn sustain_mana_claim_color(state: &mut GameState, player_idx: usize, color: BasicManaColor) {
+        use crate::effect_queue::{resolve_pending_choice, DrainResult, EffectQueue};
+        use mk_data::cards::CARD_MANA_CLAIM;
+        use mk_types::effect::CardEffect;
+        use mk_types::pending::{ChoiceResolution, PendingChoice};
+
+        let target_color = ManaColor::from(color);
+        if !state.source.dice.iter().any(|d| {
+            d.color == target_color && !d.is_depleted && d.taken_by_player_id.is_none()
+        }) {
+            state.source.dice[0].color = target_color;
+            state.source.dice[0].is_depleted = false;
+            state.source.dice[0].taken_by_player_id = None;
+        }
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::ManaClaim { with_curse: false },
+            Some(CardId::from(CARD_MANA_CLAIM)),
+        );
+        match queue.drain(state, player_idx) {
+            DrainResult::NeedsChoice {
+                options,
+                resolution,
+                ..
+            } => {
+                let die_idx = match &resolution {
+                    ChoiceResolution::ManaClaimDieSelect { die_colors, .. } => die_colors
+                        .iter()
+                        .position(|c| *c == color)
+                        .expect("eligible die of requested color"),
+                    other => panic!("unexpected Mana Claim resolution: {other:?}"),
+                };
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: Some(CardId::from(CARD_MANA_CLAIM)),
+                        skill_id: None,
+                        unit_instance_id: None,
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution,
+                    }));
+                resolve_pending_choice(state, player_idx, die_idx).unwrap();
+            }
+            DrainResult::PendingSet => {}
+            DrainResult::Complete => panic!("expected Mana Claim choice"),
+        }
+        // Index 1 = Sustained (1 token/turn starting next turn).
+        resolve_pending_choice(state, player_idx, 1).unwrap();
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_the_right_moment_extra_turn_full_conquest_2p() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{get_scenario, SCENARIO_FULL_CONQUEST_2P};
+        use mk_types::legal_action::LegalAction;
+
+        let mut config = get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap();
+        config.starting_level = 2;
+        let mut state = crate::setup::create_multiplayer_game(
+            145,
+            &[Hero::Arythea, Hero::Tovak],
+            config,
+            SCENARIO_FULL_CONQUEST_2P,
+        );
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        // Simulate starting level-2 rewards already chosen before Turn 1 begins.
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        assert_eq!(state.players[0].level, 2);
+        state.players[0].selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Casting turn must grant 0 recurring Mana Claim tokens"
+        );
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateTactic,
+            epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].tactic_state.extra_turn_pending);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            result,
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+            "The Right Moment immediate extra turn must start with 1 Blue Mana Claim token"
+        );
+
+        // Ending the extra turn advances to P1, who receives no token.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let next = end_turn(&mut state, 0).unwrap();
+        assert!(matches!(
+            next,
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+    }
+
+    fn mana_token_summary(player: &PlayerState) -> Vec<(ManaColor, ManaTokenSource, bool)> {
+        player
+            .pure_mana
+            .iter()
+            .map(|t| (t.color, t.source, t.cannot_power_spells))
+            .collect()
+    }
+
+    fn setup_two_player_playing() -> GameState {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        state.current_player_index = 0;
+        state
+    }
+
+    fn push_time_bending_modifier(state: &mut GameState, player_idx: usize) {
+        use mk_types::modifier::{ModifierDuration, ModifierScope, ModifierSource};
+
+        let player_id = state.players[player_idx].id.clone();
+        crate::modifiers::push_modifier(
+            state,
+            player_idx,
+            mk_data::cards::CARD_SPACE_BENDING,
+            ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_SPACE_BENDING),
+                player_id,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_ordinary_next_turn_and_expires_next_round() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Green);
+        assert!(state.players[0].pure_mana.is_empty());
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 1).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Green, ManaTokenSource::Die, false)],
+            "Ordinary next turn must grant 1 Green Mana Claim token"
+        );
+
+        let _ = end_round(&mut state);
+        assert!(
+            !state
+                .active_modifiers
+                .iter()
+                .any(|m| matches!(m.effect, ModifierEffect::ManaClaimSustained { .. })),
+            "ManaClaimSustained must expire at end of Round"
+        );
+        state.players[0].pure_mana.clear();
+        start_player_turn(&mut state, 0);
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Expired Mana Claim must grant 0 tokens in the next Round"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_grants_token_on_time_bending_extra_turn() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Red);
+        assert!(state.players[0].pure_mana.is_empty());
+
+        push_time_bending_modifier(&mut state, 0);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Red, ManaTokenSource::Die, false)],
+            "Time Bending immediate extra turn must start with 1 Red Mana Claim token"
+        );
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(state.players[1].pure_mana.is_empty());
+
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut state, 1).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Red, ManaTokenSource::Die, false)],
+            "Next ordinary turn in the same Round must still grant 1 Red token"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_no_double_grant_on_level_up_pending_resume() {
+        let mut state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+        state.players[0].tactic_state.extra_turn_pending = true;
+        state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert!(matches!(
+            end_turn(&mut state, 0).unwrap(),
+            EndTurnResult::AwaitingLevelUpRewards
+        ));
+        assert!(
+            state.players[0].pure_mana.is_empty(),
+            "Paused end-of-turn pending must not grant the extra turn token early"
+        );
+
+        state.players[0].pending.active = None;
+        state.players[0].pending.deferred.clear();
+        assert!(matches!(
+            finish_end_turn_after_level_ups(&mut state, 0),
+            EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(
+            mana_token_summary(&state.players[0]),
+            vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+            "Resuming level-up pending must grant exactly 1 Blue token for the extra turn"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_no_token_for_out_of_turn_defenders() {
+        // 1. PvP Partial defender receives 0 recurring tokens.
+        let mut pvp_state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut pvp_state, 1, BasicManaColor::Blue);
+        let hex = pvp_state.players[0].position.unwrap();
+        pvp_state.players[1].position = Some(hex);
+        crate::pvp::enter_pvp_combat(&mut pvp_state, 0, 1, hex, None, false);
+        crate::pvp::apply_choose_pvp_attendance(
+            &mut pvp_state,
+            1,
+            mk_types::enums::PvpDefenderAttendance::Partial,
+        )
+        .unwrap();
+        assert!(
+            pvp_state.players[1].pure_mana.is_empty(),
+            "PvP Partial out-of-turn defender must receive 0 Mana Claim tokens"
+        );
+
+        // 2. Cooperative Assault Step 8 invitee receives 0 recurring tokens.
+        let mut step8_state = setup_two_player_playing();
+        sustain_mana_claim_color(&mut step8_state, 1, BasicManaColor::Blue);
+        let p0_id = step8_state.players[0].id.clone();
+        let p1_id = step8_state.players[1].id.clone();
+        step8_state.pending_cooperative_assault_end_turn = Some(CooperativeAssaultEndTurn {
+            proposer_idx: 0,
+            participant_order: vec![p0_id, p1_id],
+            completed_participants: Vec::new(),
+            proposer_time_bending: false,
+            volkare_defense_outcome: None,
+        });
+        step8_state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            end_turn(&mut step8_state, 0).unwrap(),
+            EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert!(
+            step8_state.players[1].pure_mana.is_empty(),
+            "Step 8 out-of-turn invitee must receive 0 Mana Claim tokens"
+        );
+    }
+
+    #[test]
+    fn mana_claim_sustained_extra_turn_ghostly_attack_grants_once() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_types::ids::EnemyTokenId;
+        use mk_types::legal_action::{GhostlyAttackDecision, LegalAction};
+
+        for use_time_bending in [false, true] {
+            let mut state = setup_two_player_playing();
+            sustain_mana_claim_color(&mut state, 0, BasicManaColor::Blue);
+            if use_time_bending {
+                push_time_bending_modifier(&mut state, 0);
+            } else {
+                state.players[0].tactic_state.extra_turn_pending = true;
+            }
+            let token_id = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+            state.ghostly_attacks = Some(GhostlyAttacksState {
+                queued_attacks: std::collections::BTreeMap::from([(0, vec![token_id])]),
+                ..GhostlyAttacksState::default()
+            });
+            state.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+            assert!(matches!(
+                end_turn(&mut state, 0).unwrap(),
+                EndTurnResult::NextPlayer { next_player_idx: 0 }
+            ));
+            assert!(matches!(
+                state.players[0].pending.active,
+                Some(ActivePending::GhostlyAttack(_))
+            ));
+            assert!(
+                state.players[0].pure_mana.is_empty(),
+                "use_time_bending={use_time_bending}: 0 tokens while Ghostly Attack choice is pending"
+            );
+
+            // Path A: FullTurn grants exactly 1 token when the turn begins and does not double-grant on turn end.
+            let mut full_turn = state.clone();
+            let mut undo = UndoStack::new();
+            let epoch = full_turn.action_epoch;
+            apply_legal_action(
+                &mut full_turn,
+                &mut undo,
+                0,
+                &LegalAction::ResolveGhostlyAttack {
+                    decision: GhostlyAttackDecision::FullTurn,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(
+                mana_token_summary(&full_turn.players[0]),
+                vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+                "use_time_bending={use_time_bending}: FullTurn must grant exactly 1 Blue token"
+            );
+            full_turn.combat = None;
+            full_turn.players[0]
+                .flags
+                .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+            assert!(matches!(
+                end_turn(&mut full_turn, 0).unwrap(),
+                EndTurnResult::NextPlayer { next_player_idx: 1 }
+            ));
+            assert!(full_turn.players[0].pure_mana.is_empty());
+            assert!(full_turn.players[1].pure_mana.is_empty());
+
+            // Path B: LimitedCombat grants 0 tokens during combat, then exactly 1 token when the extra turn resumes.
+            let mut limited = state;
+            let mut undo = UndoStack::new();
+            let epoch = limited.action_epoch;
+            apply_legal_action(
+                &mut limited,
+                &mut undo,
+                0,
+                &LegalAction::ResolveGhostlyAttack {
+                    decision: GhostlyAttackDecision::LimitedCombat,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(
+                limited.players[0].pure_mana.is_empty(),
+                "use_time_bending={use_time_bending}: LimitedCombat must grant 0 tokens during out-of-turn defense"
+            );
+            limited.combat = None;
+            cleanup_limited_combat_turn(&mut limited, 0);
+            let attack = limited
+                .pending_ghostly_attack
+                .take()
+                .expect("pending ghostly attack");
+            assert!(matches!(
+                finish_ghostly_limited_combat(&mut limited, 0, attack.turn_slot_initialized),
+                EndTurnResult::NextPlayer { next_player_idx: 0 }
+            ));
+            assert_eq!(
+                mana_token_summary(&limited.players[0]),
+                vec![(ManaColor::Blue, ManaTokenSource::Die, false)],
+                "use_time_bending={use_time_bending}: resuming extra turn after LimitedCombat must grant exactly 1 Blue token"
+            );
+        }
     }
 }

@@ -493,6 +493,27 @@ describe("narrateRustEvent", () => {
     ).toBe("Krang discarded Wounds while resting");
   });
 
+  it("narrates discard_cards_for_attack subset confirmations for 0, 1, and multiple cards", () => {
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 0 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang kept their cards");
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 1 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang discarded 1 card for attack");
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 3 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang discarded 3 cards for attack");
+  });
+
   it("formats darknessCheck for both Eternal Nightfall and Day continuation", () => {
     expect(
       narrateRustEvent(
@@ -1127,6 +1148,38 @@ describe("narrateRustEvent", () => {
       text: "Arythea stashed a card (Sparing Power)",
       category: "lifecycle",
       playerId: "player_1",
+    });
+  });
+
+  it("formats handRevealed with card names and empty hand", () => {
+    expect(
+      narrateRustEvent(
+        {
+          type: "handRevealed",
+          player_id: "player_1",
+          cards: ["ruby_ring", "wound"],
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Arythea revealed hand: Ruby Ring, Wound",
+      category: "cards",
+      playerId: "player_1",
+    });
+
+    expect(
+      narrateRustEvent(
+        {
+          type: "handRevealed",
+          player_id: "player_0",
+          cards: [],
+        },
+        PLAYERS,
+      ),
+    ).toEqual({
+      text: "Krang revealed hand: empty hand",
+      category: "cards",
+      playerId: "player_0",
     });
   });
 });

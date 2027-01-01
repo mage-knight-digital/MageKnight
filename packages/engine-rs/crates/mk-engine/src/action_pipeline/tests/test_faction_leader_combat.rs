@@ -247,7 +247,7 @@ fn ranged_reduction_to_level_one_defeats_the_leader_once() {
     let combat = state.combat.as_ref().unwrap();
     assert!(combat.enemies[0].is_defeated);
     assert_eq!(combat.defeat_order.len(), 1);
-    assert_eq!(combat.ranged_siege_defeats, 1);
+    assert_eq!(combat.phase_defeats, 1);
     assert_eq!(state.players[0].enemies_defeated_this_turn, 1);
     // Per-level Fame only: no printed token Fame on top.
     assert_eq!(state.players[0].fame, fame + 6);

@@ -5,9 +5,10 @@ use crate::legal_actions::combat::{
 };
 use mk_data::cards::{
     CARD_AGILITY, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
-    CARD_BLOOD_RAGE, CARD_CHIVALRY, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_DETERMINATION,
-    CARD_DIPLOMACY, CARD_IMPROVISATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFT_BOLT,
-    CARD_THREATEN, CARD_TRANQUILITY, CARD_WOUND,
+    CARD_BLOOD_RAGE, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHIVALRY, CARD_CONCENTRATION,
+    CARD_COUNTERATTACK, CARD_DETERMINATION, CARD_DIPLOMACY, CARD_IMPROVISATION, CARD_MARCH,
+    CARD_NOROWAS_REJUVENATE, CARD_RAGE, CARD_STAMINA, CARD_SWIFT_BOLT, CARD_THREATEN,
+    CARD_TRANQUILITY, CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_ORC_STONETHROWERS, ENEMY_PROWLERS, ENEMY_SORCERERS};
 use mk_data::units::{UNIT_ALTEM_MAGES, UNIT_PEASANTS};
@@ -1552,4 +1553,130 @@ fn battle_versatility_powered_playable_in_ranged_siege() {
         "arythea_battle_versatility powered (Choice with Ranged/Siege Attack) should be playable in RangedSiege; actions: {:?}",
         legal.actions
     );
+}
+
+// =========================================================================
+// One With The Land (Braevalar hero card)
+// =========================================================================
+
+#[test]
+fn one_with_the_land_combat_enumeration_matrix() {
+    let green_mana = |state: &mut GameState| {
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+    };
+    let has_basic = |legal: &LegalActionSet, id: &str| {
+        legal.actions.iter().any(
+            |a| matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == id),
+        )
+    };
+    let has_powered = |legal: &LegalActionSet, id: &str| {
+        legal.actions.iter().any(
+            |a| matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == id),
+        )
+    };
+
+    // Block phase (with and without Wound in hand): basic and powered ARE enumerated.
+    for hand in [
+        vec![CARD_BRAEVALAR_ONE_WITH_THE_LAND],
+        vec![CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_WOUND],
+    ] {
+        let mut state = setup_game(hand);
+        green_mana(&mut state);
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            ..CombatState::default()
+        }));
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            has_basic(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land basic must be enumerated in Block phase"
+        );
+        assert!(
+            has_powered(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land powered must be enumerated in Block phase"
+        );
+    }
+
+    // RangedSiege and Attack phases (without MoveCardsInCombat/Shapeshift): NOT enumerated.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Attack] {
+        let mut state = setup_game(vec![CARD_BRAEVALAR_ONE_WITH_THE_LAND]);
+        green_mana(&mut state);
+        state.combat = Some(Box::new(CombatState {
+            phase,
+            ..CombatState::default()
+        }));
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            !has_basic(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land basic must not be enumerated in {phase:?}"
+        );
+        assert!(
+            !has_powered(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land powered must not be enumerated in {phase:?}"
+        );
+    }
+
+    // RangedSiege with MoveCardsInCombat active: One With The Land IS enumerated for its Move option.
+    {
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierScope, ModifierSource, RuleOverride,
+        };
+
+        let mut state = setup_game(vec![CARD_BRAEVALAR_ONE_WITH_THE_LAND]);
+        green_mana(&mut state);
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            ..CombatState::default()
+        }));
+        let pid = state.players[0].id.clone();
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("move_in_combat"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::MoveCardsInCombat,
+            },
+            created_at_round: 1,
+            created_by_player_id: pid,
+        });
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            has_basic(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land basic must be enumerated in RangedSiege with MoveCardsInCombat"
+        );
+        assert!(
+            has_powered(&legal, CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            "One With The Land powered must be enumerated in RangedSiege with MoveCardsInCombat"
+        );
+    }
+
+    // Healing-only Choice cards remain blocked in every combat phase.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block, CombatPhase::Attack] {
+        for card_id in [CARD_TRANQUILITY, CARD_NOROWAS_REJUVENATE] {
+            let mut state = setup_game(vec![card_id, CARD_WOUND]);
+            green_mana(&mut state);
+            state.combat = Some(Box::new(CombatState {
+                phase,
+                ..CombatState::default()
+            }));
+            let legal = enumerate_legal_actions(&state, 0);
+            assert!(
+                !has_basic(&legal, card_id),
+                "{card_id} basic must remain blocked in {phase:?}"
+            );
+            assert!(
+                !has_powered(&legal, card_id),
+                "{card_id} powered must remain blocked in {phase:?}"
+            );
+        }
+    }
 }

@@ -63,6 +63,51 @@ pub(crate) fn has_allowed_spent_unit(state: &GameState, player_idx: usize) -> bo
     has_allowed_unit_target(state, player_idx, is_ready_unit_target)
 }
 
+/// Minimum level among spent units allowed by any active Maze/Labyrinth restriction.
+pub(crate) fn min_spent_allowed_unit_level(state: &GameState, player_idx: usize) -> Option<u8> {
+    state.players[player_idx]
+        .units
+        .iter()
+        .filter(|unit| {
+            is_ready_unit_target(unit)
+                && is_unit_allowed_by_maze_restriction(state, player_idx, unit.instance_id.as_str())
+        })
+        .map(|unit| unit.level)
+        .min()
+}
+
+/// Indices of spent units at or below `max_level` that are Maze-allowed and affordable
+/// at `cost_per_level * unit.level` Influence.
+pub(crate) fn eligible_spent_unit_indices_for_influence(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> Vec<usize> {
+    let influence = state.players[player_idx].influence_points;
+    allowed_unit_indices(state, player_idx, |unit| {
+        is_ready_unit_target(unit)
+            && unit.level <= max_level
+            && influence >= (unit.level as u32).saturating_mul(cost_per_level)
+    })
+}
+
+/// Check whether at least one spent unit can be readied by paying
+/// `cost_per_level * unit.level` Influence (respecting `max_level` and Maze restriction).
+pub(crate) fn has_eligible_spent_unit_for_influence(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> bool {
+    let influence = state.players[player_idx].influence_points;
+    has_allowed_unit_target(state, player_idx, |unit| {
+        is_ready_unit_target(unit)
+            && unit.level <= max_level
+            && influence >= (unit.level as u32).saturating_mul(cost_per_level)
+    })
+}
+
 fn has_allowed_unit_target(
     state: &GameState,
     player_idx: usize,

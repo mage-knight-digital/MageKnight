@@ -270,6 +270,7 @@ pub(crate) fn apply_resolve_ghostly_attack(
             if !turn_slot_initialized {
                 crate::end_turn::start_player_turn(state, player_idx);
             } else {
+                crate::end_turn::grant_mana_claim_sustained_tokens(state, player_idx);
                 crate::end_turn::apply_turn_start_site_mana(state, player_idx);
             }
             crate::end_turn::maybe_offer_sparing_power(state, player_idx);

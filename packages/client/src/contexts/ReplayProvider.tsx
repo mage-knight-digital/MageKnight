@@ -293,6 +293,7 @@ const KNOWN_EVENT_STRING_FIELDS: Record<string, readonly FieldPair[]> = {
     ["mana_color", "manaColor"],
   ],
   cardGained: [["player_id", "playerId"], ["card_id", "cardId"]],
+  handRevealed: [["player_id", "playerId"]],
   playerMoved: [["player_id", "playerId"]],
   tileExplored: [["player_id", "playerId"], ["direction"], ["tile_id", "tileId"]],
   combatStarted: [["player_id", "playerId"]],

@@ -1,7 +1,7 @@
 /**
  * PvpTargetPicker - blocking interactive target picker for PvP combat choices:
  * SelectCombatEnemy, KnowYourPreyTarget, PvpBlockEffectTarget (Burning Shield /
- * Shield Bash), WingsOfNightTarget, and PossessEnemyTarget.
+ * Shield Bash), WingsOfNightTarget, BannerOfFearTarget, and PossessEnemyTarget.
  */
 
 import { useMemo } from "react";
@@ -11,6 +11,7 @@ import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractChoiceOptions, hasAction } from "../../rust/legalActionUtils";
 import {
   ACTION_UNDO,
+  PVP_TARGET_PICKER_BANNER_OF_FEAR,
   PVP_TARGET_PICKER_BURNING_SHIELD,
   PVP_TARGET_PICKER_KNOW_YOUR_PREY,
   PVP_TARGET_PICKER_POSSESS_ENEMY,
@@ -64,6 +65,14 @@ function getPickerCopy(picker: ClientPvpTargetPickerData): {
           picker.targetsSoFar && picker.targetsSoFar > 0
             ? `Prevent another contributing unit's attack (${picker.targetsSoFar} prevented; next costs ${picker.targetsSoFar} Move) or finish.`
             : "Choose a contributing opponent unit to prevent its attack.",
+      };
+    case PVP_TARGET_PICKER_BANNER_OF_FEAR:
+      return {
+        title: "Banner of Fear",
+        subtitle:
+          picker.targetsSoFar && picker.targetsSoFar > 0
+            ? `Prevent another contributing unit's attack (${picker.targetsSoFar} of 3 prevented, 0 Move cost) or finish.`
+            : "Choose up to 3 contributing opponent units to prevent their attacks (0 Move cost).",
       };
     case PVP_TARGET_PICKER_POSSESS_ENEMY:
       return {

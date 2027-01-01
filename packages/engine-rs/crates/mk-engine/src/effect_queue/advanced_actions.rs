@@ -68,9 +68,10 @@ pub(super) fn apply_song_of_wind_powered(
     state: &mut GameState,
     player_idx: usize,
     source_card_id: Option<&CardId>,
+    movement_bonus_applied: &mut bool,
 ) -> ResolveResult {
     // Apply Move 2 and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
-    super::atomic::apply_gain_move(state, player_idx, 2);
+    super::atomic::apply_gain_move(state, player_idx, 2, source_card_id, movement_bonus_applied);
     for terrain in [Terrain::Plains, Terrain::Desert, Terrain::Wasteland] {
         super::atomic::apply_modifier(
             state,
@@ -352,7 +353,7 @@ pub(super) fn apply_rush_of_adrenaline(
 pub(super) fn apply_power_of_crystals_basic(state: &mut GameState, player_idx: usize) -> ResolveResult {
     let eligible = eligible_crystal_gain_colors(
         &state.players[player_idx].crystals,
-        CrystalGainEligibility::AnyBelowMaximum,
+        CrystalGainEligibility::NotOwned,
     );
     resolve_eligible_noop_choice(
         eligible,
@@ -364,25 +365,42 @@ pub(super) fn apply_power_of_crystals_basic(state: &mut GameState, player_idx: u
     )
 }
 
-pub(super) fn apply_power_of_crystals_powered(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    // Cannot use in combat
+pub(super) fn apply_power_of_crystals_powered(
+    state: &mut GameState,
+    player_idx: usize,
+    move_boost: u32,
+) -> ResolveResult {
+    // Cannot use in combat (Healing-icon card rule)
     if crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
     }
 
     let crystals = &state.players[player_idx].crystals;
     let complete_sets = [crystals.red, crystals.blue, crystals.green, crystals.white]
-        .iter()
-        .copied()
+        .into_iter()
         .min()
         .unwrap_or(0) as u32;
 
-    let options = vec![
-        CardEffect::GainMove { amount: 4 + 2 * complete_sets },
-        CardEffect::GainHealing { amount: 2 + complete_sets },
-        CardEffect::DrawCards { count: 2 + complete_sets },
-    ];
-    ResolveResult::NeedsChoice(options)
+    let mut steps = Vec::with_capacity(1 + complete_sets as usize);
+    steps.push(CardEffect::Choice {
+        options: vec![
+            CardEffect::GainMove {
+                amount: 4 + move_boost,
+            },
+            CardEffect::GainHealing { amount: 2 },
+            CardEffect::DrawCards { count: 2 },
+        ],
+    });
+    for _ in 0..complete_sets {
+        steps.push(CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainHealing { amount: 1 },
+                CardEffect::DrawCards { count: 1 },
+            ],
+        });
+    }
+    ResolveResult::Decomposed(steps)
 }
 
 pub(super) fn apply_crystal_mastery_basic(state: &mut GameState, player_idx: usize) -> ResolveResult {

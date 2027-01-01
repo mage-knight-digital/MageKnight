@@ -859,9 +859,9 @@ fn proof3_multi_participant_interactive_player_id_perspective() {
 
 #[test]
 fn edge_cases_degenerate_and_large_4p_no_truncation_and_version_pins() {
-    assert_eq!(FEATURE_ENCODING_VERSION, 5);
-    assert_eq!(FEATURE_ENCODING_VERSION_V2, 6);
-    assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
+    assert_eq!(FEATURE_ENCODING_VERSION, 6);
+    assert_eq!(FEATURE_ENCODING_VERSION_V2, 7);
+    assert_eq!(FEATURE_VOCABULARY_VERSION, 31);
     assert_eq!(STATE_SCALAR_DIM_V2, 188);
     assert_eq!(ENTITY_SCALAR_DIM_V2, 64);
     assert_eq!(NUM_ENTITY_TYPES_V2, 11);
@@ -1123,8 +1123,8 @@ fn edge_cases_frontier_explore_parity_and_maze_unit_and_multi_attack_enemy() {
 #[test]
 fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     use super::static_stats::{
-        write_card_zone_stats, CARD_COMPACT_STATIC_DIM, CARD_FULL_STATIC_DIM,
-        OFFER_CARD_STATIC_DIM,
+        write_card_compact_stats, write_card_zone_stats, write_offer_card_static_stats,
+        CARD_COMPACT_STATIC_DIM, CARD_FULL_STATIC_DIM, OFFER_CARD_STATIC_DIM,
     };
     use mk_data::cards::{
         CARD_CHILLING_STARE, CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS, CARD_RUSH_OF_ADRENALINE,
@@ -1134,7 +1134,7 @@ fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     assert_eq!(CARD_COMPACT_STATIC_DIM, 53);
     assert_eq!(OFFER_CARD_STATIC_DIM, 47);
 
-    // Slot order in write_powered_by (&mut dst[11..17]): [Red, Blue, Green, White, AnyBasic, Free].
+    // Slot order in write_card_color and write_powered_by: [Red, Blue, Green, White, ...].
     let expected: &[(&str, [f32; 6])] = &[
         (CARD_POWER_OF_CRYSTALS, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0]), // Green + Blue
         (CARD_EXPLOSIVE_BOLT, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),    // White + Red
@@ -1143,8 +1143,310 @@ fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     ];
 
     for &(card_id, want) in expected {
-        let mut buf = [0.0f32; CARD_FULL_STATIC_DIM];
-        write_card_zone_stats(&mut buf, card_id);
-        assert_eq!(&buf[11..17], want, "multi-hot powered_by mismatch for {card_id}");
+        let mut zone_buf = [0.0f32; CARD_FULL_STATIC_DIM];
+        write_card_zone_stats(&mut zone_buf, card_id);
+        assert_eq!(&zone_buf[5..11], want, "multi-hot zone color mismatch for {card_id}");
+        assert_eq!(&zone_buf[11..17], want, "multi-hot powered_by mismatch for {card_id}");
+
+        let mut compact_buf = [0.0f32; CARD_COMPACT_STATIC_DIM];
+        write_card_compact_stats(&mut compact_buf, card_id);
+        assert_eq!(&compact_buf[5..11], want, "multi-hot compact color mismatch for {card_id}");
+
+        let mut offer_buf = [0.0f32; OFFER_CARD_STATIC_DIM];
+        write_offer_card_static_stats(&mut offer_buf, card_id);
+        assert_eq!(&offer_buf[0..6], want, "multi-hot offer color mismatch for {card_id}");
     }
 }
+
+#[test]
+fn compute_dummy_turn_bounds_treats_dual_color_card_unsafe_if_either_color_has_crystal() {
+    use crate::state_encoder::{compute_dummy_turn_bounds, count_safe_dummy_cards};
+    use mk_data::cards::{CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE};
+    use mk_types::enums::{BasicManaColor, Hero};
+    use mk_types::ids::CardId;
+
+    let mut state = mk_engine::setup::create_solo_game(42, Hero::Arythea);
+    let dummy = state.dummy_player.as_mut().unwrap();
+    // Power of Crystals (Green primary / Blue secondary), March (Green), Rage (Red).
+    dummy.deck = vec![
+        CardId::from(CARD_POWER_OF_CRYSTALS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+    ];
+    // [Red, Blue, Green, White]: only Blue crystal (secondary color of Power of Crystals).
+    // March and Rage are safe; Power of Crystals is NOT safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 1, 0, 0]), 2);
+    // Only Green crystal (primary color): Power of Crystals and March are unsafe; only Rage is safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 1, 0]), 1);
+    // No crystals: all 3 cards are safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 0, 0]), 3);
+
+    // 6 cards with Power of Crystals at position 3, 1 Green + 2 Blue crystals:
+    // Dummy sums both colors (1 + 2 = 3 bonus flips) and finishes in 1 turn,
+    // so compute_dummy_turn_bounds must report min_turns == 1 (never 2).
+    dummy.crystals.clear();
+    dummy.crystals.insert(BasicManaColor::Green, 1);
+    dummy.crystals.insert(BasicManaColor::Blue, 2);
+    dummy.deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_POWER_OF_CRYSTALS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
+    ];
+    let actual_turns = mk_engine::dummy_player::precompute_dummy_turns(dummy).len() as u32;
+    assert_eq!(actual_turns, 1);
+    let (min_turns, max_turns) = compute_dummy_turn_bounds(dummy);
+    assert_eq!(min_turns, 1);
+    assert!(min_turns <= actual_turns && actual_turns <= max_turns);
+}
+
+#[test]
+fn v1_and_v2_agree_on_attack_phase_ranged_siege_and_unfortified_add_siege() {
+    use crate::state_encoder::encode_state;
+    use mk_data::cards::CARD_SWIFTNESS;
+    use mk_data::enemies::{ENEMY_CURSED_HAGS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_engine::action_pipeline::apply_legal_action;
+    use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+    use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+    use mk_engine::undo::UndoStack;
+    use mk_types::enums::{BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase};
+    use mk_types::ids::{CardId, EnemyTokenId, ModifierId};
+    use mk_types::legal_action::LegalAction;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+    use mk_types::state::{ManaToken, ManaTokenSource};
+
+    const MOD_ADD_SIEGE: &str = "test_add_siege_v2";
+
+    // 1. Attack phase with Ranged 3 (Swiftness powered) vs Prowlers (3) and Minotaur (5).
+    let mut atk = create_solo_game(42, Hero::Arythea);
+    place_initial_tiles(&mut atk);
+    atk.round_phase = RoundPhase::PlayerTurns;
+    atk.source.dice.clear();
+    atk.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    atk.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    execute_enter_combat_entries(
+        &mut atk,
+        0,
+        &[
+            CombatEnemyEntry::encounter_only(
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                false,
+            ),
+            CombatEnemyEntry::encounter_only(
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1)),
+                false,
+            ),
+        ],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    atk.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&atk, 0, &undo);
+    let play_swift = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered {
+                    card_id,
+                    mana_color: Some(BasicManaColor::White),
+                    ..
+                } if card_id.as_str() == CARD_SWIFTNESS
+            )
+        })
+        .cloned()
+        .unwrap();
+    apply_legal_action(&mut atk, &mut undo, 0, &play_swift, legal.epoch).unwrap();
+
+    let v1 = encode_state(&atk, 0);
+    let (v2, map) = encode_state_v2(&atk, 0);
+    for (raw_idx, expected_defeat, expected_prog) in [(0usize, 1.0f32, 1.0f32), (1, 0.0, 0.6)] {
+        let vis = map.combat_enemy_by_raw_idx[raw_idx].unwrap();
+        let e_v1 = &v1.combat_enemy_scalars[raw_idx];
+        let e_v2 = &v2.entities[vis].scalars;
+        assert_eq!(e_v2[47], e_v1[13]);
+        assert_eq!(e_v2[48], e_v1[14]);
+        assert_eq!(e_v2[49], e_v1[15]);
+        assert!((e_v2[47] - 3.0 / 20.0).abs() < 1e-6);
+        assert_eq!(e_v2[48], expected_defeat);
+        assert!((e_v2[49] - expected_prog).abs() < 1e-6);
+    }
+
+    // 2. RangedSiege with AddSiegeToAttacks + Ranged 3 vs unfortified Cursed Hags (armor 5).
+    let mut rs = create_solo_game(42, Hero::Arythea);
+    place_initial_tiles(&mut rs);
+    rs.round_phase = RoundPhase::PlayerTurns;
+    rs.source.dice.clear();
+    rs.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    rs.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let pid = rs.players[0].id.clone();
+    rs.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ADD_SIEGE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SWIFTNESS),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::AddSiegeToAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    execute_enter_combat_entries(
+        &mut rs,
+        0,
+        &[CombatEnemyEntry::encounter_only(
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 1)),
+            false,
+        )],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    let mut rs_undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&rs, 0, &rs_undo);
+    let play_swift = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered {
+                    card_id,
+                    mana_color: Some(BasicManaColor::White),
+                    ..
+                } if card_id.as_str() == CARD_SWIFTNESS
+            )
+        })
+        .cloned()
+        .unwrap();
+    apply_legal_action(&mut rs, &mut rs_undo, 0, &play_swift, legal.epoch).unwrap();
+
+    let v1 = encode_state(&rs, 0);
+    let (v2, map) = encode_state_v2(&rs, 0);
+    let vis = map.combat_enemy_by_raw_idx[0].unwrap();
+    assert_eq!(v2.entities[vis].scalars[47], v1.combat_enemy_scalars[0][13]);
+    assert_eq!(v2.entities[vis].scalars[48], v1.combat_enemy_scalars[0][14]);
+    assert_eq!(v2.entities[vis].scalars[49], v1.combat_enemy_scalars[0][15]);
+    assert!((v2.entities[vis].scalars[47] - 3.0 / 20.0).abs() < 1e-6);
+    assert_eq!(v2.entities[vis].scalars[48], 0.0);
+    assert!((v2.entities[vis].scalars[49] - 0.6).abs() < 1e-6);
+}
+
+#[test]
+fn pooled_healing_and_site_healing_emit_distinct_v1_and_v2_tokens() {
+    use mk_data::units::UNIT_PEASANTS;
+    use mk_types::state::PlayerFlags;
+
+    let mut state = create_solo_game(31, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.phase = mk_types::enums::GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+    let pos = HexCoord::new(0, 0);
+    state.players[0].position = Some(pos);
+    state.map.hexes.entry(pos.key()).and_modify(|h| {
+        h.site = Some(Site {
+            site_type: SiteType::Village,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
+    state.players[0].influence_points = 3;
+    state.players[0].healing_points = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_peasant"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+
+    let actions = enumerate_legal_actions(&state, 0).actions;
+    let hero_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::SpendHealingOnHero))
+        .expect("SpendHealingOnHero must be legal");
+    let unit_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::SpendHealingOnUnit { .. }))
+        .expect("SpendHealingOnUnit must be legal");
+    let site_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::InteractSite { healing: 1 }))
+        .expect("InteractSite { healing: 1 } must be legal");
+
+    let v1 = crate::action_encoder::encode_actions(&state, 0, &actions);
+    let (_, index_map) = encode_state_v2(&state, 0);
+    let v2 = encode_actions_v2(&state, 0, &actions, &index_map);
+
+    let expected_action_ids = [
+        (hero_idx, crate::vocab::ACTION_SPEND_HEALING_ON_HERO, crate::vocab::SOURCE_NORMAL_HEALING_POOL_HERO),
+        (unit_idx, crate::vocab::ACTION_SPEND_HEALING_ON_UNIT, crate::vocab::SOURCE_NORMAL_HEALING_POOL_UNIT),
+        (site_idx, "INTERACT", "normal.site.interact"),
+    ];
+    for (idx, expected_action, expected_source) in expected_action_ids {
+        let a_id = crate::vocab::ACTION_TYPE_VOCAB.encode(expected_action);
+        let s_id = crate::vocab::SOURCE_VOCAB.encode(expected_source);
+        assert!(a_id > 0 && s_id > 0);
+        assert_eq!(v1[idx].action_type_id, a_id);
+        assert_eq!(v1[idx].source_id, s_id);
+        assert_eq!(v2.action_ids[idx][0], a_id);
+        assert_eq!(v2.action_ids[idx][1], s_id);
+    }
+
+    // All three action_type IDs and source IDs are pairwise distinct.
+    let action_types: BTreeSet<u16> = [hero_idx, unit_idx, site_idx]
+        .into_iter()
+        .map(|i| v2.action_ids[i][0])
+        .collect();
+    let sources: BTreeSet<u16> = [hero_idx, unit_idx, site_idx]
+        .into_iter()
+        .map(|i| v2.action_ids[i][1])
+        .collect();
+    assert_eq!(action_types.len(), 3);
+    assert_eq!(sources.len(), 3);
+
+    // v2 entity pointers: none for SpendHealingOnHero, unit for SpendHealingOnUnit, hex for InteractSite.
+    assert_eq!(v2.target_entity_idx[hero_idx], -1);
+    assert_eq!(v2.secondary_entity_idx[hero_idx], -1);
+    assert_eq!(
+        v2.target_entity_idx[unit_idx] as usize,
+        index_map.unit_by_instance_id["u_peasant"]
+    );
+    assert_eq!(
+        v2.target_entity_idx[site_idx] as usize,
+        index_map.hex_by_coord[&pos]
+    );
+}
+

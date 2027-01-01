@@ -710,6 +710,61 @@ pub(super) fn finalize_subset_selection(
             // Finish rest.
             turn_flow::finish_rest(state, player_idx);
         }
+        SubsetSelectionKind::DiscardCardsForAttack {
+            eligible_hand_indices,
+            attack_per_card,
+            combat_type,
+            element,
+            source_card_id,
+        } => {
+            let mut sorted: Vec<usize> = ss
+                .selected
+                .iter()
+                .filter_map(|&pool_idx| eligible_hand_indices.get(pool_idx).copied())
+                .collect();
+            sorted.sort_unstable_by(|a, b| b.cmp(a));
+
+            let mut discarded_count = 0u32;
+            {
+                let player = &mut state.players[player_idx];
+                for &hand_idx in &sorted {
+                    if hand_idx < player.hand.len() {
+                        let card = player.hand.remove(hand_idx);
+                        player.discard.push(card);
+                        discarded_count += 1;
+                    }
+                }
+                if discarded_count > 0 {
+                    player.flags.insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                }
+            }
+
+            let continuation = std::mem::take(&mut state.players[player_idx].pending.continuation);
+            let mut entries = Vec::with_capacity(continuation.len() + usize::from(discarded_count > 0));
+            if discarded_count > 0 {
+                entries.push(mk_types::pending::ContinuationEntry {
+                    effect: mk_types::effect::CardEffect::GainAttack {
+                        amount: discarded_count * attack_per_card,
+                        combat_type,
+                        element,
+                    },
+                    source_card_id: source_card_id.clone(),
+                });
+            }
+            entries.extend(continuation);
+
+            if !entries.is_empty() {
+                crate::effect_queue::continuation::run_continuation(
+                    state,
+                    player_idx,
+                    entries,
+                    crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(
+                        source_card_id,
+                    ),
+                    Some(undo_stack),
+                );
+            }
+        }
     }
 
     Ok(ApplyResult {

@@ -182,8 +182,10 @@ export function formatAction(action: LegalAction): string {
     return `Flip back: ${formatEntityName(action.FlipSkillBack.skill_id)}`;
   }
   if ("RecruitUnit" in action) {
-    const suffix = action.RecruitUnit.use_bonds_of_loyalty ? " (Bonds)" : "";
-    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}${suffix}`;
+    const bondsSuffix = action.RecruitUnit.use_bonds_of_loyalty ? " (Bonds)" : "";
+    const repPenalty = action.RecruitUnit.discount_reputation_penalty ?? 0;
+    const repSuffix = repPenalty !== 0 ? ` (${repPenalty} Rep)` : "";
+    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}${bondsSuffix}${repSuffix}`;
   }
   if ("ActivateUnit" in action) {
     return "Activate unit";
@@ -193,6 +195,10 @@ export function formatAction(action: LegalAction): string {
   }
   if ("LearnAdvancedAction" in action) {
     return `Learn AA: ${formatEntityName(action.LearnAdvancedAction.card_id)}`;
+  }
+  if ("BuyLearningAdvancedAction" in action) {
+    const dest = action.BuyLearningAdvancedAction.destination === "hand" ? "Hand" : "Discard";
+    return `Learn AA (${dest}): ${formatEntityName(action.BuyLearningAdvancedAction.card_id)}`;
   }
   if ("ChooseLevelUpSkill" in action) {
     const { skill_index, from_common_pool } = action.ChooseLevelUpSkill;

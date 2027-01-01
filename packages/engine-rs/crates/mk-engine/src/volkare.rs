@@ -355,6 +355,42 @@ pub fn flip_volkare_card(state: &mut GameState) -> Option<VolkareFlippedCard> {
     Some(VolkareFlippedCard { card_id, action })
 }
 
+/// Reroll a Source die matching any color in `colors`, falling back to `Gold` during `Day`.
+///
+/// Considers only undepleted dice currently in the Source (`mana::is_in_source`),
+/// preferring an exact match (in `colors` order) over a wild `Gold` die.
+pub fn reroll_volkare_matching_source_die_for_colors(
+    state: &mut GameState,
+    colors: &[BasicManaColor],
+) -> Option<SourceDieId> {
+    let allow_gold = state.time_of_day == TimeOfDay::Day;
+    let mut exact_match: Option<&SourceDieId> = None;
+    let mut gold_fallback: Option<&SourceDieId> = None;
+
+    for &color in colors {
+        let target = ManaColor::from(color);
+        for die in &state.source.dice {
+            if !crate::mana::is_in_source(state, die) || die.is_depleted {
+                continue;
+            }
+            if die.color == target {
+                exact_match = Some(&die.id);
+                break;
+            }
+            if allow_gold && gold_fallback.is_none() && die.color == ManaColor::Gold {
+                gold_fallback = Some(&die.id);
+            }
+        }
+        if exact_match.is_some() {
+            break;
+        }
+    }
+
+    let die_id = exact_match.or(gold_fallback)?.clone();
+    crate::mana::reroll_die(&mut state.source, &die_id, state.time_of_day, &mut state.rng);
+    Some(die_id)
+}
+
 /// Reroll a Source die matching `color`, falling back to `Gold` during `Day`.
 ///
 /// Considers only undepleted dice currently in the Source (`mana::is_in_source`),
@@ -363,27 +399,7 @@ pub fn reroll_volkare_matching_source_die(
     state: &mut GameState,
     color: BasicManaColor,
 ) -> Option<SourceDieId> {
-    let target = ManaColor::from(color);
-    let allow_gold = state.time_of_day == TimeOfDay::Day;
-    let mut exact_match: Option<&SourceDieId> = None;
-    let mut gold_fallback: Option<&SourceDieId> = None;
-
-    for die in &state.source.dice {
-        if !crate::mana::is_in_source(state, die) || die.is_depleted {
-            continue;
-        }
-        if die.color == target {
-            exact_match = Some(&die.id);
-            break;
-        }
-        if allow_gold && gold_fallback.is_none() && die.color == ManaColor::Gold {
-            gold_fallback = Some(&die.id);
-        }
-    }
-
-    let die_id = exact_match.or(gold_fallback)?.clone();
-    crate::mana::reroll_die(&mut state.source, &die_id, state.time_of_day, &mut state.rng);
-    Some(die_id)
+    reroll_volkare_matching_source_die_for_colors(state, &[color])
 }
 
 /// Execute Volkare's shared card-flip prelude (roll mana die on Wound, reroll matching Source
@@ -410,7 +426,8 @@ pub fn resolve_volkare_card_prelude(state: &mut GameState) -> Option<VolkareTurn
             })
         }
         VolkareCardAction::Action { color } => {
-            let rerolled_die_id = reroll_volkare_matching_source_die(state, color);
+            let colors = mk_data::cards::action_card_colors(flipped.card_id.as_str());
+            let rerolled_die_id = reroll_volkare_matching_source_die_for_colors(state, &colors);
             Some(VolkareTurnDirective::Action {
                 card_id: flipped.card_id,
                 color,

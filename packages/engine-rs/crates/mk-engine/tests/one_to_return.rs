@@ -481,18 +481,18 @@ fn multiplayer_effects_and_eor_announcement_ignore_eliminated_player() {
     });
     let before_p0_red = state.players[0].crystals.red;
     let before_p2_green = state.players[2].crystals.green;
+    let play_meltdown = LegalAction::PlayCardBasic {
+        hand_index: 0,
+        card_id: CardId::from(CARD_MANA_MELTDOWN),
+    };
+    let legal_before = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(
+        legal_before.actions.contains(&play_meltdown),
+        "Mana Meltdown basic must be enumerated when active rivals remain"
+    );
     let epoch = state.action_epoch;
-    apply_legal_action(
-        &mut state,
-        &mut undo,
-        1,
-        &LegalAction::PlayCardBasic {
-            hand_index: 0,
-            card_id: CardId::from(CARD_MANA_MELTDOWN),
-        },
-        epoch,
-    )
-    .expect("Mana Meltdown basic should succeed");
+    apply_legal_action(&mut state, &mut undo, 1, &play_meltdown, epoch)
+        .expect("Mana Meltdown basic should succeed");
     assert_eq!(state.players[0].crystals.red, before_p0_red);
     assert_eq!(state.players[1].crystals.red, 0);
     assert_eq!(state.players[2].crystals.green, before_p2_green - 1);

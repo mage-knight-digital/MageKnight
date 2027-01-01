@@ -500,11 +500,63 @@ interface UnaffordableUnitPricing {
   readonly displayCost: number;
   readonly baseCost: number;
   readonly usesReversedRep: boolean;
+  readonly discountReputationPenalty: number;
+}
+
+/**
+ * Apply active `RecruitDiscount` modifiers (`commerce.rs::compute_camp_or_site_recruit_cost_options`)
+ * to a pre-discount cost and display cost. When `preDiscountCost === 0`, no discount is applied.
+ * Selects the non-penalizing discount first, switching to the penalizing discount only when it
+ * strictly reduces both cost and remaining Influence shortfall.
+ */
+function applyRecruitDiscounts(
+  player: ClientPlayer,
+  preDiscountCost: number,
+  preDiscountDisplayCost: number,
+  availableInfluence: number,
+): {
+  shortfall: number;
+  displayCost: number;
+  discountReputationPenalty: number;
+} {
+  if (preDiscountCost === 0) {
+    return {
+      shortfall: 0,
+      displayCost: preDiscountDisplayCost,
+      discountReputationPenalty: 0,
+    };
+  }
+
+  const discounts = player.recruitDiscounts ?? [];
+  const autoDiscount = discounts.find((d) => d.discount > 0 && d.reputationChange >= 0);
+  const penalizingDiscount = discounts.find((d) => d.discount > 0 && d.reputationChange < 0);
+
+  const autoApplied = autoDiscount?.discount ?? 0;
+  const autoCost = Math.max(0, preDiscountCost - autoApplied);
+  const autoShortfall = Math.max(0, autoCost - availableInfluence);
+
+  if (penalizingDiscount) {
+    const penalizedCost = Math.max(0, preDiscountCost - penalizingDiscount.discount);
+    const penalizedShortfall = Math.max(0, penalizedCost - availableInfluence);
+    if (penalizedCost < autoCost && penalizedShortfall < autoShortfall) {
+      return {
+        shortfall: penalizedShortfall,
+        displayCost: Math.max(0, preDiscountDisplayCost - penalizingDiscount.discount),
+        discountReputationPenalty: penalizingDiscount.reputationChange,
+      };
+    }
+  }
+
+  return {
+    shortfall: autoShortfall,
+    displayCost: Math.max(0, preDiscountDisplayCost - autoApplied),
+    discountReputationPenalty: 0,
+  };
 }
 
 /**
  * Compute exact remaining Influence needed to recruit `unit` when no legal `RecruitUnit`
- * action is currently emitted, mirroring `commerce.rs::compute_camp_or_site_recruit_cost`.
+ * action is currently emitted, mirroring `commerce.rs::compute_camp_or_site_recruit_cost_options`.
  */
 function computeUnaffordableUnitPricing(
   player: ClientPlayer,
@@ -521,12 +573,19 @@ function computeUnaffordableUnitPricing(
   const bondsDiscount = hasOpenBondsSlot ? BONDS_OF_LOYALTY_DISCOUNT : 0;
 
   if (isGlade) {
-    const cost = Math.max(0, baseCost + campMod - bondsDiscount);
+    const preDiscountCost = Math.max(0, baseCost + campMod - bondsDiscount);
+    const discounted = applyRecruitDiscounts(
+      player,
+      preDiscountCost,
+      preDiscountCost,
+      influence.effectiveInfluence,
+    );
     return {
-      shortfall: Math.max(0, cost - influence.effectiveInfluence),
-      displayCost: cost,
+      shortfall: discounted.shortfall,
+      displayCost: discounted.displayCost,
       baseCost,
       usesReversedRep: false,
+      discountReputationPenalty: discounted.discountReputationPenalty,
     };
   }
 
@@ -539,39 +598,58 @@ function computeUnaffordableUnitPricing(
       // Unapplied blanket bonus: player needs played + shields - repBonus >= baseCost + campMod - bondsDiscount.
       const netPrice = Math.max(0, baseCost + campMod + effectiveRepBonus - bondsDiscount);
       const shields = influence.pendingCityShieldBonus + influence.pendingCampShieldBonus;
-      const shortfall = Math.max(0, netPrice - (influence.playedInfluence + shields));
+      const discounted = applyRecruitDiscounts(
+        player,
+        netPrice,
+        netPrice,
+        influence.playedInfluence + shields,
+      );
       return {
-        shortfall,
-        displayCost: netPrice,
+        shortfall: discounted.shortfall,
+        displayCost: discounted.displayCost,
         baseCost,
         usesReversedRep: true,
+        discountReputationPenalty: discounted.discountReputationPenalty,
       };
     }
     // Blanket bonus already baked into influencePoints: Thugs apply +2 * repBonus to cost.
     const totalCost = Math.max(0, baseCost + campMod + 2 * effectiveRepBonus - bondsDiscount);
+    const discounted = applyRecruitDiscounts(
+      player,
+      totalCost,
+      totalCost,
+      influence.effectiveInfluence,
+    );
     return {
-      shortfall: Math.max(0, totalCost - influence.effectiveInfluence),
-      displayCost: totalCost,
+      shortfall: discounted.shortfall,
+      displayCost: discounted.displayCost,
       baseCost,
       usesReversedRep: true,
+      discountReputationPenalty: discounted.discountReputationPenalty,
     };
   }
 
   const heroExtraDelta =
     isHeroUnitId(unit.id) && !player.reputationBonusAppliedThisTurn ? -effectiveRepBonus : 0;
   const totalCost = Math.max(0, baseCost + campMod + heroExtraDelta - bondsDiscount);
-  const shortfall = Math.max(0, totalCost - influence.effectiveInfluence);
   // Display price reflects net cost after reputation modifier for clarity when non-zero.
-  const displayCost =
+  const preDiscountDisplayCost =
     !player.reputationBonusAppliedThisTurn
       ? Math.max(0, baseCost + campMod - effectiveRepBonus + heroExtraDelta - bondsDiscount)
       : totalCost;
+  const discounted = applyRecruitDiscounts(
+    player,
+    totalCost,
+    preDiscountDisplayCost,
+    influence.effectiveInfluence,
+  );
 
   return {
-    shortfall,
-    displayCost,
+    shortfall: discounted.shortfall,
+    displayCost: discounted.displayCost,
     baseCost,
     usesReversedRep: false,
+    discountReputationPenalty: discounted.discountReputationPenalty,
   };
 }
 
@@ -926,10 +1004,28 @@ export function buildSiteParleyModel(
       const matchingRecruits = siteActions.recruitActions.filter(
         (r) => r.offerIndex === offerIndex && r.unitId === unitId,
       );
-      const normalRecruit = matchingRecruits.find((r) => !r.useBondsOfLoyalty);
-      const bondsRecruit = matchingRecruits.find((r) => r.useBondsOfLoyalty);
-
-      if (normalRecruit && bondsRecruit) {
+      if (matchingRecruits.length > 1) {
+        const normalRecruit = matchingRecruits.find(
+          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const bondsRecruit = matchingRecruits.find(
+          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const caption =
+          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
+            ? `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`
+            : `Recruit (${matchingRecruits
+                .map((r) => {
+                  const tags: string[] = [];
+                  if (r.useBondsOfLoyalty) tags.push("Bonds");
+                  if (r.discountReputationPenalty !== 0) {
+                    tags.push(`${r.discountReputationPenalty} Rep`);
+                  }
+                  return tags.length > 0
+                    ? `${r.influenceCost} ${tags.join(", ")}`
+                    : `${r.influenceCost} Inf`;
+                })
+                .join(" or ")})`;
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -938,15 +1034,21 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption: `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`,
+          caption,
           detail: markText,
-          recruitSlotOptions: [normalRecruit, bondsRecruit],
+          recruitSlotOptions: matchingRecruits,
         });
         return;
       }
 
-      const singleRecruit = normalRecruit ?? bondsRecruit;
+      const singleRecruit = matchingRecruits[0];
       if (singleRecruit) {
+        const singleTags: string[] = [];
+        if (singleRecruit.useBondsOfLoyalty) singleTags.push("Bonds");
+        if (singleRecruit.discountReputationPenalty !== 0) {
+          singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
+        }
+        const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -955,9 +1057,7 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption: singleRecruit.useBondsOfLoyalty
-            ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
-            : `Recruit for ${singleRecruit.influenceCost} Influence`,
+          caption: `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`,
           detail: markText,
           action: singleRecruit.action,
         });
@@ -981,12 +1081,26 @@ export function buildSiteParleyModel(
         detail = markText;
       } else if (pricing.shortfall > 0) {
         caption = `Need ${pricing.shortfall} more Influence`;
-        const costNote =
-          pricing.displayCost !== pricing.baseCost
-            ? pricing.usesReversedRep
-              ? `${pricing.displayCost} Influence, reversed rep (base ${pricing.baseCost})`
-              : `${pricing.displayCost} Influence (base ${pricing.baseCost})`
+        const repPenaltyNote =
+          pricing.discountReputationPenalty !== 0
+            ? `${pricing.discountReputationPenalty} Rep`
+            : null;
+        let costNote: string;
+        if (pricing.displayCost !== pricing.baseCost) {
+          if (pricing.usesReversedRep) {
+            costNote = repPenaltyNote
+              ? `${pricing.displayCost} Influence, reversed rep, ${repPenaltyNote} (base ${pricing.baseCost})`
+              : `${pricing.displayCost} Influence, reversed rep (base ${pricing.baseCost})`;
+          } else {
+            costNote = repPenaltyNote
+              ? `${pricing.displayCost} Influence (${repPenaltyNote}, base ${pricing.baseCost})`
+              : `${pricing.displayCost} Influence (base ${pricing.baseCost})`;
+          }
+        } else {
+          costNote = repPenaltyNote
+            ? `${pricing.baseCost} Influence (${repPenaltyNote})`
             : `${pricing.baseCost} Influence`;
+        }
         detail = markText ? `${costNote}, ${markText}` : costNote;
       } else {
         caption = "Cannot recruit this turn";

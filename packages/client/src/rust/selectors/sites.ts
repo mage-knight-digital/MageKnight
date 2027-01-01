@@ -10,6 +10,7 @@ import type {
   ClientGameState,
   ClientPlayer,
   ClientSite,
+  LearningDestination,
   LegalAction,
   ManaSourceInfo,
   PursuitTarget,
@@ -20,6 +21,7 @@ export interface RecruitActionInfo {
   readonly offerIndex: number;
   readonly influenceCost: number;
   readonly useBondsOfLoyalty: boolean;
+  readonly discountReputationPenalty: number;
   readonly action: LegalAction;
 }
 
@@ -30,12 +32,21 @@ export interface SiteActionInfo {
   enterAction?: LegalAction;
   healOptions: { healing: number; action: LegalAction }[];
   healUnitSiteActions: { unitInstanceId: string; action: LegalAction }[];
+  spendHealingHeroAction?: LegalAction;
   spendHealingUnitActions: { unitInstanceId: string; action: LegalAction }[];
+  /** True if any free pooled healing action (hero Wound or wounded unit) is available. */
+  canSpendHealingFromPool: boolean;
   /** True if any healing action (hero wounds or wounded units) is available at the site. */
   canHealAtSite: boolean;
   buySpellActions: { cardId: string; offerIndex: number; manaColor: string; action: LegalAction }[];
   learnAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
   buyCityAAActions: { cardId: string; offerIndex: number; action: LegalAction }[];
+  learningAAActions: {
+    cardId: string;
+    offerIndex: number;
+    destination: LearningDestination;
+    action: LegalAction;
+  }[];
   canBurnMonastery: boolean;
   burnAction?: LegalAction;
   activateGladeActions: { replacePlayer: string | null; action: LegalAction }[];
@@ -65,10 +76,12 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     healOptions: [],
     healUnitSiteActions: [],
     spendHealingUnitActions: [],
+    canSpendHealingFromPool: false,
     canHealAtSite: false,
     buySpellActions: [],
     learnAAActions: [],
     buyCityAAActions: [],
+    learningAAActions: [],
     canBurnMonastery: false,
     activateGladeActions: [],
     sealGraveyardActions: [],
@@ -86,6 +99,9 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
   for (const action of actions) {
     if (typeof action === "string") {
       switch (action) {
+        case "SpendHealingOnHero":
+          info.spendHealingHeroAction = action;
+          break;
         case "BeginInteraction":
           info.canBeginInteraction = true;
           info.beginInteractionAction = action;
@@ -157,12 +173,20 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         offerIndex: action.BuyCityAdvancedAction.offer_index,
         action,
       });
+    } else if ("BuyLearningAdvancedAction" in action) {
+      info.learningAAActions.push({
+        cardId: action.BuyLearningAdvancedAction.card_id,
+        offerIndex: action.BuyLearningAdvancedAction.offer_index,
+        destination: action.BuyLearningAdvancedAction.destination,
+        action,
+      });
     } else if ("RecruitUnit" in action) {
       info.recruitActions.push({
         unitId: action.RecruitUnit.unit_id,
         offerIndex: action.RecruitUnit.offer_index,
         influenceCost: action.RecruitUnit.influence_cost,
         useBondsOfLoyalty: Boolean(action.RecruitUnit.use_bonds_of_loyalty),
+        discountReputationPenalty: action.RecruitUnit.discount_reputation_penalty ?? 0,
         action,
       });
     } else if ("ActivateMagicalGlade" in action) {
@@ -183,6 +207,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     }
   }
 
+  info.canSpendHealingFromPool =
+    Boolean(info.spendHealingHeroAction) || info.spendHealingUnitActions.length > 0;
   info.canHealAtSite = info.healOptions.length > 0 || info.healUnitSiteActions.length > 0;
   info.hasSiteActions =
     info.canBeginInteraction ||

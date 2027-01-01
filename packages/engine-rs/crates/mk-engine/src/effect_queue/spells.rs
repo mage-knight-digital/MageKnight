@@ -1,16 +1,15 @@
 //! Spell card effect handlers.
 
-use mk_data::cards::{CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
+use mk_data::cards::{CARD_BANNER_OF_FEAR, CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
 use mk_types::modifier::*;
-use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
+use mk_types::pending::{ActivePending, ChoiceResolution, DeferredPending, PendingChoice};
 use mk_types::state::*;
 
 use super::{ResolveChoiceError, ResolveResult};
 use super::utils::*;
-use super::MAX_CRYSTALS_PER_COLOR;
 use crate::mana::crystal_count;
 use crate::undo::UndoStack;
 
@@ -18,12 +17,12 @@ use crate::undo::UndoStack;
 // Spell effect handlers
 // =============================================================================
 
-/// Energy Flow: ready a spent unit (any level). If heal=true, also heal if wounded.
+/// Energy Flow / Energy Steal: ready one of the caster's spent units (any level), optionally
+/// healing one wound on it (`heal == true`). If a unit was readied, sequentially offer to spend
+/// one ready unit in each other active player's unit area (level <= II basic, level <= III powered).
 pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: bool) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find spent units (all levels)
-    let eligible: Vec<usize> = player
+    let max_level = energy_flow_rival_max_level(heal);
+    let eligible: Vec<usize> = state.players[player_idx]
         .units
         .iter()
         .enumerate()
@@ -41,21 +40,133 @@ pub(super) fn apply_energy_flow(state: &mut GameState, player_idx: usize, heal: 
     resolve_eligible_noop_choice(
         eligible,
         |unit_idx| {
-            let player = &mut state.players[player_idx];
-            player.units[unit_idx].state = UnitState::Ready;
-            if heal && player.units[unit_idx].heal_one_wound() {
-                let iid = player.units[unit_idx].instance_id.clone();
-                if !player.units_healed_this_turn.contains(&iid) {
-                    player.units_healed_this_turn.push(iid);
-                }
+            ready_caster_unit_for_energy_flow(state, player_idx, unit_idx, heal);
+            let rivals = energy_flow_rival_order(state, player_idx);
+            match next_energy_flow_rival_choice(state, &rivals, max_level) {
+                Some((options, resolution)) => ResolveResult::NeedsChoiceWith(options, resolution),
+                None => ResolveResult::Applied,
             }
-            ResolveResult::Applied
         },
         |eligible_unit_indices| ChoiceResolution::EnergyFlowTarget {
             eligible_unit_indices,
             heal,
         },
     )
+}
+
+pub(super) fn energy_flow_rival_max_level(heal: bool) -> u8 {
+    if heal { 3 } else { 2 }
+}
+
+/// Ready the caster's selected Energy Flow unit and, on Energy Steal (`heal == true`),
+/// heal one wound and record it in `units_healed_this_turn`.
+pub(super) fn ready_caster_unit_for_energy_flow(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_idx: usize,
+    heal: bool,
+) {
+    let player = &mut state.players[player_idx];
+    if let Some(unit) = player.units.get_mut(unit_idx) {
+        unit.state = UnitState::Ready;
+        if heal && unit.heal_one_wound() {
+            let iid = unit.instance_id.clone();
+            if !player.units_healed_this_turn.contains(&iid) {
+                player.units_healed_this_turn.push(iid);
+            }
+        }
+    }
+}
+
+/// Collect active (non-eliminated) rival player indices in deterministic cyclic `turn_order`
+/// starting after `caster_idx`, reusing `cooperative_assault::round_order_participants`.
+/// Falls back to ascending `player_idx` for synthetic states whose `turn_order` omits players.
+fn active_rival_indices_in_turn_order(state: &GameState, caster_idx: usize) -> Vec<usize> {
+    let caster_id = &state.players[caster_idx].id;
+    let active_rival_ids: std::collections::BTreeSet<&mk_types::ids::PlayerId> =
+        crate::end_turn::active_players(state)
+            .map(|p| &p.id)
+            .filter(|id| *id != caster_id)
+            .collect();
+    if active_rival_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ordered = Vec::with_capacity(active_rival_ids.len());
+    let mut seen = std::collections::BTreeSet::new();
+
+    if let Some(caster_pos) = state.turn_order.iter().position(|id| id == caster_id) {
+        for idx in crate::cooperative_assault::round_order_participants(
+            state,
+            caster_pos + 1,
+            |id| active_rival_ids.contains(id),
+        ) {
+            if seen.insert(idx) {
+                ordered.push(idx);
+            }
+        }
+    }
+
+    for (idx, player) in state.players.iter().enumerate() {
+        if idx != caster_idx
+            && !player.flags.contains(PlayerFlags::ELIMINATED)
+            && seen.insert(idx)
+        {
+            ordered.push(idx);
+        }
+    }
+
+    ordered
+}
+
+/// Collect active (non-eliminated) rival players in deterministic cyclic `turn_order`
+/// starting after `caster_idx`. Falls back to ascending `player_idx` for synthetic states
+/// whose `turn_order` omits some or all players.
+pub(super) fn energy_flow_rival_order(
+    state: &GameState,
+    caster_idx: usize,
+) -> Vec<mk_types::ids::PlayerId> {
+    active_rival_indices_in_turn_order(state, caster_idx)
+        .into_iter()
+        .map(|idx| state.players[idx].id.clone())
+        .collect()
+}
+
+/// Advance through `remaining_rival_ids` to the next active rival holding at least one
+/// ready unit with `level <= max_level`, building `[Skip, ...eligible_units]` options.
+pub(super) fn next_energy_flow_rival_choice(
+    state: &GameState,
+    remaining_rival_ids: &[mk_types::ids::PlayerId],
+    max_level: u8,
+) -> Option<(Vec<CardEffect>, ChoiceResolution)> {
+    for (idx, rival_id) in remaining_rival_ids.iter().enumerate() {
+        let Some(rival) = state
+            .players
+            .iter()
+            .find(|p| &p.id == rival_id && !p.flags.contains(PlayerFlags::ELIMINATED))
+        else {
+            continue;
+        };
+        let eligible_unit_indices: Vec<usize> = rival
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.state == UnitState::Ready && u.level <= max_level)
+            .map(|(i, _)| i)
+            .collect();
+        if eligible_unit_indices.is_empty() {
+            continue;
+        }
+        let options = vec![CardEffect::Noop; 1 + eligible_unit_indices.len()];
+        let resolution = ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id.clone(),
+            eligible_unit_indices,
+            remaining_rival_ids: remaining_rival_ids[idx + 1..].to_vec(),
+            max_level,
+        };
+        return Some((options, resolution));
+    }
+    None
 }
 
 /// Basic colors Mana Bolt can be paid with right now, filtered by `is_payable`.
@@ -136,21 +247,164 @@ pub(super) fn attack_element_to_element(ae: AttackElement) -> Element {
     }
 }
 
+/// Return the crystal colors granted when discarding `def`:
+/// - `[]` for all Artifacts (including colored Rings) and colorless cards (4-color choice)
+/// - `[c]` for single-color cards (immediate gain)
+/// - `[c1, c2]` for UE dual-color AAs (2-color choice)
+pub(super) fn discard_crystal_colors(
+    def: &mk_data::cards::CardDefinition,
+) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    if def.card_type == DeedCardType::Artifact {
+        arrayvec::ArrayVec::new()
+    } else {
+        mk_data::cards::card_colors(def.id)
+    }
+}
+
+/// Crystal choice options for the supplied basic colors in order.
+pub(super) fn crystal_choice_options(colors: &[BasicManaColor]) -> Vec<CardEffect> {
+    colors
+        .iter()
+        .map(|&color| CardEffect::GainCrystal { color: Some(color) })
+        .collect()
+}
+
+/// 4-color crystal choice options in canonical `ALL_BASIC_MANA_COLORS` order.
+pub(super) fn four_color_crystal_options() -> Vec<CardEffect> {
+    crystal_choice_options(&ALL_BASIC_MANA_COLORS)
+}
+
+fn non_wound_hand_cards(player: &PlayerState) -> Vec<CardId> {
+    player
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .cloned()
+        .collect()
+}
+
+fn active_savage_harvesting_info(
+    state: &GameState,
+    player_idx: usize,
+) -> Option<(bool, Option<CardId>)> {
+    let player_id = &state.players[player_idx].id;
+    let mut has_unlimited = false;
+    let mut has_limited = false;
+    let mut source_card_id = None;
+    for modifier in &state.active_modifiers {
+        if !crate::modifiers::modifier_applies_to_player(modifier, player_id) {
+            continue;
+        }
+        if let ModifierEffect::SavageHarvesting { remaining } = modifier.effect {
+            if source_card_id.is_none() {
+                if let ModifierSource::Card { ref card_id, .. } = modifier.source {
+                    source_card_id = Some(card_id.clone());
+                }
+            }
+            match remaining {
+                None => has_unlimited = true,
+                Some(n) if n > 0 => has_limited = true,
+                Some(_) => {}
+            }
+        }
+    }
+    if !has_unlimited && !has_limited {
+        return None;
+    }
+    // Only consume a limited Basic charge when no unlimited Powered charge covers this turn.
+    Some((!has_unlimited, source_card_id))
+}
+
+/// Decrement (or remove at 1) the first remaining finite `SavageHarvesting` charge for `player_idx`.
+pub(super) fn consume_one_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    let player_id = state.players[player_idx].id.clone();
+    let Some(pos) = state.active_modifiers.iter().position(|modifier| {
+        crate::modifiers::modifier_applies_to_player(modifier, &player_id)
+            && matches!(
+                modifier.effect,
+                ModifierEffect::SavageHarvesting { remaining: Some(n) } if n > 0
+            )
+    }) else {
+        return;
+    };
+    if let ModifierEffect::SavageHarvesting {
+        remaining: Some(ref mut n),
+    } = state.active_modifiers[pos].effect
+    {
+        if *n <= 1 {
+            state.active_modifiers.remove(pos);
+        } else {
+            *n -= 1;
+        }
+    }
+}
+
+/// Trigger Savage Harvesting after a normal hex move succeeds.
+/// Defers behind an active blocking pending (e.g. `ChallengeRampagingSelection`) rather than
+/// overwriting it. When moving into a rival-owned Keep or Mage Tower initiates PvP combat,
+/// `immediate_blocking_pending_player_idx` lets the aggressor resolve `DiscardForCrystalSelect`
+/// before `DefenderAttendance` proceeds.
+pub(crate) fn trigger_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    let Some((consume_savage_harvesting, source_card_id)) =
+        active_savage_harvesting_info(state, player_idx)
+    else {
+        return;
+    };
+    let eligible_card_ids = non_wound_hand_cards(&state.players[player_idx]);
+    if eligible_card_ids.is_empty() {
+        return;
+    }
+    if state.players[player_idx].pending.active.is_some() {
+        let deferred = &mut state.players[player_idx].pending.deferred;
+        if !deferred
+            .iter()
+            .any(|d| matches!(d, DeferredPending::SavageHarvesting))
+            && !deferred.is_full()
+        {
+            deferred.push(DeferredPending::SavageHarvesting);
+        }
+        return;
+    }
+    let options = vec![CardEffect::Noop; eligible_card_ids.len() + 1];
+    state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: source_card_id,
+        skill_id: None,
+        unit_instance_id: None,
+        options,
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::DiscardForCrystalSelect {
+            eligible_card_ids,
+            optional: true,
+            consume_savage_harvesting,
+        },
+    }));
+}
+
+/// Promote a deferred `SavageHarvesting` trigger once `ChallengeRampagingSelection` finishes.
+pub(crate) fn promote_deferred_savage_harvesting(state: &mut GameState, player_idx: usize) {
+    if state.players[player_idx].pending.active.is_some() {
+        return;
+    }
+    let Some(pos) = state.players[player_idx]
+        .pending
+        .deferred
+        .iter()
+        .position(|d| matches!(d, DeferredPending::SavageHarvesting))
+    else {
+        return;
+    };
+    state.players[player_idx].pending.deferred.remove(pos);
+    trigger_savage_harvesting(state, player_idx);
+}
+
 /// DiscardForCrystal: discard a non-wound card from hand to gain a crystal of card's color.
 pub(super) fn apply_discard_for_crystal(
     state: &mut GameState,
     player_idx: usize,
     optional: bool,
 ) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find non-wound cards in hand
-    let eligible: Vec<CardId> = player
-        .hand
-        .iter()
-        .filter(|c| c.as_str() != CARD_WOUND)
-        .cloned()
-        .collect();
+    let eligible = non_wound_hand_cards(&state.players[player_idx]);
 
     if eligible.is_empty() {
         // No eligible cards — skip (whether optional or not, nothing to discard)
@@ -182,17 +436,15 @@ pub(super) fn apply_discard_for_crystal(
                 .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
         }
         if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-            if let Some(basic) = def.color.to_basic_mana_color() {
-                crate::mana::gain_crystal(&mut state.players[player_idx], basic);
-            } else {
-                // Colorless artifact — need color choice
-                let crystal_options = vec![
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
-                    CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
-                ];
-                return ResolveResult::NeedsChoice(crystal_options);
+            let colors = discard_crystal_colors(&def);
+            match colors.as_slice() {
+                [only] => {
+                    crate::mana::gain_crystal(&mut state.players[player_idx], *only);
+                }
+                // Artifact (colorless or colored Ring) or colorless card — 4-color choice
+                [] => return ResolveResult::NeedsChoice(four_color_crystal_options()),
+                // Dual-color card — 2-color choice
+                multi => return ResolveResult::NeedsChoice(crystal_choice_options(multi)),
             }
         }
         return ResolveResult::Applied;
@@ -203,6 +455,7 @@ pub(super) fn apply_discard_for_crystal(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: card_ids,
             optional,
+            consume_savage_harvesting: false,
         },
     )
 }
@@ -437,14 +690,11 @@ pub(super) fn resolve_select_combat_enemy(
     undo: &mut Option<&mut crate::undo::UndoStack>,
 ) -> ResolveResult {
     if state.pvp_combat.is_some() {
-        let source_card_color = source_card_id
-            .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-            .map(|def| def.color);
         let eligible_ids = crate::pvp::pvp_select_enemy_eligible_ids(
             state,
             player_idx,
             template,
-            source_card_color,
+            source_card_id.map(CardId::as_str),
             None,
         );
         return match eligible_ids.len() {
@@ -462,6 +712,8 @@ pub(super) fn resolve_select_combat_enemy(
                 .is_err()
                 {
                     ResolveResult::Skipped
+                } else if state.players[player_idx].pending.has_active() {
+                    ResolveResult::PendingSet
                 } else {
                     ResolveResult::Applied
                 }
@@ -490,10 +742,11 @@ pub(super) fn resolve_select_combat_enemy(
         1 => {
             // Auto-resolve with the single eligible enemy
             let uid: Option<mk_types::ids::UnitInstanceId> = None;
-            if crate::select_enemy::apply_select_enemy_effects(
+            if crate::select_enemy::apply_select_enemy_effects_with_card(
                 state,
                 player_idx,
                 &uid,
+                source_card_id,
                 &eligible_ids[0],
                 template,
                 undo.as_deref_mut(),
@@ -502,7 +755,11 @@ pub(super) fn resolve_select_combat_enemy(
             {
                 return ResolveResult::Skipped;
             }
-            ResolveResult::Applied
+            if state.players[player_idx].pending.has_active() {
+                ResolveResult::PendingSet
+            } else {
+                ResolveResult::Applied
+            }
         }
         _ => {
             // Multiple eligible — need player to choose
@@ -519,8 +776,11 @@ pub(super) fn resolve_select_combat_enemy(
 // Spell resolvers (Batch 3)
 // =============================================================================
 
-/// Mana Meltdown basic (solo): no opponents → skip.
-/// Mana Radiance powered (solo): choose color → take wounds = crystals of that color → gain 2 crystals.
+/// Mana Meltdown basic: each active rival loses 1 random crystal (weighted by token count)
+/// or takes 1 Wound if they have 0 crystals; caster may gain 1 crystal lost this way
+/// (auto-gained when only 1 distinct color was lost; prompted `[lost..., Skip]` when 2+).
+/// Mana Radiance powered: choose any basic color; every active player (including caster)
+/// takes 1 Wound per crystal of that color owned before gain, then caster gains 2 crystals.
 pub(super) fn apply_mana_meltdown(
     state: &mut GameState,
     player_idx: usize,
@@ -528,54 +788,73 @@ pub(super) fn apply_mana_meltdown(
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     if !powered {
-        // Basic (Mana Meltdown): steal 1 crystal of each color from each active opponent
         if crate::end_turn::active_player_count(state) <= 1 {
             return ResolveResult::Skipped;
         }
-        let mut gained = Crystals::default();
-        // Collect opponent indices (avoid borrowing state.players mutably during iteration)
-        let opponent_indices: Vec<usize> = (0..state.players.len())
-            .filter(|&i| {
-                i != player_idx
-                    && !state.players[i].flags.contains(PlayerFlags::ELIMINATED)
-            })
-            .collect();
-        for &opp_idx in &opponent_indices {
-            let opp = &mut state.players[opp_idx];
+        let rival_indices = active_rival_indices_in_turn_order(state, player_idx);
+        if rival_indices.is_empty() {
+            return ResolveResult::Skipped;
+        }
+
+        let mut lost_flags = [false; 4];
+        for opp_idx in rival_indices {
+            let mut tokens = Vec::new();
             for color in ALL_BASIC_MANA_COLORS {
-                if crystal_count(&opp.crystals, color) > 0 {
-                    decrement_crystal(&mut opp.crystals, color);
-                    increment_crystal(&mut gained, color);
+                let count = crystal_count(&state.players[opp_idx].crystals, color);
+                for _ in 0..count {
+                    tokens.push(color);
                 }
             }
-        }
-        // Caster gains the stolen crystals (capped)
-        let caster = &mut state.players[player_idx];
-        for color in ALL_BASIC_MANA_COLORS {
-            for _ in 0..crystal_count(&gained, color) {
-                if crystal_count(&caster.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-                    increment_crystal(&mut caster.crystals, color);
+            if tokens.is_empty() {
+                super::apply_non_enemy_spell_wound(state, opp_idx, 1, true, undo.as_deref_mut());
+                continue;
+            }
+            let first = tokens[0];
+            let lost_color = if tokens.iter().all(|&c| c == first) {
+                first
+            } else {
+                let picked_idx = state
+                    .rng
+                    .random_index(tokens.len())
+                    .expect("non-empty crystal token list has valid random index");
+                if let Some(stack) = undo.as_mut() {
+                    stack.set_checkpoint();
                 }
+                tokens[picked_idx]
+            };
+            decrement_crystal(&mut state.players[opp_idx].crystals, lost_color);
+            if let Some(slot) = ALL_BASIC_MANA_COLORS.iter().position(|&c| c == lost_color) {
+                lost_flags[slot] = true;
             }
         }
-        let any_gained = gained.red > 0 || gained.blue > 0 || gained.green > 0 || gained.white > 0;
-        return if any_gained { ResolveResult::Applied } else { ResolveResult::Skipped };
+
+        let lost_colors: Vec<BasicManaColor> = ALL_BASIC_MANA_COLORS
+            .into_iter()
+            .zip(lost_flags)
+            .filter_map(|(color, lost)| lost.then_some(color))
+            .collect();
+
+        return match lost_colors.len() {
+            0 => ResolveResult::Applied,
+            1 => {
+                gain_crystal_color(state, player_idx, lost_colors[0]);
+                ResolveResult::Applied
+            }
+            _ => {
+                let options = vec![CardEffect::Noop; lost_colors.len() + 1];
+                ResolveResult::NeedsChoiceWith(
+                    options,
+                    ChoiceResolution::ManaMeltdownGainCrystal {
+                        lost_colors,
+                        optional: true,
+                    },
+                )
+            }
+        };
     }
-    // Powered (Mana Radiance): choose crystal color
-    let player = &state.players[player_idx];
-    let mut available_colors = Vec::new();
-    if player.crystals.red > 0 {
-        available_colors.push(BasicManaColor::Red);
-    }
-    if player.crystals.blue > 0 {
-        available_colors.push(BasicManaColor::Blue);
-    }
-    if player.crystals.green > 0 {
-        available_colors.push(BasicManaColor::Green);
-    }
-    if player.crystals.white > 0 {
-        available_colors.push(BasicManaColor::White);
-    }
+
+    // Powered (Mana Radiance): always offer all 4 basic mana colors regardless of ownership.
+    let available_colors = ALL_BASIC_MANA_COLORS.to_vec();
     resolve_eligible_noop_choice(
         available_colors,
         |color| {
@@ -586,66 +865,358 @@ pub(super) fn apply_mana_meltdown(
     )
 }
 
-/// Execute Mana Radiance: take wounds = crystals of chosen color, gain 2 crystals of that color.
+/// Execute Mana Radiance: every active player (including caster and teammates) takes
+/// wounds equal to their crystals of `color` owned before the caster gains 2 crystals
+/// of `color` (overflowing to mana tokens at cap 3).
 pub(super) fn resolve_mana_radiance(
     state: &mut GameState,
     player_idx: usize,
     color: BasicManaColor,
-    undo: Option<&mut UndoStack>,
+    mut undo: Option<&mut UndoStack>,
 ) {
-    let count = {
-        let player = &mut state.players[player_idx];
-        let count = u32::from(crystal_count(&player.crystals, color));
-        super::add_wounds_to_hand(player, count);
-        player.wounds_received_this_turn.hand += count;
-        for _ in 0..2 {
-            if crystal_count(&player.crystals, color) < MAX_CRYSTALS_PER_COLOR {
-                increment_crystal(&mut player.crystals, color);
-            }
+    let mut active_indices = Vec::with_capacity(state.players.len());
+    if !state.players[player_idx].flags.contains(PlayerFlags::ELIMINATED) {
+        active_indices.push(player_idx);
+    }
+    active_indices.extend(active_rival_indices_in_turn_order(state, player_idx));
+    let wound_counts: Vec<(usize, u32)> = active_indices
+        .into_iter()
+        .map(|idx| (idx, u32::from(crystal_count(&state.players[idx].crystals, color))))
+        .collect();
+    for (idx, count) in wound_counts {
+        if count > 0 {
+            super::apply_non_enemy_spell_wound(state, idx, count, true, undo.as_deref_mut());
         }
-        count
-    };
-    super::advanced_actions::process_rush_of_adrenaline_on_wound(state, player_idx, count, undo);
+    }
+    gain_crystal_color(state, player_idx, color);
+    gain_crystal_color(state, player_idx, color);
 }
 
-/// Mind Read basic/powered: choose color → gain crystal.
+/// Mind Read / Mind Steal: choose a basic mana color (all 4 always offered;
+/// crystals at cap 3 overflow to mana tokens per Rulebook p.6).
 ///
-/// In multiplayer, the basic reveals opponents' hands (informational) and powered
-/// forces each opponent to discard a non-wound. For RL training, the crystal gain
-/// is the meaningful mechanical effect; hand reveals/forced discard are simplified
-/// to just the crystal gain in the current implementation.
+/// In multiplayer, each other active player in cyclic turn order discards a
+/// matching-color Spell or Action card from hand (auto-discarding when only 1
+/// distinct `CardId` matches) or emits `GameEvent::HandRevealed` when holding none.
+/// When `powered` (Mind Steal), the caster may permanently steal one discarded
+/// Action card (never a Spell) into hand.
 pub(super) fn apply_mind_read(
-    state: &mut GameState,
-    player_idx: usize,
-    _powered: bool,
+    _state: &mut GameState,
+    _player_idx: usize,
+    powered: bool,
 ) -> ResolveResult {
-    // Both basic and powered: gain a crystal of chosen color
-    let player = &state.players[player_idx];
-    let eligible = eligible_crystal_gain_colors(
-        &player.crystals,
-        CrystalGainEligibility::AnyBelowMaximum,
-    );
-
-    resolve_eligible_noop_choice(
-        eligible,
-        |color| {
-            apply_gain_crystal_color(state, player_idx, color);
-            ResolveResult::Applied
+    let eligible_colors = ALL_BASIC_MANA_COLORS.to_vec();
+    let options = vec![CardEffect::Noop; eligible_colors.len()];
+    ResolveResult::NeedsChoiceWith(
+        options,
+        ChoiceResolution::MindReadColorSelect {
+            eligible_colors,
+            powered,
         },
-        |eligible_colors| ChoiceResolution::MindReadColorSelect { eligible_colors },
     )
 }
 
+fn active_rival_indices_after(state: &GameState, caster_idx: usize) -> Vec<usize> {
+    let caster_id = &state.players[caster_idx].id;
+    let len = state.turn_order.len();
+    let Some(start_pos) = state.turn_order.iter().position(|id| id == caster_id) else {
+        return Vec::new();
+    };
+    let mut rivals = Vec::new();
+    for offset in 1..len {
+        let id = &state.turn_order[(start_pos + offset) % len];
+        if let Some(rival_idx) = state.players.iter().position(|p| p.id == *id) {
+            if rival_idx != caster_idx
+                && !state.players[rival_idx]
+                    .flags
+                    .contains(PlayerFlags::ELIMINATED)
+            {
+                rivals.push(rival_idx);
+            }
+        }
+    }
+    rivals
+}
+
+struct MindReadContext {
+    caster_idx: usize,
+    color: BasicManaColor,
+    powered: bool,
+    remaining_rival_indices: Vec<usize>,
+    discarded_action_cards: Vec<(usize, CardId)>,
+    caster_source_card_id: Option<CardId>,
+    caster_continuation: Vec<mk_types::pending::ContinuationEntry>,
+}
+
+fn advance_mind_read_rivals(
+    state: &mut GameState,
+    mut ctx: MindReadContext,
+    undo: Option<&mut UndoStack>,
+) {
+    while !ctx.remaining_rival_indices.is_empty() {
+        let rival_idx = ctx.remaining_rival_indices.remove(0);
+        let matching = super::card_queries::eligible_hand_card_indices(
+            &state.players[rival_idx].hand,
+            |card_id| super::card_queries::is_spell_or_action_of_color(card_id, ctx.color),
+        );
+
+        if matching.is_empty() {
+            let player_id = state.players[rival_idx].id.clone();
+            let cards = state.players[rival_idx].hand.clone();
+            state
+                .event_buffer
+                .push(mk_types::events::GameEvent::HandRevealed { player_id, cards });
+            continue;
+        }
+
+        let first_card = &state.players[rival_idx].hand[matching[0]];
+        let has_multiple_distinct = matching
+            .iter()
+            .any(|&idx| &state.players[rival_idx].hand[idx] != first_card);
+
+        if !has_multiple_distinct {
+            let card_id = state.players[rival_idx].hand.remove(matching[0]);
+            state.players[rival_idx].discard.push(card_id.clone());
+            let public_source = crate::public_choice_event::public_card_source(
+                state,
+                ctx.caster_source_card_id.as_ref(),
+            );
+            let card_label = crate::choice_description::card_display_name(&card_id);
+            state
+                .event_buffer
+                .push(mk_types::events::GameEvent::ChoiceResolved {
+                    player_id: state.players[rival_idx].id.clone(),
+                    choice_index: 0,
+                    card_id: public_source,
+                    skill_id: None,
+                    chosen_description: Some(format!("Discard {card_label}")),
+                });
+            if ctx.powered && super::card_queries::is_action_card(&card_id) {
+                ctx.discarded_action_cards.push((rival_idx, card_id));
+            }
+            continue;
+        }
+
+        let option_count = matching.len();
+        state.players[rival_idx].pending.stash_turn_start_pending();
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: ctx.caster_source_card_id.clone(),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop; option_count],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::MindReadRivalDiscard {
+                caster_idx: ctx.caster_idx,
+                color: ctx.color,
+                powered: ctx.powered,
+                eligible_hand_indices: matching,
+                remaining_rival_indices: ctx.remaining_rival_indices,
+                discarded_action_cards: ctx.discarded_action_cards,
+                caster_source_card_id: ctx.caster_source_card_id,
+                caster_continuation: ctx.caster_continuation,
+            },
+        }));
+        return;
+    }
+
+    if ctx.powered && !ctx.discarded_action_cards.is_empty() {
+        let option_count = 1 + ctx.discarded_action_cards.len();
+        state.players[ctx.caster_idx].pending.active =
+            Some(ActivePending::Choice(PendingChoice {
+                card_id: ctx.caster_source_card_id,
+                skill_id: None,
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop; option_count],
+                continuation: ctx.caster_continuation,
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::MindStealSelect {
+                    discarded_action_cards: ctx.discarded_action_cards,
+                },
+            }));
+    } else {
+        resume_continuation(
+            state,
+            ctx.caster_idx,
+            ctx.caster_source_card_id,
+            ctx.caster_continuation,
+            undo,
+        );
+        super::choice_resolution::restore_choice_interrupted_turn_start_pending(
+            state,
+            ctx.caster_idx,
+        );
+    }
+}
+
+pub(super) fn resolve_mind_read_color_choice(
+    state: &mut GameState,
+    caster_idx: usize,
+    choice_index: usize,
+    eligible_colors: &[BasicManaColor],
+    powered: bool,
+    choice: PendingChoice,
+    mut undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    let Some(&color) = eligible_colors.get(choice_index) else {
+        state.players[caster_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    };
+
+    apply_gain_crystal_color(state, caster_idx, color);
+
+    let remaining_rival_indices = active_rival_indices_after(state, caster_idx);
+    if !remaining_rival_indices.is_empty() {
+        if let Some(u) = undo.as_deref_mut() {
+            u.set_checkpoint();
+        }
+    }
+
+    advance_mind_read_rivals(
+        state,
+        MindReadContext {
+            caster_idx,
+            color,
+            powered,
+            remaining_rival_indices,
+            discarded_action_cards: Vec::new(),
+            caster_source_card_id: choice.card_id,
+            caster_continuation: choice.continuation,
+        },
+        undo,
+    );
+    Ok(())
+}
+
+pub(super) fn resolve_mind_read_rival_discard_choice(
+    state: &mut GameState,
+    rival_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    let ChoiceResolution::MindReadRivalDiscard {
+        caster_idx,
+        color,
+        powered,
+        eligible_hand_indices,
+        remaining_rival_indices,
+        mut discarded_action_cards,
+        caster_source_card_id,
+        caster_continuation,
+    } = choice.resolution.clone()
+    else {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "expected MindReadRivalDiscard resolution".into(),
+        ));
+    };
+
+    let Some(&hand_idx) = eligible_hand_indices.get(choice_index) else {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    };
+    let Some(card) = state.players[rival_idx].hand.get(hand_idx) else {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "MindReadRivalDiscard hand index out of bounds".into(),
+        ));
+    };
+    if !super::card_queries::is_spell_or_action_of_color(card, color) {
+        state.players[rival_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InternalError(
+            "MindReadRivalDiscard hand index no longer matches required color".into(),
+        ));
+    }
+
+    let card_id = state.players[rival_idx].hand.remove(hand_idx);
+    state.players[rival_idx].discard.push(card_id.clone());
+    if powered && super::card_queries::is_action_card(&card_id) {
+        discarded_action_cards.push((rival_idx, card_id));
+    }
+
+    super::choice_resolution::restore_choice_interrupted_turn_start_pending(state, rival_idx);
+
+    advance_mind_read_rivals(
+        state,
+        MindReadContext {
+            caster_idx,
+            color,
+            powered,
+            remaining_rival_indices,
+            discarded_action_cards,
+            caster_source_card_id,
+            caster_continuation,
+        },
+        undo,
+    );
+    Ok(())
+}
+
+pub(super) fn resolve_mind_steal_select_choice(
+    state: &mut GameState,
+    caster_idx: usize,
+    choice_index: usize,
+    discarded_action_cards: &[(usize, CardId)],
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<(), ResolveChoiceError> {
+    if choice_index > discarded_action_cards.len() {
+        state.players[caster_idx].pending.active = Some(ActivePending::Choice(choice));
+        return Err(ResolveChoiceError::InvalidChoiceIndex);
+    }
+
+    if choice_index > 0 {
+        let (source_rival_idx, card_id) = &discarded_action_cards[choice_index - 1];
+        if let Some(pos) = state.players[*source_rival_idx]
+            .discard
+            .iter()
+            .rposition(|c| c == card_id)
+        {
+            let stolen = state.players[*source_rival_idx].discard.remove(pos);
+            state.players[caster_idx].hand.push(stolen);
+        }
+    }
+
+    resume_continuation(
+        state,
+        caster_idx,
+        choice.card_id,
+        choice.continuation,
+        undo,
+    );
+    super::choice_resolution::restore_choice_interrupted_turn_start_pending(state, caster_idx);
+    Ok(())
+}
+
 /// Free Recruit (Call to Glory / Banner of Command powered): recruit any unit from offer for free.
+/// If at Command limit, first prompt the player to disband an eligible non-Bonds unit whose
+/// removal actually opens a command slot.
 pub(super) fn apply_free_recruit(
     state: &mut GameState,
     player_idx: usize,
 ) -> ResolveResult {
-    // Find eligible units (exclude restricted_from_free_recruit, check command limit)
     let player = &state.players[player_idx];
     let command_slots = crate::commerce::player_command_slots(player);
     let has_room = player.units.len() < command_slots;
-    let eligible_indices = free_recruit_unit_indices(&state.offers.units, has_room);
+    if !has_room {
+        if free_recruit_unit_indices(&state.offers.units, true).is_empty() {
+            return ResolveResult::Skipped;
+        }
+        let disbandable = crate::commerce::disbandable_unit_indices_for_free_recruit(player);
+        if disbandable.is_empty() {
+            return ResolveResult::Skipped;
+        }
+        let options = vec![CardEffect::Noop; disbandable.len()];
+        return ResolveResult::NeedsChoiceWith(
+            options,
+            ChoiceResolution::FreeRecruitDisband {
+                eligible_unit_indices: disbandable,
+            },
+        );
+    }
+
+    let eligible_indices = free_recruit_unit_indices(&state.offers.units, true);
     resolve_eligible_noop_choice(
         eligible_indices,
         |offer_index| {
@@ -682,6 +1253,9 @@ pub(super) fn execute_free_recruit(
         used_ability_indices: Vec::new(),
         mana_token: None,
     });
+    state.players[player_idx]
+        .units_recruited_this_turn
+        .push(inst_id.clone());
     crate::commerce::maybe_bind_overflow_to_bonds_slot(&mut state.players[player_idx], inst_id);
     state.players[player_idx]
         .flags
@@ -691,43 +1265,67 @@ pub(super) fn execute_free_recruit(
     crate::action_pipeline::apply_recruitment_bonuses(state, player_idx);
 }
 
+#[derive(Clone, Copy)]
+struct SkipEnemyAttackConfig {
+    source_card_id: &'static str,
+    modifier_id: &'static str,
+    max_targets: Option<u32>,
+    scale_move_cost: bool,
+}
+
+const WINGS_OF_NIGHT_CONFIG: SkipEnemyAttackConfig = SkipEnemyAttackConfig {
+    source_card_id: CARD_WINGS_OF_WIND,
+    modifier_id: "wings_night",
+    max_targets: None,
+    scale_move_cost: true,
+};
+
+const BANNER_OF_FEAR_MAX_TARGETS: u32 = 3;
+
+const BANNER_OF_FEAR_CONFIG: SkipEnemyAttackConfig = SkipEnemyAttackConfig {
+    source_card_id: CARD_BANNER_OF_FEAR,
+    modifier_id: "banner_fear_powered",
+    max_targets: Some(BANNER_OF_FEAR_MAX_TARGETS),
+    scale_move_cost: false,
+};
+
+/// Return true if every attack of `enemy` is already prevented (blocked or cancelled).
+fn enemy_all_attacks_prevented(enemy: &CombatEnemy) -> bool {
+    let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
+        return false;
+    };
+    let count = mk_data::enemies::attack_count(def);
+    count == 0
+        || (0..count).all(|idx| crate::combat_resolution::attack_is_prevented(enemy, idx))
+}
+
 /// Find active, visible, non-arcane-immune enemies assigned to `player_idx`
-/// (or non-prevented contributing opponent units in PvP `Block`) not yet targeted by Wings of Night.
-pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usize) -> Vec<String> {
+/// (or non-prevented contributing opponent units in PvP `Block`) whose attacks
+/// have not already been skipped or cancelled/blocked.
+pub(crate) fn skip_enemy_attack_eligible_enemies(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<String> {
     if state.pvp_combat.is_some() {
         return crate::pvp::pvp_preventable_contributing_unit_ids(state, player_idx);
     }
     let Some(combat) = state.combat.as_ref() else {
         return Vec::new();
     };
-    let player_id = state.players[player_idx].id.as_str();
-
-    let already_targeted: Vec<&str> = state
-        .active_modifiers
-        .iter()
-        .filter(|m| {
-            matches!(&m.effect, ModifierEffect::EnemySkipAttack)
-                && matches!(
-                    &m.source,
-                    ModifierSource::Card { card_id, .. } if card_id.as_str() == CARD_WINGS_OF_WIND
-                )
-        })
-        .filter_map(|m| {
-            if let ModifierScope::OneEnemy { enemy_id } = &m.scope {
-                Some(enemy_id.as_str())
-            } else {
-                None
-            }
-        })
-        .collect();
+    let player_id = &state.players[player_idx].id;
 
     combat
         .enemies
         .iter()
         .filter(|e| {
             is_spell_targetable_enemy(e)
-                && crate::combat_resolution::player_faces_enemy(combat, player_id, e)
-                && !already_targeted.contains(&e.instance_id.as_str())
+                && crate::combat_resolution::can_attack_player(
+                    combat,
+                    e,
+                    player_id,
+                    &state.active_modifiers,
+                )
+                && !enemy_all_attacks_prevented(e)
         })
         .map(|e| e.instance_id.to_string())
         .collect()
@@ -735,48 +1333,68 @@ pub(crate) fn wings_of_night_eligible_enemies(state: &GameState, player_idx: usi
 
 /// Wings of Night: iterative enemy targeting (skip attack for scaling move cost).
 pub(super) fn apply_wings_of_night(state: &mut GameState, player_idx: usize) -> ResolveResult {
-    resolve_wings_of_night_step(state, player_idx, 0)
+    resolve_skip_enemy_attack_step(state, player_idx, 0, WINGS_OF_NIGHT_CONFIG)
 }
 
-/// Wings of Night step: find eligible enemies, present choice with "Done" option.
-fn resolve_wings_of_night_step(
+/// Banner of Fear (powered): iterative enemy targeting (skip up to 3 attacks, 0 move cost).
+pub(super) fn apply_banner_of_fear_powered(
+    state: &mut GameState,
+    player_idx: usize,
+) -> ResolveResult {
+    resolve_skip_enemy_attack_step(state, player_idx, 0, BANNER_OF_FEAR_CONFIG)
+}
+
+/// Shared iterative step for Wings of Night and Banner of Fear (powered).
+fn resolve_skip_enemy_attack_step(
     state: &mut GameState,
     player_idx: usize,
     targets_so_far: u32,
+    config: SkipEnemyAttackConfig,
 ) -> ResolveResult {
     if state.combat.is_none() && state.pvp_combat.is_none() {
         return ResolveResult::Skipped;
     }
 
-    // Move cost for the next target: 0, 1, 2, 3, ...
-    let move_cost = targets_so_far;
-    let player = &state.players[player_idx];
-    if targets_so_far > 0 && player.move_points < move_cost {
-        return ResolveResult::Applied; // Can't afford more targets
+    if config.max_targets.is_some_and(|max| targets_so_far >= max) {
+        return ResolveResult::Applied;
     }
 
-    let eligible_enemy_ids = wings_of_night_eligible_enemies(state, player_idx);
+    // Move cost for the next target: 0, 1, 2, 3, ... when `scale_move_cost` is set.
+    if config.scale_move_cost
+        && targets_so_far > 0
+        && state.players[player_idx].move_points < targets_so_far
+    {
+        return ResolveResult::Applied;
+    }
+
+    let eligible_enemy_ids = skip_enemy_attack_eligible_enemies(state, player_idx);
 
     if eligible_enemy_ids.is_empty() {
-        return ResolveResult::Applied; // No more valid targets
+        return ResolveResult::Applied;
     }
 
-    // Build options: "Done" (if targets_so_far > 0) + one per eligible enemy
-    let mut options = Vec::new();
+    // Build options: "Done" (if targets_so_far > 0) + one per eligible enemy.
+    let mut options =
+        Vec::with_capacity(eligible_enemy_ids.len() + usize::from(targets_so_far > 0));
     if targets_so_far > 0 {
         options.push(CardEffect::Noop); // "Done"
     }
-    for _ in &eligible_enemy_ids {
-        options.push(CardEffect::Noop);
-    }
+    options.resize(options.len() + eligible_enemy_ids.len(), CardEffect::Noop);
 
-    ResolveResult::NeedsChoiceWith(
-        options,
+    let resolution = if let Some(max_targets) = config.max_targets {
+        ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            max_targets,
+        }
+    } else {
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
-        },
-    )
+        }
+    };
+
+    ResolveResult::NeedsChoiceWith(options, resolution)
 }
 
 /// Resume a saved Wings of Night target selection (or "Done").
@@ -789,20 +1407,66 @@ pub(super) fn resolve_wings_of_night_choice(
     choice: PendingChoice,
     undo: Option<&mut UndoStack>,
 ) -> Result<Option<PendingChoice>, ResolveChoiceError> {
-    let ChoiceResolution::WingsOfNightTarget {
-        ref eligible_enemy_ids,
-        targets_so_far,
-    } = choice.resolution
-    else {
+    if !matches!(choice.resolution, ChoiceResolution::WingsOfNightTarget { .. }) {
         return Err(ResolveChoiceError::InternalError(
             "unexpected Wings of Night choice".to_string(),
         ));
+    }
+    resolve_skip_enemy_attack_choice(state, player_idx, choice_index, choice, undo)
+}
+
+/// Resume a saved Banner of Fear (powered) target selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_banner_of_fear_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    if !matches!(choice.resolution, ChoiceResolution::BannerOfFearTarget { .. }) {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Banner of Fear choice".to_string(),
+        ));
+    }
+    resolve_skip_enemy_attack_choice(state, player_idx, choice_index, choice, undo)
+}
+
+fn resolve_skip_enemy_attack_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let (eligible_enemy_ids, targets_so_far, config) = match &choice.resolution {
+        ChoiceResolution::WingsOfNightTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+        } => (eligible_enemy_ids, *targets_so_far, WINGS_OF_NIGHT_CONFIG),
+        ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            max_targets,
+        } => (
+            eligible_enemy_ids,
+            *targets_so_far,
+            SkipEnemyAttackConfig {
+                max_targets: Some(*max_targets),
+                ..BANNER_OF_FEAR_CONFIG
+            },
+        ),
+        _ => {
+            return Err(ResolveChoiceError::InternalError(
+                "unexpected skip-enemy-attack choice".to_string(),
+            ));
+        }
     };
 
-    // Check if "Done" was selected (index 0 when targets_so_far > 0)
-    let done_offset = if targets_so_far > 0 { 1 } else { 0 };
+    // Check if "Done" was selected (index 0 when targets_so_far > 0).
+    let done_offset = usize::from(targets_so_far > 0);
     if targets_so_far > 0 && choice_index == 0 {
-        // Done — stop targeting
         resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
         return Ok(None);
     }
@@ -812,13 +1476,13 @@ pub(super) fn resolve_wings_of_night_choice(
     };
 
     let source_card_id = choice.card_id;
-    // Deduct move cost
-    let move_cost = targets_so_far;
-    if move_cost > 0 {
-        state.players[player_idx].move_points =
-            state.players[player_idx].move_points.saturating_sub(move_cost);
+    // Deduct scaling move cost when applicable.
+    if config.scale_move_cost && targets_so_far > 0 {
+        state.players[player_idx].move_points = state.players[player_idx]
+            .move_points
+            .saturating_sub(targets_so_far);
     }
-    // Apply skip attack (PvP deducts contributing unit; PvE pushes EnemySkipAttack modifier)
+    // Apply skip attack (PvP deducts contributing unit; PvE pushes EnemySkipAttack modifier).
     if state.pvp_combat.is_some() {
         crate::pvp::deduct_pvp_unit_contribution(
             state,
@@ -829,9 +1493,9 @@ pub(super) fn resolve_wings_of_night_choice(
         crate::modifiers::push_modifier(
             state,
             player_idx,
-            "wings_night",
+            config.modifier_id,
             ModifierSource::Card {
-                card_id: CardId::from(CARD_WINGS_OF_WIND),
+                card_id: CardId::from(config.source_card_id),
                 player_id,
             },
             ModifierDuration::Combat,
@@ -839,9 +1503,9 @@ pub(super) fn resolve_wings_of_night_choice(
             ModifierEffect::EnemySkipAttack,
         );
     }
-    // Continue to next target
+    // Continue to next target if under max_targets and eligible targets remain.
     let next_targets = targets_so_far + 1;
-    match resolve_wings_of_night_step(state, player_idx, next_targets) {
+    match resolve_skip_enemy_attack_step(state, player_idx, next_targets, config) {
         ResolveResult::NeedsChoiceWith(options, resolution) => {
             state.players[player_idx].pending.active =
                 Some(ActivePending::Choice(PendingChoice {
@@ -1293,6 +1957,132 @@ pub(super) fn resolve_ready_units_budget_choice(
         }
     } else {
         resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+    }
+    Ok(None)
+}
+
+/// Ready Units for Influence: iteratively ready spent units up to `max_level`
+/// by paying `cost_per_level * unit.level` Influence each.
+pub(super) fn apply_ready_units_for_influence(
+    state: &mut GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> ResolveResult {
+    resolve_ready_units_for_influence_step(state, player_idx, max_level, cost_per_level)
+}
+
+/// Ready Units for Influence step: always offers "Done" at index 0 even when only
+/// one spent unit is eligible, because readying costs Influence the player may wish to keep.
+fn resolve_ready_units_for_influence_step(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> ResolveResult {
+    let eligible = crate::unit_eligibility::eligible_spent_unit_indices_for_influence(
+        state,
+        player_idx,
+        max_level,
+        cost_per_level,
+    );
+
+    if eligible.is_empty() {
+        return ResolveResult::Applied;
+    }
+
+    // Index 0 is always "Done"; indices 1..=eligible.len() correspond to eligible units.
+    let options = vec![CardEffect::Noop; eligible.len() + 1];
+    ResolveResult::NeedsChoiceWith(
+        options,
+        ChoiceResolution::ReadyUnitsForInfluenceSelect {
+            eligible_unit_indices: eligible,
+            max_level,
+            cost_per_level,
+        },
+    )
+}
+
+/// Resume a saved Ready Units for Influence unit selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_ready_units_for_influence_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let ChoiceResolution::ReadyUnitsForInfluenceSelect {
+        ref eligible_unit_indices,
+        max_level,
+        cost_per_level,
+    } = choice.resolution
+    else {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Ready Units for Influence choice".to_string(),
+        ));
+    };
+
+    if choice_index == 0 {
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
+    }
+
+    let unit_idx_in_list = choice_index - 1;
+    let Some(&unit_idx) = eligible_unit_indices.get(unit_idx_in_list) else {
+        return Ok(Some(choice));
+    };
+
+    let (unit_level, is_spent) = {
+        let Some(unit) = state.players[player_idx].units.get(unit_idx) else {
+            return Err(ResolveChoiceError::InternalError(format!(
+                "ReadyUnitsForInfluenceSelect: unit index {unit_idx} out of bounds"
+            )));
+        };
+        (unit.level as u32, unit.state == UnitState::Spent)
+    };
+    if !is_spent {
+        return Err(ResolveChoiceError::InternalError(
+            "ReadyUnitsForInfluenceSelect: selected unit is not spent".to_string(),
+        ));
+    }
+
+    let cost = unit_level.saturating_mul(cost_per_level);
+    let Some(remaining_influence) = state.players[player_idx].influence_points.checked_sub(cost)
+    else {
+        return Err(ResolveChoiceError::InternalError(format!(
+            "ReadyUnitsForInfluenceSelect: insufficient influence ({} < {cost})",
+            state.players[player_idx].influence_points
+        )));
+    };
+
+    let source_card_id = choice.card_id;
+    state.players[player_idx].influence_points = remaining_influence;
+    state.players[player_idx].units[unit_idx].state = UnitState::Ready;
+
+    match resolve_ready_units_for_influence_step(state, player_idx, max_level, cost_per_level) {
+        ResolveResult::NeedsChoiceWith(options, resolution) => {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::Choice(PendingChoice {
+                    card_id: source_card_id,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: choice.continuation,
+                    movement_bonus_applied: false,
+                    resolution,
+                }));
+        }
+        _ => {
+            resume_continuation(
+                state,
+                player_idx,
+                source_card_id,
+                choice.continuation,
+                undo,
+            );
+        }
     }
     Ok(None)
 }

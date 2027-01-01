@@ -47,6 +47,7 @@ import { CircletOfProficiencyDecision } from "./Overlays/CircletOfProficiencyDec
 import { CrystalJoyReclaimDecision } from "./Overlays/CrystalJoyReclaimDecision";
 import { MeditationDecision } from "./Overlays/MeditationDecision";
 import { RestCompletionOverlay } from "./Overlays/RestCompletionOverlay";
+import { DiscardCardsForAttackDecision } from "./Overlays/DiscardCardsForAttackDecision";
 import { FreeExploreOverlay } from "./Overlays/FreeExploreOverlay";
 import { HexCostReductionOverlay } from "./Overlays/HexCostReductionOverlay";
 import { PursuitMoveChoiceOverlay } from "./Overlays/PursuitMoveChoiceOverlay";
@@ -510,6 +511,7 @@ export function GameView({
           <LongNightDecision />
           <ManaSearchReroll />
           <BannerProtectionDecision />
+          <DiscardCardsForAttackDecision />
           <ControlOverOffersDecision />
           <TrainingDecision />
           <BookOfWisdomDecision />

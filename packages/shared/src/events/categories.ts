@@ -19,7 +19,7 @@ export const EVENT_CATEGORY = {
   MOVEMENT: "movement",
   /** Combat phases, attacks, blocks, damage */
   COMBAT: "combat",
-  /** Card play, draw, discard, gain */
+  /** Card play, draw, discard, gain, reveal */
   CARDS: "cards",
   /** Mana dice, crystals, tokens */
   MANA: "mana",

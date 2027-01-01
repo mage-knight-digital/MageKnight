@@ -486,7 +486,7 @@ fn direct_movement_effects_and_space_bending_bypass_wall_surcharge() {
         assert_eq!(choice_b.players[0].move_points, 0, "Flight Choice B across walls costs 2");
     }
 
-    // 5a. Druidic Staff basic (discard white card) -> cost 1 across wall, not 2.
+    // 5a. Druidic Staff basic (discard white card) -> safe-space jump across wall at 0 move cost.
     {
         let (mut state, mut undo) = setup_flat_map(Hero::Arythea);
         state.map.walls.insert(HexEdge::new(origin, east));
@@ -503,13 +503,31 @@ fn direct_movement_effects_and_space_bending_bypass_wall_surcharge() {
                 card_id: CardId::from(CARD_DRUIDIC_STAFF),
             },
         );
-        if state.players[0].pending.has_active() {
+        // Resolve DiscardThenContinue if presented.
+        if matches!(
+            &state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::Choice(c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::DiscardThenContinue { .. })
+        ) {
             apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
         }
-        assert_eq!(move_cost_for(&state, &undo, east), Some(1));
+        let east_idx = match &state.players[0].pending.active {
+            Some(mk_types::pending::ActivePending::Choice(c)) => match &c.resolution {
+                mk_types::pending::ChoiceResolution::FlightDestination { options } => {
+                    let opt = options.iter().position(|o| o.coord == east).expect("east must be reachable");
+                    assert_eq!(options[opt].move_cost, 0);
+                    opt
+                }
+                other => panic!("expected FlightDestination, got {other:?}"),
+            },
+            other => panic!("expected FlightDestination pending, got {other:?}"),
+        };
+        apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: east_idx });
+        assert_eq!(state.players[0].position, Some(east));
+        assert_eq!(state.players[0].move_points, 0);
     }
 
-    // 5b. Druidic Staff powered (White+Blue) -> Plains -1 min 1, wall +0 => cost 1, not 2.
+    // 5b. Druidic Staff powered (White+Blue) -> safe-space jump across wall at 0 move cost, then 2 same-color crystals.
     {
         let (mut state, mut undo) = setup_flat_map(Hero::Arythea);
         state.map.walls.insert(HexEdge::new(origin, east));
@@ -524,13 +542,26 @@ fn direct_movement_effects_and_space_bending_bypass_wall_surcharge() {
                 mana_color: None,
             },
         );
-        // Option 0 = White+Blue (Move 4 + TerrainCost -1 min 1 + IgnoreWallCost + 2 crystals).
+        // Option 0 = White+Blue.
         apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
-        // Resolve the 2 crystal color choices.
-        while state.players[0].pending.has_active() {
-            apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
-        }
-        assert_eq!(move_cost_for(&state, &undo, east), Some(1));
+        let east_idx = match &state.players[0].pending.active {
+            Some(mk_types::pending::ActivePending::Choice(c)) => match &c.resolution {
+                mk_types::pending::ChoiceResolution::FlightDestination { options } => {
+                    let opt = options.iter().position(|o| o.coord == east).expect("east must be reachable");
+                    assert_eq!(options[opt].move_cost, 0);
+                    opt
+                }
+                other => panic!("expected FlightDestination, got {other:?}"),
+            },
+            other => panic!("expected FlightDestination pending, got {other:?}"),
+        };
+        apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: east_idx });
+        assert_eq!(state.players[0].position, Some(east));
+        assert_eq!(state.players[0].move_points, 0);
+        // Choose Red (option 0) -> 2 Red crystals.
+        apply(&mut state, &mut undo, LegalAction::ResolveChoice { choice_index: 0 });
+        assert_eq!(state.players[0].crystals.red, 2);
+        assert!(!state.players[0].pending.has_active());
     }
 
     // 6. Space Bending basic -> both distance 1 across wall and distance 2 pay 0 wall surcharge.

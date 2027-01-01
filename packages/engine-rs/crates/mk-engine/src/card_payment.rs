@@ -42,8 +42,10 @@ pub(crate) fn cost(
         }
         (DeedCardType::Spell, _, _) => None,
         (_, EffectMode::Basic, _) | (_, EffectMode::Powered, PoweredBy::Free) => Some(Free),
-        (_, EffectMode::Powered, PoweredBy::Single(color)) => {
-            Some(Color(selected_color.unwrap_or(color)))
+        (_, EffectMode::Powered, PoweredBy::Single(color))
+            if selected_color.is_none_or(|selected| selected == color) =>
+        {
+            Some(Color(color))
         }
         (_, EffectMode::Powered, PoweredBy::Either(c1, c2)) => {
             selected_color.filter(|&c| c == c1 || c == c2).map(Color)
@@ -209,17 +211,29 @@ pub(crate) fn spend(
     state: &mut GameState,
     player_idx: usize,
     payment: &CardManaPayment,
+    target_color: Option<BasicManaColor>,
+    undo: Option<&mut crate::undo::UndoStack>,
 ) {
     let strong_spell = matches!(payment, CardManaPayment::WithBlack { .. });
+    let mut effective_colors = Vec::with_capacity(2);
     for source in payment.sources() {
-        if let CardManaSource::Spend(source) = source {
-            consume_specific_mana_source_with(state, player_idx, source, |token| {
+        let spent_color = match source {
+            CardManaSource::Spend(info) => consume_specific_mana_source_with(state, player_idx, info, |token| {
                 !strong_spell || !token.cannot_power_spells
-            });
+            }),
+            CardManaSource::Endless { endless } => *endless,
+        };
+        let effective = match spent_color {
+            ManaColor::Gold => target_color,
+            other => other.to_basic(),
+        };
+        if let Some(basic) = effective {
+            effective_colors.push(basic);
         }
     }
     let spent_count = 1 + u32::from(strong_spell);
     crate::pvp::record_pvp_attack_mana_spent(state, player_idx, spent_count);
+    mana::check_mana_curse_trigger(state, player_idx, &effective_colors, undo);
 }
 
 /// Revalidate a saved payment before spending either source.

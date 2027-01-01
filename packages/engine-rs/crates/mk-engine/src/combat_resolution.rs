@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use mk_data::cards::{CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY};
+use mk_data::cards::{
+    CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_GLORY, CARD_BANNER_OF_PROTECTION,
+};
 use mk_data::enemies::{attack_count, get_enemy, EnemyDefinition};
 use mk_data::units::UnitDefinition;
 use mk_data::volkare_attack::get_volkare_attack_def;
@@ -967,22 +969,25 @@ pub fn evaluate_attack(
         return None;
     }
 
-    let select_pool = |attack: &AccumulatedAttack| {
-        if combat.phase == CombatPhase::RangedSiege {
+    let select_pool = |attack: &AccumulatedAttack| match combat.phase {
+        CombatPhase::RangedSiege => {
             if siege_only {
                 attack.siege_elements
             } else {
                 add_elements(&attack.siege_elements, &attack.ranged_elements)
             }
-        } else {
-            match attack_type {
-                CombatType::Melee => attack.normal_elements,
-                CombatType::Ranged => attack.ranged_elements,
-                CombatType::Siege => attack.siege_elements,
-            }
         }
+        CombatPhase::Attack => add_elements(
+            &attack.normal_elements,
+            &add_elements(&attack.ranged_elements, &attack.siege_elements),
+        ),
+        _ => match attack_type {
+            CombatType::Melee => attack.normal_elements,
+            CombatType::Ranged => attack.ranged_elements,
+            CombatType::Siege => attack.siege_elements,
+        },
     };
-    // Subtract assigned amounts and Possess exclusions per pool before combining ranged and siege.
+    // Subtract assigned amounts and Possess exclusions per pool before combining pools.
     let mut remaining = unspent_attack(&player.combat_accumulator);
     let (excluded_normal, excluded_siege) =
         crate::modifiers::possess_excluded_elements(modifiers, &player.id, target_ids);
@@ -990,11 +995,12 @@ pub fn evaluate_attack(
     remaining.siege_elements = subtract_elements(&remaining.siege_elements, &excluded_siege);
     let spent_attack = select_pool(&remaining);
     let mut available = spent_attack;
-    if crate::modifiers::modifiers_for(
-        modifiers,
-        crate::modifiers::ModifierTarget::Player(&player.id),
-    )
-    .any(|modifier| matches!(modifier.effect, ModifierEffect::DoublePhysicalAttacks))
+    if combat.phase == CombatPhase::Attack
+        && crate::modifiers::modifiers_for(
+            modifiers,
+            crate::modifiers::ModifierTarget::Player(&player.id),
+        )
+        .any(|modifier| matches!(modifier.effect, ModifierEffect::DoublePhysicalAttacks))
     {
         available.physical *= 2;
     }
@@ -1298,18 +1304,32 @@ pub struct UnitDamageResult {
     pub remaining_damage: u32,
 }
 
+fn attached_banner_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+    banner_id: &str,
+) -> u32 {
+    player
+        .attached_banners
+        .iter()
+        .filter(|b| b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == banner_id)
+        .count() as u32
+}
+
 /// Count copies of basic (attached) Banner of Glory assigned to `unit_instance_id`.
 pub(crate) fn attached_banner_of_glory_count(
     player: &PlayerState,
     unit_instance_id: &UnitInstanceId,
 ) -> u32 {
-    player
-        .attached_banners
-        .iter()
-        .filter(|b| {
-            b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == CARD_BANNER_OF_GLORY
-        })
-        .count() as u32
+    attached_banner_count(player, unit_instance_id, CARD_BANNER_OF_GLORY)
+}
+
+/// Count copies of basic (attached) Banner of Protection assigned to `unit_instance_id`.
+fn attached_banner_of_protection_count(
+    player: &PlayerState,
+    unit_instance_id: &UnitInstanceId,
+) -> u32 {
+    attached_banner_count(player, unit_instance_id, CARD_BANNER_OF_PROTECTION)
 }
 
 /// Returns true if `banner` is an unused Banner of Fortitude attached to `unit_instance_id`.
@@ -1402,7 +1422,8 @@ pub(crate) fn evaluate_unit_damage(
 }
 
 /// Compute effective unit resistances: printed `unit_def.resistances` unioned with
-/// modifier-granted `GrantResistances` (AllUnits or OneUnit for this unit), deduplicated.
+/// attached Banner of Protection (Fire, Ice) and modifier-granted `GrantResistances`
+/// (AllUnits or OneUnit for this unit), deduplicated.
 pub(crate) fn effective_unit_resistances(
     player: &PlayerState,
     unit_idx: usize,
@@ -1413,6 +1434,15 @@ pub(crate) fn effective_unit_resistances(
     for &r in printed_resistances {
         if !resistances.contains(&r) {
             resistances.push(r);
+        }
+    }
+    if let Some(unit) = player.units.get(unit_idx) {
+        if attached_banner_of_protection_count(player, &unit.instance_id) > 0 {
+            for r in [ResistanceElement::Fire, ResistanceElement::Ice] {
+                if !resistances.contains(&r) {
+                    resistances.push(r);
+                }
+            }
         }
     }
     for m in crate::modifiers::modifiers_for(
@@ -1437,18 +1467,18 @@ pub(crate) fn effective_unit_resistances(
 }
 
 /// Determine the Red/Blue element restriction implied by a PvP modifier source
-/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units).
+/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units;
+/// UE dual-color AAs check both printed colors).
 pub(crate) fn pvp_source_excluded_resistance(
     source: &mk_types::modifier::ModifierSource,
     explicit_exclude: Option<ResistanceElement>,
 ) -> Option<ResistanceElement> {
     if let mk_types::modifier::ModifierSource::Card { card_id, .. } = source {
-        if let Some(def) = mk_data::cards::get_card(card_id.as_str()) {
-            match def.color {
-                mk_types::enums::CardColor::Red => return Some(ResistanceElement::Fire),
-                mk_types::enums::CardColor::Blue => return Some(ResistanceElement::Ice),
-                _ => {}
-            }
+        if mk_data::cards::card_has_color(card_id.as_str(), mk_types::enums::BasicManaColor::Red) {
+            return Some(ResistanceElement::Fire);
+        }
+        if mk_data::cards::card_has_color(card_id.as_str(), mk_types::enums::BasicManaColor::Blue) {
+            return Some(ResistanceElement::Ice);
         }
     }
     explicit_exclude
@@ -1507,7 +1537,8 @@ pub(crate) fn pvp_effective_unit_resistances(
     resistances
 }
 
-/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached Banner of Glory.
+/// Compute effective unit armor after `UnitArmorBonus` modifiers and attached
+/// Banner of Glory / Banner of Protection.
 pub(crate) fn effective_unit_armor(
     player: &PlayerState,
     unit_idx: usize,
@@ -1526,8 +1557,10 @@ pub(crate) fn effective_unit_armor(
         _ => None,
     })
     .sum();
-    let attached_bonus =
-        attached_banner_of_glory_count(player, &player.units[unit_idx].instance_id) as i32;
+    let unit_instance_id = &player.units[unit_idx].instance_id;
+    let attached_bonus = (attached_banner_of_glory_count(player, unit_instance_id)
+        + attached_banner_of_protection_count(player, unit_instance_id))
+        as i32;
     (base_armor as i32 + modifier_bonus + attached_bonus).max(0) as u32
 }
 
@@ -1726,6 +1759,21 @@ pub fn subtract_elements(a: &ElementalValues, b: &ElementalValues) -> ElementalV
         fire: a.fire.saturating_sub(b.fire),
         ice: a.ice.saturating_sub(b.ice),
         cold_fire: a.cold_fire.saturating_sub(b.cold_fire),
+    }
+}
+
+/// Difference between post- and pre-attack accumulator snapshots, clamped to 0.
+pub(crate) fn attack_accumulator_delta(
+    pre: &AccumulatedAttack,
+    post: &AccumulatedAttack,
+) -> AccumulatedAttack {
+    AccumulatedAttack {
+        normal: post.normal.saturating_sub(pre.normal),
+        normal_elements: subtract_elements(&post.normal_elements, &pre.normal_elements),
+        ranged: post.ranged.saturating_sub(pre.ranged),
+        ranged_elements: subtract_elements(&post.ranged_elements, &pre.ranged_elements),
+        siege: post.siege.saturating_sub(pre.siege),
+        siege_elements: subtract_elements(&post.siege_elements, &pre.siege_elements),
     }
 }
 
@@ -4007,6 +4055,99 @@ mod tests {
     }
 
     #[test]
+    fn banner_of_protection_grants_armor_and_deduplicated_resistances() {
+        use mk_data::cards::CARD_BANNER_OF_PROTECTION;
+        use mk_data::units::{get_unit, UNIT_FIRE_MAGES, UNIT_PEASANTS};
+        use mk_types::ids::{CardId, UnitId};
+
+        const UNIT_PEASANTS_ID: &str = "unit_peasants";
+        const UNIT_FIRE_MAGES_ID: &str = "unit_fire_mages";
+
+        let mut state = crate::setup::create_solo_game(42, Hero::Arythea);
+        let peasants_id = UnitInstanceId::from(UNIT_PEASANTS_ID);
+        let fire_mages_id = UnitInstanceId::from(UNIT_FIRE_MAGES_ID);
+        let peasants_def = get_unit(UNIT_PEASANTS).unwrap();
+        let fire_mages_def = get_unit(UNIT_FIRE_MAGES).unwrap();
+
+        state.players[0].units.push(PlayerUnit {
+            instance_id: peasants_id.clone(),
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            level: peasants_def.level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].units.push(PlayerUnit {
+            instance_id: fire_mages_id.clone(),
+            unit_id: UnitId::from(UNIT_FIRE_MAGES),
+            level: fire_mages_def.level,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+            unit_instance_id: peasants_id.clone(),
+            is_used_this_round: false,
+        });
+        state.players[0].attached_banners.push(BannerAttachment {
+            banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+            unit_instance_id: fire_mages_id.clone(),
+            is_used_this_round: false,
+        });
+
+        assert_eq!(
+            effective_unit_armor(&state.players[0], 0, peasants_def.armor, &state.active_modifiers),
+            peasants_def.armor + 1
+        );
+        let peasants_res = effective_unit_resistances(
+            &state.players[0],
+            0,
+            peasants_def.resistances,
+            &state.active_modifiers,
+        );
+        assert_eq!(
+            peasants_res,
+            vec![ResistanceElement::Fire, ResistanceElement::Ice]
+        );
+        assert!(is_attack_resisted(Element::ColdFire, &peasants_res));
+
+        // Fire Mages already have printed Fire resistance — must not duplicate Fire.
+        let fm_res = effective_unit_resistances(
+            &state.players[0],
+            1,
+            fire_mages_def.resistances,
+            &state.active_modifiers,
+        );
+        assert_eq!(
+            fm_res,
+            vec![ResistanceElement::Fire, ResistanceElement::Ice]
+        );
+
+        // Removing the attachment immediately removes both armor and resistance buffs.
+        state.players[0]
+            .attached_banners
+            .retain(|b| b.unit_instance_id != peasants_id);
+        assert_eq!(
+            effective_unit_armor(&state.players[0], 0, peasants_def.armor, &state.active_modifiers),
+            peasants_def.armor
+        );
+        assert!(effective_unit_resistances(
+            &state.players[0],
+            0,
+            peasants_def.resistances,
+            &state.active_modifiers,
+        )
+        .is_empty());
+    }
+
+    #[test]
     fn calculate_unit_damage_rulebook_matrix() {
         // 0 damage: no-op regardless of resistance or abilities.
         assert_eq!(
@@ -4438,5 +4579,151 @@ mod tests {
             EnemyAbilityType::Ambush,
             &[nullify_ignore_ai],
         ));
+    }
+
+    #[test]
+    fn pvp_resistance_exclusion_checks_both_colors_of_dual_color_aas() {
+        use mk_data::cards::{
+            CARD_CHILLING_STARE, CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS,
+            CARD_RUSH_OF_ADRENALINE,
+        };
+        const TEST_PID: &str = "player_0";
+        let pid = mk_types::ids::PlayerId::from(TEST_PID);
+        let cases = [
+            // Power of Crystals has primary Green, secondary Blue -> Ice resistance exclusion.
+            (CARD_POWER_OF_CRYSTALS, Some(ResistanceElement::Ice)),
+            (CARD_EXPLOSIVE_BOLT, Some(ResistanceElement::Fire)),
+            (CARD_RUSH_OF_ADRENALINE, Some(ResistanceElement::Fire)),
+            (CARD_CHILLING_STARE, Some(ResistanceElement::Ice)),
+        ];
+        for (card_id, expected) in cases {
+            let source = ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(card_id),
+                player_id: pid.clone(),
+            };
+            assert_eq!(
+                pvp_source_excluded_resistance(&source, None),
+                expected,
+                "pvp_source_excluded_resistance for {card_id}"
+            );
+            assert_eq!(
+                crate::pvp::pvp_effective_exclude_resistance(Some(card_id), None, None),
+                expected,
+                "pvp_effective_exclude_resistance for {card_id}"
+            );
+        }
+
+        // Verify enumeration (`pvp_select_enemy_eligible_ids`) and application
+        // (`apply_pvp_select_enemy_effects`) reject resistant rival units on secondary colors.
+        use mk_data::units::{UNIT_FIRE_MAGES, UNIT_ICE_MAGES};
+        use mk_types::enums::{
+            Hero, PvpCombatPhase, PvpDefenderAttendance, PvpSubPhase, RoundPhase, UnitState,
+        };
+        use mk_types::hex::HexCoord;
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::pending::SelectEnemyTemplate;
+        use mk_types::state::{PlayerUnit, PvpCombatState};
+
+        const FIRE_MAGE_INST: &str = "opp_fire_mage";
+        const ICE_MAGE_INST: &str = "opp_ice_mage";
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[1].units.clear();
+        state.players[1].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(FIRE_MAGE_INST),
+            unit_id: UnitId::from(UNIT_FIRE_MAGES),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.players[1].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(ICE_MAGE_INST),
+            unit_id: UnitId::from(UNIT_ICE_MAGES),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        state.pvp_combat = Some(Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1.clone(),
+            defender_idx: 1,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase: PvpCombatPhase::Melee,
+            sub_phase: PvpSubPhase::Attack,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
+        }));
+        let template = SelectEnemyTemplate {
+            armor_change: -1,
+            ..SelectEnemyTemplate::new()
+        };
+
+        // Power of Crystals (Green primary / Blue secondary) excludes Ice-resistant units.
+        let poc_eligible = crate::pvp::pvp_select_enemy_eligible_ids(
+            &state,
+            0,
+            &template,
+            Some(CARD_POWER_OF_CRYSTALS),
+            None,
+        );
+        assert_eq!(poc_eligible, vec![FIRE_MAGE_INST.to_string()]);
+
+        // Explosive Bolt (Red primary / White secondary) excludes Fire-resistant units.
+        let eb_eligible = crate::pvp::pvp_select_enemy_eligible_ids(
+            &state,
+            0,
+            &template,
+            Some(CARD_EXPLOSIVE_BOLT),
+            None,
+        );
+        assert_eq!(eb_eligible, vec![ICE_MAGE_INST.to_string()]);
+
+        // Application-time modifier records the same effective Ice resistance exclusion.
+        let poc_id = Some(CardId::from(CARD_POWER_OF_CRYSTALS));
+        crate::pvp::apply_pvp_select_enemy_effects(
+            &mut state,
+            0,
+            &None,
+            poc_id.as_ref(),
+            None,
+            FIRE_MAGE_INST,
+            &template,
+        )
+        .unwrap();
+        assert!(state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::EnemyStat {
+                exclude_resistance: Some(ResistanceElement::Ice),
+                ..
+            }
+        )));
     }
 }

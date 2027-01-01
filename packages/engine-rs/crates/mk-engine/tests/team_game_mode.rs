@@ -523,20 +523,111 @@ fn interactive_skills_ignore_teammates_while_mana_meltdown_hits_teammate() {
     );
     assert_eq!(state.players[2].move_points, 8);
 
-    // Interactive Spell: Mana Meltdown basic steals crystals from BOTH teammate P1 and opponent P2.
+    // Interactive Spell: Mana Meltdown basic hits BOTH teammate P1 and opponent P2,
+    // and prompts caster to choose 1 lost crystal (not both) or Skip.
     state.players[0].crystals = Default::default();
+    state.players[1].crystals = Default::default();
     state.players[1].crystals.red = 1;
+    state.players[2].crystals = Default::default();
     state.players[2].crystals.blue = 1;
+    state.players[3].crystals = Default::default();
+    state.players[3].hand.clear();
     let mut queue = mk_engine::effect_queue::EffectQueue::new();
     queue.push(
         CardEffect::ManaMeltdown { powered: false },
         Some(CardId::from(CARD_MANA_MELTDOWN)),
     );
-    let _ = queue.drain(&mut state, 0);
-    assert_eq!(state.players[1].crystals.red, 0, "teammate crystal must be stolen");
-    assert_eq!(state.players[2].crystals.blue, 0, "opponent crystal must be stolen");
+    let drain = queue.drain(&mut state, 0);
+    assert_eq!(state.players[1].crystals.red, 0, "teammate crystal must be lost");
+    assert_eq!(state.players[2].crystals.blue, 0, "opponent crystal must be lost");
+    assert_eq!(
+        state.players[3].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1,
+        "zero-crystal opponent must take a Wound"
+    );
+    let mk_engine::effect_queue::DrainResult::NeedsChoice {
+        options,
+        resolution,
+        ..
+    } = drain
+    else {
+        panic!("expected ManaMeltdownGainCrystal choice for 2 lost colors");
+    };
+    assert_eq!(options.len(), 3);
+    assert!(matches!(
+        &resolution,
+        mk_types::pending::ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors,
+            optional: true
+        } if lost_colors == &vec![BasicManaColor::Red, BasicManaColor::Blue]
+    ));
+    state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+        mk_types::pending::PendingChoice {
+            card_id: Some(CardId::from(CARD_MANA_MELTDOWN)),
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        },
+    ));
+    mk_engine::effect_queue::resolve_pending_choice(&mut state, 0, 0)
+        .expect("choosing Red crystal should succeed");
     assert_eq!(state.players[0].crystals.red, 1);
-    assert_eq!(state.players[0].crystals.blue, 1);
+    assert_eq!(state.players[0].crystals.blue, 0, "caster gains at most 1 crystal");
+
+    // Interactive Spell: Mana Radiance powered hits teammate P1, opponent P2, caster P0,
+    // and skips eliminated player P3.
+    state.players[0].crystals = Default::default();
+    state.players[0].crystals.green = 1;
+    state.players[0].hand.clear();
+    state.players[1].crystals = Default::default();
+    state.players[1].crystals.green = 2;
+    state.players[1].hand.clear();
+    state.players[2].crystals = Default::default();
+    state.players[2].crystals.green = 1;
+    state.players[2].hand.clear();
+    state.players[3].crystals = Default::default();
+    state.players[3].crystals.green = 3;
+    state.players[3].hand.clear();
+    state.players[3].flags.insert(PlayerFlags::ELIMINATED);
+    let mut rad_queue = mk_engine::effect_queue::EffectQueue::new();
+    rad_queue.push(
+        CardEffect::ManaMeltdown { powered: true },
+        Some(CardId::from(CARD_MANA_MELTDOWN)),
+    );
+    let mk_engine::effect_queue::DrainResult::NeedsChoice {
+        options,
+        resolution,
+        ..
+    } = rad_queue.drain(&mut state, 0)
+    else {
+        panic!("expected ManaMeltdownColorSelect");
+    };
+    state.players[0].pending.active = Some(mk_types::pending::ActivePending::Choice(
+        mk_types::pending::PendingChoice {
+            card_id: Some(CardId::from(CARD_MANA_MELTDOWN)),
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        },
+    ));
+    // Index 2 is Green in ALL_BASIC_MANA_COLORS.
+    mk_engine::effect_queue::resolve_pending_choice(&mut state, 0, 2)
+        .expect("choosing Green for Mana Radiance should succeed");
+    assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+    assert_eq!(state.players[0].crystals.green, 3);
+    assert_eq!(state.players[1].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+    assert_eq!(state.players[2].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+    assert_eq!(
+        state.players[3].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        0,
+        "eliminated player must be skipped by Mana Radiance"
+    );
     let _ = (p1, p2);
 }
 
