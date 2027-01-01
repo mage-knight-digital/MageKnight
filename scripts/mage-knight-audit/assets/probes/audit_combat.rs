@@ -383,6 +383,7 @@ fn final_attack_partition_invariance() {
         "partitioned pools={checked} total mismatches={disagree} outcome mismatches={flipped}"
     );
     assert_eq!(disagree, 0);
+    assert_eq!(flipped, 0);
 }
 
 // A full game from the portal to a black-mana Altem Mages activation.

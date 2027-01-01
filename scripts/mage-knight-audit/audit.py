@@ -19,8 +19,8 @@ ASSETS = KIT / 'assets'
 DOMAINS = ('combat', 'conservation', 'effects', 'features', 'multiplayer', 'progression')
 PROBES = ASSETS / 'probes'
 SHARED = KIT / 'history'
-BASE = json.loads((SHARED / '20270101T045823Z-2f4979cc-ffqqamtj/run.json').read_text())
-TOPICS = json.loads((ASSETS / 'topics.json').read_text())
+BASE = json.loads((SHARED / '20270101T144218Z-2f4979cc-67x947ok/run.json').read_text(encoding='utf-8'))
+TOPICS = json.loads((ASSETS / 'topics.json').read_text(encoding='utf-8'))
 CHECKOUT = next((p for p in KIT.parents if (p / '.git').exists()), KIT)
 
 
@@ -52,7 +52,7 @@ def cargo(work, out, name, *args):
     print(' '.join(cmd), flush=True)
     with log.open('w') as f:
         p = subprocess.run(cmd, cwd=work / 'packages/engine-rs', env=env, stdout=f, stderr=subprocess.STDOUT)
-    return log.read_text(errors='replace'), p.returncode
+    return log.read_text(encoding='utf-8', errors='replace'), p.returncode
 
 
 def install(work, package, kind, path):
@@ -85,7 +85,7 @@ def mutate(work, out, tests):
     if tests.get('combat::elemental_properties', {}).get('outcome') != 'ok':
         raise ValueError('Mutation requires a passing original elemental_properties test.')
     path = work / 'packages/engine-rs/crates/mk-engine/src/combat_resolution.rs'
-    original = path.read_text()
+    original = path.read_text(encoding='utf-8')
     changes = {'attack': 'fn effective_attack_against_group(', 'block': 'pub fn calculate_effective_pvp_block('}
     old = 'efficient + inefficient / 2'
     result = {}
@@ -99,7 +99,7 @@ def mutate(work, out, tests):
             raise ValueError('Mutation site changed. Inspect ' + start)
         replacement = body.replace(old, 'efficient + inefficient.div_ceil(2)')
         try:
-            path.write_text(original[:pos] + replacement + original[stop:])
+            path.write_text(original[:pos] + replacement + original[stop:], encoding='utf-8')
             log, code = cargo(work, out, 'mutant-' + name, 'test', '-p', 'mk-engine',
                               '--test', 'audit_combat', '--', '--exact', 'elemental_properties', '--show-output')
             state = parse_tests(log, code)['elemental_properties']['outcome']
@@ -110,7 +110,7 @@ def mutate(work, out, tests):
             else:
                 raise ValueError('Unrelated panic in mutant ' + name)
         finally:
-            path.write_text(original)
+            path.write_text(original, encoding='utf-8')
     log, code = cargo(work, out, 'restored', 'test', '-p', 'mk-engine', '--test', 'audit_combat',
                       '--', '--exact', 'elemental_properties', '--show-output')
     if parse_tests(log, code)['elemental_properties']['outcome'] != 'ok':
@@ -161,7 +161,7 @@ def summary(out, run):
     for key, test in sorted(run['tests'].items()):
         domain = key.split('::')[0]
         lines.append(f"| [{key}]({domain}.log) | {test['outcome']} | {test['status']} |")
-    (out / 'summary.md').write_text('\n'.join(lines) + '\n')
+    (out / 'summary.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     print(title, dict(counts), run['mutations'], run.get('sweep', {}))
     print('See', out / 'summary.md')
     for err in run['errors']:
@@ -184,7 +184,7 @@ def execute(a):
     ref = dict(BASE['tests'])
     base_id = BASE['commit']
     if a.against:
-        prior = json.loads(a.against.read_text())
+        prior = json.loads(a.against.read_text(encoding='utf-8'))
         if prior.get('errors') or 'tests' not in prior:
             raise ValueError('Incomplete reference run.')
         ref.update(prior['tests'])
@@ -354,9 +354,9 @@ def verify_sources(out, run, checks):
 
 def record(case):
     require_external(case)
-    note = json.loads(case.read_text())
+    note = json.loads(case.read_text(encoding='utf-8'))
     out = case.parent
-    run = json.loads((out / 'run.json').read_text())
+    run = json.loads((out / 'run.json').read_text(encoding='utf-8'))
     validate(note, run)
     verify_sources(out, run, note['checks'])
     note.update(commit=run['commit'], recorded=datetime.now(timezone.utc).isoformat())
@@ -376,8 +376,8 @@ def share(review):
     out = review.parent
     if review.name != 'review.json':
         raise ValueError('Pass the review.json produced by record.')
-    note = json.loads(review.read_text())
-    run = json.loads((out / 'run.json').read_text())
+    note = json.loads(review.read_text(encoding='utf-8'))
+    run = json.loads((out / 'run.json').read_text(encoding='utf-8'))
     validate(note, run)
     prefix = run['started'] + '-' + run['commit'][:8] + '-'
     if not out.name.startswith(prefix) or note['commit'] != run['commit'] or not note['recorded']:

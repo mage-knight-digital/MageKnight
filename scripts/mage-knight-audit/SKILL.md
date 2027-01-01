@@ -24,7 +24,7 @@ kit=scripts/mage-knight-audit
 python3 "$kit/audit.py" run
 ```
 
-Inspect the printed run folder's `summary.md`, `run.json` and logs. The [original baseline](history/20270101T045823Z-2f4979cc-ffqqamtj/run.json) at `2f4979cc` has **22 passes and 31 historical failures** across six suites. Several failures can share one cause. Exit 0 means no change was flagged. For a replay-only assignment, report the comparison and leave the rotation unchanged. See [runner commands](references/runner.md) for focused runs, sweeps, mutations and comparisons.
+Inspect the printed run folder's `summary.md`, `run.json` and logs. The [original baseline](history/20270101T144218Z-2f4979cc-67x947ok/run.json) at `2f4979cc` has **22 passes and 31 historical failures** across six suites. Several failures can share one cause. Exit 0 means no change was flagged. For a replay-only assignment, report the comparison and leave the rotation unchanged. See [runner commands](references/runner.md) for focused runs, sweeps, mutations and comparisons.
 
 ## Investigate one question
 

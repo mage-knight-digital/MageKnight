@@ -655,14 +655,10 @@ fn seed_462_tome_in_attack() {
         Act::ResolveTomeOfAllSpells { selection_index: 0 },
     );
     println!("combat spell prompt {:?}", s.players[0].pending.active);
-    if !menu(&s, &u).contains(&Act::ResolveTomeOfAllSpells { selection_index: 0 }) {
-        return;
+    let spell = Act::ResolveTomeOfAllSpells { selection_index: 0 };
+    if menu(&s, &u).contains(&spell) {
+        step(&mut s, &mut u, spell);
     }
-    step(
-        &mut s,
-        &mut u,
-        Act::ResolveTomeOfAllSpells { selection_index: 0 },
-    );
     assert_eq!(s.combat.as_ref().unwrap().phase, CombatPhase::Attack);
     println!(
         "healed={} drawn={}",

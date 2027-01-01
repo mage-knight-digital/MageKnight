@@ -12,10 +12,11 @@ def panic_ids(text):
     # Include both the check site and the actual/expected values. Changed panics
     # must surface even when the historical test already failed.
     out = {}
-    pattern = r"^thread '([^']+)'[^\n]*? panicked at ([^\n]+)\n([^\n]*)(\n +left: [^\n]*\n +right: [^\n]*)?"
-    for m in re.finditer(pattern, text, re.M):
-        name, site, reason, values = m.groups()
-        detail = site.rstrip(':') + '\n' + reason + (values or '')
+    pattern = (r"^thread '([^']+)'[^\n]*? panicked at ([^\n]+)\n(.*?)"
+               r"(?=^note: run with `RUST_BACKTRACE|^---- .* stdout ----$|^failures:$|^test result: |\Z)")
+    for m in re.finditer(pattern, text, re.M | re.S):
+        name, site, diagnostic = m.groups()
+        detail = site.rstrip(':') + '\n' + diagnostic.rstrip('\n')
         out[name] = digest(detail.encode())[:20]
     return out
 

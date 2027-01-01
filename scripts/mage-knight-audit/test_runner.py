@@ -44,6 +44,14 @@ DONE scenario 7 38 90 0 end n=1 round=4 3 38 2
         old = self.case(self.red)
         self.assertEqual(compare(dict(outcome='ok', source='different'), old), 'changed probe')
 
+    def test_multiline_diagnostic_changes_the_failure_signature(self):
+        log = self.red.replace('assertion failed: payment.is_some()', 'mismatch:\nactual=1\nexpected=2')
+        prior = self.case(log)
+        self.assertEqual(compare(self.case(log.replace('actual=1', 'actual=3')), prior), 'changed failure')
+        for marker in ('note: run with `RUST_BACKTRACE=1`', '---- other stdout ----', 'failures:'):
+            other = log.replace('test result:', marker + '\nunrelated output\ntest result:')
+            self.assertEqual(compare(self.case(other), prior), 'known failure')
+
     def test_no_false_pass(self):
         for text, code in [('error[E0063]: missing field', 101), ('running 0 tests', 0),
                            (self.red, 0), (self.red.replace('1 failed','2 failed'), 101)]:
@@ -65,7 +73,7 @@ DONE scenario 7 38 90 0 end n=1 round=4 3 38 2
 
 
 class HandoffTests(unittest.TestCase):
-    baseline = '20270101T045823Z-2f4979cc-ffqqamtj'
+    baseline = '20270101T144218Z-2f4979cc-67x947ok'
     example = '20270101T045933Z-2f4979cc-05vv0l7c'
 
     def setUp(self):

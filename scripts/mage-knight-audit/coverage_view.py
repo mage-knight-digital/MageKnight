@@ -15,7 +15,7 @@ def render(history, topics, runs, notes, selected):
         reviews[note['topic']].append((file, note))
     report = history / 'coverage.html'
     marker = '<!doctype html><!-- Mage Knight audit history -->'
-    if report.is_symlink() or (report.exists() and not report.read_text().startswith(marker)):
+    if report.is_symlink() or (report.exists() and not report.read_text(encoding='utf-8').startswith(marker)):
         raise ValueError('Refusing to overwrite unrelated file ' + str(report))
     count = sum(bool(reviews[k]) for k in topics)
     cards, rows = [], []
