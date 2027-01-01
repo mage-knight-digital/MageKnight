@@ -55,6 +55,7 @@ export type { ClientPvpTargetPickerData } from "./ClientPvpTargetPickerData";
 export type { ClientPvpTargetPickerKind } from "./ClientPvpTargetPickerKind";
 export type { ClientPvpUnitStats } from "./ClientPvpUnitStats";
 export type { ClientQueuedGhostlyAttack } from "./ClientQueuedGhostlyAttack";
+export type { ClientRecruitDiscount } from "./ClientRecruitDiscount";
 export type { ClientRuinsToken } from "./ClientRuinsToken";
 export type { ClientSite } from "./ClientSite";
 export type { ClientSourceDie } from "./ClientSourceDie";

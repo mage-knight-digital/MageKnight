@@ -118,6 +118,12 @@ pub(crate) fn is_eligible_single_action_card_source(
         return false;
     }
     if state.players[player_idx]
+        .flags
+        .contains(mk_types::state::PlayerFlags::CARD_BOOST_COMBO_ACTIVE)
+    {
+        return false;
+    }
+    if state.players[player_idx]
         .play_area
         .last()
         .is_some_and(|c| c.as_str() == mk_data::cards::CARD_MAXIMAL_EFFECT)

@@ -10,7 +10,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
-use super::ResolveResult;
+use super::{QueuedEffect, ResolveResult};
 use super::atomic::apply_gain_attack_with_outcome;
 use super::conditions::is_resolvable;
 use super::utils::*;
@@ -305,18 +305,20 @@ pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: u
 
 /// Move the chosen `CardBoost` target from hand to `play_area` and consume one
 /// matching `ShapeshiftActive` charge if it transforms the card's powered effect.
+/// Returns the moved card's ID, or `None` if `hand_idx` is out of bounds.
 pub(super) fn move_boost_target_to_play_area(
     state: &mut GameState,
     player_idx: usize,
     hand_idx: usize,
-) {
+) -> Option<CardId> {
     let card = {
         let player = &mut state.players[player_idx];
         if hand_idx >= player.hand.len() {
-            return;
+            return None;
         }
         let card = player.hand.remove(hand_idx);
         player.play_area.push(card.clone());
+        player.flags.insert(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
         card
     };
     if let Some(def) = mk_data::cards::get_card(card.as_str()) {
@@ -327,6 +329,7 @@ pub(super) fn move_boost_target_to_play_area(
             &def.powered_effect,
         );
     }
+    Some(card)
 }
 
 /// Apply CardBoost — find eligible hand cards, present boosted powered effects.
@@ -369,8 +372,11 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         eligible_indices,
         options,
         |hand_idx, boosted_effect| {
-            move_boost_target_to_play_area(state, player_idx, hand_idx);
-            ResolveResult::Decomposed(vec![boosted_effect])
+            let boosted_card_id = move_boost_target_to_play_area(state, player_idx, hand_idx);
+            ResolveResult::DecomposedWithSource(vec![QueuedEffect {
+                effect: boosted_effect,
+                source_card_id: boosted_card_id,
+            }])
         },
         |eligible_hand_indices| ChoiceResolution::BoostTarget {
             eligible_hand_indices,

@@ -4676,6 +4676,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
         let template = SelectEnemyTemplate {
             armor_change: -1,

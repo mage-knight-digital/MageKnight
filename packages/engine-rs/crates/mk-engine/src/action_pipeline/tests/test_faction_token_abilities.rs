@@ -402,6 +402,123 @@ fn fire_ice_ghostly_reject_sideways_spells_concentration_maximal_effect_and_agil
 }
 
 #[test]
+fn card_boost_combo_flag_rejects_choice_boost_and_resets_for_subsequent_standalone_rage() {
+    use mk_data::cards::CARD_IMPROVISATION;
+
+    // 1. Concentration powered boosting choice-based Improvisation (picking Attack):
+    //    Fire Gem must still reject the combo even though source_card_id is Improvisation,
+    //    and CARD_BOOST_COMBO_ACTIVE must be cleared once the choice finishes.
+    {
+        let mut state =
+            setup_sot_game(42, vec![CARD_CONCENTRATION, CARD_IMPROVISATION, CARD_MARCH]);
+        let mut undo = UndoStack::new();
+        enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::Attack);
+        give_mana_token(&mut state, ManaColor::Green);
+        give_usable_token(&mut state, FIRE_GEM);
+        use_token(&mut state, &mut undo, FIRE_GEM);
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        });
+        // Pick Improvisation (index 0); March is auto-discarded as the only remaining non-wound.
+        resolve_choice(&mut state, &mut undo, 0);
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::CARD_BOOST_COMBO_ACTIVE));
+
+        let attack_choice_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => choice
+                .options
+                .iter()
+                .position(|opt| matches!(opt, mk_types::effect::CardEffect::GainAttack { .. }))
+                .expect("Improvisation must offer GainAttack in Attack phase"),
+            other => panic!("expected Improvisation Choice pending, got {other:?}"),
+        };
+        resolve_choice(&mut state, &mut undo, attack_choice_idx);
+
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.normal, 7, "boosted Improvisation Attack should be 5 + 2 = 7");
+        assert_eq!(
+            acc.normal_elements.fire, 0,
+            "Concentration + Improvisation combo must reject Fire Gem"
+        );
+        assert!(state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })));
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::CARD_BOOST_COMBO_ACTIVE));
+    }
+
+    // 2. Standalone Rage played later in the same turn AFTER Concentration + March
+    //    MUST be accepted by Fire Gem.
+    {
+        let mut state = setup_sot_game(42, vec![CARD_CONCENTRATION, CARD_MARCH, CARD_RAGE]);
+        let mut undo = UndoStack::new();
+        give_mana_token(&mut state, ManaColor::Green);
+        give_usable_token(&mut state, FIRE_GEM);
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        });
+        if matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
+            resolve_choice(&mut state, &mut undo, 0);
+        }
+        assert_eq!(state.players[0].move_points, 6, "Concentration should boost March to Move 6");
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::CARD_BOOST_COMBO_ACTIVE));
+
+        enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::Attack);
+        use_token(&mut state, &mut undo, FIRE_GEM);
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE)
+        });
+        resolve_choice_matching(&mut state, &mut undo, |opt| {
+            matches!(opt, mk_types::effect::CardEffect::GainAttack { .. })
+        });
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(
+            acc.normal_elements.fire, 2,
+            "standalone Rage after Concentration + March must accept Fire Gem"
+        );
+        assert!(!state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })));
+    }
+
+    // 3. Standalone Rage played later in the same turn AFTER Concentration Basic
+    //    MUST be accepted by Fire Gem.
+    {
+        let mut state = setup_sot_game(42, vec![CARD_CONCENTRATION, CARD_RAGE]);
+        let mut undo = UndoStack::new();
+        enter_combat(&mut state, &[ENEMY_DIGGERS], CombatPhase::Attack);
+        give_usable_token(&mut state, FIRE_GEM);
+
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
+        });
+        if matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
+            resolve_choice(&mut state, &mut undo, 0);
+        }
+        use_token(&mut state, &mut undo, FIRE_GEM);
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_RAGE)
+        });
+        resolve_choice_matching(&mut state, &mut undo, |opt| {
+            matches!(opt, mk_types::effect::CardEffect::GainAttack { .. })
+        });
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(
+            acc.normal_elements.fire, 2,
+            "standalone Rage after Concentration Basic must accept Fire Gem"
+        );
+    }
+}
+
+#[test]
 fn ghostly_elixir_enables_melee_action_in_ranged_siege_and_stacks_with_vial_ranged_bonus() {
     let mut state = setup_sot_game(42, vec![CARD_RAGE, CARD_MARCH, CARD_CONCENTRATION]);
     let mut undo = UndoStack::new();

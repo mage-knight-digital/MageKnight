@@ -97,6 +97,9 @@ pub(crate) fn play_card_with_undo(
     {
         return Err(CardPlayError::NoBasicEffect);
     }
+    state.players[player_idx]
+        .flags
+        .remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     if powered
         && card_id.as_str() == mk_data::cards::CARD_SPACE_BENDING
         && crate::cooperative_assault::is_time_bending_blocked(state, player_idx)
@@ -544,6 +547,9 @@ pub(crate) fn play_card_sideways_with_value(
 
     // Look up card definition for sideways value
     let card_def = get_card(card_id.as_str()).ok_or(CardPlayError::CardNotFound)?;
+    state.players[player_idx]
+        .flags
+        .remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     let is_wound = card_id.as_str() == CARD_WOUND;
     let selection = resolve_effective_sideways_value(
         state,

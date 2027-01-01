@@ -721,7 +721,7 @@ pub(super) fn apply_spend_move_on_cumbersome(
 /// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
 pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Result<bool, ApplyError> {
-    let player_id = state.players[player_idx].id.as_str();
+    let player_id = &state.players[player_idx].id;
     let combat = state
         .combat
         .as_ref()
@@ -739,7 +739,7 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
     let mut requests: Vec<SummonRequest> = Vec::new();
 
     for (idx, enemy) in combat.enemies.iter().enumerate() {
-        if enemy.is_defeated || !combat_resolution::player_faces_enemy(combat, player_id, enemy) {
+        if !combat_resolution::can_attack_player(combat, enemy, player_id, &state.active_modifiers) {
             continue;
         }
 

@@ -58,6 +58,7 @@ export type {
   ClientPlayer,
   ClientPlayerUnit,
   ClientPursuingEnemy,
+  ClientRecruitDiscount,
   ClientPvpCombatState,
   ClientPvpTargetOption,
   ClientPvpTargetPickerData,

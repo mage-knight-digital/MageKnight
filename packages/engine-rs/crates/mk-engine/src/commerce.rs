@@ -1308,6 +1308,47 @@ pub(crate) struct RecruitCostOption {
     pub consumed_recruit_discount: Option<(ModifierId, i32)>,
 }
 
+/// Return the first non-penalizing (`reputation_change >= 0`) and first penalizing
+/// (`reputation_change < 0`) active `RecruitDiscount` modifiers with `discount > 0`
+/// applicable to `player_id`.
+pub(crate) fn active_recruit_discounts(
+    state: &GameState,
+    player_id: &PlayerId,
+) -> ArrayVec<(ModifierId, u32, i32), 2> {
+    let mut non_penalizing = None;
+    let mut penalizing = None;
+    for m in crate::modifiers::modifiers_for_in_state(
+        state,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    ) {
+        if let ModifierEffect::RecruitDiscount {
+            discount,
+            reputation_change,
+        } = m.effect
+        {
+            if discount == 0 {
+                continue;
+            }
+            if reputation_change >= 0 && non_penalizing.is_none() {
+                non_penalizing = Some((m.id.clone(), discount, reputation_change));
+            } else if reputation_change < 0 && penalizing.is_none() {
+                penalizing = Some((m.id.clone(), discount, reputation_change));
+            }
+            if non_penalizing.is_some() && penalizing.is_some() {
+                break;
+            }
+        }
+    }
+    let mut result = ArrayVec::new();
+    if let Some(entry) = non_penalizing {
+        result.push(entry);
+    }
+    if let Some(entry) = penalizing {
+        result.push(entry);
+    }
+    result
+}
+
 /// Compute all legal pricing options for recruiting `unit`:
 /// - Index 0 is always the non-penalizing option (auto-applying the first active
 ///   `RecruitDiscount` with `discount > 0 && reputation_change >= 0`, if any).
@@ -1387,26 +1428,11 @@ pub(crate) fn compute_camp_or_site_recruit_cost_options(
 
     let mut non_penalizing = None;
     let mut penalizing = None;
-    for m in crate::modifiers::modifiers_for_in_state(
-        state,
-        crate::modifiers::ModifierTarget::Player(&player.id),
-    ) {
-        if let ModifierEffect::RecruitDiscount {
-            discount,
-            reputation_change,
-        } = m.effect
-        {
-            if discount == 0 {
-                continue;
-            }
-            if reputation_change >= 0 && non_penalizing.is_none() {
-                non_penalizing = Some((m.id.clone(), discount, reputation_change));
-            } else if reputation_change < 0 && penalizing.is_none() {
-                penalizing = Some((m.id.clone(), discount, reputation_change));
-            }
-            if non_penalizing.is_some() && penalizing.is_some() {
-                break;
-            }
+    for (mod_id, discount, reputation_change) in active_recruit_discounts(state, &player.id) {
+        if reputation_change >= 0 {
+            non_penalizing = Some((mod_id, discount, reputation_change));
+        } else {
+            penalizing = Some((mod_id, discount, reputation_change));
         }
     }
 

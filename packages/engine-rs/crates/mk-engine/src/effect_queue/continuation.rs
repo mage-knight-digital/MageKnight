@@ -325,7 +325,9 @@ fn run_effects_internal(
             let resolution = attribution.resolution_override.unwrap_or(resolution);
             let (card_id, skill_id, unit_instance_id) = match attribution.source {
                 PendingChoiceSource::Card(card_id) => {
-                    let resolved = if matches!(resolution, ChoiceResolution::ManaClaimDieSelect { .. }) {
+                    let resolved = if queue.paused_overrides_card_attribution
+                        || matches!(resolution, ChoiceResolution::ManaClaimDieSelect { .. })
+                    {
                         queue.paused_source.clone().or(Some(card_id))
                     } else {
                         Some(card_id)

@@ -555,6 +555,13 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
             .flags
             .contains(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN),
         site_interaction_blocked_by_reputation,
+        recruit_discounts: crate::commerce::active_recruit_discounts(state, &player.id)
+            .into_iter()
+            .map(|(_, discount, reputation_change)| ClientRecruitDiscount {
+                discount,
+                reputation_change,
+            })
+            .collect(),
         round_order_token_flipped: player
             .flags
             .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED),
@@ -4495,5 +4502,74 @@ mod tests {
             is_secret: false,
         });
         assert!(!to_client_state(&mp_state, &mp_self_id).players[0].site_interaction_blocked_by_reputation);
+    }
+
+    #[test]
+    fn client_player_recruit_discounts_reflect_active_modifiers_and_omit_when_empty() {
+        use mk_data::cards::CARD_CHARM;
+        use mk_types::ids::ModifierId;
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        };
+
+        let mut state = create_solo_game(42, Hero::Krang);
+        let player_id = state.players[0].id.clone();
+
+        // Empty when no RecruitDiscount modifiers are active (and omitted in JSON).
+        let empty_client = to_client_state(&state, &player_id);
+        assert!(empty_client.players[0].recruit_discounts.is_empty());
+        let empty_json = serde_json::to_value(&empty_client.players[0]).unwrap();
+        assert!(
+            empty_json.get("recruitDiscounts").is_none(),
+            "empty recruitDiscounts must be omitted from JSON"
+        );
+
+        // Zero-value discounts are ignored; first non-penalizing (Charm) and first penalizing
+        // (Ruthless Coercion) are preserved in order; extras of the same kind are skipped.
+        let push_discount = |state: &mut GameState, id: &str, discount: u32, rep: i32| {
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_CHARM),
+                    player_id: player_id.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::RecruitDiscount {
+                    discount,
+                    reputation_change: rep,
+                },
+                created_at_round: state.round,
+                created_by_player_id: player_id.clone(),
+            });
+        };
+        push_discount(&mut state, "mod_zero", 0, 0);
+        push_discount(&mut state, "mod_charm", 3, 0);
+        push_discount(&mut state, "mod_charm_extra", 5, 0);
+        push_discount(&mut state, "mod_coercion", 2, -1);
+        push_discount(&mut state, "mod_coercion_extra", 4, -2);
+
+        let client = to_client_state(&state, &player_id);
+        assert_eq!(
+            client.players[0].recruit_discounts,
+            vec![
+                ClientRecruitDiscount {
+                    discount: 3,
+                    reputation_change: 0,
+                },
+                ClientRecruitDiscount {
+                    discount: 2,
+                    reputation_change: -1,
+                },
+            ]
+        );
+        let json = serde_json::to_value(&client.players[0]).unwrap();
+        assert_eq!(
+            json.get("recruitDiscounts").unwrap(),
+            &serde_json::json!([
+                { "discount": 3, "reputationChange": 0 },
+                { "discount": 2, "reputationChange": -1 }
+            ])
+        );
     }
 }
