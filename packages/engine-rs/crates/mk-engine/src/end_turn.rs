@@ -223,6 +223,21 @@ pub fn end_turn(state: &mut GameState, player_idx: usize) -> Result<EndTurnResul
                 // Return the Source dice before reward selection, retaining turn effects for draw.
                 return_player_dice(state, player_idx);
                 reset_player_turn_mana(&mut state.players[player_idx]);
+                EndTurnStage::CombatRewards
+            }
+            EndTurnStage::CombatRewards => {
+                // Re-run level-ups in case a CrystalRoll black die (or all-capped gold die)
+                // granted +1 Fame crossing a threshold before the next Unit reward or draw-up.
+                process_level_ups(state, player_idx);
+                if state.players[player_idx].pending.active.is_none() {
+                    crate::action_pipeline::sites::promote_site_reward(state, player_idx);
+                    if state.players[player_idx].pending.active.is_some() {
+                        return Ok(EndTurnResult::AwaitingEndTurnChoice);
+                    }
+                }
+                // Clear overflow mana tokens created by crystal rewards during this stage so
+                // they cannot leak into the next turn.
+                state.players[player_idx].pure_mana.clear();
                 EndTurnStage::LevelUpRewards
             }
             EndTurnStage::LevelUpRewards => {

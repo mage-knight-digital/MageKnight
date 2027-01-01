@@ -845,7 +845,7 @@ fn dispatch_action(
             sites::apply_pursue_stragglers(state, player_idx, *target)
         }
         LegalAction::SelectArtifact { card_id } => {
-            sites::apply_select_artifact(state, player_idx, card_id)
+            sites::apply_select_artifact(state, player_idx, card_id, undo_stack)
         }
         LegalAction::BuySpell {
             card_id,
@@ -863,7 +863,7 @@ fn dispatch_action(
         LegalAction::PerformIncantation => sites::apply_perform_incantation(state, player_idx),
         LegalAction::SelectReward {
             card_id, unit_id, ..
-        } => sites::apply_select_reward(state, player_idx, card_id, unit_id.as_ref()),
+        } => sites::apply_select_reward(state, player_idx, card_id, unit_id.as_ref(), undo_stack),
         LegalAction::AltarTribute { mana_sources } => {
             sites::apply_altar_tribute(state, player_idx, mana_sources)
         }
@@ -933,7 +933,9 @@ fn dispatch_action(
         LegalAction::ResolveCrystalRollColor { color } => {
             sites::apply_resolve_crystal_roll_color(state, player_idx, *color, undo_stack)
         }
-        LegalAction::ForfeitUnitReward => sites::apply_forfeit_unit_reward(state, player_idx),
+        LegalAction::ForfeitUnitReward => {
+            sites::apply_forfeit_unit_reward(state, player_idx, undo_stack)
+        }
         LegalAction::DisbandUnitForReward {
             unit_instance_id,
             reward_unit_id,
@@ -942,6 +944,7 @@ fn dispatch_action(
             player_idx,
             unit_instance_id,
             reward_unit_id,
+            undo_stack,
         ),
     }
 }
@@ -1247,10 +1250,10 @@ use combat_actions::resolve_soul_harvester_crystals;
 #[cfg(test)]
 use skills_interactive::{init_master_of_chaos_if_needed, rotate_clockwise};
 #[cfg(test)]
-use sites::promote_site_reward;
+use sites::{promote_site_reward, queue_site_reward};
 
 pub(crate) use combat_end::{conquer_non_city_site, settle_faction_leader};
-pub(crate) use sites::queue_site_reward;
+pub(crate) use sites::defer_combat_reward;
 
 #[cfg(test)]
 mod tests;

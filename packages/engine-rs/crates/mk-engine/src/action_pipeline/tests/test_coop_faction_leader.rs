@@ -695,6 +695,12 @@ fn necropolis_overlay_costs_two_move_and_step_8_hands_spell_reward_to_initiator(
     apply_enumerated_for(&mut g.state, &mut g.undo, 1, |a| matches!(a, LegalAction::EndTurn));
 
     assert!(is_location_liberated(&g.state, POS));
+    assert!(!g.state.players[0].pending.has_active());
+    assert!(g.state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        mk_types::pending::DeferredPending::Rewards(r) if !r.is_empty()
+    )));
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| matches!(a, LegalAction::EndTurn));
     assert!(g.state.players[0].pending.has_active());
     let p0_legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
     assert!(
@@ -844,6 +850,12 @@ fn clearing_a_leader_guarded_mage_tower_conquers_it_and_grants_spell_to_initiato
     assert!(site.is_conquered);
     assert_eq!(site.owner.as_ref(), Some(&p0_id));
     assert_eq!(hex_after.shield_tokens, vec![p0_id]);
+    assert!(!g.state.players[0].pending.has_active());
+    assert!(g.state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        mk_types::pending::DeferredPending::Rewards(r) if !r.is_empty()
+    )));
+    apply_enumerated_for(&mut g.state, &mut g.undo, 0, |a| matches!(a, LegalAction::EndTurn));
     assert!(g.state.players[0].pending.has_active());
     let p0_legal = crate::legal_actions::enumerate_legal_actions(&g.state, 0);
     assert!(p0_legal

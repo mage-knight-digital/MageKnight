@@ -1586,6 +1586,7 @@ pub(super) fn apply_select_reward(
     player_idx: usize,
     card_id: &CardId,
     unit_id: Option<&mk_types::ids::UnitId>,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let player = &mut state.players[player_idx];
 
@@ -1679,8 +1680,9 @@ pub(super) fn apply_select_reward(
         }
     }
 
-    // Promote next reward if any
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -1693,6 +1695,33 @@ pub(super) fn apply_select_reward(
 // =============================================================================
 // Site reward queueing & promotion
 // =============================================================================
+
+/// Defer combat-earned rewards until `EndTurnStage::CombatRewards` so end-of-turn
+/// level-up Command tokens unlock before Unit rewards and gained cards cannot be
+/// drawn on the same turn. `SiteReward::Fame` is granted immediately so it feeds
+/// end-of-turn level-ups.
+pub(crate) fn defer_combat_reward(state: &mut GameState, player_idx: usize, reward: SiteReward) {
+    match reward {
+        SiteReward::Compound { rewards } => {
+            for sub in rewards {
+                defer_combat_reward(state, player_idx, sub);
+            }
+        }
+        SiteReward::Fame { amount } => {
+            crate::fame::award_fame(state, player_idx, amount);
+        }
+        SiteReward::CrystalRoll { .. }
+        | SiteReward::CrystalChoice { .. }
+        | SiteReward::AllBasicCrystals
+        | SiteReward::DungeonRoll
+        | SiteReward::Artifact { .. }
+        | SiteReward::Spell { .. }
+        | SiteReward::AdvancedAction { .. }
+        | SiteReward::Unit => {
+            push_deferred_reward(&mut state.players[player_idx], reward);
+        }
+    }
+}
 
 /// Queue a site reward for the player. Auto-grants immediate rewards when no active
 /// pending exists, or defers rewards until the current active pending resolves.
@@ -1851,12 +1880,15 @@ pub(super) fn queue_free_explores(state: &mut GameState, player_idx: usize, coun
     promote_site_reward(state, player_idx);
 }
 
-/// Promote deferred site rewards (and then Free Explores) until an active pending is created or none remain.
-pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
+/// Promote deferred site rewards (only during `EndTurnStage::CombatRewards`) and Free Explores
+/// until an active pending is created or none remain.
+pub(crate) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
     while state.players[player_idx].pending.active.is_none() {
-        if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
-            activate_or_resolve_site_reward(state, player_idx, reward);
-            continue;
+        if state.players[player_idx].end_turn_step == EndTurnStage::CombatRewards {
+            if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
+                activate_or_resolve_site_reward(state, player_idx, reward);
+                continue;
+            }
         }
         let free_pos = state.players[player_idx]
             .pending
@@ -1873,6 +1905,36 @@ pub(super) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
             state.players[player_idx].pending.active =
                 Some(ActivePending::FreeExplore { remaining: count });
         }
+    }
+}
+
+fn resume_end_turn_if_active(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Option<Result<ApplyResult, ApplyError>> {
+    if state.players[player_idx].pending.active.is_none()
+        && state.players[player_idx].end_turn_step != EndTurnStage::Start
+    {
+        undo_stack.set_checkpoint();
+        return Some(super::turn_flow::end_turn_result_to_apply(
+            crate::end_turn::end_turn(state, player_idx),
+            state,
+        ));
+    }
+    None
+}
+
+fn promote_or_resume_after_reward(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Option<Result<ApplyResult, ApplyError>> {
+    if state.players[player_idx].end_turn_step == EndTurnStage::Start {
+        promote_site_reward(state, player_idx);
+        None
+    } else {
+        resume_end_turn_if_active(state, player_idx, undo_stack)
     }
 }
 
@@ -1960,16 +2022,8 @@ pub(super) fn apply_resolve_crystal_roll_color(
             ));
         }
     }
-    promote_site_reward(state, player_idx);
-
-    if state.players[player_idx].pending.active.is_none()
-        && state.players[player_idx].end_turn_step != EndTurnStage::Start
-    {
-        undo_stack.set_checkpoint();
-        return super::turn_flow::end_turn_result_to_apply(
-            crate::end_turn::end_turn(state, player_idx),
-            state,
-        );
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
     }
 
     Ok(ApplyResult {
@@ -2131,6 +2185,7 @@ pub(super) fn apply_select_artifact(
     state: &mut GameState,
     player_idx: usize,
     card_id: &CardId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
         ApplyError::InternalError("SelectArtifact: no active pending".into())
@@ -2176,8 +2231,9 @@ pub(super) fn apply_select_artifact(
             }
         }
 
-        // Promote next reward if any
-        promote_site_reward(state, player_idx);
+        if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+            return res;
+        }
     }
 
     Ok(ApplyResult {
@@ -2191,6 +2247,7 @@ pub(super) fn apply_select_artifact(
 pub(super) fn apply_forfeit_unit_reward(
     state: &mut GameState,
     player_idx: usize,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     let pending = state.players[player_idx].pending.active.take().ok_or_else(|| {
         ApplyError::InternalError("ForfeitUnitReward: no active pending".into())
@@ -2205,7 +2262,9 @@ pub(super) fn apply_forfeit_unit_reward(
         }
     }
 
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -2220,6 +2279,7 @@ pub(super) fn apply_disband_unit_for_reward(
     player_idx: usize,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
     reward_unit_id: &mk_types::ids::UnitId,
+    undo_stack: &mut UndoStack,
 ) -> Result<ApplyResult, ApplyError> {
     match state.players[player_idx].pending.active.as_ref() {
         Some(ActivePending::SiteRewardChoice { reward: SiteReward::Unit, .. }) => {}
@@ -2297,8 +2357,9 @@ pub(super) fn apply_disband_unit_for_reward(
     // Unit offer is NOT replenished mid-round (rulebook Gain Effects 3b);
     // it is replenished at the start of the next Round.
 
-    // Promote next reward
-    promote_site_reward(state, player_idx);
+    if let Some(res) = promote_or_resume_after_reward(state, player_idx, undo_stack) {
+        return res;
+    }
 
     Ok(ApplyResult {
         needs_reenumeration: true,
@@ -2334,12 +2395,8 @@ pub(super) fn apply_resolve_glade_wound(
     // Clear pending
     player.pending.active = None;
 
-    if state.players[player_idx].end_turn_step != EndTurnStage::Start {
-        undo_stack.set_checkpoint();
-        return super::turn_flow::end_turn_result_to_apply(
-            crate::end_turn::end_turn(state, player_idx),
-            state,
-        );
+    if let Some(res) = resume_end_turn_if_active(state, player_idx, undo_stack) {
+        return res;
     }
 
     Ok(ApplyResult {

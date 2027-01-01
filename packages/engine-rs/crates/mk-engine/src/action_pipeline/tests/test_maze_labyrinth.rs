@@ -292,6 +292,10 @@ fn labyrinth_partial_conquest_crystal_choice_overflow_aa_reward_and_failure_disc
     );
     assert_eq!(state.map.hexes[&coord.key()].shield_tokens, vec![state.players[0].id.clone()]);
     assert!(!state.map.hexes[&coord.key()].site.as_ref().unwrap().is_conquered);
+    assert!(state.players[0].pending.active.is_none());
+
+    // Combat rewards wait until EndTurn.
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
 
     // First reward is CrystalChoice(2): pick Red (overflows to mana token) then Blue (crystal).
     assert!(matches!(
@@ -484,6 +488,14 @@ fn empty_spell_or_aa_offer_skips_reward_without_hanging() {
     apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndCombatPhase));
 
     assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        mk_types::pending::DeferredPending::Rewards(r) if !r.is_empty()
+    )));
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
 }
 
 #[test]

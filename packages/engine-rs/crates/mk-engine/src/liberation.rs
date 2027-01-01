@@ -301,7 +301,7 @@ pub(crate) fn complete_liberation(state: &mut GameState, player_idx: usize, coor
         site_type: location.site_type,
     });
     if let Some(reward) = location.reward.clone() {
-        crate::action_pipeline::queue_site_reward(state, player_idx, reward);
+        crate::action_pipeline::defer_combat_reward(state, player_idx, reward);
     }
 }
 

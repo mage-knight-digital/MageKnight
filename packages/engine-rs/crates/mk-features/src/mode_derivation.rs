@@ -113,7 +113,11 @@ pub fn derive_mode_str(state: &GameState, player_idx: usize) -> &'static str {
     // Check deferred pending for rewards/level-ups/free explores
     for deferred in &player.pending.deferred {
         match deferred {
-            mk_types::pending::DeferredPending::Rewards(_) => return "pending_reward",
+            mk_types::pending::DeferredPending::Rewards(_)
+                if player.end_turn_step == mk_types::state::EndTurnStage::CombatRewards =>
+            {
+                return "pending_reward";
+            }
             mk_types::pending::DeferredPending::LevelUpRewards(_) => return "pending_level_up",
             mk_types::pending::DeferredPending::FreeExplores(_) => {
                 return MODE_PENDING_FREE_EXPLORE
@@ -549,14 +553,22 @@ mod tests {
             s.players[0].pending.active = Some(pending);
             cases.push((s, expected));
         }
-        // Deferred rewards and level-ups
+        // Deferred rewards report pending_reward only during EndTurnStage::CombatRewards
         let mut deferred_reward = base_turn_state();
+        deferred_reward.players[0].end_turn_step = mk_types::state::EndTurnStage::CombatRewards;
         deferred_reward
             .players[0]
             .pending
             .deferred
             .push(DeferredPending::Rewards(Default::default()));
         cases.push((deferred_reward, "pending_reward"));
+        let mut mid_turn_deferred_reward = base_turn_state();
+        mid_turn_deferred_reward
+            .players[0]
+            .pending
+            .deferred
+            .push(DeferredPending::Rewards(Default::default()));
+        cases.push((mid_turn_deferred_reward, "normal_turn"));
         let mut deferred_lvl = base_turn_state();
         deferred_lvl
             .players[0]
