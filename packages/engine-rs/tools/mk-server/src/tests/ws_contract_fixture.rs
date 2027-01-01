@@ -96,6 +96,7 @@ fn legal_action_tag(action: &LegalAction) -> &'static str {
         LegalAction::AbandonMazeEntry => "AbandonMazeEntry",
         LegalAction::InteractSite { .. } => "InteractSite",
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite",
+        LegalAction::SpendHealingOnHero => "SpendHealingOnHero",
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit",
         LegalAction::PlunderSite => "PlunderSite",
         LegalAction::DeclinePlunder => "DeclinePlunder",
@@ -317,6 +318,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
         LegalAction::HealUnitAtSite {
             unit_instance_id: unit_instance_id.clone(),
         },
+        LegalAction::SpendHealingOnHero,
         LegalAction::SpendHealingOnUnit {
             unit_instance_id: unit_instance_id.clone(),
         },
@@ -589,7 +591,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
     ];
 
     let unique_tags: BTreeSet<&str> = samples.iter().map(legal_action_tag).collect();
-    assert_eq!(unique_tags.len(), 118);
+    assert_eq!(unique_tags.len(), 119);
 
     for action in &samples {
         let serialized = serde_json::to_value(action).unwrap();

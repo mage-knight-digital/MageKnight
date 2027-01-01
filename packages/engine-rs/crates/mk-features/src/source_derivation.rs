@@ -148,8 +148,9 @@ pub fn derive_source_str(action: &LegalAction, state: &GameState, player_idx: us
         LegalAction::EnterMazePath { .. } => SOURCE_MAZE_PATH,
         LegalAction::AbandonMazeEntry => SOURCE_MAZE_ABANDON,
         LegalAction::InteractSite { .. }
-        | LegalAction::HealUnitAtSite { .. }
-        | LegalAction::SpendHealingOnUnit { .. } => "normal.site.interact",
+        | LegalAction::HealUnitAtSite { .. } => "normal.site.interact",
+        LegalAction::SpendHealingOnHero => crate::vocab::SOURCE_NORMAL_HEALING_POOL_HERO,
+        LegalAction::SpendHealingOnUnit { .. } => crate::vocab::SOURCE_NORMAL_HEALING_POOL_UNIT,
         LegalAction::PlunderSite => "plunder_decision.plunder",
         LegalAction::DeclinePlunder => "plunder_decision.decline",
         LegalAction::ResolveGladeWound { choice } => {
@@ -537,6 +538,10 @@ mod tests {
             LegalAction::EnterMazePath { path: mk_types::enums::MazePath::Short },
             LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
+            LegalAction::SpendHealingOnHero,
+            LegalAction::SpendHealingOnUnit {
+                unit_instance_id: UnitInstanceId::from("u0"),
+            },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
             LegalAction::ResolveVolkareAttack { decision: VolkareAttackDecision::Flee },

@@ -303,7 +303,7 @@ export const TurnActions = memo(function TurnActions({
   const canOpenHealing =
     Boolean(onOpenHealing) &&
     isMyTurn &&
-    (siteActions.canHealAtSite || siteActions.spendHealingUnitActions.length > 0);
+    (siteActions.canHealAtSite || siteActions.canSpendHealingFromPool);
 
   // Animate the End Turn seal once when the player selects their first tactic outside combat.
   // Never gate TurnTally, action buttons, or the seal behind isIntroComplete: the moment the
@@ -533,7 +533,7 @@ export const TurnActions = memo(function TurnActions({
               title={
                 siteActions.canHealAtSite
                   ? "Buy healing here"
-                  : `Spend ${player.healingPoints} healing on your units`
+                  : `Spend ${player.healingPoints} healing on your Wounds or Units`
               }
               data-testid="open-healing-btn"
             >

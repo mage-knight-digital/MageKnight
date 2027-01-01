@@ -572,6 +572,7 @@ fn action_priority(action: &LegalAction) -> u32 {
         // Commerce purchases
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. } => 4,
         LegalAction::BuySpell { .. } => 5,
         LegalAction::LearnAdvancedAction { .. } => 5,
@@ -605,6 +606,7 @@ fn action_weight(action: &LegalAction) -> u32 {
         // Heavily favor commerce purchases
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. } => 20,
         LegalAction::BuySpell { .. } => 15,
         LegalAction::LearnAdvancedAction { .. } => 15,

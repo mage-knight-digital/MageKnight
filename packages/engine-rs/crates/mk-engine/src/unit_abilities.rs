@@ -177,17 +177,21 @@ fn apply_unit_stat_effect(
             state.players[player_idx].influence_points += value;
         }
         UnitAbilityStatEffect::Heal { value } => {
-            let healed = crate::effect_queue::remove_wounds_from_hand(
-                &mut state.players[player_idx],
-                value,
-                true,
-            );
-            crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
-                state,
-                player_idx,
-                healed,
-                undo_stack,
-            );
+            if crate::unit_eligibility::has_allowed_wounded_unit(state, player_idx) {
+                state.players[player_idx].healing_points += value;
+            } else {
+                let healed = crate::effect_queue::remove_wounds_from_hand(
+                    &mut state.players[player_idx],
+                    value,
+                    true,
+                );
+                crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+                    state,
+                    player_idx,
+                    healed,
+                    undo_stack,
+                );
+            }
         }
         UnitAbilityStatEffect::OptimisticAttack { .. } | UnitAbilityStatEffect::None => {}
     }

@@ -470,6 +470,13 @@ pub(crate) fn apply_golden_grail_draw_on_heal_direct(
 }
 
 pub(super) fn apply_gain_healing(state: &mut GameState, player_idx: usize, amount: u32) -> ResolveResult {
+    // When an allowed wounded unit exists, bank Healing points so the player can
+    // allocate freely between hero Wounds and wounded Units (or pool across sources).
+    if crate::unit_eligibility::has_allowed_wounded_unit(state, player_idx) {
+        state.players[player_idx].healing_points += amount;
+        return ResolveResult::Applied;
+    }
+
     let healed = remove_wounds_from_hand(&mut state.players[player_idx], amount, true);
 
     // Hook: Golden Grail modifiers

@@ -1137,6 +1137,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
                 .unwrap_or_else(|| unit_instance_id.as_str().to_string());
             format!("Spend healing points on unit: {}", unit_label)
         }
+        LegalAction::SpendHealingOnHero => "Spend healing point on hero wound".into(),
         LegalAction::PlunderSite => "Plunder site".into(),
         LegalAction::ResolveVolkareAttack { decision } => {
             mk_engine::choice_description::volkare_attack_label(*decision).into()
