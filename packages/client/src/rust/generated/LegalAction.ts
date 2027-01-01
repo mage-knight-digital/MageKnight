@@ -51,7 +51,12 @@ hand_index: number, } } | { "ChallengeRampaging": { hex: HexCoord, } } | { "AddR
  * When `true`, recruit into Norowas's `Bonds of Loyalty` command slot
  * (-5 Influence, dungeon-usable, cannot be disbanded).
  */
-use_bonds_of_loyalty?: boolean, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
+use_bonds_of_loyalty?: boolean, 
+/**
+ * Non-zero reputation delta incurred by opting into a penalizing
+ * `RecruitDiscount` modifier (e.g. `-1` for Krang's *Ruthless Coercion*).
+ */
+discount_reputation_penalty?: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
 /**
  * Index into drawn_skills (if from_common_pool=false) or common_skills (if true).
  */

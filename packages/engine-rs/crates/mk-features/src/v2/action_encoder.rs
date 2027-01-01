@@ -1264,6 +1264,10 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
             ..
+        }
+        | ChoiceResolution::ReadyUnitsForInfluenceSelect {
+            eligible_unit_indices,
+            ..
         } => {
             if choice_index == 0 {
                 ActionEntityPointers::none()

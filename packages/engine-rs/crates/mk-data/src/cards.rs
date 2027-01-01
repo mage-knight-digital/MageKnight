@@ -951,17 +951,33 @@ fn krang_ruthless_coercion() -> CardDefinition {
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Red),
-        basic_effect: CardEffect::GainInfluence { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainInfluence { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RecruitDiscount {
+                        discount: 2,
+                        reputation_change: -1,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::GainInfluence { amount: 7 },
-                CardEffect::ChangeReputation { amount: -2 },
+                CardEffect::GainInfluence { amount: 6 },
+                CardEffect::ChangeReputation { amount: -1 },
+                CardEffect::ReadyUnitsForInfluence {
+                    max_level: 2,
+                    cost_per_level: 2,
+                },
             ],
         },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Influence],
-        powered_categories: &[CardCategory::Influence, CardCategory::Healing],
+        powered_categories: &[CardCategory::Influence],
     }
 }
 

@@ -403,6 +403,69 @@ describe("offerViewModel", () => {
       expect(sent).toEqual([bondsOnlyPeasants]);
     });
 
+    it("surfaces optional -1 Rep recruit discount alongside full-price and as single option", () => {
+      const player = createMinimalPlayer({ pending: null });
+      const fullForesters: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_FORESTERS,
+          offer_index: 0,
+          influence_cost: 5,
+          use_bonds_of_loyalty: false,
+        },
+      };
+      const discountedForesters: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_FORESTERS,
+          offer_index: 0,
+          influence_cost: 3,
+          use_bonds_of_loyalty: false,
+          discount_reputation_penalty: -1,
+        },
+      };
+      const discountedOnlyPeasants: LegalAction = {
+        RecruitUnit: {
+          unit_id: UNIT_PEASANTS,
+          offer_index: 1,
+          influence_cost: 2,
+          use_bonds_of_loyalty: false,
+          discount_reputation_penalty: -1,
+        },
+      };
+      const state = createMinimalState({
+        players: [player],
+        offers: {
+          units: [UNIT_FORESTERS, UNIT_PEASANTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      });
+
+      const cards = buildOfferPaneCards(
+        OFFER_PANE_UNITS,
+        state,
+        [fullForesters, discountedForesters, discountedOnlyPeasants],
+        () => {},
+      );
+
+      expect(cards[0]).toMatchObject({
+        id: UNIT_FORESTERS,
+        canAcquire: true,
+        acquireLabel: "Recruit: 5 Inf / 3 (-1 Rep)",
+      });
+      expect(cards[0]?.recruitSlotOptions?.map((o) => o.action)).toEqual([
+        fullForesters,
+        discountedForesters,
+      ]);
+
+      expect(cards[1]).toMatchObject({
+        id: UNIT_PEASANTS,
+        canAcquire: true,
+        acquireLabel: "Recruit for 2 Influence (-1 Rep)",
+      });
+      expect(cards[1]?.recruitSlotOptions).toBeUndefined();
+    });
+
     it("surfaces LearningDiscount Discard/Hand labels on non-site hexes and coexists with Green City", () => {
       const player = createMinimalPlayer({ pending: null });
       const learnDiscard: LegalAction = {

@@ -777,6 +777,18 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 Some(unhandled) => choice = unhandled,
             }
         }
+        ChoiceResolution::ReadyUnitsForInfluenceSelect { .. } => {
+            match super::spells::resolve_ready_units_for_influence_choice(
+                state,
+                player_idx,
+                choice_index,
+                choice,
+                undo.as_deref_mut(),
+            )? {
+                None => return Ok(()),
+                Some(unhandled) => choice = unhandled,
+            }
+        }
         ChoiceResolution::MysteriousBoxUse { .. } => {
             // 3 options: 0 = basic, 1 = powered, 2 = skip
             let used_as = match choice_index {

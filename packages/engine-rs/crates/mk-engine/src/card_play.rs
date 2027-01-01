@@ -1124,12 +1124,15 @@ mod tests {
 
     #[test]
     fn krang_ruthless_coercion_powered_compound() {
+        let def = mk_data::cards::get_card(CARD_KRANG_RUTHLESS_COERCION).unwrap();
+        assert_eq!(def.powered_categories, &[mk_data::cards::CardCategory::Influence]);
+
         let mut state = setup_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
         give_mana(&mut state, ManaColor::Red); // krang_ruthless_coercion powered by red
 
         play_card(&mut state, 0, 0, true, None).unwrap();
-        assert_eq!(state.players[0].influence_points, 7);
-        assert_eq!(state.players[0].reputation, -2);
+        assert_eq!(state.players[0].influence_points, 6);
+        assert_eq!(state.players[0].reputation, -1);
     }
 
     #[test]

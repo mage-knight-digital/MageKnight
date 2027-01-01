@@ -1954,3 +1954,129 @@ pub(super) fn resolve_ready_units_budget_choice(
     }
     Ok(None)
 }
+
+/// Ready Units for Influence: iteratively ready spent units up to `max_level`
+/// by paying `cost_per_level * unit.level` Influence each.
+pub(super) fn apply_ready_units_for_influence(
+    state: &mut GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> ResolveResult {
+    resolve_ready_units_for_influence_step(state, player_idx, max_level, cost_per_level)
+}
+
+/// Ready Units for Influence step: always offers "Done" at index 0 even when only
+/// one spent unit is eligible, because readying costs Influence the player may wish to keep.
+fn resolve_ready_units_for_influence_step(
+    state: &GameState,
+    player_idx: usize,
+    max_level: u8,
+    cost_per_level: u32,
+) -> ResolveResult {
+    let eligible = crate::unit_eligibility::eligible_spent_unit_indices_for_influence(
+        state,
+        player_idx,
+        max_level,
+        cost_per_level,
+    );
+
+    if eligible.is_empty() {
+        return ResolveResult::Applied;
+    }
+
+    // Index 0 is always "Done"; indices 1..=eligible.len() correspond to eligible units.
+    let options = vec![CardEffect::Noop; eligible.len() + 1];
+    ResolveResult::NeedsChoiceWith(
+        options,
+        ChoiceResolution::ReadyUnitsForInfluenceSelect {
+            eligible_unit_indices: eligible,
+            max_level,
+            cost_per_level,
+        },
+    )
+}
+
+/// Resume a saved Ready Units for Influence unit selection (or "Done").
+/// Returns `Ok(None)` when handled, or `Ok(Some(choice))` to fall through to
+/// `choice_resolution`'s default chosen-effect drain on synthetic indices.
+pub(super) fn resolve_ready_units_for_influence_choice(
+    state: &mut GameState,
+    player_idx: usize,
+    choice_index: usize,
+    choice: PendingChoice,
+    undo: Option<&mut UndoStack>,
+) -> Result<Option<PendingChoice>, ResolveChoiceError> {
+    let ChoiceResolution::ReadyUnitsForInfluenceSelect {
+        ref eligible_unit_indices,
+        max_level,
+        cost_per_level,
+    } = choice.resolution
+    else {
+        return Err(ResolveChoiceError::InternalError(
+            "unexpected Ready Units for Influence choice".to_string(),
+        ));
+    };
+
+    if choice_index == 0 {
+        resume_continuation(state, player_idx, choice.card_id, choice.continuation, undo);
+        return Ok(None);
+    }
+
+    let unit_idx_in_list = choice_index - 1;
+    let Some(&unit_idx) = eligible_unit_indices.get(unit_idx_in_list) else {
+        return Ok(Some(choice));
+    };
+
+    let (unit_level, is_spent) = {
+        let Some(unit) = state.players[player_idx].units.get(unit_idx) else {
+            return Err(ResolveChoiceError::InternalError(format!(
+                "ReadyUnitsForInfluenceSelect: unit index {unit_idx} out of bounds"
+            )));
+        };
+        (unit.level as u32, unit.state == UnitState::Spent)
+    };
+    if !is_spent {
+        return Err(ResolveChoiceError::InternalError(
+            "ReadyUnitsForInfluenceSelect: selected unit is not spent".to_string(),
+        ));
+    }
+
+    let cost = unit_level.saturating_mul(cost_per_level);
+    let Some(remaining_influence) = state.players[player_idx].influence_points.checked_sub(cost)
+    else {
+        return Err(ResolveChoiceError::InternalError(format!(
+            "ReadyUnitsForInfluenceSelect: insufficient influence ({} < {cost})",
+            state.players[player_idx].influence_points
+        )));
+    };
+
+    let source_card_id = choice.card_id;
+    state.players[player_idx].influence_points = remaining_influence;
+    state.players[player_idx].units[unit_idx].state = UnitState::Ready;
+
+    match resolve_ready_units_for_influence_step(state, player_idx, max_level, cost_per_level) {
+        ResolveResult::NeedsChoiceWith(options, resolution) => {
+            state.players[player_idx].pending.active =
+                Some(ActivePending::Choice(PendingChoice {
+                    card_id: source_card_id,
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: choice.continuation,
+                    movement_bonus_applied: false,
+                    resolution,
+                }));
+        }
+        _ => {
+            resume_continuation(
+                state,
+                player_idx,
+                source_card_id,
+                choice.continuation,
+                undo,
+            );
+        }
+    }
+    Ok(None)
+}

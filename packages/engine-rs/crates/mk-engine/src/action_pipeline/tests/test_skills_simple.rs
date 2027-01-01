@@ -1209,6 +1209,7 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
         0,
         4,
         false,
+        0,
     );
     assert!(
         recruit_err.is_err(),
@@ -1241,6 +1242,7 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
             0,
             0,
             true,
+            0,
         )
         .is_err(),
         "validate_recruit_unit must reject 0-cost Bonds of Loyalty recruitment when CannotRecruit is active"
@@ -1424,6 +1426,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(actions.actions.contains(&recruit_action));
@@ -1447,6 +1450,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         epoch,
     )
@@ -1597,6 +1601,7 @@ fn on_her_own_undo_restores_cannot_recruit_and_reenables_recruit() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
 
     let before_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1765,6 +1770,7 @@ fn arcane_disguise_x_space_bypass_for_interaction_and_commerce() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(
         interacting.actions.contains(&recruit_peasants),
@@ -1857,6 +1863,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
         offer_index: 0,
         influence_cost: 5,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(
         after.actions.contains(&recruit_thugs),
@@ -1896,6 +1903,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
             offer_index: 0,
             influence_cost: 9,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }),
         "Hero Blue must cost neutral 9 when IgnoreReputation is active"
     );

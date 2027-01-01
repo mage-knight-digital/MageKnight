@@ -31,6 +31,7 @@ pub(super) fn apply_recruit_unit(
     offer_index: usize,
     influence_cost: u32,
     use_bonds_of_loyalty: bool,
+    discount_reputation_penalty: i32,
 ) -> Result<ApplyResult, ApplyError> {
     let plan = commerce::validate_recruit_unit(
         state,
@@ -39,6 +40,7 @@ pub(super) fn apply_recruit_unit(
         offer_index,
         influence_cost,
         use_bonds_of_loyalty,
+        discount_reputation_penalty,
     )
     .map_err(ApplyError::InternalError)?;
 

@@ -270,6 +270,10 @@ pub(super) fn resolve_one(
         CardEffect::ReadyUnitsBudget { total_levels } => {
             apply_ready_units_budget(state, player_idx, *total_levels)
         }
+        CardEffect::ReadyUnitsForInfluence {
+            max_level,
+            cost_per_level,
+        } => apply_ready_units_for_influence(state, player_idx, *max_level, *cost_per_level),
         CardEffect::GrantWoundImmunity => {
             state.players[player_idx].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
             ResolveResult::Applied

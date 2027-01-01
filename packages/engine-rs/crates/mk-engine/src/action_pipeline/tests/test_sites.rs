@@ -747,6 +747,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
             offer_index: 0,
             influence_cost: unit.influence_cost,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }
     );
 
@@ -866,6 +867,7 @@ fn magical_glade_recruits_magic_familiars_via_pipeline_without_reputation_or_hea
         offer_index: 1,
         influence_cost: unit.influence_cost,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(
         during.actions.contains(&recruit_action),

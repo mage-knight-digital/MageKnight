@@ -21,6 +21,7 @@ export interface RecruitActionInfo {
   readonly offerIndex: number;
   readonly influenceCost: number;
   readonly useBondsOfLoyalty: boolean;
+  readonly discountReputationPenalty: number;
   readonly action: LegalAction;
 }
 
@@ -178,6 +179,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         offerIndex: action.RecruitUnit.offer_index,
         influenceCost: action.RecruitUnit.influence_cost,
         useBondsOfLoyalty: Boolean(action.RecruitUnit.use_bonds_of_loyalty),
+        discountReputationPenalty: action.RecruitUnit.discount_reputation_penalty ?? 0,
         action,
       });
     } else if ("ActivateMagicalGlade" in action) {
