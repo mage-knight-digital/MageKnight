@@ -1199,6 +1199,7 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids,
             optional,
+            ..
         } => {
             if *optional && choice_index == 0 {
                 ActionEntityPointers::none()

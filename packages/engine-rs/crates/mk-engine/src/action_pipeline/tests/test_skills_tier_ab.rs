@@ -5847,7 +5847,7 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
     assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
 
-    // 5. Savage Harvesting powered -> Attack preserves Rep -1.
+    // 5. Savage Harvesting powered -> Attack preserves SavageHarvesting modifier and Rep 0.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);
     state.combat = Some(Box::new(CombatState {
         phase: CombatPhase::Attack,
@@ -5876,7 +5876,11 @@ fn shapeshift_hero_basic_actions_preserve_side_effects_and_elements() {
     )
     .unwrap();
     assert_eq!(state.players[0].combat_accumulator.attack.normal, 4);
-    assert_eq!(state.players[0].reputation, -1);
+    assert_eq!(state.players[0].reputation, 0);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        m.effect,
+        mk_types::modifier::ModifierEffect::SavageHarvesting { remaining: None }
+    )));
 
     // 6. Battle Rage powered -> Block preserves TakeWound.
     let (mut state, mut undo) = setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_SHAPESHIFT);

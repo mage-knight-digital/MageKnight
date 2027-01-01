@@ -898,11 +898,24 @@ fn krang_savage_harvesting() -> CardDefinition {
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Green),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::SavageHarvesting { remaining: Some(1) },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 4 },
-                CardEffect::ChangeReputation { amount: -1 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::SavageHarvesting { remaining: None },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
             ],
         },
         sideways_value: 1,

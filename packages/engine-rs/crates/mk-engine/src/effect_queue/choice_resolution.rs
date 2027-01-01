@@ -300,15 +300,17 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::DiscardForCrystalSelect {
             ref eligible_card_ids,
             optional,
+            consume_savage_harvesting,
         } => {
             // If optional and choice_index == 0, this is "skip"
             let card_offset = if *optional { 1 } else { 0 };
             if *optional && choice_index == 0 {
-                // Skip — no discard, just continue
+                // Skip — no discard, do not consume Savage Harvesting charge
             } else {
                 let card_idx = choice_index - card_offset;
                 if card_idx < eligible_card_ids.len() {
                     let cid = eligible_card_ids[card_idx].clone();
+                    let mut discarded = false;
                     let player = &mut state.players[player_idx];
                     if let Some(idx) = player.hand.iter().position(|c| *c == cid) {
                         let removed = player.hand.remove(idx);
@@ -316,24 +318,22 @@ pub(crate) fn resolve_pending_choice_with_undo(
                         player
                             .flags
                             .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                        discarded = true;
+                    }
+                    if discarded && *consume_savage_harvesting {
+                        super::spells::consume_one_savage_harvesting(state, player_idx);
                     }
                     if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-                        if let Some(basic) = def.color.to_basic_mana_color() {
+                        if let Some(basic) = super::spells::discard_crystal_color(&def) {
                             crate::mana::gain_crystal(&mut state.players[player_idx], basic);
                         } else {
-                            // Colorless artifact — present 4-color crystal choice
-                            let options = vec![
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
-                                CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
-                            ];
+                            // Artifact (colorless or colored Ring) or colorless card — present 4-color crystal choice
                             state.players[player_idx].pending.active =
                                 Some(ActivePending::Choice(PendingChoice {
                                     card_id: source_card_id,
                                     skill_id: None,
                                     unit_instance_id: None,
-                                    options,
+                                    options: super::spells::four_color_crystal_options(),
                                     continuation: choice.continuation.into_iter().collect(),
                                     movement_bonus_applied: false,
                                     resolution: ChoiceResolution::Standard,

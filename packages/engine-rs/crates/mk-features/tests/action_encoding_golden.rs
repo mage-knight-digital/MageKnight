@@ -700,6 +700,7 @@ fn discard_for_crystal_optional_skip_offset_and_card_ids() {
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)],
             optional: true,
+            consume_savage_harvesting: false,
         },
     ));
 

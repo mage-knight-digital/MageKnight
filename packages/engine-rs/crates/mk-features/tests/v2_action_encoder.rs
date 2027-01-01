@@ -1144,6 +1144,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
         resolution: ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(CARD_RAGE)],
             optional: true,
+            consume_savage_harvesting: false,
         },
     }));
     assert_eq!(

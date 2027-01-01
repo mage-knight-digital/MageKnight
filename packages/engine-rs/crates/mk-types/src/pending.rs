@@ -445,6 +445,8 @@ pub enum ChoiceResolution {
     DiscardForCrystalSelect {
         eligible_card_ids: Vec<CardId>,
         optional: bool,
+        #[serde(default)]
+        consume_savage_harvesting: bool,
     },
     /// Energy Flow: ready (+ optionally heal) the unit at the selected index.
     EnergyFlowTarget {
@@ -1327,6 +1329,8 @@ pub enum DeferredPending {
     AttackDefeatFame(ArrayVec<AttackDefeatFameTracker, MAX_ATTACK_DEFEAT_FAME>),
     /// Hidden Valley: deferred free non-adjacent tile explores queued until after site rewards.
     FreeExplores(u32),
+    /// Krang Savage Harvesting: deferred until `ChallengeRampagingSelection` finishes.
+    SavageHarvesting,
 }
 
 // =============================================================================
@@ -1489,6 +1493,7 @@ mod tests {
                 armor_reduction_per_defeat: None,
             }])),
             DeferredPending::FreeExplores(2),
+            DeferredPending::SavageHarvesting,
         ];
 
         for variant in &variants {

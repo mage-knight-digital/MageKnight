@@ -59,7 +59,9 @@ mod multi_step;
 mod peaceful_moment;
 mod resolve;
 mod spells;
-pub(crate) use spells::apply_pending_possess_attacks;
+pub(crate) use spells::{
+    apply_pending_possess_attacks, promote_deferred_savage_harvesting, trigger_savage_harvesting,
+};
 #[cfg(test)]
 pub(crate) use spells::skip_enemy_attack_eligible_enemies as skip_enemy_attack_eligible_enemies_pub;
 mod spell_forge;
