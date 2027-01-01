@@ -20,6 +20,7 @@ import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { useViewport } from "../../hooks/useViewport";
 import { useWarmedSpriteCanvas } from "../../hooks/useWarmedSpriteCanvas";
+import { getWarmedSheetSource } from "../../utils/pixiTextureLoader";
 import { extractTacticOptions, type TacticOption } from "../../rust/legalActionUtils";
 import { playSound } from "../../utils/audioManager";
 import { getTacticSpriteData, getTacticSpriteStyle } from "../../utils/cardAtlas";
@@ -34,6 +35,10 @@ const FOCUS_HEIGHT_SHARE = 0.44;
 const FOCUS_WIDTH_SHARE = 0.94;
 /** The picked card stays up for a moment before the round goes on. */
 const PICK_MS = 500;
+const TACTIC_DECODE_TIMEOUT_MS = 1200;
+
+const decodedTacticSheets = new Set<string>();
+const retainedTacticImages = new Map<string, HTMLImageElement>();
 
 interface TacticRowProps {
   readonly viewMode: CardFanViewMode;
@@ -143,7 +148,76 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
   const options = useMemo(() => extractTacticOptions(legalActions), [legalActions]);
   const [pick, setPick] = useState<Pick | null>(null);
   const [hoveredTacticId, setHoveredTacticId] = useState<TacticId | null>(null);
+  const [decodedSheetSrc, setDecodedSheetSrc] = useState<string | null>(null);
   const pickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const firstTacticId = options[0]?.tacticId as TacticId | undefined;
+  const tacticSheetSrc = firstTacticId ? (getTacticSpriteData(firstTacticId)?.src ?? null) : null;
+
+  // Pre-decode the tactics sprite sheet during the board intro so cards never flash gray placeholders on deal-in.
+  useEffect(() => {
+    if (!tacticSheetSrc) return;
+    if (decodedTacticSheets.has(tacticSheetSrc) || getWarmedSheetSource(tacticSheetSrc) !== null) {
+      return;
+    }
+    let settled = false;
+    const settle = (succeeded: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (succeeded) {
+        decodedTacticSheets.add(tacticSheetSrc);
+      } else {
+        retainedTacticImages.delete(tacticSheetSrc);
+      }
+      setDecodedSheetSrc(tacticSheetSrc);
+    };
+    if (typeof Image === "undefined") {
+      settle(true);
+      return;
+    }
+    const safetyTimer = setTimeout(() => settle(false), TACTIC_DECODE_TIMEOUT_MS);
+    let img = retainedTacticImages.get(tacticSheetSrc);
+    if (!img) {
+      // Bound retained DOM Image cache to 1 active sheet URL.
+      retainedTacticImages.clear();
+      img = new Image();
+      img.decoding = "async";
+      img.src = tacticSheetSrc;
+      retainedTacticImages.set(tacticSheetSrc, img);
+    }
+    if (img.complete && img.naturalWidth > 0) {
+      clearTimeout(safetyTimer);
+      settle(true);
+      return;
+    }
+    const handleSuccess = () => {
+      clearTimeout(safetyTimer);
+      settle(true);
+    };
+    const handleFailure = () => {
+      clearTimeout(safetyTimer);
+      settle(false);
+    };
+    if (typeof img.decode === "function") {
+      void img.decode().then(handleSuccess, handleFailure);
+    } else {
+      img.addEventListener("load", handleSuccess, { once: true });
+      img.addEventListener("error", handleFailure, { once: true });
+    }
+    return () => {
+      settled = true;
+      clearTimeout(safetyTimer);
+      img?.removeEventListener("load", handleSuccess);
+      img?.removeEventListener("error", handleFailure);
+    };
+  }, [tacticSheetSrc]);
+
+  const isAwaitingTacticArt = Boolean(
+    tacticSheetSrc &&
+      !decodedTacticSheets.has(tacticSheetSrc) &&
+      getWarmedSheetSource(tacticSheetSrc) === null &&
+      decodedSheetSrc !== tacticSheetSrc,
+  );
 
   useEffect(() => () => {
     if (pickTimerRef.current) {
@@ -257,7 +331,10 @@ export const TacticRow = memo(function TacticRow({ viewMode, isActive }: TacticR
             : "The lowest number plays first this round. Hover or focus a card to inspect its rules."}
         </p>
       </header>
-      <ul className="tactic-row__cards" style={{ gap: TACTIC_GAP }}>
+      <ul
+        className={`tactic-row__cards${isAwaitingTacticArt ? " tactic-row__cards--awaiting-art" : ""}`}
+        style={{ gap: TACTIC_GAP }}
+      >
         {options.map((option, index) => {
           const isPicked = picked === option.tacticId;
           const isInspected = activeInspectedId === option.tacticId;

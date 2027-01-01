@@ -10,12 +10,17 @@ import { PixiCombatOverlay } from "./PixiCombatOverlay";
 export interface CombatStageProps {
   readonly combat: ClientCombatState;
   readonly isOfferViewVisible?: boolean;
+  readonly skipEntryDelay?: boolean;
 }
 
-export function CombatStage({ combat, isOfferViewVisible = false }: CombatStageProps) {
+export function CombatStage({
+  combat,
+  isOfferViewVisible = false,
+  skipEntryDelay = false,
+}: CombatStageProps) {
   return (
     <>
-      <PixiCombatOverlay />
+      <PixiCombatOverlay skipEntryDelay={skipEntryDelay} />
       <CombatOverlay combat={combat} isOfferViewVisible={isOfferViewVisible} />
     </>
   );

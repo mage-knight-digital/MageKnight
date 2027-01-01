@@ -28,6 +28,14 @@ export const SOUND_EVENT_LABELS: Record<SoundEvent, string> = {
   dayNightShift: "Day / Night Shift",
   levelUp: "Level Up",
   offerAcquire: "Offer Acquire",
+  marchLaunch: "March Launch",
+  pageTurn: "Page Turn",
+  combatEnter: "Combat Enter",
+  combatPhaseShift: "Combat Phase Shift",
+  enemySlam: "Enemy Slam",
+  drawerOpen: "Drawer Open",
+  drawerClose: "Drawer Close",
+  roundAdvance: "Round Advance",
 };
 
 export const CATEGORY_LABELS: Record<TrackCategory, string> = {

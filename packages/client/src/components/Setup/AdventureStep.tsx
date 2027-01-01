@@ -359,6 +359,7 @@ interface AdventureStepProps {
   readonly onPlayerCountChange: (count: number) => void;
   readonly isSubmitting?: boolean;
   readonly errorMessage?: string | null;
+  readonly stepDir?: "forward" | "back" | null;
   readonly onNext: () => void;
 }
 
@@ -450,6 +451,7 @@ export function AdventureStep({
   onPlayerCountChange,
   isSubmitting = false,
   errorMessage = null,
+  stepDir = null,
   onNext,
 }: AdventureStepProps) {
   const listRef = useRef<HTMLElement | null>(null);
@@ -1288,7 +1290,10 @@ export function AdventureStep({
   );
 
   return (
-    <main className="setup-beat setup-adventure">
+    <main
+      className={`setup-beat setup-adventure${stepDir ? " setup-beat--enter" : ""}`}
+      data-step-dir={stepDir ?? undefined}
+    >
       {mapTiles ? (
         <ScenarioMapPreview tiles={mapTiles} mapShape={mapShape}>
           {detailCardNode}

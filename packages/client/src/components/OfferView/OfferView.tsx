@@ -136,6 +136,8 @@ export interface OfferViewProps {
   isRewardMode?: boolean;
 }
 
+const OFFER_EXIT_MS = 220;
+
 interface OfferDescription {
   readonly pane: OfferPane;
   readonly name: string;
@@ -183,7 +185,12 @@ function OfferTable({
   onClose,
   initialTab = OFFER_PANE_UNITS,
   isRewardMode = false,
-}: Omit<OfferViewProps, "isVisible">) {
+  isExiting = false,
+  openSeq = 0,
+}: Omit<OfferViewProps, "isVisible"> & {
+  readonly isExiting?: boolean;
+  readonly openSeq?: number;
+}) {
   const { state, legalActions, sendAction, epoch } = useGame();
   const player = useMyPlayer();
   const viewport = useViewport();
@@ -207,13 +214,26 @@ function OfferTable({
   const [prevRewardEpoch, setPrevRewardEpoch] = useState<number | null>(
     isRewardMode ? epoch : null,
   );
-  useRegisterOverlay(true);
-  const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]");
+  const [prevOpenSeq, setPrevOpenSeq] = useState(openSeq);
+  if (prevOpenSeq !== openSeq) {
+    setPrevOpenSeq(openSeq);
+    setPane(isRewardMode ? OFFER_PANE_UNITS : initialTab);
+    setSelection(null);
+    setInspectedSlot(null);
+    setRecruitSlotSelection(null);
+    setAaOptionSelection(null);
+  }
+  useRegisterOverlay(!isExiting);
+  const heldKeyboard = useHeldKeyboard(".offer-view__tab[aria-pressed=true]", !isExiting);
 
   const activeRecruitSlotChoice =
-    !isRewardMode && recruitSlotSelection?.epoch === epoch ? recruitSlotSelection : null;
+    !isExiting && !isRewardMode && recruitSlotSelection?.epoch === epoch
+      ? recruitSlotSelection
+      : null;
   const activeAaOptionChoice =
-    !isRewardMode && aaOptionSelection?.epoch === epoch ? aaOptionSelection : null;
+    !isExiting && !isRewardMode && aaOptionSelection?.epoch === epoch
+      ? aaOptionSelection
+      : null;
 
   // Warm the active offer tab immediately, then defer sibling tabs by one frame on
   // hardware GPUs so opening OfferView paints immediately without contending multi-MB
@@ -259,6 +279,7 @@ function OfferTable({
   }
 
   useEffect(() => {
+    if (isExiting) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isEditableHotkeyTarget(event.target)) return;
       if (activeRecruitSlotChoice || activeAaOptionChoice) {
@@ -284,7 +305,7 @@ function OfferTable({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, isRewardMode, activeRecruitSlotChoice, activeAaOptionChoice]);
+  }, [isExiting, onClose, isRewardMode, activeRecruitSlotChoice, activeAaOptionChoice]);
 
   useEffect(() => {
     if (isRewardMode) return;
@@ -461,7 +482,7 @@ function OfferTable({
     readonly sites: NonNullable<OfferCardData["recruitSiteDetails"]>;
     readonly placement: ReturnType<typeof computeRecruitCalloutPosition>;
   } | null = null;
-  if (inspectedSlot && !activeRecruitSlotChoice && pane === OFFER_PANE_UNITS) {
+  if (!isExiting && inspectedSlot && !activeRecruitSlotChoice && pane === OFFER_PANE_UNITS) {
     for (let index = 0; index < cards.length; index += 1) {
       const card = cards[index]!;
       const key = `${card.id}-${index}`;
@@ -504,11 +525,22 @@ function OfferTable({
     <>
       <div
         {...heldKeyboard}
-        className={`offer-view${isRewardMode ? " offer-view--reward" : ""}`}
-        style={overlayStyle}
+        className={[
+          "offer-view",
+          isRewardMode && "offer-view--reward",
+          isExiting ? "wt-exit-fade" : "wt-scrim-in",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        style={{
+          ...overlayStyle,
+          ...(isExiting ? { pointerEvents: "none" } : undefined),
+        }}
         role="dialog"
         aria-label={dialogLabel}
         aria-modal={isRewardMode || undefined}
+        aria-hidden={isExiting || undefined}
+        data-exiting={isExiting ? "true" : undefined}
       >
       <button
         type="button"
@@ -647,8 +679,8 @@ function OfferTable({
       {showDisbandRow && cards.length > 0 && (
         <h3 className="offer-view__heading offer-view__heading--offer">Unit Offer</h3>
       )}
-      {/* Keyed by pane so a fresh row is dealt when the offer changes. */}
-      <ul className="offer-view__row piece-row" key={pane} style={rowStyle}>
+      {/* Keyed by pane so a fresh row is dealt when the offer changes (opacity-only, zero Y overshoot). */}
+      <ul className="offer-view__row piece-row wt-tab-fade" key={pane} style={rowStyle}>
         {cards.map((card, index) => {
           const slotKey = `${card.id}-${index}`;
           const hasRecruitCallout =
@@ -830,5 +862,48 @@ function OfferTable({
 }
 
 export const OfferView = memo(function OfferView({ isVisible, ...props }: OfferViewProps) {
-  return isVisible ? <OfferTable {...props} /> : null;
+  const [phase, setPhase] = useState<"closed" | "open" | "exiting">(() =>
+    isVisible ? "open" : "closed",
+  );
+  const [prevVisible, setPrevVisible] = useState(isVisible);
+  const [openSeq, setOpenSeq] = useState(0);
+  const [latchedRewardMode, setLatchedRewardMode] = useState<boolean>(() =>
+    Boolean(props.isRewardMode),
+  );
+  if (prevVisible !== isVisible) {
+    setPrevVisible(isVisible);
+    if (isVisible) {
+      setPhase("open");
+      setOpenSeq((seq) => seq + 1);
+      setLatchedRewardMode(Boolean(props.isRewardMode));
+    } else if (phase === "open") {
+      // Dismiss mandatory reward mode immediately so follow-up rewards (e.g. Unit -> Spell) are never covered.
+      if (latchedRewardMode) {
+        setPhase("closed");
+        setLatchedRewardMode(false);
+      } else {
+        setPhase("exiting");
+      }
+    }
+  } else if (isVisible && latchedRewardMode !== Boolean(props.isRewardMode)) {
+    setLatchedRewardMode(Boolean(props.isRewardMode));
+  }
+  useEffect(() => {
+    if (phase === "open") {
+      playSound("drawerOpen");
+    } else if (phase === "exiting") {
+      playSound("drawerClose");
+      const timer = window.setTimeout(() => setPhase("closed"), OFFER_EXIT_MS);
+      return () => window.clearTimeout(timer);
+    }
+  }, [phase]);
+  if (phase === "closed") return null;
+  return (
+    <OfferTable
+      {...props}
+      isRewardMode={latchedRewardMode}
+      openSeq={openSeq}
+      isExiting={phase === "exiting"}
+    />
+  );
 });

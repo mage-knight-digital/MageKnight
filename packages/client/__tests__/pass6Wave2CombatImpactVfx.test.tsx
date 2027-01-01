@@ -639,7 +639,7 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
           harness.root.render(
             <PixiAppProvider>
               <PixiTestBinder app={app} overlayLayer={overlayLayer}>
-                <PixiEnemyCard enemies={makeCards("warn")} isNight={false} />
+                <PixiEnemyCard enemies={makeCards("warn")} isNight={false} skipEntryAnimation />
               </PixiTestBinder>
             </PixiAppProvider>,
           );
@@ -653,7 +653,7 @@ describe("Pass 6 Wave 2: Combat Impact, Elemental VFX, Recoil, Lethal Snap & Def
           harness.root.render(
             <PixiAppProvider>
               <PixiTestBinder app={app} overlayLayer={overlayLayer}>
-                <PixiEnemyCard enemies={makeCards("pass")} isNight={false} />
+                <PixiEnemyCard enemies={makeCards("pass")} isNight={false} skipEntryAnimation />
               </PixiTestBinder>
             </PixiAppProvider>,
           );

@@ -7,6 +7,8 @@ export interface ChunkErrorBoundaryProps {
   readonly onReturnToMenu?: () => void;
   /** Optional dismiss callback for non-essential surfaces like the Debug Panel. */
   readonly onDismiss?: () => void;
+  /** Optional notification invoked when an error is caught (e.g., to dismiss a covering launch curtain). */
+  readonly onError?: () => void;
   /** Optional override for the reload button (defaults to `window.location.reload()`). */
   readonly onReload?: () => void;
   readonly children: ReactNode;
@@ -35,6 +37,7 @@ export class ChunkErrorBoundary extends Component<
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error(`[ChunkErrorBoundary] Failed to render ${this.props.surfaceLabel}:`, error, info);
+    this.props.onError?.();
   }
 
   private handleReload = () => {

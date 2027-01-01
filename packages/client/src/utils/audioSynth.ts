@@ -43,7 +43,15 @@ export type SynthSoundEvent =
   | "conquestStamp"
   | "dayNightShift"
   | "levelUp"
-  | "offerAcquire";
+  | "offerAcquire"
+  | "marchLaunch"
+  | "pageTurn"
+  | "combatEnter"
+  | "combatPhaseShift"
+  | "enemySlam"
+  | "drawerOpen"
+  | "drawerClose"
+  | "roundAdvance";
 
 export interface PlaySoundOptions {
   /** Optional mana color pitch offset for `manaInfuse`. */
@@ -1051,8 +1059,202 @@ export function triggerSynthSound(
         gain: 0.1,
       });
       break;
+
+    case "marchLaunch":
+      // Deep resonant brass horn fifth (D3 + A3 + D4 shimmer) paired with a crisp map unfurl (~480ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "triangle",
+        startFreq: 146.83,
+        attackSec: 0.03,
+        decaySec: 0.45,
+        gain: 0.24,
+        filterType: "lowpass",
+        filterFreq: 1150,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.025,
+        type: "sawtooth",
+        startFreq: 220.0,
+        attackSec: 0.035,
+        decaySec: 0.42,
+        gain: 0.12,
+        filterType: "lowpass",
+        filterFreq: 1150,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.05,
+        type: "triangle",
+        startFreq: 293.66,
+        attackSec: 0.04,
+        decaySec: 0.38,
+        gain: 0.08,
+        filterType: "lowpass",
+        filterFreq: 1500,
+      });
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 680,
+        endFreq: 1750,
+        q: 1.0,
+        attackSec: 0.015,
+        decaySec: 0.28,
+        gain: 0.16,
+      });
+      break;
+
+    case "pageTurn":
+      // Soft bandpass parchment page-turn sweep (850 -> 1850Hz, ~90ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 850,
+        endFreq: 1850,
+        q: 1.2,
+        attackSec: 0.008,
+        decaySec: 0.082,
+        gain: 0.11,
+      });
+      break;
+
+    case "combatEnter":
+      // Layered metallic sword-clash ring + deep war-horn fifth + heavy sub war-drum thud (~420ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 3400,
+        endFreq: 1200,
+        q: 2.8,
+        attackSec: 0.004,
+        decaySec: 0.22,
+        gain: 0.25,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.008,
+        type: "sine",
+        startFreq: 2180,
+        endFreq: 1740,
+        attackSec: 0.002,
+        decaySec: 0.26,
+        gain: 0.06,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 118,
+        endFreq: 42,
+        attackSec: 0.004,
+        decaySec: 0.36,
+        gain: 0.38,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.02,
+        type: "sawtooth",
+        startFreq: 146.83,
+        endFreq: 142,
+        attackSec: 0.02,
+        decaySec: 0.38,
+        gain: 0.11,
+        filterType: "lowpass",
+        filterFreq: 720,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.035,
+        type: "triangle",
+        startFreq: 220,
+        endFreq: 212,
+        attackSec: 0.025,
+        decaySec: 0.36,
+        gain: 0.1,
+        filterType: "lowpass",
+        filterFreq: 860,
+      });
+      break;
+
+    case "enemySlam":
+      // Heavy muted oak-and-iron war-piece slam thud (~115ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 140,
+        endFreq: 52,
+        attackSec: 0.002,
+        decaySec: 0.11,
+        gain: 0.22,
+      });
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 680,
+        q: 1.6,
+        attackSec: 0.002,
+        decaySec: 0.045,
+        gain: 0.09,
+      });
+      break;
+
+    case "combatPhaseShift":
+      // Crisp muted brass tick signaling phase advance (~90ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "triangle",
+        startFreq: 740,
+        endFreq: 520,
+        attackSec: 0.003,
+        decaySec: 0.087,
+        gain: 0.085,
+        filterType: "bandpass",
+        filterFreq: 1200,
+        filterQ: 2.2,
+      });
+      break;
+
+    case "drawerOpen":
+      // Filtered vellum rustle sweeping upward (~95ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 1100,
+        endFreq: 1600,
+        q: 1.3,
+        attackSec: 0.006,
+        decaySec: 0.089,
+        gain: 0.095,
+      });
+      break;
+
+    case "drawerClose":
+      // Lower vellum settle sweeping downward (~75ms).
+      scheduleNoise(graph, voiceGain, t0, jitter, {
+        filterType: "bandpass",
+        startFreq: 1200,
+        endFreq: 750,
+        q: 1.3,
+        attackSec: 0.005,
+        decaySec: 0.07,
+        gain: 0.085,
+      });
+      break;
+
+    case "roundAdvance":
+      // Soft antique bell chime fifth (C5 + G5) for same-sky round increments (~340ms).
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        type: "sine",
+        startFreq: 523.25,
+        attackSec: 0.006,
+        decaySec: 0.334,
+        gain: 0.1,
+      });
+      scheduleOsc(graph, voiceGain, t0, jitter, {
+        delaySec: 0.035,
+        type: "sine",
+        startFreq: 783.99,
+        attackSec: 0.006,
+        decaySec: 0.305,
+        gain: 0.07,
+      });
+      break;
   }
 
+  if (voiceGain.activeChildren === 0) {
+    try {
+      voiceGain.node.disconnect();
+    } catch {
+      // Ignore cleanup errors on closed context
+    }
+  }
   return true;
 }
 

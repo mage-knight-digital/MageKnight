@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { lazy, memo, Suspense, useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { Assets } from "pixi.js";
 import { GAME_PHASE_SETUP } from "@mage-knight/shared";
 import { UI_ART } from "../assets/ui";
@@ -79,6 +79,18 @@ import { PENDING_KIND_PLUNDER, PVP_PHASE_DEFENDER_ATTENDANCE } from "../rust/typ
 import { isUnitRewardActive, OFFER_PANE_UNITS, OfferView, type OfferPane } from "./OfferView";
 import { buildSiteParleyModel, SiteParleyBar, SiteParleyTray } from "./SiteParley";
 import { ActivityFeed } from "./ActivityFeed/ActivityFeed";
+import {
+  COMBAT_EXIT_MODE_DISSOLVE,
+  COMBAT_EXIT_MODE_VICTORY,
+  CombatExitOverlay,
+  type CombatExitMode,
+} from "./Combat/CombatExitOverlay";
+import {
+  DEV_COMBAT_TRANSITION_VICTORY_EXIT,
+  didArriveViaUndo,
+  subscribeDevCombatTransitionPreview,
+} from "./Combat/combatTransitions";
+import { playSound } from "../utils/audioManager";
 
 const loadCombatStage = () => import("./Combat/CombatStage");
 const LazyCombatStage = lazy(loadCombatStage);
@@ -97,6 +109,8 @@ const TIME_OF_DAY_ATTRIBUTE = "data-time-of-day";
 
 export interface GameViewProps {
   readonly onReturnToMenu?: () => void;
+  readonly onReady?: () => void;
+  readonly suppressLoadingOverlay?: boolean;
   readonly debugToggleRef?: Ref<HTMLDivElement>;
 }
 
@@ -126,10 +140,27 @@ const AppSurfaceShell = memo(function AppSurfaceShell({
   return <div className={className}>{children}</div>;
 });
 
-export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {}) {
+export function GameView({
+  onReturnToMenu,
+  onReady,
+  suppressLoadingOverlay = false,
+  debugToggleRef,
+}: GameViewProps = {}) {
   // Re-render once when atlas.json finishes loading in parallel with Menu mount.
   useSyncExternalStore(subscribeAtlasLoaded, isAtlasLoaded, isAtlasLoaded);
-  const { state, legalActions, sendAction, epoch, sessionMode } = useGame();
+  const { state, legalActions, sendAction, epoch, sessionMode, events, lastEvents } = useGame();
+  const recentEvents = lastEvents ?? events;
+  const hasSignaledReadyRef = useRef(false);
+  const signalReadyOnce = useCallback(() => {
+    if (hasSignaledReadyRef.current) return;
+    hasSignaledReadyRef.current = true;
+    onReady?.();
+  }, [onReady]);
+  const isHeroAuctionActive = state?.phase === GAME_PHASE_SETUP && Boolean(state.heroAuction);
+  useEffect(() => {
+    if (!isHeroAuctionActive) return;
+    signalReadyOnce();
+  }, [isHeroAuctionActive, signalReadyOnce]);
   const myPlayer = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { isInCinematic } = useCinematic();
@@ -145,6 +176,7 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
       void Assets.load(UI_ART.combatTraitChitPlate).catch(() => {});
       void Assets.load(UI_ART.combatEnemyRing).catch(() => {});
       void Assets.load(UI_ART.combatDefeatedSeal).catch(() => {});
+      void Assets.load(UI_ART.combatClashCrest).catch(() => {});
       void Assets.load(UI_ART.combatVignette).catch(() => {});
       if (isMultiplayer) {
         void loadPvpCombatOverlays().catch(() => {});
@@ -299,6 +331,46 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
   // resolution when combat actions may be temporarily paused while the player chooses.
   const activeCombat = state?.combat ?? null;
 
+  // Non-blocking Combat Exit Dissolve + Victory Crest when activeCombat transitions non-null -> null.
+  const [prevActiveCombat, setPrevActiveCombat] = useState(activeCombat);
+  const [exitOverlay, setExitOverlay] = useState<{
+    readonly id: number;
+    readonly mode: CombatExitMode;
+  } | null>(null);
+  const exitSeqRef = useRef(0);
+
+  if (prevActiveCombat !== activeCombat) {
+    setPrevActiveCombat(activeCombat);
+    if (prevActiveCombat && !activeCombat) {
+      const isUndo = didArriveViaUndo(recentEvents);
+      const isReplay = sessionMode === SESSION_MODE_REPLAY;
+      const mode: CombatExitMode =
+        prevActiveCombat.isCombatWon && !isUndo && !isReplay
+          ? COMBAT_EXIT_MODE_VICTORY
+          : COMBAT_EXIT_MODE_DISSOLVE;
+      setExitOverlay({ id: (exitOverlay?.id ?? 0) + 1, mode });
+    } else if (!prevActiveCombat && activeCombat && exitOverlay) {
+      // Rapid re-entry (e.g., Undo back into combat): cancel any lingering exit dissolve immediately.
+      setExitOverlay(null);
+    }
+  }
+
+  // Dev-only PlaytestTab preview trigger for Victory Exit crest dissolve.
+  useEffect(() => {
+    return subscribeDevCombatTransitionPreview((kind) => {
+      if (kind !== DEV_COMBAT_TRANSITION_VICTORY_EXIT) return;
+      exitSeqRef.current += 1;
+      setExitOverlay((prev) => ({
+        id: Math.max((prev?.id ?? 0) + 1, exitSeqRef.current),
+        mode: COMBAT_EXIT_MODE_VICTORY,
+      }));
+    });
+  }, []);
+
+  const handleDismissExitOverlay = useCallback(() => {
+    setExitOverlay(null);
+  }, []);
+
   const isParleyActive = Boolean(
     state &&
       myPlayer &&
@@ -319,9 +391,28 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
     [isParleyActive, state, myPlayer, legalActions],
   );
   const isParleyTrayVisible = isParleyActive && !isParleyTrayCollapsed && !isHealingOverlayOpen;
+  const [parleyTrayPhase, setParleyTrayPhase] = useState<"closed" | "open" | "exiting">(() =>
+    isParleyTrayVisible ? "open" : "closed",
+  );
+  const [prevParleyVisible, setPrevParleyVisible] = useState(isParleyTrayVisible);
+  if (prevParleyVisible !== isParleyTrayVisible) {
+    setPrevParleyVisible(isParleyTrayVisible);
+    if (isParleyTrayVisible) {
+      setParleyTrayPhase("open");
+    } else if (parleyTrayPhase === "open") {
+      setParleyTrayPhase("exiting");
+    }
+  }
+  useEffect(() => {
+    if (parleyTrayPhase !== "exiting") return;
+    const timer = window.setTimeout(() => setParleyTrayPhase("closed"), 160);
+    return () => window.clearTimeout(timer);
+  }, [parleyTrayPhase]);
   const handleToggleParleyTray = useCallback(() => {
-    setIsParleyTrayCollapsed((prev) => !prev);
-  }, []);
+    const nextCollapsed = !isParleyTrayCollapsed;
+    playSound(nextCollapsed ? "drawerClose" : "drawerOpen");
+    setIsParleyTrayCollapsed(nextCollapsed);
+  }, [isParleyTrayCollapsed]);
 
   // The whole table changes colour with the sky
   const timeOfDay = state?.timeOfDay;
@@ -474,9 +565,17 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
             <LazyCombatStage
               combat={activeCombat}
               isOfferViewVisible={effectiveOfferViewVisible}
+              skipEntryDelay={didArriveViaUndo(recentEvents) || sessionMode === SESSION_MODE_REPLAY}
             />
           </Suspense>
         </ChunkErrorBoundary>
+      )}
+      {exitOverlay && (
+        <CombatExitOverlay
+          key={`combat-exit-${exitOverlay.id}`}
+          mode={exitOverlay.mode}
+          onDone={handleDismissExitOverlay}
+        />
       )}
 
       <RoundBoard debugToggleRef={debugToggleRef} />
@@ -490,11 +589,12 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
           onOpenOffer={handleOpenOffer}
         />
       )}
-      {parleyModel && isParleyTrayVisible && (
+      {parleyModel && parleyTrayPhase !== "closed" && (
         <SiteParleyTray
           model={parleyModel}
           epoch={epoch}
           isYielding={hasPending}
+          isExiting={parleyTrayPhase === "exiting"}
           onDispatch={sendAction}
           onOpenHealing={handleOpenHealing}
         />
@@ -513,6 +613,8 @@ export function GameView({ onReturnToMenu, debugToggleRef }: GameViewProps = {})
           <PixiHexGrid
             onOpenOffer={handleOpenOffer}
             onOpenHealing={handleOpenHealing}
+            onBoardReady={signalReadyOnce}
+            suppressLoadingOverlay={suppressLoadingOverlay}
           />
         </div>
       </main>

@@ -15,11 +15,18 @@
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   box-shadow: var(--elev-plate);
   transform: translateX(-50%);
-  animation: phase-track-arrive 0.4s var(--ease-out-expo);
+  animation: phase-track-arrive 0.36s var(--ease-out-expo) var(--phase-track-delay, 0ms) backwards;
 }
 
 @keyframes phase-track-arrive {
-  from { transform: translate(-50%, -100%); }
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .phase-track__steps {
@@ -45,17 +52,32 @@
 }
 
 .phase-track__connector {
+  position: relative;
   display: inline-block;
   width: 1.25em;
   height: 1px;
   margin: 0 0.15em;
   background: var(--brass-subtle);
   flex: none;
+  overflow: hidden;
+}
+
+.phase-track__connector::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--brass-trim);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 220ms var(--ease-out-expo);
 }
 
 .phase-track__connector--lit {
   height: 2px;
-  background: var(--brass-trim);
+}
+
+.phase-track__connector--lit::after {
+  transform: scaleX(1);
 }
 
 .phase-track__hex {
@@ -108,6 +130,15 @@
   line-height: 1.25;
   text-wrap: balance;
   color: var(--text-secondary);
+}
+
+.phase-track__instruction--fade {
+  animation: phase-track-instruction-in 160ms var(--ease-standard) both;
+}
+
+@keyframes phase-track-instruction-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* Chamfered forged-iron fortification war-chit backed by 9-slice combat-trait-chit-plate.webp. */
@@ -239,6 +270,8 @@
 @media (prefers-reduced-motion: reduce) {
   .phase-track,
   .phase-track__hex--pulse,
+  .phase-track__instruction--fade,
   .phase-track--won::after { animation: none; }
+  .phase-track__connector::after { transition: none; }
   .phase-track--won::after { display: none; }
 }

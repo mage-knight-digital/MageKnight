@@ -19,8 +19,16 @@ import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { EnemyMovePreviewTone } from "./combatMathPreview";
 import { getEnemyRow, type EnemyRow } from "./combatLayout";
 import { CombatVfxPool, type CombatImpactElement } from "./combatVfx";
+import {
+  computeEnemyArrivalDropPx,
+  computeEnemyArrivalStaggerMs,
+  ENEMY_ARRIVAL_BASE_DELAY_MS,
+  ENEMY_ARRIVAL_DURATION_MS,
+  ENEMY_ARRIVAL_INITIAL_SCALE,
+} from "./combatTransitions";
 import { getEnemyImageUrl } from "../../assets/assetPaths";
 import { UI_ART } from "../../assets/ui";
+import { playSound } from "../../utils/audioManager";
 
 /** Pixel-measured geometry of `combat-enemy-ring.webp` (384x384, hollow center d=278px, outer rim d=379px). */
 export const ENEMY_RING_INNER_HOLE_RATIO = 278 / 384;
@@ -120,6 +128,14 @@ interface PixiEnemyTokensProps {
   hoveredTarget?: HoveredTokenPreview | null;
   /** Optional imperative hover channel to update rim highlights with zero React re-renders. */
   hoveredBridgeRef?: MutableRefObject<((target: HoveredTokenPreview | null) => void) | null>;
+  /** Stable key for the current combat encounter so mid-combat rebuilds never replay entry slams. */
+  combatSessionKey?: string;
+  /** Skip entry slam when entering via Undo, replay scrub, or mid-progress reload. */
+  skipEntryAnimation?: boolean;
+  /** Delay before token slams begin (sequenced right after Clash Herald exits). */
+  arrivalBaseDelayMs?: number;
+  /** Incremented by PlaytestTab's Replay Entry action to re-run the slam sequence on demand. */
+  entryReplaySeq?: number;
 }
 
 interface RenderedTokenEntry {
@@ -158,18 +174,34 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   effectKey = 0,
   hoveredTarget = null,
   hoveredBridgeRef,
+  combatSessionKey,
+  skipEntryAnimation = false,
+  arrivalBaseDelayMs = ENEMY_ARRIVAL_BASE_DELAY_MS,
+  entryReplaySeq = 0,
 }: PixiEnemyTokensProps) {
   const uniqueId = useId();
   const renderedTokensRef = useRef<Map<string, RenderedTokenEntry>>(new Map());
   const rimRecordsRef = useRef<Map<string, RimRecord>>(new Map());
   const tokenAnimIdsRef = useRef<Set<string>>(new Set());
+  const animatedEnemiesRef = useRef<Set<string>>(new Set());
+  const arrivalDeadlinesRef = useRef<Map<string, number>>(new Map());
+  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const activeHoveredTargetRef = useRef<HoveredTokenPreview | null>(hoveredTarget);
 
+  const clearEntryTimers = useCallback(() => {
+    for (const timer of entryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    entryTimersRef.current.clear();
+  }, []);
+
   const handleTeardown = useCallback(() => {
+    clearEntryTimers();
+    arrivalDeadlinesRef.current.clear();
     renderedTokensRef.current.clear();
     rimRecordsRef.current.clear();
     tokenAnimIdsRef.current.clear();
-  }, []);
+  }, [clearEntryTimers]);
 
   const {
     app,
@@ -190,8 +222,18 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
   const textureKey = enemies.map((enemy) => enemy.enemy.enemyId).join("|");
   const [loadedTextureKey, setLoadedTextureKey] = useState<string | null>(null);
   const texturesLoaded = loadedTextureKey === textureKey;
-  // Track which enemies have already played their entry animation
-  const animatedEnemiesRef = useRef<Set<string>>(new Set());
+  // Track which enemies have already started/finished their entry animation (scoped to combatSessionKey + entryReplaySeq).
+  const effectiveSessionKey = `${combatSessionKey ?? ""}#${entryReplaySeq}`;
+  const seenSessionKeyRef = useRef<string>(effectiveSessionKey);
+  const lastAppliedReplaySeqRef = useRef<number>(entryReplaySeq);
+  useEffect(() => {
+    if (seenSessionKeyRef.current !== effectiveSessionKey) {
+      seenSessionKeyRef.current = effectiveSessionKey;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
+      animatedEnemiesRef.current.clear();
+    }
+  }, [effectiveSessionKey, clearEntryTimers]);
   const fxLayerRef = useRef<Container | null>(null);
   const vfxPoolRef = useRef<CombatVfxPool | null>(null);
   const lastRebuildEffectKeyRef = useRef<number>(0);
@@ -404,6 +446,29 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     const rimRecords = rimRecordsRef.current;
     const renderedTokens = renderedTokensRef.current;
     const tokenAnimIds = tokenAnimIdsRef.current;
+    if (lastAppliedReplaySeqRef.current !== entryReplaySeq) {
+      lastAppliedReplaySeqRef.current = entryReplaySeq;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
+      animatedEnemiesRef.current.clear();
+      clearScheduledTimeouts();
+      for (const [id, entry] of renderedTokens.entries()) {
+        animManager.cancel(`hover-${id}`);
+        animManager.cancel(`entry-${id}`);
+        animManager.cancel(`defeat-shade-${id}`);
+        animManager.cancel(`defeat-seal-${id}`);
+        animManager.cancel(`recoil-${id}`);
+        animManager.cancel(`block-shudder-${id}`);
+        animManager.cancel(`lunge-${id}`);
+        animManager.cancel(`block-shade-${id}`);
+        if (!entry.container.destroyed) {
+          entry.container.parent?.removeChild(entry.container);
+          entry.container.destroy({ children: true });
+        }
+        renderedTokens.delete(id);
+        rimRecords.delete(id);
+      }
+    }
     const trackTokenAnim = (id: string) => {
       tokenAnimIds.add(id);
       return id;
@@ -666,25 +731,59 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
         }
       });
 
-      // Entry animation (slam in from above) - only for newly added enemies
-      const hasAnimated = animatedEnemiesRef.current.has(enemy.instanceId) || prefersReducedMotion();
+      // Entry animation (clamped war-table slam) using per-enemy deadlines so mid-delay
+      // layout/texture rebuilds keep the token hidden until Beat 3 instead of popping in early.
+      const hasAnimated =
+        animatedEnemiesRef.current.has(enemy.instanceId) ||
+        skipEntryAnimation ||
+        prefersReducedMotion();
       if (!hasAnimated) {
+        const dropPx = computeEnemyArrivalDropPx(radius);
+        const staggerMs = computeEnemyArrivalStaggerMs(enemies.length);
+        const prevTimer = entryTimersRef.current.get(enemy.instanceId);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(enemy.instanceId);
+        }
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        let deadline = arrivalDeadlinesRef.current.get(enemy.instanceId);
+        if (deadline === undefined) {
+          deadline = now + arrivalBaseDelayMs + index * staggerMs;
+          arrivalDeadlinesRef.current.set(enemy.instanceId, deadline);
+        }
+        const remainingMs = Math.max(0, deadline - now);
         tokenContainer.alpha = 0;
-        tokenContainer.scale.set(2);
-        tokenContainer.y = pos.y - 100;
+        tokenContainer.scale.set(ENEMY_ARRIVAL_INITIAL_SCALE);
+        tokenContainer.y = pos.y - dropPx;
 
-        scheduleTimeout(() => {
+        const timer = setTimeout(() => {
+          entryTimersRef.current.delete(enemy.instanceId);
+          arrivalDeadlinesRef.current.delete(enemy.instanceId);
+          animatedEnemiesRef.current.add(enemy.instanceId);
           if (isDestroyedRef.current || tokenContainer.destroyed || !tokenContainer.parent) return;
           animManager.animate(trackTokenAnim(`entry-${enemy.instanceId}`), tokenContainer, {
             endY: pos.y,
             endScale: 1,
             endAlpha: 1,
-            duration: 500,
+            duration: ENEMY_ARRIVAL_DURATION_MS,
             easing: Easing.easeOutBack,
+            onComplete: () => {
+              if (isDestroyedRef.current || tokenContainer.destroyed) return;
+              vfxPoolRef.current?.spawnLandingImpact(pos.x, pos.y, radius);
+              if (index < 4) {
+                playSound("enemySlam");
+              }
+            },
           });
-        }, 100 + index * 150);
-
-        // Mark this enemy as animated
+        }, remainingMs);
+        entryTimersRef.current.set(enemy.instanceId, timer);
+      } else {
+        const prevTimer = entryTimersRef.current.get(enemy.instanceId);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(enemy.instanceId);
+        }
+        arrivalDeadlinesRef.current.delete(enemy.instanceId);
         animatedEnemiesRef.current.add(enemy.instanceId);
       }
 
@@ -762,11 +861,15 @@ export const PixiEnemyTokens = memo(function PixiEnemyTokens({
     isDestroyedRef,
     scheduleTimeout,
     clearScheduledTimeouts,
+    clearEntryTimers,
     enemies,
     row,
     texturesLoaded,
     viewport,
     applyHoveredRimHighlight,
+    skipEntryAnimation,
+    arrivalBaseDelayMs,
+    entryReplaySeq,
   ]);
 
   // Trigger all combat impact VFX & kinetic animations keyed on effectKey

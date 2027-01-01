@@ -58,8 +58,16 @@ import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
 import { adjustCameraForBottomClearance, syncCameraOnResize } from "./hooks/boardCameraFraming";
-import { applyCamera } from "./pixi/camera";
+import { clampCameraCenter, applyCamera } from "./pixi/camera";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
+import { CAMERA_MAX_ZOOM } from "./pixi/types";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
+import {
+  COMBAT_BOARD_HIDE_DELAY_MS,
+  didArriveViaUndo,
+  resolveCombatFocusHex,
+} from "../Combat/combatTransitions";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
 import { ParticleManager } from "./pixi/particles";
@@ -89,6 +97,10 @@ export interface PixiHexGridProps {
   onOpenOffer?: (pane: OfferPane) => void;
   /** Callback when user wants to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Fires once after Pixi initializes and the initial map finishes loading. */
+  onBoardReady?: () => void;
+  /** Hide the internal loading label while an opaque launch curtain covers the viewport. */
+  suppressLoadingOverlay?: boolean;
 }
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
@@ -224,6 +236,8 @@ const HexTooltipController = memo(function HexTooltipController({
 export const PixiHexGrid = memo(function PixiHexGrid({
   onOpenOffer,
   onOpenHealing,
+  onBoardReady,
+  suppressLoadingOverlay = false,
 }: PixiHexGridProps = {}) {
   // Refs for PixiJS objects
   const containerRef = useRef<HTMLDivElement>(null);
@@ -259,7 +273,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   }, []);
 
   // Game state hooks
-  const { state, sendAction, myPlayerId, legalActions, epoch } = useGame();
+  const { state, sendAction, myPlayerId, legalActions, epoch, events, lastEvents } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { startIntro, isIntroComplete, phase: introPhase } = useGameIntro();
@@ -281,8 +295,16 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     heroPosition: null,
   });
 
+  const preCombatCameraRef = useRef<{
+    readonly centerX: number;
+    readonly centerY: number;
+    readonly zoom: number;
+  } | null>(null);
+  const prevInCombatRef = useRef(false);
+
   const handlePixiResize = useCallback(
     (width: number, height: number) => {
+      preCombatCameraRef.current = null;
       syncCameraOnResize(cameraRef.current, width, height);
       const app = appRef.current;
       const world = worldRef.current;
@@ -316,12 +338,25 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   const handlePointerDownWithTooltipDismiss = useCallback(
     (event: Parameters<typeof handlePointerDown>[0]) => {
+      if (!bottomClearanceStateRef.current.inCombat && (event.button === 1 || event.button === 2)) {
+        preCombatCameraRef.current = null;
+      }
       handlePointerDown(event);
       if (event.button === 1 || event.button === 2) {
         tooltipBridgeRef.current?.leave();
       }
     },
     [handlePointerDown]
+  );
+
+  const handleWheelCancelRestore = useCallback(
+    (event: WheelEvent) => {
+      if (!bottomClearanceStateRef.current.inCombat) {
+        preCombatCameraRef.current = null;
+      }
+      handleWheel(event);
+    },
+    [handleWheel]
   );
 
   const isInitialized = usePixiAppLifecycle({
@@ -525,7 +560,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   usePixiDomInput({
     isInitialized,
     containerRef,
-    handleWheel,
+    handleWheel: handleWheelCancelRestore,
     handleKeyDown: handleGameKeyDown,
     handleKeyUp,
   });
@@ -646,21 +681,113 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 
+  // Board <-> Combat gentle camera push onto the engaged hex (clash burst) & restore.
+  const hideBoardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isUndoTransition = didArriveViaUndo(lastEvents ?? events);
+  const combatFocusHex = inCombat
+    ? (resolveCombatFocusHex(state?.map, playerPosition, combat) ?? playerPosition ?? null)
+    : null;
+
+  useEffect(() => {
+    const wasInCombat = prevInCombatRef.current;
+    prevInCombatRef.current = inCombat;
+    if (!isInitialized || !cameraReadyRef.current || wasInCombat === inCombat) return;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
+    const camera = cameraRef.current;
+    if (!inCombat) {
+      if (preCombatCameraRef.current) {
+        const saved = preCombatCameraRef.current;
+        preCombatCameraRef.current = null;
+        camera.targetZoom = saved.zoom;
+        camera.targetCenter.x = saved.centerX;
+        camera.targetCenter.y = saved.centerY;
+        if (isUndoTransition || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+          camera.zoom = saved.zoom;
+          camera.center.x = saved.centerX;
+          camera.center.y = saved.centerY;
+        }
+        clampCameraCenter(camera);
+      }
+      return;
+    }
+
+    const skipPlunge =
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      isUndoTransition;
+    if (skipPlunge) {
+      preCombatCameraRef.current = null;
+      return;
+    }
+
+    preCombatCameraRef.current = {
+      centerX: camera.center.x,
+      centerY: camera.center.y,
+      zoom: camera.zoom,
+    };
+    const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.35, 1.32));
+    camera.targetZoom = targetZoom;
+    if (combatFocusHex) {
+      const focusPx = hexToPixel(combatFocusHex);
+      camera.targetCenter.x = focusPx.x;
+      camera.targetCenter.y = focusPx.y;
+      const particleManager = particleManagerRef.current;
+      const layers = layersRef.current;
+      if (particleManager && layers) {
+        particleManager.conquestBurst(layers.particles, focusPx);
+        particleManager.magicSparkles(layers.particles, focusPx);
+      }
+    }
+    clampCameraCenter(camera);
+  }, [isInitialized, inCombat, combatFocusHex, isUndoTransition, cameraRef, cameraReadyRef]);
+
   useEffect(() => {
     if (!isInitialized) return;
     const world = worldRef.current;
     const background = backgroundRef.current;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
 
-    if (world) {
-      // Only toggle if intro is complete (world starts hidden during intro)
-      if (isIntroComplete) {
-        world.visible = !inCombat;
+    if (!inCombat) {
+      if (world && isIntroComplete) {
+        world.visible = true;
       }
+      if (background) {
+        background.getContainer().visible = true;
+      }
+      return;
     }
-    if (background) {
-      background.getContainer().visible = !inCombat;
+
+    // Keep the live map visible during the gentle plunge until the battleground vignette covers it.
+    if (
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      !isIntroComplete ||
+      isUndoTransition
+    ) {
+      if (world && isIntroComplete) world.visible = false;
+      if (background) background.getContainer().visible = false;
+      return;
     }
-  }, [isInitialized, inCombat, isIntroComplete]);
+
+    hideBoardTimerRef.current = setTimeout(() => {
+      hideBoardTimerRef.current = null;
+      if (worldRef.current) worldRef.current.visible = false;
+      if (backgroundRef.current) backgroundRef.current.getContainer().visible = false;
+    }, COMBAT_BOARD_HIDE_DELAY_MS);
+
+    return () => {
+      if (hideBoardTimerRef.current !== null) {
+        clearTimeout(hideBoardTimerRef.current);
+        hideBoardTimerRef.current = null;
+      }
+    };
+  }, [isInitialized, inCombat, isIntroComplete, isUndoTransition]);
 
   /**
    * Handle tooltip hover events from hex overlays.
@@ -708,6 +835,13 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     reachableHexes,
     isNight,
   });
+
+  const boardReadyFiredRef = useRef(false);
+  useEffect(() => {
+    if (!isInitialized || isLoading || boardReadyFiredRef.current) return;
+    boardReadyFiredRef.current = true;
+    onBoardReady?.();
+  }, [isInitialized, isLoading, onBoardReady]);
 
   useEffect(() => {
     introStatusRef.current = { phase: introPhase, isIntroComplete, isBoardLoading: isLoading };
@@ -932,9 +1066,10 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         data-testid="pixi-hex-grid"
       />
 
-      {/* Loading overlay - shown while assets are loading */}
-      {isLoading && (
+      {/* Loading overlay - shown while assets are loading (suppressed under LaunchCurtain) */}
+      {isLoading && !suppressLoadingOverlay && (
         <div
+          data-testid="pixi-loading-overlay"
           style={{
             position: "absolute",
             top: 0,

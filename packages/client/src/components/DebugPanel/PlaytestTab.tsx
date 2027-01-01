@@ -28,10 +28,17 @@ import {
   DEV_WORLD_VFX_HERO_STEP,
   DEV_WORLD_VFX_LEVEL_UP,
   DEV_WORLD_VFX_NIGHT_TO_DAY,
+  DEV_WORLD_VFX_ROUND_HERALD,
   DEV_WORLD_VFX_TILE_REVEAL,
   dispatchDevWorldVfxPreview,
   type DevWorldVfxPreviewKind,
 } from "../../utils/devWorldVfxPreview";
+import {
+  DEV_COMBAT_TRANSITION_CLASH,
+  DEV_COMBAT_TRANSITION_REPLAY_ENTRY,
+  DEV_COMBAT_TRANSITION_VICTORY_EXIT,
+  dispatchDevCombatTransitionPreview,
+} from "../Combat/combatTransitions";
 import { DebugFeedbackBanner } from "./DebugFeedbackBanner";
 import type { DebugFeedbackState } from "./debugReport";
 
@@ -45,6 +52,7 @@ const WORLD_VFX_PREVIEW_BUTTONS: readonly {
   { kind: DEV_WORLD_VFX_HERO_STEP, label: "Hero Step Dust" },
   { kind: DEV_WORLD_VFX_TILE_REVEAL, label: "Tile Reveal" },
   { kind: DEV_WORLD_VFX_LEVEL_UP, label: "Level Up" },
+  { kind: DEV_WORLD_VFX_ROUND_HERALD, label: "Round Herald" },
 ];
 
 const COMBAT_VFX_PREVIEW_BUTTONS: readonly {
@@ -59,7 +67,7 @@ const COMBAT_VFX_PREVIEW_BUTTONS: readonly {
   { kind: DEV_VFX_PREVIEW_BLOCK, label: "Block" },
   { kind: DEV_VFX_PREVIEW_WOUND, label: "Wound" },
   { kind: DEV_VFX_PREVIEW_DEFEAT, label: "Defeat (All)" },
-  { kind: DEV_VFX_PREVIEW_VICTORY, label: "Victory" },
+  { kind: DEV_VFX_PREVIEW_VICTORY, label: "Victory Embers" },
 ];
 
 const PRESET_EXPLORATION = "exploration" as const;
@@ -502,6 +510,30 @@ export function PlaytestTab() {
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_CLASH)}
+            data-testid="playtest-preview-clash-herald"
+          >
+            Clash Herald
+          </button>
+          <button
+            type="button"
+            disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_REPLAY_ENTRY)}
+            data-testid="playtest-preview-replay-entry"
+          >
+            Replay Entry
+          </button>
+          <button
+            type="button"
+            disabled={!isInCombat}
+            onClick={() => dispatchDevCombatTransitionPreview(DEV_COMBAT_TRANSITION_VICTORY_EXIT)}
+            data-testid="playtest-preview-victory-exit"
+          >
+            Combat Exit (Victory)
+          </button>
         </div>
       </div>
 

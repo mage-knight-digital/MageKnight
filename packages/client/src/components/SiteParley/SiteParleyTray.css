@@ -11,13 +11,13 @@
   transform: translateX(-50%);
   pointer-events: none;
   transition: opacity var(--dur-fast);
-  animation: parley-tray-arrive 0.24s var(--ease-out-expo);
+  animation: parley-tray-arrive 0.34s var(--ease-out-expo);
 }
 
 @keyframes parley-tray-arrive {
   from {
     opacity: 0;
-    transform: translate(-50%, -8px);
+    transform: translate(-50%, -22px) scale(0.95);
   }
 }
 
@@ -27,8 +27,26 @@
 }
 
 .parley-tray--yielding .parley-tray__services,
-.parley-tray--yielding .parley-tray__offers {
+.parley-tray--yielding .parley-tray__offers,
+.parley-tray--exiting .parley-tray__services,
+.parley-tray--exiting .parley-tray__offers {
   pointer-events: none;
+}
+
+.parley-tray--exiting {
+  pointer-events: none;
+  animation: parley-tray-exit 160ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+@keyframes parley-tray-exit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
 }
 
 /* --- Row A: Direct site services --- */
@@ -268,8 +286,23 @@
   box-shadow: var(--elev-2);
 }
 
+/* Software WebGL (SwiftShader/llvmpipe) fast-path matching OfferView.css. */
+:root[data-software-webgl="true"] .parley-tray__slot {
+  filter: none;
+  box-shadow: 0 4px 12px rgb(6 9 16 / 0.64);
+}
+:root[data-software-webgl="true"] .parley-tray__slot--affordable {
+  filter: none;
+  box-shadow: 0 0 0 1px rgb(239 195 55 / 0.55), 0 4px 14px rgb(6 9 16 / 0.72);
+}
+:root[data-software-webgl="true"] .parley-tray__slot--monastery {
+  filter: none;
+  box-shadow: 0 4px 12px rgb(6 9 16 / 0.68);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .parley-tray,
+  .parley-tray--exiting,
   .parley-service {
     animation: none;
     transition: none;

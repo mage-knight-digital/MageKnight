@@ -34,12 +34,31 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: clip;
+  overflow-y: hidden;
   font-family: var(--day-font-text);
   color: var(--day-text);
   /* Painterly weathered war-table surface (zero backdrop-filter, texture injected from UI_ART). */
   background: var(--table-backdrop);
   -webkit-font-smoothing: antialiased;
+}
+.setup-screen[data-view-dir="in"] {
+  animation: setup-view-in 460ms var(--ease-out-expo) both;
+}
+.setup-screen[data-view-dir="out"] {
+  animation: setup-view-out 460ms var(--ease-out-expo) both;
+}
+@keyframes setup-view-in {
+  from { opacity: 0; transform: translateX(68px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes setup-view-out {
+  from { opacity: 0; transform: translateX(-68px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+.setup-screen--lobby-takeover {
+  overflow-x: clip;
+  overflow-y: hidden;
 }
 .setup-screen *,
 .setup-screen *::before,
@@ -87,6 +106,13 @@
   border-radius: 3px;
   box-shadow: none;
   filter: none;
+}
+.setup-button--primary.is-just-enabled {
+  animation: setup-cta-pop 180ms var(--ease-out-expo) both;
+}
+@keyframes setup-cta-pop {
+  from { transform: scale(0.97); opacity: 0.84; }
+  to { transform: scale(1); opacity: 1; }
 }
 .setup-button--ghost {
   padding: 0.4rem 0.88rem;
@@ -199,7 +225,25 @@
 .setup-spine__step:not(:disabled):hover { color: var(--day-accent); }
 .setup-spine__step.is-active { color: var(--day-accent); border-bottom-color: var(--day-brass); }
 .setup-spine__step:focus-visible { outline: 2px solid var(--day-accent); outline-offset: 2px; }
-.setup-spine__link { width: clamp(0.8rem, 1.5vw, 1.6rem); height: 1px; background: var(--day-brass-subtle); }
+.setup-spine__link {
+  position: relative;
+  width: clamp(0.8rem, 1.5vw, 1.6rem);
+  height: 1px;
+  background: var(--day-brass-subtle);
+  overflow: hidden;
+}
+.setup-spine__link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--day-brass) 0%, #ffe285 100%);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 320ms var(--ease-out-expo);
+}
+.setup-spine__link.is-done::after {
+  transform: scaleX(1);
+}
 .setup-spine__room { margin: 0; font-size: max(12px, 1rem); color: var(--day-text-soft); }
 /* Codes mix letters and digits, so they need a face that tells O from 0. */
 .setup-spine__room b {
@@ -264,8 +308,21 @@
 
 /* ---------- beat wrapper ---------- */
 .setup-beat { position: relative; z-index: 10; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.setup-beat--enter { animation: setup-beat-in 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-@keyframes setup-beat-in { from { transform: translateY(12px); } to { transform: translateY(0); } }
+.setup-beat--enter { animation: setup-beat-in 440ms var(--ease-out-expo) both; }
+.setup-beat--enter[data-step-dir="forward"] { animation: setup-beat-in-forward 460ms var(--ease-out-expo) both; }
+.setup-beat--enter[data-step-dir="back"] { animation: setup-beat-in-back 460ms var(--ease-out-expo) both; }
+@keyframes setup-beat-in {
+  from { opacity: 0; transform: translateY(22px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes setup-beat-in-forward {
+  from { opacity: 0; transform: translateX(76px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes setup-beat-in-back {
+  from { opacity: 0; transform: translateX(-76px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
 
 /* ============================================================
    BEAT I — ADVENTURE
@@ -578,12 +635,10 @@ button.setup-choice:hover:not(.is-selected) {
   justify-content: center;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  transition: opacity 0.16s ease;
 }
 .setup-feature__scroll-cue[data-visible="true"] {
   opacity: 1;
-  transform: translateY(0);
 }
 .setup-feature__scroll-cue span {
   display: inline-flex;
@@ -2477,6 +2532,19 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   background-size: cover;
   background-position: 74% 44%;
   filter: saturate(0.96) brightness(0.95) contrast(1.03);
+  transform-origin: 70% 48%;
+  transition: transform 460ms var(--ease-out-expo);
+  animation: setup-vista-settle 1050ms var(--ease-out-expo) backwards;
+}
+.setup-menu--join .setup-menu__art {
+  transform: scale(1.06) translateX(-14px);
+}
+@keyframes setup-vista-settle {
+  from { transform: scale(1.1) translateX(-18px); }
+  to { transform: scale(1) translateX(0); }
+}
+.setup-menu--fullscreen::before {
+  display: none;
 }
 .setup-menu__panel {
   position: relative;
@@ -2489,6 +2557,43 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   justify-content: center;
   gap: clamp(1.25rem, 3.2vh, 2.15rem);
   padding: clamp(1.25rem, 4vh, 2.75rem) 0 clamp(1.25rem, 3.5vh, 2.25rem);
+}
+.setup-menu__panel--fullscreen {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  justify-content: stretch;
+  gap: 0;
+  padding: 0;
+}
+.setup-menu__content {
+  width: 100%;
+}
+.setup-menu__panel--fullscreen .setup-menu__content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.setup-menu__panel-swap {
+  animation: setup-menu-panel-swap 420ms var(--ease-out-expo) both;
+}
+@keyframes setup-menu-panel-swap {
+  from { opacity: 0; transform: translateX(42px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.setup-join-lobby {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+.setup-join--swap {
+  animation: setup-join-swap 280ms var(--ease-out-expo) both;
+}
+@keyframes setup-join-swap {
+  from { opacity: 0; transform: translateY(18px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .setup-menu__masthead {
   display: flex;
@@ -2504,6 +2609,11 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   margin-bottom: clamp(0.2rem, 0.8vh, 0.45rem);
   object-fit: contain;
   filter: drop-shadow(0 2px 6px rgb(6 9 16 / 0.65));
+  animation: setup-crest-drop 640ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+@keyframes setup-crest-drop {
+  from { opacity: 0; transform: translateY(-16px) scale(0.75) rotate(-18deg); }
+  to { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
 }
 .setup-menu__title {
   margin: 0;
@@ -2525,6 +2635,12 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   margin-top: clamp(0.25rem, 0.8vh, 0.5rem);
   opacity: 0.92;
   filter: drop-shadow(0 2px 4px rgb(6 9 16 / 0.6));
+  transform-origin: left center;
+  animation: setup-divider-draw 580ms var(--ease-out-expo) 140ms both;
+}
+@keyframes setup-divider-draw {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 0.92; transform: scaleX(1); }
 }
 .setup-menu__choices {
   margin: 0;
@@ -2533,6 +2649,14 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   list-style: none;
   display: grid;
   gap: clamp(0.55rem, 1.3vh, 0.85rem);
+}
+.setup-menu__choice-item {
+  animation: setup-choice-enter 540ms var(--ease-out-expo) both;
+  animation-delay: calc(140ms + var(--choice-index, 0) * 95ms);
+}
+@keyframes setup-choice-enter {
+  from { opacity: 0; transform: translateX(-34px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 .setup-menu__choice {
   position: relative;
@@ -2894,10 +3018,24 @@ button.setup-hex.is-seated:hover:not(:disabled) {
 
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
+  .setup-screen[data-view-dir="in"],
+  .setup-screen[data-view-dir="out"],
   .setup-beat--enter,
+  .setup-beat--enter[data-step-dir="forward"],
+  .setup-beat--enter[data-step-dir="back"],
+  .setup-menu__art,
+  .setup-menu__crest,
+  .setup-menu__divider,
+  .setup-menu__choice-item,
+  .setup-menu__panel-swap,
+  .setup-join--swap,
+  .setup-button--primary.is-just-enabled,
   .setup-adventure__map image,
   .setup-variant-ledger,
   .setup-sig-zoom-backdrop { animation: none; }
+  .setup-menu--join .setup-menu__art { transform: none; }
+  .setup-spine__link::after,
+  .setup-menu__art,
   .setup-variant-group__chevron,
   .setup-adventure__list-wrap::after,
   .setup-feature-wrap::after,
@@ -3007,7 +3145,6 @@ button.setup-hex.is-seated:hover:not(:disabled) {
   filter: none;
 }
 :root[data-software-webgl="true"] .setup-adventure__map image,
-:root[data-software-webgl="true"] .setup-beat--enter,
 :root[data-software-webgl="true"] .setup-variant-ledger,
 :root[data-software-webgl="true"] .setup-sig-zoom-backdrop {
   animation: none;

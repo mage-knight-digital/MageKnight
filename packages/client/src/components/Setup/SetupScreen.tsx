@@ -12,7 +12,7 @@
  *   `__tests__/hotseatSetup.test.tsx` imports them.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CompetitiveVariantsConfig,
   CustomMapConfig,
@@ -201,6 +201,8 @@ import {
   type ScenarioMapDefaults,
   type ScenarioMapTile,
 } from "../../rust/generated/scenarioMaps";
+import { playSound } from "../../utils/audioManager";
+import type { SetupViewDir } from "./MenuScene";
 import {
   SETUP_FILTER_ALL,
   SETUP_FILTER_HOTSEAT,
@@ -211,6 +213,15 @@ import {
   type SetupScenarioFilter,
 } from "./setupModes";
 import "./SetupScreen.css";
+
+export type SetupStepDir = "forward" | "back";
+
+/** Compute directional transition class value when moving between setup wizard steps. */
+export function computeStepDirection(prevIndex: number, nextIndex: number): SetupStepDir | null {
+  if (nextIndex > prevIndex) return "forward";
+  if (nextIndex < prevIndex) return "back";
+  return null;
+}
 
 export {
   SETUP_FILTER_ALL,
@@ -1269,6 +1280,8 @@ interface SetupScreenProps {
   readonly scenarioFilter?: SetupScenarioFilter;
   /** Optional callback to return to Main Menu. */
   readonly onBackToMenu?: () => void;
+  /** Optional directional shell transition when entering from the main menu. */
+  readonly viewDir?: SetupViewDir;
   /** Callback when online room creation is confirmed. */
   readonly onCreateOnlineRoom?: (params: CreateOnlineRoomParams) => void | Promise<void>;
   /** Whether an online room creation request is currently in flight. */
@@ -1306,6 +1319,7 @@ export function SetupScreen({
   mode = SETUP_MODE_LOCAL,
   scenarioFilter = SETUP_FILTER_ALL,
   onBackToMenu,
+  viewDir,
   onCreateOnlineRoom,
   isCreatingRoom = false,
   createError = null,
@@ -1442,6 +1456,24 @@ export function SetupScreen({
   const requiredSeatCount = isOnlineCreate ? 1 : playerCount;
   const stepOrder = isOnlineCreate ? CREATE_ONLINE_STEPS : undefined;
   const stepIndex = STEP_ORDER.indexOf(step);
+  const [stepTrack, setStepTrack] = useState<{
+    readonly index: number;
+    readonly dir: SetupStepDir | null;
+  }>({ index: stepIndex, dir: null });
+  if (stepIndex !== stepTrack.index) {
+    setStepTrack({
+      index: stepIndex,
+      dir: computeStepDirection(stepTrack.index, stepIndex),
+    });
+  }
+  const stepDir = stepTrack.dir;
+  const prevAudioStepRef = useRef(stepIndex);
+  useEffect(() => {
+    if (prevAudioStepRef.current !== stepIndex) {
+      prevAudioStepRef.current = stepIndex;
+      playSound("pageTurn");
+    }
+  }, [stepIndex]);
 
   const supportsAuctionHeroes =
     playerCount > 1 && availableHeroes.length >= playerCount;
@@ -2112,7 +2144,7 @@ export function SetupScreen({
   ]);
 
   return (
-    <div className="setup-screen">
+    <div className="setup-screen" data-view-dir={viewDir}>
       <SetupSpine
         stepIndex={stepIndex}
         maxStep={reachableStep}
@@ -2257,6 +2289,7 @@ export function SetupScreen({
           onPlayerCountChange={handlePlayerCountChange}
           isSubmitting={isOnlineCreate && effectiveAuctionHeroes ? isCreatingRoom : false}
           errorMessage={isOnlineCreate && effectiveAuctionHeroes ? createError : null}
+          stepDir={stepDir}
           onNext={enterParty}
         />
       )}
@@ -2274,6 +2307,7 @@ export function SetupScreen({
           isLostLegionEnabled={effectiveExpansions.includes(EXPANSION_LOST_LEGION)}
           isSubmitting={isCreatingRoom}
           errorMessage={createError}
+          stepDir={stepDir}
           onSelectSeat={setActiveSeatIndex}
           onAssignHero={assignHero}
           onClearSeat={clearSeat}
@@ -2323,6 +2357,7 @@ export function SetupScreen({
           cityLevel={effectiveCityLevel}
           customMap={effectiveCustomMapOverride}
           isLaunchable={isLaunchable}
+          stepDir={stepDir}
           onBack={
             effectiveAuctionHeroes
               ? () => setStep(SETUP_STEP_ADVENTURE)

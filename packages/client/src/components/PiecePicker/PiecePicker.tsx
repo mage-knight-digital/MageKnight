@@ -90,7 +90,7 @@ export function PiecePicker({ question, note, emblemSrc, celebrateEmblem = false
 
   return (
     <TableQuestion testId={testId} phase={phase} isSpread>
-      <div className="piece-picker" role="dialog" aria-modal="true" aria-label={question}>
+      <div className="piece-picker wt-modal-in" role="dialog" aria-modal="true" aria-label={question}>
         {emblemSrc && (
           <img
             className={
