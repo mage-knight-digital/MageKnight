@@ -168,13 +168,67 @@ pub fn get_card(id: &str) -> Option<CardDefinition> {
         .or_else(|| get_artifact_card(id))
 }
 
-/// Get the basic mana color of an action card (basic or advanced, NOT spells).
+/// Get the primary basic mana color of an action card (basic or advanced, NOT spells).
 /// Returns `None` for wounds, spells, or unknown cards.
+///
+/// For the 4 Ultimate Edition dual-color Advanced Actions (`PoweredBy::Either`), this returns
+/// only the primary `CardDefinition.color`. Prefer [`action_card_colors`] or [`card_has_color`]
+/// for matching logic so both printed colors are respected.
 pub fn get_card_color(id: &str) -> Option<BasicManaColor> {
     get_basic_action_card(id)
         .or_else(|| get_hero_card(id))
         .or_else(|| get_advanced_action_card(id))
         .and_then(|c| c.color.to_basic_mana_color())
+}
+
+fn push_unique_basic_color(
+    colors: &mut arrayvec::ArrayVec<BasicManaColor, 2>,
+    color: BasicManaColor,
+) {
+    if !colors.contains(&color) {
+        let _ = colors.try_push(color);
+    }
+}
+
+fn definition_colors(def: &CardDefinition) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    let mut colors = arrayvec::ArrayVec::new();
+    if matches!(
+        def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction | DeedCardType::Spell
+    ) {
+        if let Some(primary) = def.color.to_basic_mana_color() {
+            push_unique_basic_color(&mut colors, primary);
+        }
+        if let PoweredBy::Either(c1, c2) = def.powered_by {
+            push_unique_basic_color(&mut colors, c1);
+            push_unique_basic_color(&mut colors, c2);
+        }
+    }
+    colors
+}
+
+/// All basic mana colors of an action or spell card (primary color first).
+///
+/// Returns 0 colors for wounds, artifacts (including colored Rings), and unknown IDs;
+/// 1 color for single-color cards; and 2 colors for the 4 Ultimate Edition dual-color AAs.
+pub fn card_colors(id: &str) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    get_card(id).map_or_else(arrayvec::ArrayVec::new, |def| definition_colors(&def))
+}
+
+/// All basic mana colors of a Basic or Advanced Action card (including hero-specific actions).
+///
+/// Returns empty for wounds, spells, artifacts, and unknown IDs.
+pub fn action_card_colors(id: &str) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    get_basic_action_card(id)
+        .or_else(|| get_hero_card(id))
+        .or_else(|| get_advanced_action_card(id))
+        .map_or_else(arrayvec::ArrayVec::new, |def| definition_colors(&def))
+}
+
+/// Whether `id` is an action or spell card that counts as `color` (including either printed
+/// color of the 4 Ultimate Edition dual-color Advanced Actions).
+pub fn card_has_color(id: &str, color: BasicManaColor) -> bool {
+    card_colors(id).contains(&color)
 }
 
 /// Get the basic mana color of a spell card.
@@ -227,9 +281,9 @@ pub fn action_cards_match_for_upgrade(new_aa_id: &str, old_card_id: &str) -> boo
     {
         return false;
     }
-    let same_color =
-        get_card_color(new_aa_id).is_some() && get_card_color(new_aa_id) == get_card_color(old_card_id);
-    if same_color {
+    let new_colors = action_card_colors(new_aa_id);
+    let old_colors = action_card_colors(old_card_id);
+    if new_colors.iter().any(|color| old_colors.contains(color)) {
         return true;
     }
     (action_card_category_mask(new_aa_id) & action_card_category_mask(old_card_id)) != 0

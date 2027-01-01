@@ -74,14 +74,23 @@ pub(super) fn apply_discard_for_attack(
         &player.hand,
         |card_id| is_eligible_discard_for_attack_card(card_id, attacks_by_color),
         |card_id| {
-            mk_data::cards::get_card_color(card_id.as_str())
-                .and_then(|color| {
-                    attacks_by_color
-                        .iter()
-                        .find(|(attack_color, _)| *attack_color == color)
-                })
-                .map(|(_, effect)| effect.clone())
-                .unwrap_or(CardEffect::Noop)
+            let matching_effects: Vec<CardEffect> =
+                mk_data::cards::action_card_colors(card_id.as_str())
+                    .into_iter()
+                    .filter_map(|color| {
+                        attacks_by_color
+                            .iter()
+                            .find(|(attack_color, _)| *attack_color == color)
+                            .map(|(_, effect)| effect.clone())
+                    })
+                    .collect();
+            match matching_effects.len() {
+                0 => CardEffect::Noop,
+                1 => matching_effects.into_iter().next().expect("checked len == 1"),
+                _ => CardEffect::Choice {
+                    options: matching_effects,
+                },
+            }
         },
     );
 

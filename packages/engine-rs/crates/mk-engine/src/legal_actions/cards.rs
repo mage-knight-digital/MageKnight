@@ -443,7 +443,7 @@ fn enumerate_hand_cards(
                 hand_index,
                 &basic_effect,
                 card_mode.combat_ctx(),
-                Some(card_def.color),
+                Some(card_id.as_str()),
             ) {
                 basic_actions.push(LegalAction::PlayCardBasic {
                     hand_index,
@@ -507,7 +507,7 @@ fn enumerate_powered_card(
             entry.hand_index,
             &powered_effect,
             mode.combat_ctx(),
-            Some(entry.card_def.color),
+            Some(entry.card_id.as_str()),
         )
     {
         return;
@@ -597,7 +597,7 @@ fn is_effect_playable_with_ctx(
     source_hand_index: usize,
     effect: &CardEffect,
     combat_ctx: Option<&CombatPlayabilityContext>,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
 ) -> bool {
     match effect {
         CardEffect::CardBoost { .. } => has_playable_card_boost_target(
@@ -612,7 +612,7 @@ fn is_effect_playable_with_ctx(
             player_idx,
             effect,
             Some(source_hand_index),
-            source_card_color,
+            source_card_id,
         ),
     }
 }
@@ -716,7 +716,7 @@ fn has_playable_card_boost_target(
                 player_idx,
                 &target_powered,
                 source_hand_index,
-                Some(target_def.color),
+                Some(target_card_id.as_str()),
             ) || booster_payment.is_some_and(|payment| {
                 !payment_preserves_effect_resources(
                     state,

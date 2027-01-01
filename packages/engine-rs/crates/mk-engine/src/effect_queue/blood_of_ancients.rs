@@ -3,7 +3,7 @@
 //! The legacy pending representations, choice order, source attribution and
 //! automatic-selection behavior are compatibility boundaries.
 use super::choice_resolution::ResolveChoiceError;
-use super::utils::{colored_card_offer_entries, replenish_aa_offer};
+use super::utils::{offer_entries_matching_color, replenish_aa_offer};
 use super::{QueuedEffect, ResolveResult};
 use crate::undo::UndoStack;
 use mk_data::cards::CARD_WOUND;
@@ -61,13 +61,15 @@ fn basic_mana_options(
 }
 
 fn advanced_action_offer_colors(state: &GameState) -> Vec<BasicManaColor> {
-    colored_card_offer_entries(
-        &state.offers.advanced_actions,
-        mk_data::cards::get_card_color,
-    )
-    .into_iter()
-    .map(|(_, _, color)| color)
-    .collect()
+    let mut colors = Vec::new();
+    for card_id in &state.offers.advanced_actions {
+        for color in mk_data::cards::action_card_colors(card_id.as_str()) {
+            if !colors.contains(&color) {
+                colors.push(color);
+            }
+        }
+    }
+    colors
 }
 
 /// The basic effect needs a payable mana whose color matches an offered Advanced Action.
@@ -116,10 +118,6 @@ pub(super) fn apply_blood_of_ancients_basic(
         undo.as_deref_mut(),
     );
 
-    let advanced_action_entries = colored_card_offer_entries(
-        &state.offers.advanced_actions,
-        mk_data::cards::get_card_color,
-    );
     let mana_options = basic_mana_options(state, player_idx);
 
     if mana_options.is_empty() {
@@ -132,12 +130,8 @@ pub(super) fn apply_blood_of_ancients_basic(
         if !pay_basic_mana(state, player_idx, mana_source, aa_color) {
             return ResolveResult::Applied;
         }
-        // Find matching AAs
-        let matching: Vec<(usize, CardId)> = advanced_action_entries
-            .iter()
-            .filter(|(_, _, offer_color)| *offer_color == aa_color)
-            .map(|(offer_index, card_id, _)| (*offer_index, card_id.clone()))
-            .collect();
+        // Find matching AAs (dual-color AAs match either printed color)
+        let matching = offer_entries_matching_color(&state.offers.advanced_actions, aa_color);
         if matching.len() == 1 {
             let (offer_idx, aa_id) = &matching[0];
             let aa_id = aa_id.clone();
@@ -203,15 +197,9 @@ pub(super) fn resolve_choice(
                         "Blood of Ancients mana source is no longer available".into(),
                     ));
                 }
-                // Find matching AAs in offer
-                let matching_aas: Vec<(usize, mk_types::ids::CardId)> = colored_card_offer_entries(
-                    &state.offers.advanced_actions,
-                    mk_data::cards::get_card_color,
-                )
-                .into_iter()
-                .filter(|(_, _, color)| *color == aa_color)
-                .map(|(index, card_id, _)| (index, card_id))
-                .collect();
+                // Find matching AAs in offer (dual-color AAs match either printed color)
+                let matching_aas =
+                    offer_entries_matching_color(&state.offers.advanced_actions, aa_color);
                 if matching_aas.len() == 1 {
                     // Auto-gain the single matching AA
                     let (offer_idx, aa_id) = &matching_aas[0];
@@ -252,15 +240,9 @@ pub(super) fn resolve_choice(
             }
         }
         ChoiceResolution::BloodBasicAaSelect { color } => {
-            // Select AA from offer by color
-            let matching_aas: Vec<(usize, mk_types::ids::CardId)> = colored_card_offer_entries(
-                &state.offers.advanced_actions,
-                mk_data::cards::get_card_color,
-            )
-            .into_iter()
-            .filter(|(_, _, offer_color)| *offer_color == *color)
-            .map(|(index, card_id, _)| (index, card_id))
-            .collect();
+            // Select AA from offer by color (dual-color AAs match either printed color)
+            let matching_aas =
+                offer_entries_matching_color(&state.offers.advanced_actions, *color);
             if choice_index < matching_aas.len() {
                 let (offer_idx, aa_id) = &matching_aas[choice_index];
                 let aa_id = aa_id.clone();

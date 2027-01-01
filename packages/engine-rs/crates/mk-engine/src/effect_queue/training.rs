@@ -80,23 +80,19 @@ pub(crate) fn apply_resolve_training(
             }
 
             let card_id = player.hand.remove(selection_index);
-            let card_color = mk_data::cards::get_card_color(card_id.as_str());
+            let card_colors = mk_data::cards::action_card_colors(card_id.as_str());
+            let card_color = card_colors.first().copied();
             player.removed_cards.push(card_id);
 
-            // Find matching-color AAs in offer
+            // Find deduplicated union of matching-color AAs in offer
             let mut available: arrayvec::ArrayVec<CardId, { mk_types::pending::MAX_OFFER_CARDS }> =
                 arrayvec::ArrayVec::new();
-            if let Some(color) = card_color {
-                for (_, aa_id, _) in super::utils::colored_card_offer_entries(
-                    &state.offers.advanced_actions,
-                    mk_data::cards::get_card_color,
-                )
-                .into_iter()
-                .filter(|(_, _, offer_color)| *offer_color == color)
-                {
-                    if available.try_push(aa_id).is_err() {
-                        break;
-                    }
+            for (_, aa_id) in super::utils::offer_entries_matching_any_color(
+                &state.offers.advanced_actions,
+                &card_colors,
+            ) {
+                if available.try_push(aa_id).is_err() {
+                    break;
                 }
             }
 

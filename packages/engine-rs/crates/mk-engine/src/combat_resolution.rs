@@ -1464,18 +1464,18 @@ pub(crate) fn effective_unit_resistances(
 }
 
 /// Determine the Red/Blue element restriction implied by a PvP modifier source
-/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units).
+/// (Red cards cannot affect Fire-resistant units; Blue cards cannot affect Ice-resistant units;
+/// UE dual-color AAs check both printed colors).
 pub(crate) fn pvp_source_excluded_resistance(
     source: &mk_types::modifier::ModifierSource,
     explicit_exclude: Option<ResistanceElement>,
 ) -> Option<ResistanceElement> {
     if let mk_types::modifier::ModifierSource::Card { card_id, .. } = source {
-        if let Some(def) = mk_data::cards::get_card(card_id.as_str()) {
-            match def.color {
-                mk_types::enums::CardColor::Red => return Some(ResistanceElement::Fire),
-                mk_types::enums::CardColor::Blue => return Some(ResistanceElement::Ice),
-                _ => {}
-            }
+        if mk_data::cards::card_has_color(card_id.as_str(), mk_types::enums::BasicManaColor::Red) {
+            return Some(ResistanceElement::Fire);
+        }
+        if mk_data::cards::card_has_color(card_id.as_str(), mk_types::enums::BasicManaColor::Blue) {
+            return Some(ResistanceElement::Ice);
         }
     }
     explicit_exclude
@@ -4576,5 +4576,38 @@ mod tests {
             EnemyAbilityType::Ambush,
             &[nullify_ignore_ai],
         ));
+    }
+
+    #[test]
+    fn pvp_resistance_exclusion_checks_both_colors_of_dual_color_aas() {
+        use mk_data::cards::{
+            CARD_CHILLING_STARE, CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS,
+            CARD_RUSH_OF_ADRENALINE,
+        };
+        const TEST_PID: &str = "player_0";
+        let pid = mk_types::ids::PlayerId::from(TEST_PID);
+        let cases = [
+            // Power of Crystals has primary Green, secondary Blue -> Ice resistance exclusion.
+            (CARD_POWER_OF_CRYSTALS, Some(ResistanceElement::Ice)),
+            (CARD_EXPLOSIVE_BOLT, Some(ResistanceElement::Fire)),
+            (CARD_RUSH_OF_ADRENALINE, Some(ResistanceElement::Fire)),
+            (CARD_CHILLING_STARE, Some(ResistanceElement::Ice)),
+        ];
+        for (card_id, expected) in cases {
+            let source = ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(card_id),
+                player_id: pid.clone(),
+            };
+            assert_eq!(
+                pvp_source_excluded_resistance(&source, None),
+                expected,
+                "pvp_source_excluded_resistance for {card_id}"
+            );
+            assert_eq!(
+                crate::pvp::pvp_effective_exclude_resistance(Some(card_id), None, None),
+                expected,
+                "pvp_effective_exclude_resistance for {card_id}"
+            );
+        }
     }
 }
