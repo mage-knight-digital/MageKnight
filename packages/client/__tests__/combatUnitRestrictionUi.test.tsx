@@ -531,7 +531,9 @@ describe("combat unit restriction wire validation, banner, UnitRow, PlayerHand, 
         const buttons = Array.from(
           maze.harness.host.querySelectorAll<HTMLButtonElement>("button[data-unit-instance-id]"),
         );
-        expect(buttons.find((b) => b.dataset["unitInstanceId"] === UNIT_0.instanceId)?.dataset["disallowed"]).toBeUndefined();
+        const chosenMazeBtn = buttons.find((b) => b.dataset["unitInstanceId"] === UNIT_0.instanceId);
+        expect(chosenMazeBtn).toBeDefined();
+        expect(chosenMazeBtn!.dataset["disallowed"]).toBeUndefined();
         const blockedMazeBtn = buttons.find((b) => b.dataset["unitInstanceId"] === UNIT_1.instanceId);
         expect(blockedMazeBtn?.dataset["disallowed"]).toBe("true");
         expect(blockedMazeBtn?.getAttribute("aria-label")).toContain(
