@@ -408,6 +408,9 @@ pub(super) fn boost_card_effect(effect: &CardEffect, bonus: u32) -> CardEffect {
             influence: influence + bonus,
             allow_refresh: *allow_refresh,
         },
+        CardEffect::PowerOfCrystalsPowered { move_boost } => CardEffect::PowerOfCrystalsPowered {
+            move_boost: move_boost + bonus,
+        },
 
         // Structural recursion
         CardEffect::Compound { effects } => CardEffect::Compound {

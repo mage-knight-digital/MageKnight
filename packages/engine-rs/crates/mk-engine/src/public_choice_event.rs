@@ -72,7 +72,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::SongOfWindPowered
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::PowerOfCrystalsBasic
-        | CardEffect::PowerOfCrystalsPowered
+        | CardEffect::PowerOfCrystalsPowered { .. }
         | CardEffect::CrystalMasteryBasic
         | CardEffect::CrystalMasteryPowered
         | CardEffect::ManaMeltdown { .. }

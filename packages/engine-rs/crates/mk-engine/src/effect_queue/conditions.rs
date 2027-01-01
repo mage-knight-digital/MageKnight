@@ -313,7 +313,7 @@ pub(crate) fn is_resolvable_with_context(
             )
             .is_empty()
         }
-        CardEffect::PowerOfCrystalsPowered => !crate::pvp::is_in_any_combat(state),
+        CardEffect::PowerOfCrystalsPowered { .. } => !crate::pvp::is_in_any_combat(state),
         CardEffect::CrystalMasteryBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,

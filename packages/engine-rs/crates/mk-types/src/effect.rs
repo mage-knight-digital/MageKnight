@@ -529,8 +529,13 @@ pub enum CardEffect {
     },
     /// Power of Crystals basic: gain crystal of a color you do not own yet.
     PowerOfCrystalsBasic,
-    /// Power of Crystals powered: choice of Move/Heal/Draw scaled by complete crystal sets.
-    PowerOfCrystalsPowered,
+    /// Power of Crystals powered: independent base + per-set choices of Move/Heal/Draw.
+    /// `move_boost` applies a flat `CardBoost` bonus (Concentration `+2`, Will Focus `+3`)
+    /// to the base Move option only.
+    PowerOfCrystalsPowered {
+        #[serde(default, skip_serializing_if = "crate::state::is_zero_u32")]
+        move_boost: u32,
+    },
     /// Crystal Mastery basic: gain crystal of a color you already own (below cap).
     CrystalMasteryBasic,
     /// Crystal Mastery powered: set flag for end-of-turn crystal return.
@@ -848,7 +853,7 @@ impl CardEffect {
             CardEffect::SongOfWindPowered => Some("Move 2, terrain reductions".to_string()),
             CardEffect::RushOfAdrenaline { .. } => Some("Rush of Adrenaline".to_string()),
             CardEffect::PowerOfCrystalsBasic => Some("Gain crystal".to_string()),
-            CardEffect::PowerOfCrystalsPowered => Some("Crystal set bonus".to_string()),
+            CardEffect::PowerOfCrystalsPowered { .. } => Some("Crystal set bonus".to_string()),
             CardEffect::CrystalMasteryBasic => Some("Gain owned crystal".to_string()),
             CardEffect::CrystalMasteryPowered => Some("Return spent crystals".to_string()),
             CardEffect::ManaStormBasic
