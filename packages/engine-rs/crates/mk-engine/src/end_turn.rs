@@ -29,7 +29,7 @@ use mk_types::events::{
 pub use mk_types::events::GAME_ENDED_REASON_CONCEDED;
 use mk_types::hex::HexCoord;
 use mk_types::ids::*;
-use mk_types::modifier::{ModifierEffect, RuleOverride};
+use mk_types::modifier::{ModifierEffect, ModifierSource, RuleOverride};
 use mk_types::pending::{
     ActivePending, DeferredPending, PendingLevelUpReward, PendingQueue, PendingTacticDecision,
     MAX_DEEP_MINE_COLORS, MAX_DRAWN_SKILLS,
@@ -962,18 +962,46 @@ fn process_card_flow(state: &mut GameState, player_idx: usize) -> CardFlowOutcom
     }
 }
 
-/// Time Bending card flow: return played cards to hand (except Space Bending),
-/// set aside Space Bending, skip draw phase.
+/// Resolve the card ID to set aside for an active `TimeBendingActive` modifier,
+/// falling back to `CARD_SPACE_BENDING` if no card-sourced modifier is found.
+fn time_bending_set_aside_card_id(state: &GameState, player_idx: usize) -> &str {
+    let target = crate::modifiers::ModifierTarget::Player(&state.players[player_idx].id);
+    state
+        .active_modifiers
+        .iter()
+        .rev()
+        .find_map(|m| {
+            if !crate::modifiers::modifier_applies_to_in_state(state, m, target) {
+                return None;
+            }
+            if matches!(
+                m.effect,
+                ModifierEffect::RuleOverride {
+                    rule: RuleOverride::TimeBendingActive
+                }
+            ) {
+                if let ModifierSource::Card { ref card_id, .. } = m.source {
+                    return Some(card_id.as_str());
+                }
+            }
+            None
+        })
+        .unwrap_or(CARD_SPACE_BENDING)
+}
+
+/// Time Bending card flow: return played cards to hand (except the casting card),
+/// set aside at most one matching copy of the casting card, skip draw phase.
 ///
 /// Matches TS `processTimeBendingCardFlow()` in `cardFlow.ts`.
 fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
+    let set_aside_card_id = time_bending_set_aside_card_id(state, player_idx).to_owned();
     let player = &mut state.players[player_idx];
 
-    // Separate Space Bending from other play area cards
+    // Separate at most one matching casting card from other play area cards
     let mut return_to_hand = Vec::new();
     let mut set_aside = Vec::new();
     for card in player.play_area.drain(..) {
-        if card.as_str() == CARD_SPACE_BENDING {
+        if set_aside.is_empty() && card.as_str() == set_aside_card_id {
             set_aside.push(card);
         } else {
             return_to_hand.push(card);
@@ -983,7 +1011,7 @@ fn process_time_bending_card_flow(state: &mut GameState, player_idx: usize) {
     // Return other played cards to hand
     player.hand.append(&mut return_to_hand);
 
-    // Set aside Space Bending (returned at round end)
+    // Set aside the casting card (returned at round end)
     player.time_bending_set_aside_cards.append(&mut set_aside);
 
     // No draw phase — player keeps their current hand

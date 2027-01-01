@@ -1,6 +1,6 @@
 //! Atomic effect handlers — simple state mutations.
 
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_SPACE_BENDING, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::ids::CardId;
@@ -795,7 +795,22 @@ pub(super) fn apply_modifier(
     // faithful under Tome of All Spells / Magic Talent / Maximal Effect / Blood of Ancients.
     // Outside PvP, preserve the legacy `play_area.last()` attribution expected by PvE baselines.
     let play_area_top = || state.players[player_idx].play_area.last().cloned();
-    let source_card_id = if state.pvp_combat.is_some() {
+    let source_card_id = if matches!(
+        effect,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive
+        }
+    ) {
+        // Time Bending sets aside the casting card rather than the borrowed spell ID.
+        // Non-Space-Bending explicit sources (e.g. destroyed Tome of All Spells) take
+        // precedence so we do not misattribute to an earlier play-area card; otherwise
+        // prefer play_area.last() so Magic Talent (including ManaSourceSelect and PvP)
+        // attributes to the card played from hand.
+        match source_card_id {
+            Some(id) if id.as_str() != CARD_SPACE_BENDING => Some(id.clone()),
+            other => play_area_top().or_else(|| other.cloned()),
+        }
+    } else if state.pvp_combat.is_some() {
         source_card_id.cloned().or_else(play_area_top)
     } else {
         play_area_top()

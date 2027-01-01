@@ -132,10 +132,20 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                 let effect = crate::card_payment::card_mode_effect(&def, pending.mode).clone();
                 // Resolve the spell's effect through the effect queue
                 // The spell stays in the offer (not consumed)
+                let modifier_source_card_id = if pending.mode == EffectMode::Powered
+                    && spell_id.as_str() == CARD_SPACE_BENDING
+                {
+                    pending.source_card_id
+                } else {
+                    spell_id.clone()
+                };
                 super::continuation::run_effect(
                     state,
                     player_idx,
-                    super::QueuedEffect { effect, source_card_id: Some(spell_id.clone()) },
+                    super::QueuedEffect {
+                        effect,
+                        source_card_id: Some(modifier_source_card_id),
+                    },
                     Vec::new(),
                     super::continuation::PendingChoiceAttribution::card(spell_id.clone()),
                     Some(undo_stack),
