@@ -298,7 +298,7 @@ pub(crate) fn compute_underground_travel_targets(
             let Some(hex) = state.map.hexes.get(&neighbor.key()) else {
                 continue;
             };
-            if matches!(hex.terrain, Terrain::Lake | Terrain::Swamp) {
+            if matches!(hex.terrain, Terrain::Lake | Terrain::Swamp | Terrain::Ocean) {
                 continue;
             }
             visited.insert(neighbor);

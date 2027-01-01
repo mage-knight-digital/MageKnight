@@ -50,10 +50,10 @@ pub static STARTING_TILE_A: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Plains, site_type: Some(SiteType::Portal), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NW, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Forest, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: W, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: W, terrain: Terrain::Ocean, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SW, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SE, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SW, terrain: Terrain::Ocean, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SE, terrain: Terrain::Ocean, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
 /// Starting Tile B hex layout.
@@ -62,8 +62,8 @@ pub static STARTING_TILE_B: &[TileHex] = &[
     TileHex { local: NE, terrain: Terrain::Forest, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SW, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: W, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SW, terrain: Terrain::Ocean, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: W, terrain: Terrain::Ocean, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NW, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
@@ -142,8 +142,8 @@ pub static COUNTRYSIDE_7: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Swamp, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Forest, site_type: None, rampaging: &[RampagingEnemyType::OrcMarauder], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Forest, site_type: Some(SiteType::MagicalGlade), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SE, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: SW, terrain: Terrain::Plains, site_type: Some(SiteType::Dungeon), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SE, terrain: Terrain::Plains, site_type: Some(SiteType::Dungeon), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: SW, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: W, terrain: Terrain::Plains, site_type: Some(SiteType::Monastery), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NW, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
@@ -199,7 +199,7 @@ pub static COUNTRYSIDE_11: &[TileHex] = &[
 /// Countryside 12: Monastery, Maze, Refugee Camp, Orc Marauder
 pub static COUNTRYSIDE_12: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Plains, site_type: None, rampaging: &[RampagingEnemyType::OrcMarauder], mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: NE, terrain: Terrain::Wasteland, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: NE, terrain: Terrain::Swamp, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Hills, site_type: Some(SiteType::Monastery), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Mountain, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SW, terrain: Terrain::Plains, site_type: Some(SiteType::Maze), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
@@ -214,7 +214,7 @@ pub static COUNTRYSIDE_13: &[TileHex] = &[
     TileHex { local: E, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Forest, site_type: Some(SiteType::DeepMine), rampaging: NONE, mine_color: None, deep_mine_colors: &[BasicManaColor::Green, BasicManaColor::Blue] },
     TileHex { local: SW, terrain: Terrain::Plains, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: W, terrain: Terrain::Wasteland, site_type: Some(SiteType::MagicalGlade), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: W, terrain: Terrain::Swamp, site_type: Some(SiteType::MagicalGlade), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NW, terrain: Terrain::Forest, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
 ];
 
@@ -247,7 +247,7 @@ pub static CORE_1: &[TileHex] = &[
 /// Core 2: Mage Tower, Ancient Ruins, Mine (green), Draconum
 pub static CORE_2: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: NE, terrain: Terrain::Wasteland, site_type: Some(SiteType::AncientRuins), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: NE, terrain: Terrain::Swamp, site_type: Some(SiteType::AncientRuins), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Hills, site_type: Some(SiteType::Mine), rampaging: NONE, mine_color: Some(BasicManaColor::Green), deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Swamp, site_type: None, rampaging: &[RampagingEnemyType::Draconum], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SW, terrain: Terrain::Swamp, site_type: Some(SiteType::MageTower), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
@@ -270,11 +270,11 @@ pub static CORE_3: &[TileHex] = &[
 pub static CORE_4: &[TileHex] = &[
     TileHex { local: CENTER, terrain: Terrain::Mountain, site_type: None, rampaging: &[RampagingEnemyType::Draconum], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Hills, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: E, terrain: Terrain::Hills, site_type: Some(SiteType::Keep), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: E, terrain: Terrain::Wasteland, site_type: Some(SiteType::Keep), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Wasteland, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SW, terrain: Terrain::Wasteland, site_type: Some(SiteType::AncientRuins), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: W, terrain: Terrain::Wasteland, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: NW, terrain: Terrain::Wasteland, site_type: Some(SiteType::Mine), rampaging: NONE, mine_color: Some(BasicManaColor::Blue), deep_mine_colors: NO_DM },
+    TileHex { local: NW, terrain: Terrain::Hills, site_type: Some(SiteType::Mine), rampaging: NONE, mine_color: Some(BasicManaColor::Blue), deep_mine_colors: NO_DM },
 ];
 
 // =============================================================================
@@ -342,13 +342,13 @@ pub static CORE_9: &[TileHex] = &[
 
 /// Core 10: Deep Mine (all 4 colors), Labyrinth, Keep, Orc Marauders
 pub static CORE_10: &[TileHex] = &[
-    TileHex { local: CENTER, terrain: Terrain::Wasteland, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
+    TileHex { local: CENTER, terrain: Terrain::Swamp, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: NE, terrain: Terrain::Lake, site_type: None, rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: E, terrain: Terrain::Forest, site_type: Some(SiteType::Labyrinth), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SE, terrain: Terrain::Hills, site_type: None, rampaging: &[RampagingEnemyType::OrcMarauder], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: SW, terrain: Terrain::Hills, site_type: None, rampaging: &[RampagingEnemyType::OrcMarauder], mine_color: None, deep_mine_colors: NO_DM },
     TileHex { local: W, terrain: Terrain::Forest, site_type: Some(SiteType::Keep), rampaging: NONE, mine_color: None, deep_mine_colors: NO_DM },
-    TileHex { local: NW, terrain: Terrain::Wasteland, site_type: Some(SiteType::DeepMine), rampaging: NONE, mine_color: None, deep_mine_colors: &[BasicManaColor::Red, BasicManaColor::Blue, BasicManaColor::Green, BasicManaColor::White] },
+    TileHex { local: NW, terrain: Terrain::Swamp, site_type: Some(SiteType::DeepMine), rampaging: NONE, mine_color: None, deep_mine_colors: &[BasicManaColor::Red, BasicManaColor::Blue, BasicManaColor::Green, BasicManaColor::White] },
 ];
 
 /// Volkare's Camp tile
@@ -979,12 +979,101 @@ mod tests {
     }
 
     #[test]
-    fn countryside_7_has_dungeon_at_sw() {
+    fn starting_tile_a_coastline_is_ocean() {
+        let hexes = get_tile_hexes(TileId::StartingA).unwrap();
+        let terrain_at = |local: HexCoord| {
+            hexes.iter().find(|h| h.local == local).unwrap().terrain
+        };
+        assert_eq!(terrain_at(W), Terrain::Ocean);
+        assert_eq!(terrain_at(SW), Terrain::Ocean);
+        assert_eq!(terrain_at(SE), Terrain::Ocean);
+        assert_eq!(terrain_at(NW), Terrain::Plains);
+        assert_eq!(terrain_at(CENTER), Terrain::Plains);
+        assert_eq!(terrain_at(E), Terrain::Plains);
+        assert_eq!(terrain_at(NE), Terrain::Forest);
+    }
+
+    #[test]
+    fn starting_tile_b_coastline_is_ocean() {
+        let hexes = get_tile_hexes(TileId::StartingB).unwrap();
+        let terrain_at = |local: HexCoord| {
+            hexes.iter().find(|h| h.local == local).unwrap().terrain
+        };
+        assert_eq!(terrain_at(W), Terrain::Ocean);
+        assert_eq!(terrain_at(SW), Terrain::Ocean);
+        assert_eq!(terrain_at(NW), Terrain::Plains);
+        assert_eq!(terrain_at(CENTER), Terrain::Plains);
+        assert_eq!(terrain_at(E), Terrain::Plains);
+        assert_eq!(terrain_at(SE), Terrain::Plains);
+        assert_eq!(terrain_at(NE), Terrain::Forest);
+    }
+
+    #[test]
+    fn countryside_12_and_13_have_swamp_terrains() {
+        let cs12 = get_tile_hexes(TileId::Countryside12).unwrap();
+        let cs12_ne = cs12.iter().find(|h| h.local == NE).unwrap();
+        assert_eq!(cs12_ne.terrain, Terrain::Swamp);
+
+        let cs13 = get_tile_hexes(TileId::Countryside13).unwrap();
+        let cs13_w = cs13.iter().find(|h| h.local == W).unwrap();
+        assert_eq!(cs13_w.terrain, Terrain::Swamp);
+        assert_eq!(cs13_w.site_type, Some(SiteType::MagicalGlade));
+    }
+
+    #[test]
+    fn core_2_4_10_have_corrected_terrains() {
+        let core2 = get_tile_hexes(TileId::Core2).unwrap();
+        let core2_ne = core2.iter().find(|h| h.local == NE).unwrap();
+        assert_eq!(core2_ne.terrain, Terrain::Swamp);
+        assert_eq!(core2_ne.site_type, Some(SiteType::AncientRuins));
+
+        let core4 = get_tile_hexes(TileId::Core4).unwrap();
+        let core4_nw = core4.iter().find(|h| h.local == NW).unwrap();
+        assert_eq!(core4_nw.terrain, Terrain::Hills);
+        assert_eq!(core4_nw.site_type, Some(SiteType::Mine));
+        assert_eq!(core4_nw.mine_color, Some(BasicManaColor::Blue));
+        let core4_e = core4.iter().find(|h| h.local == E).unwrap();
+        assert_eq!(core4_e.terrain, Terrain::Wasteland);
+        assert_eq!(core4_e.site_type, Some(SiteType::Keep));
+
+        let core10 = get_tile_hexes(TileId::Core10).unwrap();
+        let core10_nw = core10.iter().find(|h| h.local == NW).unwrap();
+        assert_eq!(core10_nw.terrain, Terrain::Swamp);
+        assert_eq!(core10_nw.site_type, Some(SiteType::DeepMine));
+        let core10_center = core10.iter().find(|h| h.local == CENTER).unwrap();
+        assert_eq!(core10_center.terrain, Terrain::Swamp);
+    }
+
+    #[test]
+    fn countryside_7_has_dungeon_at_se() {
         let hexes = get_tile_hexes(TileId::Countryside7).unwrap();
-        let sw = hexes.iter().find(|h| h.local == SW).unwrap();
-        assert_eq!(sw.site_type, Some(SiteType::Dungeon));
+        let center = hexes.iter().find(|h| h.local == CENTER).unwrap();
+        assert_eq!(center.terrain, Terrain::Swamp);
+        assert_eq!(center.site_type, None);
+
+        let ne = hexes.iter().find(|h| h.local == NE).unwrap();
+        assert_eq!(ne.terrain, Terrain::Forest);
+        assert_eq!(ne.rampaging, &[RampagingEnemyType::OrcMarauder]);
+
+        let e = hexes.iter().find(|h| h.local == E).unwrap();
+        assert_eq!(e.terrain, Terrain::Forest);
+        assert_eq!(e.site_type, Some(SiteType::MagicalGlade));
+
         let se = hexes.iter().find(|h| h.local == SE).unwrap();
-        assert_eq!(se.site_type, None);
+        assert_eq!(se.terrain, Terrain::Plains);
+        assert_eq!(se.site_type, Some(SiteType::Dungeon));
+
+        let sw = hexes.iter().find(|h| h.local == SW).unwrap();
+        assert_eq!(sw.terrain, Terrain::Plains);
+        assert_eq!(sw.site_type, None);
+
+        let w = hexes.iter().find(|h| h.local == W).unwrap();
+        assert_eq!(w.terrain, Terrain::Plains);
+        assert_eq!(w.site_type, Some(SiteType::Monastery));
+
+        let nw = hexes.iter().find(|h| h.local == NW).unwrap();
+        assert_eq!(nw.terrain, Terrain::Lake);
+        assert_eq!(nw.site_type, None);
     }
 
     #[test]
