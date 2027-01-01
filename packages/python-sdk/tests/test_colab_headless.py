@@ -371,6 +371,7 @@ class _MockColabHarness:
         stop_fails: bool = False,
         poll_raises_on_idx: int | None = None,
         poll_timeout_indices: set[int] | None = None,
+        poll_cli_timeout_indices: set[int] | None = None,
     ) -> None:
         self.balance = initial_balance
         self.rate_cu_hr = rate_cu_hr
@@ -385,6 +386,7 @@ class _MockColabHarness:
         self.stop_fails = stop_fails
         self.poll_raises_on_idx = poll_raises_on_idx
         self.poll_timeout_indices = set(poll_timeout_indices or set())
+        self.poll_cli_timeout_indices = set(poll_cli_timeout_indices or set())
         self._new_attempted = False
 
         self.cmds: list[list[str]] = []
@@ -489,6 +491,17 @@ class _MockColabHarness:
                 if self._poll_idx in self.poll_timeout_indices:
                     self._poll_idx += 1
                     raise subprocess.TimeoutExpired(cmd, timeout=60.0)
+                if self._poll_idx in self.poll_cli_timeout_indices:
+                    self._poll_idx += 1
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        1,
+                        "",
+                        "Traceback (most recent call last):\n"
+                        "  File \"colab_cli/runtime.py\", line 310, in _execute_streaming\n"
+                        "TimeoutError: Timeout waiting for execute_reply: no message from "
+                        "the kernel for 30s. Use --timeout to allow a longer wait.\n",
+                    )
                 if self._poll_idx < len(self.polls):
                     poll_payload = self.polls[self._poll_idx]
                     self._poll_idx += 1
@@ -1659,10 +1672,12 @@ class TestOrchestratorFlows(unittest.TestCase):
             (sdk / "scripts").mkdir(parents=True)
             (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
 
-            # Two consecutive timeouts, a healthy alive poll (resets streak),
-            # two more timeouts, then clean completion -> must succeed with rc=0.
+            # Mix local subprocess.TimeoutExpired (idx 0, 3) and CLI-level
+            # `colab exec --timeout` rc=1 expiry (idx 1, 4), with a healthy alive poll
+            # (idx 2) resetting the streak, then clean completion -> must succeed with rc=0.
             harness = _MockColabHarness(
-                poll_timeout_indices={0, 1, 3, 4},
+                poll_timeout_indices={0, 3},
+                poll_cli_timeout_indices={1, 4},
                 polls=[
                     {},  # idx 0 -> timeout
                     {},  # idx 1 -> timeout
@@ -1788,6 +1803,49 @@ class TestOrchestratorFlows(unittest.TestCase):
             self.assertEqual(len(harness.sync_calls), 2)
             self.assertEqual(harness.sync_calls[1][2], "vm-push")
             self.assertEqual(harness.stop_calls, ["mk-poll-timeout-abort"])
+            ledger_path = sdk / "training" / "runs" / "poll-timeout-abort" / "colab_cu_ledger.jsonl"
+            ledger_events = [
+                json.loads(line)["event"]
+                for line in ledger_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(ledger_events.count("poll_timeout"), limit)
+
+        # Case 3: MAX_CONSECUTIVE_POLL_TIMEOUTS consecutive CLI rc=1 timeouts also abort cleanly
+        # with ColabExecTimeoutError and record all five poll_timeout events.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sdk = Path(tmpdir) / "sdk"
+            (sdk / "scripts").mkdir(parents=True)
+            (sdk / "scripts" / "drive_sync.py").write_text("# stub\n", encoding="utf-8")
+
+            limit = ch.MAX_CONSECUTIVE_POLL_TIMEOUTS
+            harness = _MockColabHarness(
+                poll_cli_timeout_indices=set(range(limit)),
+                polls=[{} for _ in range(limit)],
+            )
+            args, extra = self._parse_train(["train", "--run-name", "poll-cli-timeout-abort"])
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(ch.ColabExecTimeoutError),
+            ):
+                ch.cmd_train(
+                    args,
+                    extra,
+                    sdk_dir=sdk,
+                    colab_factory=harness.make_cli,
+                    token_extractor=_fake_token_extractor,
+                    sleep_fn=lambda _: None,
+                )
+            self.assertEqual(len(harness.graceful_stop_configs), 1)
+            self.assertEqual(harness.stop_calls, ["mk-poll-cli-timeout-abort"])
+            ledger_path = sdk / "training" / "runs" / "poll-cli-timeout-abort" / "colab_cu_ledger.jsonl"
+            ledger_events = [
+                json.loads(line)["event"]
+                for line in ledger_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(ledger_events.count("poll_timeout"), limit)
 
 
 if __name__ == "__main__":

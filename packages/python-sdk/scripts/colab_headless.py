@@ -96,6 +96,32 @@ EVAL_EXEC_TIMEOUT = 3600.0
 MAX_CONSECUTIVE_MIDRUN_SYNC_FAILURES = 3
 MAX_CONSECUTIVE_POLL_TIMEOUTS = 5
 
+
+class ColabExecTimeoutError(TimeoutError):
+    """Raised when `colab exec` exits non-zero due to a CLI/transport timeout."""
+
+
+_POLL_TIMEOUT_ERRORS: tuple[type[BaseException], ...] = (
+    subprocess.TimeoutExpired,
+    ColabExecTimeoutError,
+)
+
+_COLAB_CLI_TIMEOUT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"TimeoutError:\s*Timeout waiting for .*no message from the kernel for",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:requests\.exceptions\.)?(?:ReadTimeout|ConnectTimeout)\b"),
+    re.compile(r"\bWebSocketTimeoutException\b"),
+    re.compile(r"Kernel startup timeout", re.IGNORECASE),
+)
+
+
+def _is_colab_cli_timeout_output(text: str) -> bool:
+    """Detect CLI-level `colab exec` timeout failures (e.g. `--timeout` expiry)."""
+    tail = "\n".join(text.splitlines()[-25:])
+    return any(pat.search(tail) for pat in _COLAB_CLI_TIMEOUT_PATTERNS)
+
 # (canonical_flag, unambiguous_minimum_prefix) for flags owned by colab_headless.py.
 _FORBIDDEN_FORWARDED_FLAGS: tuple[tuple[str, str], ...] = (
     ("--checkpoint-dir", "--checkpoint-d"),
@@ -609,6 +635,11 @@ class ColabCLI:
 
                 # Fail fast on Python tracebacks or explicit non-zero return codes.
                 if "Traceback (most recent call last):" in combined or proc.returncode != 0:
+                    if proc.returncode != 0 and _is_colab_cli_timeout_output(combined):
+                        raise ColabExecTimeoutError(
+                            f"Remote `colab exec` timed out in CLI (rc={proc.returncode}):\n"
+                            f"STDOUT:\n{stdout.strip()[-2000:]}\nSTDERR:\n{stderr.strip()[-1000:]}"
+                        )
                     raise RuntimeError(
                         f"Remote `colab exec` failed (rc={proc.returncode}, sentinel={saw_sentinel}):\n"
                         f"STDOUT:\n{stdout.strip()[-2000:]}\nSTDERR:\n{stderr.strip()[-1000:]}"
@@ -2037,19 +2068,19 @@ def cmd_train(
 
         while True:
             probe: dict[str, Any] | None = None
+            poll_timeout_exc: BaseException | None = None
             try:
                 log_offset, probe = _tail_remote_log(log_offset)
                 consecutive_poll_timeouts = 0
-            except subprocess.TimeoutExpired as exc:
+            except _POLL_TIMEOUT_ERRORS as exc:
                 consecutive_poll_timeouts += 1
+                poll_timeout_exc = exc
                 print(
                     f"[poll] WARNING: remote status poll timed out "
                     f"({consecutive_poll_timeouts}/{MAX_CONSECUTIVE_POLL_TIMEOUTS}): {exc}",
                     file=sys.stderr,
                     flush=True,
                 )
-                if consecutive_poll_timeouts >= MAX_CONSECUTIVE_POLL_TIMEOUTS:
-                    raise
 
             if probe is not None and probe.get("pid") is not None:
                 remote_pid = int(probe["pid"])
@@ -2079,6 +2110,9 @@ def cmd_train(
                 },
             )
 
+            if poll_timeout_exc is not None and consecutive_poll_timeouts >= MAX_CONSECUTIVE_POLL_TIMEOUTS:
+                raise poll_timeout_exc
+
             if probe is not None:
                 done_info = probe.get("done")
                 is_alive = bool(probe.get("alive"))
@@ -2088,7 +2122,7 @@ def cmd_train(
                         _interruptible_sleep(2.0, lambda: mac_stop_requested, sleep_fn=sleep_fn)
                         try:
                             log_offset, recheck_probe = _tail_remote_log(log_offset)
-                        except subprocess.TimeoutExpired:
+                        except _POLL_TIMEOUT_ERRORS:
                             continue
                         done_info = recheck_probe.get("done")
                         is_alive = bool(recheck_probe.get("alive"))
@@ -2129,7 +2163,7 @@ def cmd_train(
                         _interruptible_sleep(2.0, lambda: False, sleep_fn=sleep_fn)
                     try:
                         log_offset, post_probe = _tail_remote_log(log_offset)
-                    except subprocess.TimeoutExpired:
+                    except _POLL_TIMEOUT_ERRORS:
                         continue
                     post_done = post_probe.get("done")
                     if isinstance(post_done, dict):
@@ -2193,7 +2227,7 @@ def cmd_train(
                                 flush=True,
                             )
                             _graceful_stop_vm(remote_pid, remote_pgid)
-                            with contextlib.suppress(subprocess.TimeoutExpired):
+                            with contextlib.suppress(*_POLL_TIMEOUT_ERRORS):
                                 log_offset, _ = _tail_remote_log(log_offset)
                             exit_code = 1
                             break
