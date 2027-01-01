@@ -692,7 +692,7 @@ pub enum CardEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CardEndTurnEffect {
-    /// Optionally move an eligible card from the discard pile to the hand.
+    /// Optionally discard an eligible card from hand to return the source card from play to hand.
     OfferDiscardReclaim { allow_wounds: bool },
     /// Optionally move the source card from play to the deck.
     OfferDeckPlacement {
@@ -938,7 +938,7 @@ impl CardEffect {
                 Some(format!("{combat}Attack {amount}{elem}"))
             }
             CardEffect::ScheduleEndTurn { effect } => Some(match effect {
-                CardEndTurnEffect::OfferDiscardReclaim { .. } => "Reclaim discard card at end of turn".to_string(),
+                CardEndTurnEffect::OfferDiscardReclaim { .. } => "Discard a hand card to reclaim this card at end of turn".to_string(),
                 CardEndTurnEffect::OfferDeckPlacement { .. } => "Place card on deck at end of turn".to_string(),
             }),
             CardEffect::Disease => Some("Disease (set armor to 1)".to_string()),

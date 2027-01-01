@@ -894,13 +894,13 @@ mod tests {
         use crate::effect_queue::resolve_pending_choice;
 
         let mut state = setup_game(vec![CARD_GOLDYX_CRYSTAL_JOY]);
-        give_mana(&mut state, ManaColor::Red);
+        give_mana(&mut state, ManaColor::Blue);
         let result = play_card(
             &mut state,
             0,
             0,
             true,
-            Some(mk_types::enums::BasicManaColor::Red),
+            Some(mk_types::enums::BasicManaColor::Blue),
         )
         .unwrap();
         assert!(matches!(result, CardPlayResult::PendingChoice));

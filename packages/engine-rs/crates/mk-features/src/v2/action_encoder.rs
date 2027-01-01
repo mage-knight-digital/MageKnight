@@ -697,10 +697,7 @@ pub fn resolve_action_entity_pointers(
             CardEndTurnDecision::SelectDiscard {
                 discard_index: Some(idx),
             } => ActionEntityPointers::primary_only(
-                player
-                    .discard
-                    .get(*idx)
-                    .and_then(|cid| index_map.discard_by_card_id.get(cid.as_str()).copied()),
+                index_map.hand_by_index.get(*idx).copied(),
             ),
             CardEndTurnDecision::Accept
             | CardEndTurnDecision::Skip

@@ -1857,23 +1857,22 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
     use mk_types::effect::{CardEndTurnEffect, ScheduledCardEffect};
     use mk_types::legal_action::CardEndTurnDecision;
 
-    const CRYSTAL_JOY: &str = "crystal_joy";
-
-    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let mut state = setup_playing_game(vec![CARD_MARCH, CARD_STAMINA]);
     state.time_of_day = TimeOfDay::Night;
     state.players[0].selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_LONG_NIGHT));
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
     state.players[0].deck = vec![CardId::from(CARD_STAMINA)];
     state.players[0].discard = vec![
-        CardId::from(CARD_STAMINA),
         CardId::from(CARD_SWIFTNESS),
         CardId::from(CARD_RAGE),
     ];
-    state.players[0].play_area.push(CardId::from(CRYSTAL_JOY));
+    state.players[0]
+        .play_area
+        .push(CardId::from(mk_data::cards::CARD_GOLDYX_CRYSTAL_JOY));
     state.players[0]
         .scheduled_card_effects
         .push(ScheduledCardEffect {
-            source_card_id: CardId::from(CRYSTAL_JOY),
+            source_card_id: CardId::from(mk_data::cards::CARD_GOLDYX_CRYSTAL_JOY),
             effect: CardEndTurnEffect::OfferDiscardReclaim { allow_wounds: true },
         });
 
@@ -1907,7 +1906,10 @@ fn long_night_mid_draw_after_scheduled_effect_and_level_up() {
         reclaim.events.as_slice(),
         [GameEvent::LevelUp { .. }]
     ));
-    assert_eq!(state.players[0].hand, [CardId::from(CARD_STAMINA)]);
+    assert_eq!(
+        state.players[0].hand,
+        [CardId::from(mk_data::cards::CARD_GOLDYX_CRYSTAL_JOY)]
+    );
     assert!(state.players[0].scheduled_card_effects.is_empty());
 
     apply_enumerated(&mut state, &mut undo, |action| {

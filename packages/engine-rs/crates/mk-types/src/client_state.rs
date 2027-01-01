@@ -463,7 +463,8 @@ pub struct ClientPendingInfo {
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub action_upgrades_data: Option<ClientActionUpgradesData>,
     /// Card IDs for pendings that need to display cards (meditation, crystal joy reclaim, preparation).
-    /// For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
+    /// For meditation: discard pile card IDs. For crystal joy reclaim: owner-only hand card IDs.
+    /// For preparation: deck card IDs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub card_ids: Vec<CardId>,
     /// Skill IDs for pendings that select a skill by index (Circlet of Proficiency).

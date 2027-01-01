@@ -1128,7 +1128,7 @@ fn goldyx_crystal_joy() -> CardDefinition {
         name: "Crystal Joy",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
-        powered_by: PoweredBy::AnyBasic,
+        powered_by: PoweredBy::Single(BasicManaColor::Blue),
         basic_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::ConvertManaToCrystal,
@@ -6225,7 +6225,7 @@ mod tests {
         assert_eq!(card.id, CARD_GOLDYX_CRYSTAL_JOY);
         assert_eq!(card.color, CardColor::Blue);
         assert_eq!(card.card_type, DeedCardType::BasicAction);
-        assert_eq!(card.powered_by, PoweredBy::AnyBasic);
+        assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Blue));
         assert_eq!(card.sideways_value, 1);
         assert!(matches!(
             card.basic_effect,
