@@ -15,10 +15,10 @@ use crate::commerce;
 use crate::select_enemy::select_enemy_has_target;
 use crate::unit_eligibility::{has_allowed_ready_unit_target, has_allowed_wounded_unit};
 
-/// Enumerate actions to spend accumulated healing points on wounded units.
+/// Enumerate actions to spend accumulated healing points on hand wounds or wounded units.
 ///
 /// Allowed at any point during a turn outside combat (including while Resting).
-/// Cost per wound is equal to the unit's level (1-4).
+/// Cost is 1 HP per hero Wound and `unit.level` HP (1-4) per unit wound.
 pub(super) fn enumerate_healing_pool_actions(
     state: &GameState,
     player_idx: usize,
@@ -31,6 +31,10 @@ pub(super) fn enumerate_healing_pool_actions(
     let player = &state.players[player_idx];
     if player.healing_points == 0 {
         return;
+    }
+
+    if player.hand.iter().any(|c| c.as_str() == CARD_WOUND) {
+        actions.push(LegalAction::SpendHealingOnHero);
     }
 
     for unit in &player.units {

@@ -480,6 +480,9 @@ fn dispatch_action(
         LegalAction::HealUnitAtSite { unit_instance_id } => {
             sites::apply_heal_unit_at_site(state, player_idx, unit_instance_id)
         }
+        LegalAction::SpendHealingOnHero => {
+            sites::apply_spend_healing_on_hero(state, player_idx, undo_stack)
+        }
         LegalAction::SpendHealingOnUnit { unit_instance_id } => {
             sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)
         }
@@ -961,6 +964,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::AbandonMazeEntry
         | LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. }
         | LegalAction::RecruitUnit { .. }
         | LegalAction::ActivateUnit { .. }
@@ -1100,6 +1104,7 @@ fn action_commits_turn(state: &GameState, player_idx: usize, action: &LegalActio
         | LegalAction::AbandonMazeEntry
         | LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. }
         | LegalAction::RecruitUnit { .. }
         | LegalAction::ActivateUnit { .. }

@@ -219,8 +219,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::EnterMazePath { .. } => ACTION_ENTER_MAZE_PATH,
         LegalAction::AbandonMazeEntry => ACTION_ABANDON_MAZE_ENTRY,
         LegalAction::InteractSite { .. }
-        | LegalAction::HealUnitAtSite { .. }
-        | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
+        | LegalAction::HealUnitAtSite { .. } => "INTERACT",
+        LegalAction::SpendHealingOnHero => crate::vocab::ACTION_SPEND_HEALING_ON_HERO,
+        LegalAction::SpendHealingOnUnit { .. } => crate::vocab::ACTION_SPEND_HEALING_ON_UNIT,
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
         LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
@@ -634,6 +635,9 @@ fn populate_action_features(
         }
         LegalAction::InteractSite { healing } => {
             scalars[SLOT_AMOUNT] = scale(*healing as f32, 10.0);
+        }
+        LegalAction::SpendHealingOnHero => {
+            scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
         }
         LegalAction::HealUnitAtSite { unit_instance_id }
         | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
@@ -2364,6 +2368,7 @@ mod tests {
             LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::HealUnitAtSite { unit_instance_id: unit_inst.clone() },
+            LegalAction::SpendHealingOnHero,
             LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,

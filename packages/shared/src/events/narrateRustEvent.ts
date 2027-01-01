@@ -317,6 +317,8 @@ function describeAction(actionType: string): string | null {
       return "used the Banner of Fear";
     case "BeginPeacefulMomentHealing":
       return "turned Influence into Healing";
+    case "SpendHealingOnHero":
+      return "healed a Wound";
     case "SpendHealingOnUnit":
     case "HealUnitAtSite":
       return "healed a Unit";

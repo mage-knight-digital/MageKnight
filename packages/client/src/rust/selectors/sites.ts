@@ -32,7 +32,10 @@ export interface SiteActionInfo {
   enterAction?: LegalAction;
   healOptions: { healing: number; action: LegalAction }[];
   healUnitSiteActions: { unitInstanceId: string; action: LegalAction }[];
+  spendHealingHeroAction?: LegalAction;
   spendHealingUnitActions: { unitInstanceId: string; action: LegalAction }[];
+  /** True if any free pooled healing action (hero Wound or wounded unit) is available. */
+  canSpendHealingFromPool: boolean;
   /** True if any healing action (hero wounds or wounded units) is available at the site. */
   canHealAtSite: boolean;
   buySpellActions: { cardId: string; offerIndex: number; manaColor: string; action: LegalAction }[];
@@ -73,6 +76,7 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     healOptions: [],
     healUnitSiteActions: [],
     spendHealingUnitActions: [],
+    canSpendHealingFromPool: false,
     canHealAtSite: false,
     buySpellActions: [],
     learnAAActions: [],
@@ -95,6 +99,9 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
   for (const action of actions) {
     if (typeof action === "string") {
       switch (action) {
+        case "SpendHealingOnHero":
+          info.spendHealingHeroAction = action;
+          break;
         case "BeginInteraction":
           info.canBeginInteraction = true;
           info.beginInteractionAction = action;
@@ -200,6 +207,8 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
     }
   }
 
+  info.canSpendHealingFromPool =
+    Boolean(info.spendHealingHeroAction) || info.spendHealingUnitActions.length > 0;
   info.canHealAtSite = info.healOptions.length > 0 || info.healUnitSiteActions.length > 0;
   info.hasSiteActions =
     info.canBeginInteraction ||

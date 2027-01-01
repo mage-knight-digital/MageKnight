@@ -161,15 +161,18 @@ describe("site & unit healing allocation helpers", () => {
     const actions: LegalAction[] = [
       { InteractSite: { healing: 1 } },
       { HealUnitAtSite: { unit_instance_id: "u1" } },
+      "SpendHealingOnHero",
       { SpendHealingOnUnit: { unit_instance_id: "u2" } },
     ];
     const info = extractSiteActions(actions);
     expect(info.canHealAtSite).toBe(true);
+    expect(info.canSpendHealingFromPool).toBe(true);
     expect(info.hasSiteActions).toBe(true);
     expect(info.healOptions).toHaveLength(1);
     expect(info.healUnitSiteActions).toEqual([
       { unitInstanceId: "u1", action: { HealUnitAtSite: { unit_instance_id: "u1" } } },
     ]);
+    expect(info.spendHealingHeroAction).toBe("SpendHealingOnHero");
     expect(info.spendHealingUnitActions).toEqual([
       { unitInstanceId: "u2", action: { SpendHealingOnUnit: { unit_instance_id: "u2" } } },
     ]);
@@ -353,7 +356,7 @@ describe("site & unit healing allocation helpers", () => {
     ]);
 
     expect(budget.mode).toBe("pool");
-    expect(budget.canHealHero).toBe(false);
+    expect(budget.canHealHero).toBe(true);
     expect(budget.buyableHealingPoints).toBe(0);
     expect(budget.poolHealingPoints).toBe(2);
 
@@ -368,7 +371,10 @@ describe("site & unit healing allocation helpers", () => {
       heroWounds: 1,
       unitHeals: {},
     });
-    expect(heroHealDuringRest.isValid).toBe(false);
+    expect(heroHealDuringRest.isValid).toBe(true);
+    expect(heroHealDuringRest.poolPointsUsed).toBe(1);
+    expect(heroHealDuringRest.boughtPoints).toBe(0);
+    expect(heroHealDuringRest.influenceCost).toBe(0);
   });
 
   it("dispatches unit heals before hero wounds across sequential steps", () => {
@@ -401,6 +407,49 @@ describe("site & unit healing allocation helpers", () => {
 
     const done = pickNextHealingAction(step3!.remainingDraft, []);
     expect(done).toBeNull();
+  });
+
+  it("prefers free SpendHealingOnHero before paid InteractSite and deducts pool points for hero wounds", () => {
+    const player: ClientPlayer = createMinimalPlayer({
+      hero: HERO_ARYTHEA,
+      hand: [CARD_WOUND, CARD_WOUND, CARD_MARCH],
+      influencePoints: 6,
+      healingPoints: 1,
+      isInteracting: true,
+      reputationBonusAppliedThisTurn: true,
+    });
+    const budget = computeHealingBudget(player, RECRUIT_SITE_VILLAGE, [
+      "SpendHealingOnHero",
+      { InteractSite: { healing: 1 } },
+      { InteractSite: { healing: 2 } },
+    ]);
+
+    const evalOne = evaluateHealingAllocation(budget, { heroWounds: 1, unitHeals: {} });
+    expect(evalOne.isValid).toBe(true);
+    expect(evalOne.poolPointsUsed).toBe(1);
+    expect(evalOne.boughtPoints).toBe(0);
+    expect(evalOne.influenceCost).toBe(0);
+
+    const evalTwo = evaluateHealingAllocation(budget, { heroWounds: 2, unitHeals: {} });
+    expect(evalTwo.isValid).toBe(true);
+    expect(evalTwo.poolPointsUsed).toBe(1);
+    expect(evalTwo.boughtPoints).toBe(1);
+    expect(evalTwo.influenceCost).toBe(3);
+
+    const step1 = pickNextHealingAction({ heroWounds: 2, unitHeals: {} }, [
+      "SpendHealingOnHero",
+      { InteractSite: { healing: 1 } },
+      { InteractSite: { healing: 2 } },
+    ]);
+    expect(step1?.action).toBe("SpendHealingOnHero");
+    expect(step1?.remainingDraft).toEqual({ heroWounds: 1, unitHeals: {} });
+
+    const step2 = pickNextHealingAction(step1!.remainingDraft, [
+      { InteractSite: { healing: 1 } },
+      { InteractSite: { healing: 2 } },
+    ]);
+    expect(step2?.action).toEqual({ InteractSite: { healing: 1 } });
+    expect(step2?.remainingDraft).toEqual({ heroWounds: 0, unitHeals: {} });
   });
 
   it("blocks site healing at a burned monastery even when isConquered is false", () => {
@@ -437,7 +486,7 @@ describe("site & unit healing allocation helpers", () => {
     expect(budget.reputationBonusPending).toBe(0);
     expect(budget.effectiveInfluence).toBe(0);
     expect(budget.poolHealingPoints).toBe(1);
-    expect(budget.canHealHero).toBe(false);
+    expect(budget.canHealHero).toBe(true);
   });
 
   it("matches mk-engine commerce.rs reputation influence bonus table and X-space (-7) block", () => {
@@ -477,7 +526,7 @@ describe("site & unit healing allocation helpers", () => {
     expect(budget.mode).toBe("pool");
     expect(budget.buyableHealingPoints).toBe(0);
     expect(budget.poolHealingPoints).toBe(2);
-    expect(budget.canHealHero).toBe(false);
+    expect(budget.canHealHero).toBe(true);
 
     // When IgnoreReputation lets healing proceed at -7, InteractSite is legal and rep bonus is 0.
     const disguisedBudget = computeHealingBudget(

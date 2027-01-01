@@ -841,6 +841,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::AbandonMazeEntry => "AbandonMazeEntry".to_string(),
         LegalAction::InteractSite { .. } => "InteractSite".to_string(),
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
+        LegalAction::SpendHealingOnHero => "SpendHealingOnHero".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
         LegalAction::SkipFreeExplore => "SkipFreeExplore".to_string(),

@@ -861,7 +861,7 @@ fn proof3_multi_participant_interactive_player_id_perspective() {
 fn edge_cases_degenerate_and_large_4p_no_truncation_and_version_pins() {
     assert_eq!(FEATURE_ENCODING_VERSION, 6);
     assert_eq!(FEATURE_ENCODING_VERSION_V2, 7);
-    assert_eq!(FEATURE_VOCABULARY_VERSION, 30);
+    assert_eq!(FEATURE_VOCABULARY_VERSION, 31);
     assert_eq!(STATE_SCALAR_DIM_V2, 188);
     assert_eq!(ENTITY_SCALAR_DIM_V2, 64);
     assert_eq!(NUM_ENTITY_TYPES_V2, 11);
@@ -1350,3 +1350,103 @@ fn v1_and_v2_agree_on_attack_phase_ranged_siege_and_unfortified_add_siege() {
     assert_eq!(v2.entities[vis].scalars[48], 0.0);
     assert!((v2.entities[vis].scalars[49] - 0.6).abs() < 1e-6);
 }
+
+#[test]
+fn pooled_healing_and_site_healing_emit_distinct_v1_and_v2_tokens() {
+    use mk_data::units::UNIT_PEASANTS;
+    use mk_types::state::PlayerFlags;
+
+    let mut state = create_solo_game(31, Hero::Tovak);
+    place_initial_tiles(&mut state);
+    state.phase = mk_types::enums::GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+    let pos = HexCoord::new(0, 0);
+    state.players[0].position = Some(pos);
+    state.map.hexes.entry(pos.key()).and_modify(|h| {
+        h.site = Some(Site {
+            site_type: SiteType::Village,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].flags.insert(PlayerFlags::REPUTATION_BONUS_APPLIED_THIS_TURN);
+    state.players[0].influence_points = 3;
+    state.players[0].healing_points = 1;
+    state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("u_peasant"),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+
+    let actions = enumerate_legal_actions(&state, 0).actions;
+    let hero_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::SpendHealingOnHero))
+        .expect("SpendHealingOnHero must be legal");
+    let unit_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::SpendHealingOnUnit { .. }))
+        .expect("SpendHealingOnUnit must be legal");
+    let site_idx = actions
+        .iter()
+        .position(|a| matches!(a, LegalAction::InteractSite { healing: 1 }))
+        .expect("InteractSite { healing: 1 } must be legal");
+
+    let v1 = crate::action_encoder::encode_actions(&state, 0, &actions);
+    let (_, index_map) = encode_state_v2(&state, 0);
+    let v2 = encode_actions_v2(&state, 0, &actions, &index_map);
+
+    let expected_action_ids = [
+        (hero_idx, crate::vocab::ACTION_SPEND_HEALING_ON_HERO, crate::vocab::SOURCE_NORMAL_HEALING_POOL_HERO),
+        (unit_idx, crate::vocab::ACTION_SPEND_HEALING_ON_UNIT, crate::vocab::SOURCE_NORMAL_HEALING_POOL_UNIT),
+        (site_idx, "INTERACT", "normal.site.interact"),
+    ];
+    for (idx, expected_action, expected_source) in expected_action_ids {
+        let a_id = crate::vocab::ACTION_TYPE_VOCAB.encode(expected_action);
+        let s_id = crate::vocab::SOURCE_VOCAB.encode(expected_source);
+        assert!(a_id > 0 && s_id > 0);
+        assert_eq!(v1[idx].action_type_id, a_id);
+        assert_eq!(v1[idx].source_id, s_id);
+        assert_eq!(v2.action_ids[idx][0], a_id);
+        assert_eq!(v2.action_ids[idx][1], s_id);
+    }
+
+    // All three action_type IDs and source IDs are pairwise distinct.
+    let action_types: BTreeSet<u16> = [hero_idx, unit_idx, site_idx]
+        .into_iter()
+        .map(|i| v2.action_ids[i][0])
+        .collect();
+    let sources: BTreeSet<u16> = [hero_idx, unit_idx, site_idx]
+        .into_iter()
+        .map(|i| v2.action_ids[i][1])
+        .collect();
+    assert_eq!(action_types.len(), 3);
+    assert_eq!(sources.len(), 3);
+
+    // v2 entity pointers: none for SpendHealingOnHero, unit for SpendHealingOnUnit, hex for InteractSite.
+    assert_eq!(v2.target_entity_idx[hero_idx], -1);
+    assert_eq!(v2.secondary_entity_idx[hero_idx], -1);
+    assert_eq!(
+        v2.target_entity_idx[unit_idx] as usize,
+        index_map.unit_by_instance_id["u_peasant"]
+    );
+    assert_eq!(
+        v2.target_entity_idx[site_idx] as usize,
+        index_map.hex_by_coord[&pos]
+    );
+}
+

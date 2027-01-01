@@ -472,12 +472,62 @@ pub(super) fn apply_heal_unit_at_site(
     })
 }
 
+pub(super) fn apply_spend_healing_on_hero(
+    state: &mut GameState,
+    player_idx: usize,
+    undo_stack: &mut UndoStack,
+) -> Result<ApplyResult, ApplyError> {
+    if crate::pvp::is_in_any_combat(state) {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: cannot heal during combat".into(),
+        ));
+    }
+
+    let player = &state.players[player_idx];
+    if player.healing_points < 1 {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: not enough healing points".into(),
+        ));
+    }
+    if !player.hand.iter().any(|c| c.as_str() == CARD_WOUND) {
+        return Err(ApplyError::InternalError(
+            "SpendHealingOnHero: no wound in hand".into(),
+        ));
+    }
+
+    let healed = {
+        let player = &mut state.players[player_idx];
+        player.healing_points -= 1;
+        crate::effect_queue::remove_wounds_from_hand(player, 1, false)
+    };
+
+    // Hook: Golden Grail basic (fame) & powered (draw 1 per healed hand wound;
+    // sets undo checkpoint only when a card is actually drawn).
+    let fame_bonus =
+        crate::effect_queue::consume_golden_grail_fame(&mut state.active_modifiers, healed);
+    if fame_bonus > 0 {
+        crate::fame::award_fame(state, player_idx, fame_bonus);
+    }
+    crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+        state,
+        player_idx,
+        healed,
+        Some(undo_stack),
+    );
+
+    Ok(ApplyResult {
+        needs_reenumeration: true,
+        game_ended: false,
+        events: Vec::new(),
+    })
+}
+
 pub(super) fn apply_spend_healing_on_unit(
     state: &mut GameState,
     player_idx: usize,
     unit_instance_id: &UnitInstanceId,
 ) -> Result<ApplyResult, ApplyError> {
-    if state.combat.is_some() {
+    if crate::pvp::is_in_any_combat(state) {
         return Err(ApplyError::InternalError(
             "SpendHealingOnUnit: cannot heal during combat".into(),
         ));

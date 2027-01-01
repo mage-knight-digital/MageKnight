@@ -147,6 +147,7 @@ impl UndoPolicy {
             | LegalAction::EnterSite
             | LegalAction::AbandonMazeEntry
             | LegalAction::HealUnitAtSite { .. }
+            | LegalAction::SpendHealingOnHero
             | LegalAction::SpendHealingOnUnit { .. }
             | LegalAction::DeclinePlunder
             | LegalAction::SkipFreeExplore

@@ -816,6 +816,7 @@ pub fn resolve_action_entity_pointers(
         | LegalAction::ActivateTactic
         | LegalAction::InitiateManaSearch
         | LegalAction::BeginPeacefulMomentHealing
+        | LegalAction::SpendHealingOnHero
         | LegalAction::AbandonMazeEntry
         | LegalAction::DeclinePlunder
         | LegalAction::SkipFreeExplore

@@ -7408,7 +7408,8 @@ fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
         a,
         LegalAction::BeginInteraction | LegalAction::InteractSite { .. } | LegalAction::HealUnitAtSite { .. }
     )));
-    // Pool healing on unit MUST be enumerated while resting
+    // Pool healing on BOTH hero wound and unit MUST be enumerated while resting
+    assert!(legal.actions.contains(&LegalAction::SpendHealingOnHero));
     assert!(legal.actions.iter().any(|a| matches!(
         a,
         LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u2"
@@ -7433,6 +7434,21 @@ fn resting_blocks_site_healing_but_allows_card_and_pool_healing() {
         },
         epoch,
     ).is_err());
+
+    // Spending healing_points on hero wound while resting must succeed
+    let mut hero_rest_state = state.clone();
+    let mut hero_rest_undo = UndoStack::new();
+    apply_legal_action(
+        &mut hero_rest_state,
+        &mut hero_rest_undo,
+        0,
+        &LegalAction::SpendHealingOnHero,
+        epoch,
+    )
+    .unwrap();
+    assert!(!hero_rest_state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(hero_rest_state.players[0].healing_points, 1);
+    assert_eq!(hero_rest_state.players[0].wounds_healed_from_hand_this_turn, 1);
 
     // Spending healing_points on unit while resting must succeed
     apply_legal_action(
@@ -7660,6 +7676,533 @@ fn single_wound_heal_effect_only_removes_one_wound_from_poisoned_unit() {
     assert!(!state.players[0].units[0].wounded);
     assert!(!state.players[0].units[0].poisoned);
     assert_eq!(state.players[0].units[0].wound_count(), 0);
+}
+
+#[test]
+fn gain_healing_banks_pool_when_hero_and_unit_are_wounded() {
+    use mk_data::cards::CARD_TRANQUILITY;
+
+    let mut state = setup_playing_game(vec![CARD_TRANQUILITY, CARD_WOUND, CARD_MARCH]);
+    state.players[0]
+        .units
+        .push(make_unit("u_peasant", UNIT_PEASANTS, 1, true));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TRANQUILITY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(
+        state.players[0].healing_points, 1,
+        "GainHealing must bank into healing_points when an allowed wounded unit exists"
+    );
+    assert!(
+        state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+        "Hero hand Wound must remain in hand until player allocates healing_points"
+    );
+    assert!(state.players[0].units[0].wounded);
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 0);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::SpendHealingOnHero));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_peasant"
+    )));
+}
+
+#[test]
+fn first_recon_seed_31_tranquility_offers_hero_and_unit_pool_healing() {
+    use mk_data::cards::CARD_TRANQUILITY;
+    use mk_data::scenarios::{get_scenario, SCENARIO_FIRST_RECONNAISSANCE};
+    use mk_data::tactics::TACTIC_EARLY_BIRD;
+
+    let scenario = get_scenario(SCENARIO_FIRST_RECONNAISSANCE).expect("first_reconnaissance");
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        31,
+        Hero::Tovak,
+        scenario,
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    state.phase = GamePhase::Round;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].selected_tactic = Some(TacticId::from(TACTIC_EARLY_BIRD));
+    state.players[0].hand = vec![
+        CardId::from(CARD_TRANQUILITY),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+    ];
+    state.players[0]
+        .units
+        .push(make_unit("u_peasant", UNIT_PEASANTS, 1, true));
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TRANQUILITY),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert_eq!(state.players[0].healing_points, 1);
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(state.players[0].units[0].wounded);
+    assert!(legal.actions.contains(&LegalAction::SpendHealingOnHero));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_peasant"
+    )));
+}
+
+#[test]
+fn two_heal_one_sources_pool_for_level_two_unit_keeping_hero_wound() {
+    use mk_data::cards::CARD_TRANQUILITY;
+
+    let mut state = setup_playing_game(vec![CARD_TRANQUILITY, CARD_TRANQUILITY, CARD_WOUND]);
+    state.players[0]
+        .units
+        .push(make_unit("u_guards", UNIT_UTEM_GUARDSMEN, 2, true));
+
+    let mut undo = UndoStack::new();
+    for _ in 0..2 {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_TRANQUILITY),
+            },
+            epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            epoch,
+        )
+        .unwrap();
+    }
+
+    assert_eq!(state.players[0].healing_points, 2);
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let heal_unit = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_guards"
+        ))
+        .cloned()
+        .expect("Pooled 2 HP must allow healing Level 2 unit");
+    assert!(legal.actions.contains(&LegalAction::SpendHealingOnHero));
+
+    apply_legal_action(&mut state, &mut undo, 0, &heal_unit, legal.epoch).unwrap();
+    assert_eq!(state.players[0].healing_points, 0);
+    assert!(!state.players[0].units[0].wounded);
+    assert!(
+        state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND),
+        "Hero Wound stays in hand when pooled HP heals the Level 2 unit"
+    );
+}
+
+#[test]
+fn herbalist_heal_ability_banks_with_wounded_unit_and_auto_heals_without() {
+    // With a wounded unit and a hand Wound, Herbalist Heal 2 banks into healing_points.
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0]
+        .units
+        .push(make_unit("u_herb", UNIT_HERBALIST, 1, false));
+    state.players[0]
+        .units
+        .push(make_unit("u_target", UNIT_UTEM_GUARDSMEN, 2, true));
+
+    let mut auto_state = state.clone();
+    auto_state.players[0].units.pop();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_herb"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].healing_points, 2);
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+
+    // Without any allowed wounded unit, Herbalist Heal 2 auto-heals the hand Wound and banks overflow.
+    let mut auto_undo = UndoStack::new();
+    let auto_epoch = auto_state.action_epoch;
+    apply_legal_action(
+        &mut auto_state,
+        &mut auto_undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_herb"),
+            ability_index: 0,
+        },
+        auto_epoch,
+    )
+    .unwrap();
+    assert_eq!(auto_state.players[0].healing_points, 1);
+    assert!(!auto_state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(auto_state.players[0].wounds_healed_from_hand_this_turn, 1);
+}
+
+#[test]
+fn poisoned_level_two_unit_with_four_pool_hp_and_hero_wound() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0].healing_points = 4;
+    let mut poisoned = make_unit("u_poison", UNIT_UTEM_GUARDSMEN, 2, true);
+    poisoned.poisoned = true;
+    state.players[0].units.push(poisoned);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_poison"),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].healing_points, 2);
+    assert!(state.players[0].units[0].wounded);
+    assert!(!state.players[0].units[0].poisoned);
+    assert_eq!(state.players[0].units[0].wound_count(), 1);
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::SpendHealingOnHero));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::SpendHealingOnUnit { unit_instance_id } if unit_instance_id.as_str() == "u_poison"
+    )));
+
+    // Branch A: spend 1 HP on Hero wound, leaving 1 HP and the unit still wounded.
+    let mut hero_branch = state.clone();
+    let mut hero_undo = UndoStack::new();
+    apply_legal_action(
+        &mut hero_branch,
+        &mut hero_undo,
+        0,
+        &LegalAction::SpendHealingOnHero,
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(hero_branch.players[0].healing_points, 1);
+    assert!(!hero_branch.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert!(hero_branch.players[0].units[0].wounded);
+
+    // Branch B: spend remaining 2 HP on the unit's second wound, leaving Hero wound in hand.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_poison"),
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].healing_points, 0);
+    assert!(!state.players[0].units[0].wounded);
+    assert!(state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+}
+
+#[test]
+fn pvp_and_pve_combat_block_spend_healing_on_hero_and_unit() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0].healing_points = 5;
+    state.players[0]
+        .units
+        .push(make_unit("u_wounded", UNIT_PEASANTS, 1, true));
+
+    // PvE combat
+    let mut pve = state.clone();
+    pve.combat = Some(Box::default());
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&pve, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::SpendHealingOnHero));
+    assert!(!legal.actions.iter().any(|a| matches!(a, LegalAction::SpendHealingOnUnit { .. })));
+    let epoch = pve.action_epoch;
+    assert!(apply_legal_action(&mut pve, &mut undo, 0, &LegalAction::SpendHealingOnHero, epoch).is_err());
+
+    // PvP combat
+    let p0 = state.players[0].id.clone();
+    state.pvp_combat = Some(Box::new(mk_types::state::PvpCombatState {
+        aggressor_id: p0.clone(),
+        aggressor_idx: 0,
+        defender_id: PlayerId::from("player_1"),
+        defender_idx: 1,
+        combat_hex_coord: HexCoord::new(0, 0),
+        aggressor_origin: None,
+        is_at_fortified_site: false,
+        phase: mk_types::enums::PvpCombatPhase::Melee,
+        sub_phase: mk_types::enums::PvpSubPhase::Block,
+        current_attacker_id: Some(p0),
+        defender_attendance: Some(mk_types::enums::PvpDefenderAttendance::Full),
+        consecutive_passes: 0,
+        pre_attendance_plunder_checked: true,
+        pending_attack: None,
+        swiftness_removed: false,
+        current_attack_unit_ids: vec![],
+        current_attack_unit_pools: Default::default(),
+        current_block_unit_ids: vec![],
+        current_attack_mana_spent: 0,
+        last_block_reduced_to_zero_by: None,
+        blocked_units_by_player: Default::default(),
+        blocked_enemy_counts_by_player: Default::default(),
+        possessed_attacks: Default::default(),
+        deferred_melee_attacks: Default::default(),
+        wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
+    }));
+    let mut pvp_undo = UndoStack::new();
+    let pvp_legal = enumerate_legal_actions_with_undo(&state, 0, &pvp_undo);
+    assert!(!pvp_legal.actions.contains(&LegalAction::SpendHealingOnHero));
+    assert!(!pvp_legal.actions.iter().any(|a| matches!(a, LegalAction::SpendHealingOnUnit { .. })));
+    let pvp_epoch = state.action_epoch;
+    assert!(apply_legal_action(&mut state, &mut pvp_undo, 0, &LegalAction::SpendHealingOnHero, pvp_epoch).is_err());
+    assert!(apply_legal_action(
+        &mut state,
+        &mut pvp_undo,
+        0,
+        &LegalAction::SpendHealingOnUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("u_wounded"),
+        },
+        pvp_epoch,
+    )
+    .is_err());
+}
+
+#[test]
+fn maze_restriction_ignores_unallowed_wounded_unit_for_auto_heal() {
+    let mut state = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    state.players[0]
+        .units
+        .push(make_unit("u_unallowed", UNIT_PEASANTS, 1, true));
+    state.players[0].maze_entry = Some(mk_types::state::MazeEntryState {
+        hex_coord: HexCoord::new(0, 0),
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: Some(mk_types::ids::UnitInstanceId::from("u_other")),
+        baseline_move_points: 0,
+    });
+
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(mk_types::effect::CardEffect::GainHealing { amount: 1 }, None);
+    queue.drain(&mut state, 0);
+
+    assert_eq!(state.players[0].healing_points, 0);
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert!(state.players[0].units[0].wounded);
+}
+
+#[test]
+fn spend_healing_on_hero_golden_grail_fame_draw_and_undo_policy() {
+    use mk_data::cards::{CARD_GOLDEN_GRAIL, CARD_STAMINA};
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    let mut base = setup_playing_game(vec![CARD_WOUND, CARD_MARCH]);
+    base.players[0].healing_points = 1;
+    let player_id = base.players[0].id.clone();
+
+    // 1. Plain SpendHealingOnHero (no Golden Grail) is undoable.
+    let mut plain = base.clone();
+    let mut plain_undo = UndoStack::new();
+    let epoch = plain.action_epoch;
+    apply_legal_action(&mut plain, &mut plain_undo, 0, &LegalAction::SpendHealingOnHero, epoch).unwrap();
+    assert!(!plain_undo.is_checkpoint_active());
+    assert_eq!(plain.players[0].healing_points, 0);
+    assert_eq!(plain.players[0].wounds_healed_from_hand_this_turn, 1);
+    let epoch = plain.action_epoch;
+    apply_legal_action(&mut plain, &mut plain_undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(plain.players[0].healing_points, 1);
+    assert_eq!(plain.players[0].wounds_healed_from_hand_this_turn, 0);
+    assert!(plain.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+
+    // Add Golden Grail modifiers
+    base.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("gg_fame"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_GOLDEN_GRAIL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::GoldenGrailFameTracking {
+            remaining_healing_points: 2,
+        },
+        created_at_round: 1,
+        created_by_player_id: player_id.clone(),
+    });
+    base.active_modifiers.push(ActiveModifier {
+        id: mk_types::ids::ModifierId::from("gg_draw"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_GOLDEN_GRAIL),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::GoldenGrailDrawOnHeal,
+        created_at_round: 1,
+        created_by_player_id: player_id,
+    });
+
+    // 2. Non-empty deck: fame +1, draw +1, undo checkpoint active.
+    let mut non_empty = base.clone();
+    non_empty.players[0].deck = vec![CardId::from(CARD_STAMINA)];
+    let fame_before = non_empty.players[0].fame;
+    let mut gg_undo = UndoStack::new();
+    let epoch = non_empty.action_epoch;
+    apply_legal_action(&mut non_empty, &mut gg_undo, 0, &LegalAction::SpendHealingOnHero, epoch).unwrap();
+    assert_eq!(non_empty.players[0].fame, fame_before + 1);
+    assert_eq!(non_empty.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert!(non_empty.players[0].deck.is_empty());
+    assert!(non_empty.players[0].hand.iter().any(|c| c.as_str() == CARD_STAMINA));
+    assert!(gg_undo.is_checkpoint_active());
+    assert!(matches!(
+        non_empty.active_modifiers.iter().find_map(|m| match m.effect {
+            ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } => Some(remaining_healing_points),
+            _ => None,
+        }),
+        Some(1)
+    ));
+
+    // 3. Empty deck: fame +1, draws 0, remains undoable.
+    let mut empty = base;
+    empty.players[0].deck.clear();
+    let fame_before = empty.players[0].fame;
+    let mut empty_undo = UndoStack::new();
+    let epoch = empty.action_epoch;
+    apply_legal_action(&mut empty, &mut empty_undo, 0, &LegalAction::SpendHealingOnHero, epoch).unwrap();
+    assert_eq!(empty.players[0].fame, fame_before + 1);
+    assert_eq!(empty.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert!(!empty_undo.is_checkpoint_active());
+    let epoch = empty.action_epoch;
+    apply_legal_action(&mut empty, &mut empty_undo, 0, &LegalAction::Undo, epoch).unwrap();
+    assert_eq!(empty.players[0].fame, fame_before);
+    assert_eq!(empty.players[0].healing_points, 1);
+    assert_eq!(empty.players[0].wounds_healed_from_hand_this_turn, 0);
+}
+
+#[test]
+fn spend_healing_on_hero_counts_toward_cure_draw() {
+    use mk_data::cards::{CARD_CURE, CARD_STAMINA};
+
+    let mut state = setup_playing_game(vec![CARD_CURE, CARD_WOUND]);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+    state.players[0].healing_points = 1;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SpendHealingOnHero, epoch).unwrap();
+    assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CURE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].deck.len(), 1, "Cure draws 1 card for Wound healed via SpendHealingOnHero");
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(state.players[0].healing_points, 2);
+}
+
+#[test]
+fn unused_healing_points_clear_on_combat_entry_and_turn_end() {
+    // End of turn clears unspent healing_points.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].healing_points = 3;
+    let mut undo = UndoStack::new();
+    end_turn_after_playing_card(&mut state, &mut undo, 0);
+    assert_eq!(state.players[0].healing_points, 0);
+
+    // Entering PvE combat clears unspent healing_points.
+    let mut combat_state = setup_playing_game(vec![CARD_MARCH]);
+    combat_state.players[0].healing_points = 3;
+    let enemy_token = mk_types::ids::EnemyTokenId::from(
+        mk_data::enemy_piles::format_enemy_token_id(mk_data::enemies::ENEMY_PROWLERS, 1),
+    );
+    crate::combat::execute_enter_combat_entries(
+        &mut combat_state,
+        0,
+        &[crate::combat::CombatEnemyEntry::encounter_only(enemy_token, false)],
+        false,
+        None,
+        crate::combat::EnterCombatOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(combat_state.players[0].healing_points, 0);
 }
 
 // --- Issue #1210 regression tests ---

@@ -869,6 +869,7 @@ fn assert_step_v2_valid(
             | LegalAction::ActivateTactic
             | LegalAction::InitiateManaSearch
             | LegalAction::BeginPeacefulMomentHealing
+            | LegalAction::SpendHealingOnHero
             | LegalAction::AbandonMazeEntry
             | LegalAction::DeclinePlunder
             | LegalAction::SkipFreeExplore

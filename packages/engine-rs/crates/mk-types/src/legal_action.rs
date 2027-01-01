@@ -207,6 +207,9 @@ pub enum LegalAction {
     HealUnitAtSite {
         unit_instance_id: UnitInstanceId,
     },
+    /// Spend 1 accumulated healing_point to remove 1 Wound from the hero's hand.
+    /// Usable anytime outside combat, including while Resting.
+    SpendHealingOnHero,
     /// Spend accumulated healing_points (equal to unit level) to heal 1 wound on a unit.
     /// Usable anytime outside combat, including while Resting.
     SpendHealingOnUnit {
