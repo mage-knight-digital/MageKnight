@@ -217,12 +217,13 @@ fn walk(id: &str, seed: u32) {
             if step % 31 == 0 {
                 let pre = serde_json::to_vec(&replay).unwrap();
                 let depth = tape.depth();
-                assert!(
-                    apply_checked_action(&mut replay, &mut tape, *i, a, s.action_epoch + 1)
-                        .is_err()
-                );
-                assert_eq!(depth, tape.depth());
-                assert!(pre == serde_json::to_vec(&replay).unwrap());
+                let invalid = [s.action_epoch.checked_sub(1), s.action_epoch.checked_add(1)];
+                for epoch in invalid.into_iter().flatten() {
+                    assert!(apply_checked_action(&mut replay, &mut tape, *i, a, epoch).is_err());
+                    assert_eq!(depth, tape.depth());
+                    assert!(pre == serde_json::to_vec(&replay).unwrap());
+                }
+                // Count sampled positions, including the first when no older epoch exists.
                 rejected += 1;
             }
             apply_checked_action(&mut replay, &mut tape, *i, a, s.action_epoch).unwrap();
