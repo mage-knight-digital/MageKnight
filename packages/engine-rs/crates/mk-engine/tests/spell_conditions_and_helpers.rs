@@ -1925,7 +1925,7 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
         find_powered_play(&state, CARD_SWIFTNESS).expect("Swiftness powered should be playable");
     apply_action(&mut state, &mut undo, &play_swiftness);
 
-    // Choice 0 = doubled Ranged (6), transformed to ColdFire + mirrored as Siege ColdFire (6).
+    // Choice 0 = doubled Ranged (6), transformed to ColdFire and routed directly to Siege (6).
     let mut branch_ranged = state.clone();
     let mut undo_ranged = undo.clone();
     apply_action(
@@ -1934,8 +1934,8 @@ fn attack_and_bow_resolved_share_coldfire_and_siege_mirror_end_to_end() {
         &LegalAction::ResolveChoice { choice_index: 0 },
     );
     let atk = &branch_ranged.players[0].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 6);
-    assert_eq!(atk.ranged_elements.cold_fire, 6);
+    assert_eq!(atk.ranged, 0);
+    assert_eq!(atk.ranged_elements.cold_fire, 0);
     assert_eq!(atk.siege, 6);
     assert_eq!(atk.siege_elements.cold_fire, 6);
 
@@ -2313,7 +2313,7 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     while deferred.combat.as_ref().unwrap().phase != CombatPhase::Attack {
         apply_action(&mut deferred, &mut deferred_undo, &LegalAction::EndCombatPhase);
     }
-    assert_eq!(deferred.players[0].combat_accumulator.attack.normal, 4);
+    assert_eq!(deferred.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(
         deferred.players[0].combat_accumulator.attack.siege_elements.physical,
         4
@@ -2337,11 +2337,9 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     );
     state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
     install_self_modifier(&mut state, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
-    // Simulate a Siege-copied Possess restriction directly inside RangedSiege to exercise
-    // the Siege pool exclusion and preservation path.
+    // Simulate a siege-routed Possess restriction directly inside RangedSiege to exercise
+    // the Siege pool exclusion, preservation, and complete consumption path.
     let pid = state.players[0].id.clone();
-    state.players[0].combat_accumulator.attack.normal = 4;
-    state.players[0].combat_accumulator.attack.normal_elements.physical = 4;
     state.players[0].combat_accumulator.attack.siege = 4;
     state.players[0].combat_accumulator.attack.siege_elements.physical = 4;
     state.active_modifiers.push(ActiveModifier {
@@ -2364,7 +2362,7 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
     });
     let mut undo = UndoStack::new();
 
-    // Possess's siege copy must not defeat enemy_0 alone or in a group.
+    // Possess's siege pool must not defeat enemy_0 alone or in a group.
     let mut solo = state.clone();
     let mut solo_undo = undo.clone();
     declare_targets(&mut solo, &mut solo_undo, 0, &[0]);
@@ -2392,15 +2390,12 @@ fn possess_add_siege_to_attacks_defers_from_ranged_siege_and_blocks_in_attack() 
         ModifierEffect::PossessAttackRestriction { also_siege: true, .. }
     )));
 
-    // Preserved 4 Physical Siege defeats fortified enemy_1 and clears only also_siege.
+    // Preserved 4 Physical Siege defeats fortified enemy_1 and consumes the restriction completely.
     declare_targets(&mut state, &mut undo, 0, &[0]);
     assert!(has_resolve_attack(&state, 0));
     apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
     assert!(state.combat.as_ref().unwrap().enemies[1].is_defeated);
-    assert!(state.active_modifiers.iter().any(|m| matches!(
-        &m.effect,
-        ModifierEffect::PossessAttackRestriction { also_siege: false, .. }
-    )));
+    assert_eq!(possess_restriction_count(&state), 0);
 }
 
 #[test]
@@ -3502,4 +3497,84 @@ fn possess_deferred_multi_element_and_blue_city_bonuses_survive_to_attack() {
             ..
         }
     )));
+}
+
+#[test]
+fn possess_add_siege_leaves_preexisting_normal_untouched_and_consumes_in_ranged_siege() {
+    // Pre-existing unrestricted normal 3 Physical (added before AddSiegeToAttacks) must NOT be
+    // subtracted by a Possess restriction created while AddSiegeToAttacks is active.
+    let mut state = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // Fortified, armor 3
+        ],
+    );
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.players[0].combat_accumulator.attack.normal = 3;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 3;
+    install_self_modifier(&mut state, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let mut undo = UndoStack::new();
+
+    let possess = find_powered_play(&state, CARD_CHARM).unwrap();
+    apply_action(&mut state, &mut undo, &possess);
+    apply_action(
+        &mut state,
+        &mut undo,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+    );
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 4);
+
+    // Pre-existing normal 3 defeats possessed enemy_0 while keeping Possess's siege 4 reserved.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(has_resolve_attack(&state, 0));
+    apply_action(&mut state, &mut undo, &LegalAction::ResolveAttack);
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    let unspent = mk_engine::combat_resolution::unspent_attack(&state.players[0].combat_accumulator);
+    assert_eq!(unspent.normal, 0);
+    assert_eq!(unspent.siege, 4);
+
+    // In RangedSiege, spending the siege-routed Possess attack against enemy_1 consumes the
+    // restriction completely instead of leaving a stale normal-pool restriction.
+    let mut rs = combat_block_state(
+        &[CARD_CHARM],
+        vec![
+            make_enemy(ENEMY_0, ENEMY_PROWLERS), // attack 4 Physical, armor 3
+            make_enemy(ENEMY_1, ENEMY_DIGGERS),  // Fortified, armor 3
+        ],
+    );
+    rs.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    install_self_modifier(&mut rs, MOD_SIEGE, ModifierEffect::AddSiegeToAttacks);
+    let pid = rs.players[0].id.clone();
+    rs.players[0].combat_accumulator.attack.siege = 4;
+    rs.players[0].combat_accumulator.attack.siege_elements.physical = 4;
+    rs.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_POSSESS_SIEGE_TEST),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHARM),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::PossessAttackRestriction {
+            possessed_enemy_id: ENEMY_0.to_string(),
+            attack_amount: 4,
+            element: Element::Physical,
+            elements: None,
+            also_siege: true,
+        },
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    let mut rs_undo = UndoStack::new();
+    declare_targets(&mut rs, &mut rs_undo, 0, &[1]);
+    assert!(has_resolve_attack(&rs, 0));
+    apply_action(&mut rs, &mut rs_undo, &LegalAction::ResolveAttack);
+    assert!(rs.combat.as_ref().unwrap().enemies[1].is_defeated);
+    assert_eq!(
+        possess_restriction_count(&rs),
+        0,
+        "spending siege-routed Possess attack in RangedSiege must consume restriction completely"
+    );
 }

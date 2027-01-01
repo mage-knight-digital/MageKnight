@@ -4809,7 +4809,7 @@ fn puppet_master_attack_respects_modifiers_and_phase_gating() {
     activate_skill(&mut state, &mut undo, SKILL_KRANG_PUPPET_MASTER);
     assert_eq!(describe_active_pending(&state, 0).options[0].label, "2 ColdFire Attack");
     resolve_choice(&mut state, &mut undo, 0);
-    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 2);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.cold_fire, 0);
     assert_eq!(state.players[0].combat_accumulator.attack.siege_elements.cold_fire, 2);
 
     // DoublePhysicalAttacks doubles physical attack from Puppet Master during resolution.

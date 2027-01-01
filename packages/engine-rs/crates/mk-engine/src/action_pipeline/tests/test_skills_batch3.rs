@@ -1505,8 +1505,8 @@ fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
     )
     .unwrap();
     let atk = &state.players[1].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 9);
-    assert_eq!(atk.ranged_elements.cold_fire, 9);
+    assert_eq!(atk.ranged, 0);
+    assert_eq!(atk.ranged_elements.cold_fire, 0);
     assert_eq!(atk.ranged_elements.fire, 0);
     assert_eq!(atk.siege, 9);
     assert_eq!(atk.siege_elements.cold_fire, 9);

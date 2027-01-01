@@ -1201,3 +1201,152 @@ fn compute_dummy_turn_bounds_treats_dual_color_card_unsafe_if_either_color_has_c
     assert_eq!(min_turns, 1);
     assert!(min_turns <= actual_turns && actual_turns <= max_turns);
 }
+
+#[test]
+fn v1_and_v2_agree_on_attack_phase_ranged_siege_and_unfortified_add_siege() {
+    use crate::state_encoder::encode_state;
+    use mk_data::cards::CARD_SWIFTNESS;
+    use mk_data::enemies::{ENEMY_CURSED_HAGS, ENEMY_MINOTAUR, ENEMY_PROWLERS};
+    use mk_data::enemy_piles::format_enemy_token_id;
+    use mk_engine::action_pipeline::apply_legal_action;
+    use mk_engine::combat::{execute_enter_combat_entries, CombatEnemyEntry, EnterCombatOptions};
+    use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
+    use mk_engine::undo::UndoStack;
+    use mk_types::enums::{BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase};
+    use mk_types::ids::{CardId, EnemyTokenId, ModifierId};
+    use mk_types::legal_action::LegalAction;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+    use mk_types::state::{ManaToken, ManaTokenSource};
+
+    const MOD_ADD_SIEGE: &str = "test_add_siege_v2";
+
+    // 1. Attack phase with Ranged 3 (Swiftness powered) vs Prowlers (3) and Minotaur (5).
+    let mut atk = create_solo_game(42, Hero::Arythea);
+    place_initial_tiles(&mut atk);
+    atk.round_phase = RoundPhase::PlayerTurns;
+    atk.source.dice.clear();
+    atk.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    atk.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    execute_enter_combat_entries(
+        &mut atk,
+        0,
+        &[
+            CombatEnemyEntry::encounter_only(
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+                false,
+            ),
+            CombatEnemyEntry::encounter_only(
+                EnemyTokenId::from(format_enemy_token_id(ENEMY_MINOTAUR, 1)),
+                false,
+            ),
+        ],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    atk.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&atk, 0, &undo);
+    let play_swift = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered {
+                    card_id,
+                    mana_color: Some(BasicManaColor::White),
+                    ..
+                } if card_id.as_str() == CARD_SWIFTNESS
+            )
+        })
+        .cloned()
+        .unwrap();
+    apply_legal_action(&mut atk, &mut undo, 0, &play_swift, legal.epoch).unwrap();
+
+    let v1 = encode_state(&atk, 0);
+    let (v2, map) = encode_state_v2(&atk, 0);
+    for (raw_idx, expected_defeat, expected_prog) in [(0usize, 1.0f32, 1.0f32), (1, 0.0, 0.6)] {
+        let vis = map.combat_enemy_by_raw_idx[raw_idx].unwrap();
+        let e_v1 = &v1.combat_enemy_scalars[raw_idx];
+        let e_v2 = &v2.entities[vis].scalars;
+        assert_eq!(e_v2[47], e_v1[13]);
+        assert_eq!(e_v2[48], e_v1[14]);
+        assert_eq!(e_v2[49], e_v1[15]);
+        assert!((e_v2[47] - 3.0 / 20.0).abs() < 1e-6);
+        assert_eq!(e_v2[48], expected_defeat);
+        assert!((e_v2[49] - expected_prog).abs() < 1e-6);
+    }
+
+    // 2. RangedSiege with AddSiegeToAttacks + Ranged 3 vs unfortified Cursed Hags (armor 5).
+    let mut rs = create_solo_game(42, Hero::Arythea);
+    place_initial_tiles(&mut rs);
+    rs.round_phase = RoundPhase::PlayerTurns;
+    rs.source.dice.clear();
+    rs.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    rs.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let pid = rs.players[0].id.clone();
+    rs.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_ADD_SIEGE),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SWIFTNESS),
+            player_id: pid.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::AddSiegeToAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    execute_enter_combat_entries(
+        &mut rs,
+        0,
+        &[CombatEnemyEntry::encounter_only(
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_CURSED_HAGS, 1)),
+            false,
+        )],
+        false,
+        None,
+        EnterCombatOptions::default(),
+    )
+    .unwrap();
+    let mut rs_undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&rs, 0, &rs_undo);
+    let play_swift = legal
+        .actions
+        .iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered {
+                    card_id,
+                    mana_color: Some(BasicManaColor::White),
+                    ..
+                } if card_id.as_str() == CARD_SWIFTNESS
+            )
+        })
+        .cloned()
+        .unwrap();
+    apply_legal_action(&mut rs, &mut rs_undo, 0, &play_swift, legal.epoch).unwrap();
+
+    let v1 = encode_state(&rs, 0);
+    let (v2, map) = encode_state_v2(&rs, 0);
+    let vis = map.combat_enemy_by_raw_idx[0].unwrap();
+    assert_eq!(v2.entities[vis].scalars[47], v1.combat_enemy_scalars[0][13]);
+    assert_eq!(v2.entities[vis].scalars[48], v1.combat_enemy_scalars[0][14]);
+    assert_eq!(v2.entities[vis].scalars[49], v1.combat_enemy_scalars[0][15]);
+    assert!((v2.entities[vis].scalars[47] - 3.0 / 20.0).abs() < 1e-6);
+    assert_eq!(v2.entities[vis].scalars[48], 0.0);
+    assert!((v2.entities[vis].scalars[49] - 0.6).abs() < 1e-6);
+}

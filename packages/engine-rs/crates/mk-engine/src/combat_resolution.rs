@@ -969,22 +969,25 @@ pub fn evaluate_attack(
         return None;
     }
 
-    let select_pool = |attack: &AccumulatedAttack| {
-        if combat.phase == CombatPhase::RangedSiege {
+    let select_pool = |attack: &AccumulatedAttack| match combat.phase {
+        CombatPhase::RangedSiege => {
             if siege_only {
                 attack.siege_elements
             } else {
                 add_elements(&attack.siege_elements, &attack.ranged_elements)
             }
-        } else {
-            match attack_type {
-                CombatType::Melee => attack.normal_elements,
-                CombatType::Ranged => attack.ranged_elements,
-                CombatType::Siege => attack.siege_elements,
-            }
         }
+        CombatPhase::Attack => add_elements(
+            &attack.normal_elements,
+            &add_elements(&attack.ranged_elements, &attack.siege_elements),
+        ),
+        _ => match attack_type {
+            CombatType::Melee => attack.normal_elements,
+            CombatType::Ranged => attack.ranged_elements,
+            CombatType::Siege => attack.siege_elements,
+        },
     };
-    // Subtract assigned amounts and Possess exclusions per pool before combining ranged and siege.
+    // Subtract assigned amounts and Possess exclusions per pool before combining pools.
     let mut remaining = unspent_attack(&player.combat_accumulator);
     let (excluded_normal, excluded_siege) =
         crate::modifiers::possess_excluded_elements(modifiers, &player.id, target_ids);

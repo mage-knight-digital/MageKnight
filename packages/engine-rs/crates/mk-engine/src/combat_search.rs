@@ -874,6 +874,14 @@ fn selects_infeasible_attack_targets(action: &LegalAction, state: &GameState) ->
                 &attack.normal_elements,
                 &future_from_hand.melee,
             );
+            attack.ranged_elements = crate::combat_resolution::add_elements(
+                &attack.ranged_elements,
+                &future_from_hand.ranged,
+            );
+            attack.siege_elements = crate::combat_resolution::add_elements(
+                &attack.siege_elements,
+                &future_from_hand.siege,
+            );
         }
         _ => return false,
     }
@@ -893,7 +901,7 @@ fn phase_attack_total(
 ) -> u32 {
     let elems = extract_max_attack_elements(effect);
     match phase {
-        CombatPhase::Attack => elems.melee.total(),
+        CombatPhase::Attack => elems.melee.total() + elems.ranged.total() + elems.siege.total(),
         CombatPhase::RangedSiege => {
             elems.ranged.total()
                 + elems.siege.total()
@@ -973,11 +981,12 @@ fn contains_scaled_attack(
         }
         CardEffect::GainAttack { combat_type, .. }
         | CardEffect::AttackWithDefeatBonus { combat_type, .. } => {
-            scaled && matches!(
-                (phase, combat_type),
-                (CombatPhase::Attack, CombatType::Melee)
-                    | (CombatPhase::RangedSiege, CombatType::Ranged | CombatType::Siege)
-            )
+            scaled
+                && matches!(
+                    (phase, combat_type),
+                    (CombatPhase::Attack, _)
+                        | (CombatPhase::RangedSiege, CombatType::Ranged | CombatType::Siege)
+                )
         }
         CardEffect::Compound { effects } | CardEffect::Choice { options: effects } => {
             effects.iter().any(|effect| contains_scaled_attack(effect, phase, scaled))
@@ -1657,26 +1666,6 @@ fn extract_max_attack(effect: &mk_types::effect::CardEffect) -> Option<u32> {
     }
 }
 
-fn extract_max_melee_attack(effect: &mk_types::effect::CardEffect) -> Option<u32> {
-    use mk_types::effect::CardEffect;
-    match effect {
-        CardEffect::GainAttack {
-            amount,
-            combat_type: CombatType::Melee,
-            ..
-        } => Some(*amount),
-        CardEffect::Choice { options } => options.iter().filter_map(extract_max_melee_attack).max(),
-        CardEffect::Compound { effects } => {
-            let total: u32 = effects.iter().filter_map(extract_max_melee_attack).sum();
-            (total > 0).then_some(total)
-        }
-        CardEffect::DiscardCost { then_effect, .. } => extract_max_melee_attack(then_effect),
-        CardEffect::Conditional { then_effect, .. } => extract_max_melee_attack(then_effect),
-        CardEffect::Scaling { base_effect, .. } => extract_max_melee_attack(base_effect),
-        _ => None,
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default)]
 struct AttackElementsByType {
     melee: ElementalValues,
@@ -1822,12 +1811,10 @@ fn extract_max_block(effect: &mk_types::effect::CardEffect) -> Option<u32> {
 
 fn max_future_melee_attack(state: &GameState) -> u32 {
     let player = &state.players[0];
-    let accumulator = &player.combat_accumulator;
-    let current = crate::combat_resolution::subtract_elements(
-        &accumulator.attack.normal_elements,
-        &accumulator.assigned_attack.normal_elements,
-    )
-    .total();
+    let unspent = crate::combat_resolution::unspent_attack(&player.combat_accumulator);
+    let current = unspent.normal_elements.total()
+        + unspent.ranged_elements.total()
+        + unspent.siege_elements.total();
     let from_hand = player
         .hand
         .iter()
@@ -1835,11 +1822,11 @@ fn max_future_melee_attack(state: &GameState) -> u32 {
         .filter_map(|card_id| mk_data::cards::get_card(card_id.as_str()))
         .map(|definition| {
             let powered_attack = if can_afford_card_powered(state, &definition) {
-                extract_max_melee_attack(&definition.powered_effect).unwrap_or(0)
+                extract_max_attack(&definition.powered_effect).unwrap_or(0)
             } else {
                 0
             };
-            extract_max_melee_attack(&definition.basic_effect)
+            extract_max_attack(&definition.basic_effect)
                 .unwrap_or(0)
                 .max(powered_attack)
                 .max(definition.sideways_value)
@@ -6039,5 +6026,55 @@ mod tests {
         // Swamp Dragon (armor 9, fame 7) requires Flame Wave's 5 + 2*3 = 11 Fire Attack.
         // Base 5 or hardcoded 7 can only defeat the two Prowlers (fame 4).
         assert_eq!(result.fame_gained, 7);
+    }
+
+    #[test]
+    fn attack_phase_ranged_and_siege_not_pruned_or_dropped_by_search_helpers() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_SWIFTNESS};
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_types::enums::{CombatPhase, ManaColor};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::state::{ManaToken, ManaTokenSource};
+
+        // Swiftness powered (Ranged 3) defeats Prowlers (armor 3) in Attack phase;
+        // selects_infeasible_attack_targets must NOT prune SubsetConfirm.
+        let mut state = setup_combat_state(&[ENEMY_PROWLERS], vec![CARD_SWIFTNESS]);
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::SubsetSelect { index: 0 }, epoch)
+            .unwrap();
+        assert!(
+            !selects_infeasible_attack_targets(&LegalAction::SubsetConfirm, &state),
+            "Attack-phase pruning must include Ranged 3 from Swiftness powered"
+        );
+
+        let swiftness = mk_data::cards::get_card(CARD_SWIFTNESS).unwrap();
+        assert_eq!(
+            phase_attack_total(&swiftness.powered_effect, CombatPhase::Attack, false),
+            3
+        );
+        assert_eq!(max_future_melee_attack(&state), 3);
+
+        // Fireball (Ranged Fire 5 / Siege Fire 8) counts in Attack-phase projection.
+        let fb_state = setup_combat_state(&[ENEMY_PROWLERS], vec![CARD_FIREBALL]);
+        assert_eq!(max_future_melee_attack(&fb_state), 8);
+        let scaled_ranged = mk_types::effect::CardEffect::Scaling {
+            factor: mk_types::effect::ScalingFactor::PerEnemy,
+            base_effect: Box::new(mk_types::effect::CardEffect::GainAttack {
+                amount: 1,
+                combat_type: CombatType::Ranged,
+                element: Element::Physical,
+            }),
+            bonus_per_count: Some(1),
+            maximum: None,
+        };
+        assert!(contains_scaled_attack(&scaled_ranged, CombatPhase::Attack, false));
     }
 }
