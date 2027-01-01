@@ -4111,11 +4111,10 @@ fn siege_modifier_mirrors_attack_to_siege() {
     let resolve_rage = legal4.actions.iter().find(|a| matches!(a, LegalAction::ResolveChoice { choice_index: 0 })).unwrap();
     let _ = apply_legal_action(&mut state, &mut undo, 0, resolve_rage, legal4.epoch);
 
-    // Normal attack present
-    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
-    // Siege should also have 2
+    // Routed directly to siege so AddSiegeToAttacks never double-counts.
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(state.players[0].combat_accumulator.attack.siege, 2,
-        "AddSiegeToAttacks should mirror melee attack to siege");
+        "AddSiegeToAttacks should route melee attack directly to siege");
 }
 
 // =========================================================================

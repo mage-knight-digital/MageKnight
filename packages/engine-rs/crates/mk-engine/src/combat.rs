@@ -1219,10 +1219,9 @@ pub(crate) fn apply_attack_with_modifiers(
         }
     }
 
-    let in_pvp = state.pvp_combat.is_some();
     let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    if has_siege_add && in_pvp {
-        // In PvP, eligible pools sum ranged+siege (or normal+ranged+siege in Melee);
+    if has_siege_add {
+        // Eligible pools sum ranged+siege (or normal+ranged+siege in Attack/PvP Melee);
         // route directly into siege so AddSiegeToAttacks never double-counts.
         acc.siege += total_amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
@@ -1240,12 +1239,6 @@ pub(crate) fn apply_attack_with_modifiers(
                 acc.siege += total_amount;
                 add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
             }
-        }
-
-        // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool (PvE).
-        if has_siege_add && combat_type != CombatType::Siege {
-            acc.siege += total_amount;
-            add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
         }
     }
 
@@ -1620,6 +1613,24 @@ mod tests {
             ElementalValues {
                 fire: 4,
                 ..ElementalValues::default()
+            }
+        );
+        assert_eq!(acc.ranged, 0);
+        assert_eq!(acc.ranged_elements, ElementalValues::default());
+        assert_eq!(acc.normal, 0);
+        assert_eq!(acc.normal_elements, ElementalValues::default());
+
+        apply_attack_with_modifiers(&mut state, 0, 2, CombatType::Melee, Element::Physical);
+        apply_attack_with_modifiers(&mut state, 0, 3, CombatType::Ranged, Element::Ice);
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.siege, 9);
+        assert_eq!(
+            acc.siege_elements,
+            ElementalValues {
+                physical: 2,
+                fire: 4,
+                ice: 3,
+                cold_fire: 0,
             }
         );
         assert_eq!(acc.ranged, 0);

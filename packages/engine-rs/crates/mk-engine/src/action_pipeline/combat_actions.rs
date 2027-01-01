@@ -484,7 +484,9 @@ pub(super) fn apply_resolve_attack(
         .map(|&index| combat.enemies[index].enemy_id.clone())
         .collect();
 
-    let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+    let phase = combat_ref(state, "ResolveAttack")?.phase;
+    let in_ranged_siege = phase == CombatPhase::RangedSiege;
+    let in_attack = phase == CombatPhase::Attack;
     let siege_only = evaluation.siege_only;
 
     // A reduced Faction Leader is still fighting, so the attack did not defeat every target.
@@ -524,32 +526,31 @@ pub(super) fn apply_resolve_attack(
 
     let player_id = state.players[player_idx].id.clone();
 
-    // Mark used attack as assigned (consumed whether success or failure)
-    // In RangedSiege phase, consume from both ranged and siege pools, preserving
-    // any Possess-restricted siege copy excluded from the declared targets.
-    let (_, excluded_siege) =
+    // Mark used attack as assigned (consumed whether success or failure).
+    // In RangedSiege and Attack phases, consume per pool while preserving any
+    // Possess-restricted amounts excluded from the declared targets.
+    let (excluded_normal, excluded_siege) =
         crate::modifiers::possess_excluded_elements(&state.active_modifiers, &player_id, &targets);
     let accumulator = &mut state.players[player_idx].combat_accumulator;
-    if in_ranged_siege {
-        let siege_avail = combat_resolution::subtract_elements(
-            &combat_resolution::subtract_elements(
-                &accumulator.attack.siege_elements,
-                &accumulator.assigned_attack.siege_elements,
-            ),
-            &excluded_siege,
-        );
+    if in_ranged_siege || in_attack {
+        let remaining = combat_resolution::unspent_attack(accumulator);
+        if in_attack {
+            let normal_avail =
+                combat_resolution::subtract_elements(&remaining.normal_elements, &excluded_normal);
+            accumulator.assigned_attack.normal_elements = combat_resolution::add_elements(
+                &accumulator.assigned_attack.normal_elements,
+                &normal_avail,
+            );
+        }
+        let siege_avail =
+            combat_resolution::subtract_elements(&remaining.siege_elements, &excluded_siege);
         accumulator.assigned_attack.siege_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.siege_elements,
             &siege_avail,
         );
-
-        let ranged_avail = combat_resolution::subtract_elements(
-            &accumulator.attack.ranged_elements,
-            &accumulator.assigned_attack.ranged_elements,
-        );
         accumulator.assigned_attack.ranged_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.ranged_elements,
-            &ranged_avail,
+            &remaining.ranged_elements,
         );
     } else {
         let assigned = match attack_type {

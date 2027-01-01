@@ -3385,8 +3385,8 @@ fn deadly_aim_sideways_attack_in_ranged_siege_with_add_siege() {
         epoch,
     )
     .unwrap();
-    // Base 1 + Deadly Aim RangedSiege bonus 1 = 2 (applied to both normal and siege via AddSiegeToAttacks)
-    assert_eq!(state.players[0].combat_accumulator.attack.normal, 2);
+    // Base 1 + Deadly Aim RangedSiege bonus 1 = 2 (routed directly to siege via AddSiegeToAttacks)
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
     assert_eq!(state.players[0].combat_accumulator.attack.siege, 2);
 }
 

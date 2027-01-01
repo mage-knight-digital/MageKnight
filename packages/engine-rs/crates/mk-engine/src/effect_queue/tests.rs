@@ -10793,11 +10793,11 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             resolution,
         }));
 
-        // Option 0: doubled ranged 6; TransformAttacksColdFire -> ColdFire; AddSiegeToAttacks -> also +6 ColdFire siege.
+        // Option 0: doubled ranged 6; TransformAttacksColdFire -> ColdFire; AddSiegeToAttacks -> routed directly to siege.
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         let atk = &state.players[0].combat_accumulator.attack;
-        assert_eq!(atk.ranged, 6);
-        assert_eq!(atk.ranged_elements.cold_fire, 6);
+        assert_eq!(atk.ranged, 0);
+        assert_eq!(atk.ranged_elements.cold_fire, 0);
         assert_eq!(atk.ranged_elements.physical, 0);
         assert_eq!(atk.siege, 6);
         assert_eq!(atk.siege_elements.cold_fire, 6);

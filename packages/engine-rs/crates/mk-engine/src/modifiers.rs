@@ -367,7 +367,8 @@ pub(crate) fn possess_restricted_elements(
 }
 
 /// Sum `(normal, siege)` attack elements granted by *Possess* restrictions that
-/// cannot be spent against `targets`.
+/// cannot be spent against `targets`. When `also_siege` is true (`AddSiegeToAttacks`
+/// routed the attack directly to `siege`), only the `siege` pool is excluded.
 pub(crate) fn possess_excluded_elements(
     modifiers: &[ActiveModifier],
     player_id: &PlayerId,
@@ -390,11 +391,12 @@ pub(crate) fn possess_excluded_elements(
             {
                 let restricted =
                     possess_restricted_elements(*attack_amount, *element, *elements);
-                excluded_normal =
-                    crate::combat_resolution::add_elements(&excluded_normal, &restricted);
                 if *also_siege {
                     excluded_siege =
                         crate::combat_resolution::add_elements(&excluded_siege, &restricted);
+                } else {
+                    excluded_normal =
+                        crate::combat_resolution::add_elements(&excluded_normal, &restricted);
                 }
             }
         }
@@ -411,7 +413,7 @@ pub(crate) fn consume_possess_attack_restrictions(
     in_ranged_siege: bool,
     attack_type: CombatType,
 ) {
-    modifiers.retain_mut(|modifier| {
+    modifiers.retain(|modifier| {
         if !modifier_applies_to_player(modifier, player_id) {
             return true;
         }
@@ -419,7 +421,7 @@ pub(crate) fn consume_possess_attack_restrictions(
             possessed_enemy_id,
             also_siege,
             ..
-        } = &mut modifier.effect
+        } = &modifier.effect
         else {
             return true;
         };
@@ -430,8 +432,7 @@ pub(crate) fn consume_possess_attack_restrictions(
             return true;
         }
         if in_ranged_siege {
-            *also_siege = false;
-            true
+            !*also_siege
         } else {
             attack_type != CombatType::Melee
         }
