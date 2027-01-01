@@ -295,7 +295,9 @@ impl CombatPlayabilityContext {
         } else {
             contains_combat_forbidden_effect(effect)
         };
-        forbidden || is_dominated_in_combat(self, effect)
+        let attack_phase_only_blocked = self.phase != CombatPhase::Attack
+            && contains_attack_phase_only_effect(effect);
+        forbidden || attack_phase_only_blocked || is_dominated_in_combat(self, effect)
     }
 
     /// Combat sideways rules:
@@ -1397,6 +1399,22 @@ fn contains_primary_leaf(effect: &CardEffect, predicate: fn(&CardEffect) -> bool
 /// where the effect is deeply nested in a Conditional/Scaling subtree.
 pub(super) fn contains_combat_forbidden_effect(effect: &CardEffect) -> bool {
     contains_primary_leaf(effect, is_combat_forbidden_leaf)
+}
+
+fn is_attack_phase_only_leaf(effect: &CardEffect) -> bool {
+    matches!(
+        effect,
+        CardEffect::SelectCombatEnemy { template } if template.defeat
+    )
+}
+
+/// Returns true if the effect requires the Attack phase (e.g. Tornado or Disintegrate).
+fn contains_attack_phase_only_effect(effect: &CardEffect) -> bool {
+    match effect {
+        e if is_attack_phase_only_leaf(e) => true,
+        CardEffect::Compound { effects } => effects.iter().any(is_attack_phase_only_leaf),
+        _ => false,
+    }
 }
 
 /// Whether a `SelectEnemyTemplate` only reduces enemy attack (no other effects).

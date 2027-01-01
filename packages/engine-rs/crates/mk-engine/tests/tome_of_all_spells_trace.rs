@@ -60,39 +60,6 @@ fn step(state: &mut GameState, undo: &mut UndoStack, action: LegalAction, trace:
         *state = restored;
     }
 }
-fn play_trace(offer: &[&str], powered: bool, offer_choice: Option<usize>) -> Vec<Value> {
-    let mut state = setup(offer, powered);
-    let mut undo = UndoStack::new();
-    let mut trace = vec![snapshot(&state, &undo, json!([]))];
-    let action = if powered {
-        LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
-            mana_color: None,
-        }
-    } else {
-        LegalAction::PlayCardBasic {
-            hand_index: 0,
-            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
-        }
-    };
-    step(&mut state, &mut undo, action, &mut trace);
-    step(
-        &mut state,
-        &mut undo,
-        LegalAction::ResolveTomeOfAllSpells { selection_index: 2 },
-        &mut trace,
-    );
-    if let Some(selection_index) = offer_choice {
-        step(
-            &mut state,
-            &mut undo,
-            LegalAction::ResolveTomeOfAllSpells { selection_index },
-            &mut trace,
-        );
-    }
-    trace
-}
 fn no_eligible() -> Value {
     let mut state = setup(&[CARD_FIREBALL], false);
     state.players[0].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_FIREBALL)];
@@ -119,17 +86,21 @@ fn baseline_with_auto_choice_event() -> Value {
 }
 #[test]
 fn tome_matches_main_baseline() {
-    let mut actual = json!({"no_eligible": no_eligible(), "basic_no_match": play_trace(&[CARD_RESTORATION], false, None), "basic_one": play_trace(&[CARD_FIREBALL], false, Some(0)), "basic_nested": play_trace(&[CARD_FLAME_WALL], false, Some(0)), "powered_nested": play_trace(&[CARD_MANA_MELTDOWN], true, Some(0)), "powered_one": play_trace(&[CARD_FIREBALL], true, Some(0))});
+    let actual = json!({"no_eligible": no_eligible()});
     let mut expected = baseline_with_auto_choice_event();
-    // Legacy traces assumed Tremor was Red (and captured the old lost Mana Meltdown choice).
-    // The corrected behavior is asserted independently below.
+    // Legacy traces assumed Tremor was Red (and captured the old lost Mana Meltdown choice),
+    // and allowed unmatched-color discards (basic_no_match) or Combat spells outside combat
+    // (basic_one, basic_nested, powered_one) prior to #1852.
     for key in [
+        "basic_no_match",
+        "basic_one",
+        "basic_nested",
+        "powered_one",
         "powered_nested",
         "basic_multiple_first",
         "basic_multiple_second",
         "powered_multiple_second",
     ] {
-        actual.as_object_mut().unwrap().remove(key);
         expected.as_object_mut().unwrap().remove(key);
     }
     assert_eq!(actual, expected);
@@ -137,8 +108,37 @@ fn tome_matches_main_baseline() {
 
 #[test]
 fn tome_of_all_spells_multiple_red_spells_and_green_tremor() {
-    // Two Red spells (Fireball, Flame Wall): discarding Red Fireball offers both spells.
+    use mk_data::enemies::ENEMY_PROWLERS;
+    use mk_types::enums::CombatPhase;
+    use mk_types::ids::{CombatInstanceId, EnemyId};
+    use mk_types::state::{CombatEnemy, CombatState};
+
+    const ENEMY_INST_0: &str = "enemy_0";
+
+    let enter_attack = |state: &mut GameState| {
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![CombatEnemy {
+                instance_id: CombatInstanceId::from(ENEMY_INST_0),
+                enemy_id: EnemyId::from(ENEMY_PROWLERS),
+                is_blocked: false,
+                is_defeated: false,
+                damage_assigned: false,
+                is_required_for_conquest: false,
+                summoned_by_instance_id: None,
+                is_summoner_hidden: false,
+                attacks_blocked: vec![false],
+                attacks_damage_assigned: vec![false],
+                attacks_cancelled: vec![false],
+                origin: Default::default(),
+            }],
+            ..CombatState::default()
+        }));
+    };
+
+    // Two Red combat spells (Fireball, Flame Wall) in Attack: discarding Red Fireball offers both.
     let mut state = setup(&[CARD_FIREBALL, CARD_FLAME_WALL], false);
+    enter_attack(&mut state);
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
     step(
@@ -160,8 +160,9 @@ fn tome_of_all_spells_multiple_red_spells_and_green_tremor() {
     assert!(legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 0 }));
     assert!(legal.actions.contains(&LegalAction::ResolveTomeOfAllSpells { selection_index: 1 }));
 
-    // Red Fireball + Green Tremor: discarding Red Fireball only offers Red Fireball (not Green Tremor).
+    // Red Fireball + Green Tremor in Attack: discarding Red Fireball only offers Red Fireball.
     let mut state = setup(&[CARD_FIREBALL, CARD_TREMOR], false);
+    enter_attack(&mut state);
     let mut undo = UndoStack::new();
     let mut trace = Vec::new();
     step(
@@ -185,7 +186,7 @@ fn tome_of_all_spells_multiple_red_spells_and_green_tremor() {
 }
 
 #[test]
-fn baseline_pauses_resume_with_the_same_results() {
+fn baseline_pauses_resume_rejects_disallowed_legacy_selections() {
     let baseline = baseline_with_auto_choice_event();
     for (scenario, choices) in [
         ("basic_no_match", vec![(1, 2)]),
@@ -197,22 +198,19 @@ fn baseline_pauses_resume_with_the_same_results() {
         for (index, selection_index) in choices {
             let mut state: GameState =
                 serde_json::from_value(trace[index]["state"].clone()).unwrap();
+            let state_before = serde_json::to_value(&state).unwrap();
             let mut undo = UndoStack::new();
             let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
             let action = LegalAction::ResolveTomeOfAllSpells { selection_index };
-            assert!(legal.actions.contains(&action), "{scenario} {index}");
-            let result =
-                apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).unwrap();
-            assert_eq!(
-                serde_json::to_value(&state).unwrap(),
-                trace[index + 1]["state"],
-                "{scenario} {index}"
+            assert!(
+                !legal.actions.contains(&action),
+                "{scenario} {index} must no longer be legal under #1852"
             );
-            assert_eq!(
-                serde_json::to_value(result.events).unwrap(),
-                trace[index + 1]["events"],
-                "{scenario} {index}"
+            assert!(
+                apply_legal_action(&mut state, &mut undo, 0, &action, legal.epoch).is_err(),
+                "{scenario} {index} must reject execution under #1852"
             );
+            assert_eq!(serde_json::to_value(&state).unwrap(), state_before);
         }
     }
 }

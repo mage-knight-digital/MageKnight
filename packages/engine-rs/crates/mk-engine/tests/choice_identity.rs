@@ -15,8 +15,8 @@ use mk_types::{
     state::GameState,
 };
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MARCH, CARD_RAGE,
-    CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING, CARD_WOUND,
+    CARD_BOOK_OF_WISDOM, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_MELTDOWN, CARD_MARCH, CARD_RAGE,
+    CARD_RESTORATION, CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING, CARD_WOUND,
 };
 use mk_data::skills::{SKILL_ARYTHEA_DARK_NEGOTIATION, SKILL_ARYTHEA_DARK_PATHS};
 
@@ -207,6 +207,10 @@ fn resolve_choice_identity_preserves_filtered_original_index() {
 fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
     let mut state = create_solo_game(42, Hero::Arythea);
     state.round_phase = RoundPhase::PlayerTurns;
+    state.offers.spells = vec![
+        CardId::from(CARD_MANA_MELTDOWN),
+        CardId::from(CARD_RESTORATION),
+    ];
     state.players[0].hand = vec![
         CardId::from(CARD_WOUND),
         CardId::from(CARD_TOME_OF_ALL_SPELLS),
@@ -246,6 +250,10 @@ fn tome_of_all_spells_options_preserve_sparse_hand_indexes_and_spell_order() {
     assert_eq!(desc.options[4].label, "Discard March");
     assert_eq!(option_action_identity(pending, &state.players[0], 5), None);
 
+    state.combat = Some(Box::new(mk_types::state::CombatState {
+        phase: mk_types::enums::CombatPhase::Attack,
+        ..mk_types::state::CombatState::default()
+    }));
     state.players[0].pending.active = Some(ActivePending::TomeOfAllSpells(
         PendingTomeOfAllSpells {
             source_card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),

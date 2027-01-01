@@ -1,21 +1,24 @@
 //! Tome of All Spells' artifact effect and saved selection workflow.
 //! Selected spells use the shared queue runtime so their choices can pause and resume.
 
-use super::{eligible_colored_hand_cards, ColoredHandCardScope, ResolveChoiceError, ResolveResult};
+use super::{ColoredHandCardScope, ResolveChoiceError, ResolveResult};
 use crate::undo::UndoStack;
 use mk_data::cards::{CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS};
-use mk_types::enums::BasicManaColor;
 use mk_types::ids::CardId;
 use mk_types::legal_action::LegalAction;
 use mk_types::pending::{ActivePending, EffectMode, PendingTomeOfAllSpells};
 use mk_types::state::GameState;
 
-fn eligible_discard_cards(hand: &[CardId]) -> Vec<(usize, BasicManaColor)> {
-    eligible_colored_hand_cards(
-        hand,
+fn eligible_discard_indices(state: &GameState, player_idx: usize, mode: EffectMode) -> Vec<usize> {
+    super::utils::hand_indices_matching_offer_spells(
+        state,
+        player_idx,
+        ColoredHandCardScope::ActionCards,
         Some(CARD_TOME_OF_ALL_SPELLS),
         None,
-        ColoredHandCardScope::ActionCards,
+        |_, spell_def| {
+            super::magic_talent::is_offer_spell_mode_allowed(state, player_idx, spell_def, mode)
+        },
     )
 }
 
@@ -27,8 +30,8 @@ pub(super) fn apply_tome_of_all_spells(
 ) -> ResolveResult {
     use mk_types::pending::{PendingTomeOfAllSpells, TomeOfAllSpellsPhase};
 
-    // Eligible: any colored (non-wound, non-self) card in hand
-    let has_eligible = !eligible_discard_cards(&state.players[player_idx].hand).is_empty();
+    // Eligible: non-self action card matching at least one allowed spell in the offer
+    let has_eligible = !eligible_discard_indices(state, player_idx, mode).is_empty();
 
     if !has_eligible {
         return ResolveResult::Skipped;
@@ -70,6 +73,15 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
 
     match pending.phase {
         TomeOfAllSpellsPhase::SelectCard => {
+            // Validate pre-discard eligibility before mutating hand/discard
+            if !eligible_discard_indices(state, player_idx, pending.mode).contains(&selection_index)
+            {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::TomeOfAllSpells(pending));
+                return Err(ResolveChoiceError::InternalError(
+                    "ResolveTomeOfAllSpells: hand index is not an eligible card".to_string(),
+                ));
+            }
             // Discard the selected card from hand, determine all its colors
             let Some((discarded_card, card_color)) = super::select_colored_hand_card(
                 &mut state.players[player_idx],
@@ -86,7 +98,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             };
             let card_colors = mk_data::cards::action_card_colors(discarded_card.as_str());
 
-            // Find matching-color spells in offer (excluding blocked Time Bending casts)
+            // Find matching-color spells in offer allowed in the current phase/context
             let available_spells: Vec<CardId> = super::utils::colored_card_offer_entries(
                 &state.offers.spells,
                 mk_data::cards::get_spell_color,
@@ -125,6 +137,12 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                 ));
             }
             let spell_id = &pending.available_spells[selection_index];
+            if !is_tome_offer_spell_allowed(state, player_idx, pending.mode, spell_id) {
+                state.players[player_idx].pending.active = Some(ActivePending::TomeOfAllSpells(pending));
+                return Err(ResolveChoiceError::InternalError(
+                    "ResolveTomeOfAllSpells: spell is not allowed in current phase".to_string(),
+                ));
+            }
 
             // Look up the spell and resolve its effect through the queue
             let spell_def = mk_data::cards::get_spell_card(spell_id.as_str());
@@ -164,18 +182,19 @@ pub(crate) fn enumerate_tome_choices(
     actions: &mut Vec<LegalAction>,
 ) {
     use mk_types::pending::TomeOfAllSpellsPhase;
-    let player = &state.players[player_idx];
     match tome.phase {
         TomeOfAllSpellsPhase::SelectCard => {
-            for (idx, _) in eligible_discard_cards(&player.hand) {
+            for idx in eligible_discard_indices(state, player_idx, tome.mode) {
                 actions.push(LegalAction::ResolveTomeOfAllSpells {
                     selection_index: idx,
                 });
             }
         }
         TomeOfAllSpellsPhase::SelectSpell => {
-            for i in 0..tome.available_spells.len() {
-                actions.push(LegalAction::ResolveTomeOfAllSpells { selection_index: i });
+            for (i, spell_id) in tome.available_spells.iter().enumerate() {
+                if is_tome_offer_spell_allowed(state, player_idx, tome.mode, spell_id) {
+                    actions.push(LegalAction::ResolveTomeOfAllSpells { selection_index: i });
+                }
             }
         }
     }
@@ -187,16 +206,12 @@ pub(super) fn is_tome_offer_spell_allowed(
     mode: EffectMode,
     spell_id: &CardId,
 ) -> bool {
-    !(mode == EffectMode::Powered
-        && spell_id.as_str() == CARD_SPACE_BENDING
-        && crate::cooperative_assault::is_time_bending_blocked(state, player_idx))
+    let Some(spell_def) = mk_data::cards::get_spell_card(spell_id.as_str()) else {
+        return false;
+    };
+    super::magic_talent::is_offer_spell_mode_allowed(state, player_idx, &spell_def, mode)
 }
 
 pub(super) fn is_resolvable(state: &GameState, player_idx: usize, mode: EffectMode) -> bool {
-    state
-        .offers
-        .spells
-        .iter()
-        .any(|spell_id| is_tome_offer_spell_allowed(state, player_idx, mode, spell_id))
-        && !eligible_discard_cards(&state.players[player_idx].hand).is_empty()
+    !eligible_discard_indices(state, player_idx, mode).is_empty()
 }

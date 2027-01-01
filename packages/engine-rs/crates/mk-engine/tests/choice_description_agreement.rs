@@ -17,7 +17,8 @@ use mk_types::{
 };
 use mk_data::cards::{
     CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH,
-    CARD_RESTORATION, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_RESTORATION, CARD_MIND_READ, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND,
+    CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
 use mk_data::enemy_piles::format_enemy_token_id;
@@ -792,7 +793,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     let mut powered = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     powered.round_phase = RoundPhase::PlayerTurns;
     powered.players[0].hand = vec![CardId::from(CARD_TOME_OF_ALL_SPELLS), CardId::from(CARD_SWIFTNESS)];
-    powered.offers.spells = vec![CardId::from(CARD_CHARM)];
+    powered.offers.spells = vec![CardId::from(CARD_MIND_READ)];
     let mut powered_undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&powered, 0, &powered_undo);
     apply_legal_action(
@@ -826,8 +827,8 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
         owner_pending.phase.as_deref(),
         Some(PENDING_PHASE_SELECT_SPELL)
     );
-    assert_eq!(owner_pending.card_ids, vec![CardId::from(CARD_CHARM)]);
-    assert_eq!(owner_pending.options, ["Cast Charm"]);
+    assert_eq!(owner_pending.card_ids, vec![CardId::from(CARD_MIND_READ)]);
+    assert_eq!(owner_pending.options, ["Cast Mind Read"]);
     let opponent = to_client_state(&powered, &powered.players[1].id);
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
     assert_eq!(opp_pending.label, "Tome of All Spells");
