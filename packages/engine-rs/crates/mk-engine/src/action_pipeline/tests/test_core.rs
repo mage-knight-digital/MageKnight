@@ -5,7 +5,7 @@ use mk_data::cards::{
     CARD_POWER_OF_CRYSTALS, CARD_RAGE, CARD_SONG_OF_WIND, CARD_SPACE_BENDING, CARD_STAMINA,
     CARD_SWIFTNESS, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
-use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MASTER_OF_CHAOS};
+use mk_data::skills::{SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_DOUBLE_TIME};
 use mk_data::units::UNIT_FORESTERS;
 
 #[test]
@@ -816,7 +816,7 @@ fn final_level_up_reward_precedes_round_transition_events() {
     let player_id = state.players[0].id.clone();
     let round = state.round;
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3] as i32;
-    state.offers.common_skills.push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
+    state.offers.common_skills.push(SkillId::from(SKILL_TOVAK_DOUBLE_TIME));
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::PlayCardBasic { .. })

@@ -224,7 +224,7 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::LevelUpReward(reward) => {
-            enumerate_level_up_reward(reward, state, actions);
+            enumerate_level_up_reward(reward, state, player_idx, actions);
         }
         ActivePending::CardEndTurnEffect(ref pending) => {
             match pending.effect {
@@ -535,6 +535,7 @@ fn enumerate_tactic_decision(
 fn enumerate_level_up_reward(
     reward: &PendingLevelUpReward,
     state: &mk_types::state::GameState,
+    player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
     use mk_types::pending::LevelUpRewardPhase;
@@ -548,11 +549,16 @@ fn enumerate_level_up_reward(
                 });
             }
             // Option B: Choose from common skill pool (forced lowest AA, auto-resolved).
-            for (i, _skill) in state.offers.common_skills.iter().enumerate() {
-                actions.push(LegalAction::ChooseLevelUpSkill {
-                    skill_index: i,
-                    from_common_pool: true,
-                });
+            // Rulebook: players may only take another hero's skill token on level-up.
+            let hero = state.players[player_idx].hero;
+            for (i, skill) in state.offers.common_skills.iter().enumerate() {
+                if crate::action_pipeline::is_common_pool_skill_selectable_for_level_up(hero, skill)
+                {
+                    actions.push(LegalAction::ChooseLevelUpSkill {
+                        skill_index: i,
+                        from_common_pool: true,
+                    });
+                }
             }
         }
         LevelUpRewardPhase::SelectAdvancedAction => {

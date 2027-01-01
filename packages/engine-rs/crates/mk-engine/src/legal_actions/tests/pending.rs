@@ -749,3 +749,253 @@ fn pending_discard_for_bonus_prunes_combat_phase_and_preserves_fallback() {
         ]
     );
 }
+
+#[test]
+fn level_up_common_pool_excludes_own_hero_rejected_skill() {
+    use crate::action_pipeline::ApplyError;
+    use mk_data::scenarios::{
+        apply_higher_level_variant, full_conquest_2p, SCENARIO_FULL_CONQUEST_2P,
+    };
+    use mk_data::skills::{SKILL_TOVAK_DOUBLE_TIME, SKILL_TOVAK_MOTIVATION};
+    use mk_types::legal_action::HigherLevelDraftAction;
+    use mk_types::pending::LevelUpRewardPhase;
+
+    let mut cfg = full_conquest_2p();
+    apply_higher_level_variant(&mut cfg, 5, None).unwrap();
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Tovak, Hero::Goldyx],
+        cfg,
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+
+    let level_2_drawn = match &state.players[0].pending.active {
+        Some(ActivePending::LevelUpReward(r)) => {
+            assert_eq!(r.level, 2);
+            assert_eq!(r.phase, LevelUpRewardPhase::SelectSkill);
+            r.drawn_skills.clone()
+        }
+        other => panic!("expected level 2 LevelUpReward, got {other:?}"),
+    };
+    let motivation_idx = level_2_drawn
+        .iter()
+        .position(|s| s.as_str() == SKILL_TOVAK_MOTIVATION)
+        .unwrap_or_else(|| {
+            panic!("expected Tovak Motivation in seed 42 draw, got {level_2_drawn:?}")
+        });
+    let rejected_skill = level_2_drawn[1 - motivation_idx].clone();
+    assert_eq!(rejected_skill.as_str(), SKILL_TOVAK_DOUBLE_TIME);
+
+    let mut undo = UndoStack::new();
+    let legal_l2 = enumerate_legal_actions(&state, 0);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: motivation_idx,
+            from_common_pool: false,
+        },
+        legal_l2.epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.offers.common_skills, vec![rejected_skill.clone()]);
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::LevelUpReward(ref r))
+            if r.level == 4 && r.phase == LevelUpRewardPhase::SelectSkill
+    ));
+
+    // At level 4, Tovak must neither see nor be able to directly apply index 0.
+    let legal_l4 = enumerate_legal_actions(&state, 0);
+    let reclaim_action = LegalAction::ChooseLevelUpSkill {
+        skill_index: 0,
+        from_common_pool: true,
+    };
+    assert!(
+        !legal_l4.actions.contains(&reclaim_action),
+        "Tovak must not be offered own rejected skill from common_skills at level 4"
+    );
+    assert!(
+        !legal_l4
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::ChooseLevelUpSkill { from_common_pool: true, .. })),
+        "Tovak must have no selectable common-pool skills when only own skill is present"
+    );
+
+    let mut reject_undo = UndoStack::new();
+    reject_undo.save(&state);
+    let epoch_before = state.action_epoch;
+    let common_before = state.offers.common_skills.clone();
+    let skills_before = state.players[0].skills.clone();
+    let aa_before = state.offers.advanced_actions.clone();
+    let pending_before = match &state.players[0].pending.active {
+        Some(ActivePending::LevelUpReward(r)) => (r.level, r.drawn_skills.clone(), r.phase),
+        other => panic!("expected level 4 LevelUpReward, got {other:?}"),
+    };
+    let err = apply_legal_action(&mut state, &mut reject_undo, 0, &reclaim_action, legal_l4.epoch)
+        .unwrap_err();
+    assert!(matches!(err, ApplyError::InternalError(_)));
+    assert_eq!(state.action_epoch, epoch_before);
+    assert_eq!(state.offers.common_skills, common_before);
+    assert_eq!(state.players[0].skills, skills_before);
+    assert_eq!(state.offers.advanced_actions, aa_before);
+    assert_eq!(reject_undo.depth(), 1);
+    assert!(!reject_undo.is_checkpoint_active());
+    match &state.players[0].pending.active {
+        Some(ActivePending::LevelUpReward(r)) => {
+            assert_eq!((r.level, r.drawn_skills.clone(), r.phase), pending_before);
+        }
+        other => panic!("rejected ChooseLevelUpSkill must preserve pending reward, got {other:?}"),
+    }
+
+    // Finish Tovak's level 4 pick and Higher-Level Draft so Goldyx can pick Tovak's token.
+    let epoch_l4 = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 0,
+            from_common_pool: false,
+        },
+        epoch_l4,
+    )
+    .unwrap();
+    loop {
+        let draft_actions = enumerate_legal_actions(&state, 0);
+        if let Some(claim) = draft_actions.actions.iter().find(|a| {
+            matches!(
+                a,
+                LegalAction::ResolveHigherLevelDraft {
+                    action: HigherLevelDraftAction::ClaimFreeAdvancedAction { .. }
+                }
+            )
+        }) {
+            apply_legal_action(&mut state, &mut undo, 0, claim, draft_actions.epoch).unwrap();
+            continue;
+        }
+        let finish = LegalAction::ResolveHigherLevelDraft {
+            action: HigherLevelDraftAction::Finish,
+        };
+        assert!(draft_actions.actions.contains(&finish));
+        apply_legal_action(&mut state, &mut undo, 0, &finish, draft_actions.epoch).unwrap();
+        break;
+    }
+
+    // Goldyx can see and claim Tovak's rejected Double Time token at index 0.
+    let goldyx_legal = enumerate_legal_actions(&state, 1);
+    assert!(goldyx_legal.actions.contains(&reclaim_action));
+    apply_legal_action(&mut state, &mut undo, 1, &reclaim_action, goldyx_legal.epoch).unwrap();
+    assert!(state.players[1].skills.contains(&rejected_skill));
+    assert!(!state.players[0].skills.contains(&rejected_skill));
+}
+
+#[test]
+fn level_up_common_pool_mixed_pool_preserves_indices_and_grants_lowest_aa() {
+    use crate::action_pipeline::ApplyError;
+    use arrayvec::ArrayVec;
+    use mk_data::skills::{
+        SKILL_ARYTHEA_DARK_PATHS, SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_FREEZING_POWER,
+        SKILL_GOLDYX_POTION_MAKING, SKILL_GOLDYX_SOURCE_OPENING, SKILL_TOVAK_DOUBLE_TIME,
+    };
+    use mk_types::ids::SkillId;
+    use mk_types::pending::{LevelUpRewardPhase, PendingLevelUpReward};
+
+    let mut state = crate::setup::create_two_player_game(42, Hero::Tovak, Hero::Goldyx);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let lowest_aa = state.offers.advanced_actions.last().unwrap().clone();
+    let expected_deck_top = state.decks.advanced_action_deck[0].clone();
+
+    let own_0 = SkillId::from(SKILL_GOLDYX_FLIGHT);
+    let foreign_1 = SkillId::from(SKILL_TOVAK_DOUBLE_TIME);
+    let own_2 = SkillId::from(SKILL_GOLDYX_SOURCE_OPENING);
+    let foreign_3 = SkillId::from(SKILL_ARYTHEA_DARK_PATHS);
+    state.offers.common_skills = vec![
+        own_0.clone(),
+        foreign_1.clone(),
+        own_2.clone(),
+        foreign_3.clone(),
+    ];
+
+    let mut drawn_skills = ArrayVec::new();
+    let drawn_0 = SkillId::from(SKILL_GOLDYX_FREEZING_POWER);
+    let drawn_1 = SkillId::from(SKILL_GOLDYX_POTION_MAKING);
+    drawn_skills.push(drawn_0.clone());
+    drawn_skills.push(drawn_1.clone());
+    state.players[1].pending.active = Some(ActivePending::LevelUpReward(PendingLevelUpReward {
+        level: 2,
+        drawn_skills,
+        phase: LevelUpRewardPhase::SelectSkill,
+    }));
+
+    // Enumeration must skip indices 0 and 2 without shifting indices 1 and 3.
+    let legal = enumerate_legal_actions(&state, 1);
+    let common_indices: Vec<usize> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ChooseLevelUpSkill {
+                skill_index,
+                from_common_pool: true,
+            } => Some(*skill_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(common_indices, vec![1, 3]);
+
+    // Direct application of own-hero indices 0 and 2 must fail closed atomically.
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    let epoch_before = state.action_epoch;
+    let common_before = state.offers.common_skills.clone();
+    let aa_before = state.offers.advanced_actions.clone();
+    for own_idx in [0, 2] {
+        let err = apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: own_idx,
+                from_common_pool: true,
+            },
+            legal.epoch,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApplyError::InternalError(_)));
+        assert_eq!(state.action_epoch, epoch_before);
+        assert_eq!(state.offers.common_skills, common_before);
+        assert_eq!(state.offers.advanced_actions, aa_before);
+        assert!(state.players[1].skills.is_empty());
+        assert_eq!(undo.depth(), 1);
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(ActivePending::LevelUpReward(ref r))
+                if r.level == 2 && r.phase == LevelUpRewardPhase::SelectSkill
+        ));
+    }
+
+    // Selecting real index 3 acquires Arythea's skill (not index 1) and grants lowest AA.
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChooseLevelUpSkill {
+            skill_index: 3,
+            from_common_pool: true,
+        },
+        legal.epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[1].skills, vec![foreign_3]);
+    assert_eq!(
+        state.offers.common_skills,
+        vec![own_0, foreign_1, own_2, drawn_0, drawn_1]
+    );
+    assert_eq!(state.players[1].deck.first(), Some(&lowest_aa));
+    assert!(!state.offers.advanced_actions.contains(&lowest_aa));
+    assert_eq!(state.offers.advanced_actions.first(), Some(&expected_deck_top));
+}

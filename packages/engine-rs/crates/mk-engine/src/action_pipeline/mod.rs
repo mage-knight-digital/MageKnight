@@ -38,6 +38,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
+pub(crate) use choices::is_common_pool_skill_selectable_for_level_up;
 pub(crate) use combat_end::{
     check_city_conquered_scenario_end, check_mines_liberation_scenario_end,
     final_turns_after_scenario_objective, sync_megapolis_conquest_state,
