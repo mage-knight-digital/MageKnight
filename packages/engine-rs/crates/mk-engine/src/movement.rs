@@ -1993,10 +1993,15 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
 // execute_move
 // =============================================================================
 
+/// Whether `to` is within *Space Bending* movement range (hex distance 1 or 2) of `from`.
+pub(crate) fn is_space_bending_move_distance(from: HexCoord, to: HexCoord) -> bool {
+    (1..=2).contains(&from.distance(to))
+}
+
 /// Execute a MOVE action — move the player to an adjacent hex.
 ///
 /// Steps:
-/// 1. Validate player has a position and target is adjacent (distance 1)
+/// 1. Validate player has a position and target is adjacent (distance 1, or 1..=2 with Space Bending)
 /// 2. Evaluate hex entry (terrain cost, rampaging, etc.)
 /// 3. Check sufficient move points
 /// 4. Detect provocation from rampaging enemies
@@ -2010,10 +2015,17 @@ pub fn execute_move(
         .position
         .ok_or(MoveError::NoPosition)?;
 
-    // Must be adjacent (distance 1), unless SpaceBendingAdjacency is active.
-    if !is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::SpaceBendingAdjacency)
-        && from.distance(target) != 1
-    {
+    // Must be adjacent (distance 1), or distance 1..=2 while SpaceBendingAdjacency is active.
+    let in_range = if is_rule_active(
+        state,
+        player_idx,
+        mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+    ) {
+        is_space_bending_move_distance(from, target)
+    } else {
+        from.distance(target) == 1
+    };
+    if !in_range {
         return Err(MoveError::NotAdjacent);
     }
 
@@ -4190,7 +4202,8 @@ pub(crate) mod tests {
             let mut state = at_frontier(TileId::Core8RedCity);
             let mut undo = UndoStack::new();
             apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
-            let origin = HexCoord::new(0, 0);
+            let origin = HexCoord::new(2, -3);
+            assert_eq!(origin.distance(CENTER), 2);
             state.players[0].position = Some(origin);
             add_rule_override(&mut state, mk_types::modifier::RuleOverride::SpaceBendingAdjacency);
             undo.save(&state);
@@ -4589,9 +4602,9 @@ pub(crate) mod tests {
     // ===========================================================================
 
     #[test]
-    fn space_bending_allows_distant_move() {
+    fn space_bending_allows_distance_2_and_rejects_distance_3() {
         let mut state = setup_game_with_move_points(10);
-        // Explore a tile to have distant hexes
+        // Explore a tile to have distance-2 and distance-3 hexes from (0,0)
         state.players[0].position = Some(HexCoord::new(1, -1));
         state.map.tile_deck.countryside.push(TileId::Countryside1);
         test_explore(&mut state, 0, HexDirection::E).unwrap();
@@ -4603,10 +4616,346 @@ pub(crate) mod tests {
             mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
         );
 
-        // Move to a distant hex on the new tile (e.g., center at (3,-2))
-        let result = execute_move(&mut state, 0, HexCoord::new(3, -2));
-        assert!(result.is_ok(), "SpaceBending should allow distant moves");
-        assert_eq!(state.players[0].position, Some(HexCoord::new(3, -2)));
+        let dist2 = HexCoord::new(2, -1); // SW of (3,-2), plains
+        let dist3 = HexCoord::new(3, -2); // center of explored tile
+        assert_eq!(HexCoord::new(0, 0).distance(dist2), 2);
+        assert_eq!(HexCoord::new(0, 0).distance(dist3), 3);
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::Move { target, .. } if *target == dist2)),
+            "SpaceBending must enumerate distance-2 move"
+        );
+        assert!(
+            !legal
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::Move { target, .. } if *target == dist3)),
+            "SpaceBending must not enumerate distance-3 move"
+        );
+
+        // Distance 3 must be rejected
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(state.players[0].position, Some(HexCoord::new(0, 0)));
+
+        // Distance 2 must succeed
+        let result = execute_move(&mut state, 0, dist2);
+        assert!(result.is_ok(), "SpaceBending should allow distance-2 moves");
+        assert_eq!(state.players[0].position, Some(dist2));
+    }
+
+    fn plains_hex(coord: HexCoord) -> HexState {
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Countryside1,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        }
+    }
+
+    fn play_space_bending_basic(state: &mut GameState, undo: &mut crate::undo::UndoStack) {
+        use mk_data::cards::CARD_SPACE_BENDING;
+        use mk_types::legal_action::LegalAction;
+        let hand_index = state.players[0]
+            .hand
+            .iter()
+            .position(|id| id.as_str() == CARD_SPACE_BENDING)
+            .expect("Space Bending must be in hand");
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            state,
+            undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index,
+                card_id: CardId::from(CARD_SPACE_BENDING),
+            },
+            epoch,
+        )
+        .expect("playing Space Bending basic must succeed");
+    }
+
+    #[test]
+    fn space_bending_leaps_gaps_and_enforces_exact_distance_bounds() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = setup_game_with_move_points(10);
+        state.time_of_day = TimeOfDay::Day;
+        state.map.hexes.clear();
+
+        let origin = HexCoord::new(0, 0);
+        let dist1 = HexCoord::new(-1, 0);
+        let lake_gap = HexCoord::new(1, 0);
+        let over_lake = HexCoord::new(2, 0);
+        let dist3 = HexCoord::new(3, 0);
+        let dist4 = HexCoord::new(4, 0);
+        // (1,-1) intentionally left missing/unrevealed.
+        let over_unrevealed = HexCoord::new(2, -2);
+        let enemy_gap = HexCoord::new(0, 1);
+        let over_enemy = HexCoord::new(0, 2);
+
+        for coord in [origin, dist1, over_lake, dist3, dist4, over_unrevealed, over_enemy] {
+            state.map.hexes.insert(coord.key(), plains_hex(coord));
+        }
+        let mut lake = plains_hex(lake_gap);
+        lake.terrain = Terrain::Lake;
+        state.map.hexes.insert(lake_gap.key(), lake);
+
+        let mut occupied = plains_hex(enemy_gap);
+        occupied.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        occupied.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        state.map.hexes.insert(enemy_gap.key(), occupied);
+
+        state.players[0].position = Some(origin);
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        );
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
+        );
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        let has_move = |target: HexCoord| {
+            legal
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target))
+        };
+
+        assert!(!has_move(origin), "distance-0 must not be enumerated");
+        assert!(has_move(dist1), "distance-1 must be enumerated");
+        assert!(has_move(over_lake), "distance-2 across lake must be enumerated");
+        assert!(has_move(over_unrevealed), "distance-2 across unrevealed gap must be enumerated");
+        assert!(has_move(over_enemy), "distance-2 across rampaging enemy must be enumerated");
+        assert!(!has_move(dist3), "distance-3 must not be enumerated");
+        assert!(!has_move(dist4), "distance-4 must not be enumerated");
+
+        assert_eq!(
+            execute_move(&mut state, 0, origin).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist4).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+
+        for target in [dist1, over_lake, over_unrevealed, over_enemy] {
+            state.players[0].position = Some(origin);
+            state.players[0].move_points = 10;
+            execute_move(&mut state, 0, target).unwrap();
+            assert_eq!(state.players[0].position, Some(target));
+            assert_eq!(state.players[0].move_points, 8);
+            assert!(state.combat.is_none());
+        }
+    }
+
+    #[test]
+    fn space_bending_rejects_pvp_target_at_distance_3_but_allows_distance_2() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config.pvp_enabled = true;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+        for p in &mut state.players {
+            p.pending = Default::default();
+        }
+        let origin = HexCoord::new(0, 0);
+        let dist2 = HexCoord::new(2, 0);
+        let dist3 = HexCoord::new(3, 0);
+        state.map.hexes.clear();
+        for coord in [origin, dist2, dist3] {
+            state.map.hexes.insert(coord.key(), plains_hex(coord));
+        }
+
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        );
+
+        // PvP target at distance 3 must be rejected.
+        state.players[1].position = Some(dist3);
+        let legal_d3 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal_d3
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == dist3)),
+            "PvP target at distance 3 must not be enumerated"
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert!(state.pvp_combat.is_none());
+
+        // Same PvP target at distance 2 must be enumerated and accepted.
+        state.players[1].position = Some(dist2);
+        let legal_d2 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_d2
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == dist2)),
+            "PvP target at distance 2 must be enumerated"
+        );
+        execute_move(&mut state, 0, dist2).unwrap();
+        assert_eq!(state.players[0].position, Some(dist2));
+        let legal_after = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_after.iter().any(|a| {
+                matches!(a, LegalAction::InitiatePvp { target_player_id } if *target_player_id == state.players[1].id)
+            }),
+            "distance-2 move onto rival should unlock InitiatePvp"
+        );
+    }
+
+    #[test]
+    fn space_bending_solo_conquest_seed_3_tovak_rejects_distance_3() {
+        use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING};
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            3,
+            Hero::Tovak,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending = Default::default();
+        state.players[0].position = Some(HexCoord::new(0, 0));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)];
+
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .expect("playing March basic must succeed");
+        play_space_bending_basic(&mut state, &mut undo);
+
+        let target = HexCoord::new(2, -3);
+        assert!(
+            state.map.hexes.contains_key(&target.key()),
+            "(2,-3) must be revealed on the Solo Conquest starting map"
+        );
+        assert_eq!(HexCoord::new(0, 0).distance(target), 3);
+        let cost = evaluate_move_step(&state, 0, HexCoord::new(0, 0), target)
+            .cost
+            .expect("(2,-3) must be passable so rejection is strictly the distance bound");
+        assert!(
+            state.players[0].move_points >= cost,
+            "move points must cover terrain cost so rejection is strictly the distance bound"
+        );
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target)),
+            "Solo Conquest (seed 3, Tovak) must not enumerate move from (0,0) to (2,-3)"
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, target).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+    }
+
+    #[test]
+    fn space_bending_basic_enables_distance_2_explore_and_rejects_distance_3() {
+        use mk_data::cards::CARD_SPACE_BENDING;
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::modifier::RuleOverride;
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            3,
+            Hero::Tovak,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending = Default::default();
+        state.players[0].hand = vec![CardId::from(CARD_SPACE_BENDING)];
+        state.players[0].move_points = 4;
+
+        let mut undo = crate::undo::UndoStack::new();
+        play_space_bending_basic(&mut state, &mut undo);
+
+        assert!(is_rule_active(&state, 0, RuleOverride::SpaceBendingAdjacency));
+        assert!(is_rule_active(&state, 0, RuleOverride::ExtendedExplore));
+        assert!(is_rule_active(&state, 0, RuleOverride::IgnoreRampagingProvoke));
+
+        let target_center = HexCoord::new(4, -5);
+        let min_dist = |from: HexCoord| {
+            TILE_HEX_OFFSETS
+                .iter()
+                .map(|o| from.distance(HexCoord::new(target_center.q + o.q, target_center.r + o.r)))
+                .min()
+                .unwrap()
+        };
+
+        // Distance 3 explore from (0,-1) must be neither enumerated nor accepted.
+        let dist3_pos = HexCoord::new(0, -1);
+        assert_eq!(min_dist(dist3_pos), 3);
+        state.players[0].position = Some(dist3_pos);
+        let legal_d3 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal_d3
+                .iter()
+                .any(|a| matches!(a, LegalAction::Explore { target_center: c } if *c == target_center)),
+            "Space Bending must not enumerate distance-3 explore"
+        );
+        assert_eq!(
+            execute_explore(&mut state, 0, target_center).unwrap_err(),
+            ExploreError::NotOnTileEdge
+        );
+
+        // Distance 2 explore from (1,-2) must be enumerated and succeed.
+        let dist2_pos = HexCoord::new(1, -2);
+        assert_eq!(min_dist(dist2_pos), 2);
+        state.players[0].position = Some(dist2_pos);
+        let legal_d2 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_d2
+                .iter()
+                .any(|a| matches!(a, LegalAction::Explore { target_center: c } if *c == target_center)),
+            "Space Bending must enumerate distance-2 explore"
+        );
+        assert!(execute_explore(&mut state, 0, target_center).is_ok());
     }
 
     #[test]
