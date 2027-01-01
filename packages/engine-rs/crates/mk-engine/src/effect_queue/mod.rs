@@ -43,13 +43,18 @@ pub(crate) use conditions::{
 };
 pub(crate) use conditions::{evaluate_condition, is_resolvable_with_context};
 pub(crate) use atomic::{
-    add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, apply_non_enemy_spell_wound,
-    change_reputation, consume_golden_grail_fame, remove_wounds_from_hand,
+    add_wounds_to_hand, apply_golden_grail_draw_on_heal_direct, apply_golden_grail_fame,
+    apply_non_enemy_spell_wound, bow_transformation_options, change_reputation,
+    remove_wounds_from_hand,
 };
 pub(crate) use advanced_actions::process_rush_of_adrenaline_on_wound;
 pub(crate) mod continuation;
 mod decompose;
 mod discard_for_bonus;
+pub(crate) mod dodge_and_weave;
+pub(crate) use dodge_and_weave::{
+    apply_dodge_and_weave_attack_bonus, record_non_enemy_combat_hand_wound,
+};
 mod magic_talent;
 mod mana_claim;
 mod mana_storm;
@@ -58,9 +63,11 @@ mod multi_step;
 mod peaceful_moment;
 mod resolve;
 mod spells;
-pub(crate) use spells::apply_pending_possess_attacks;
+pub(crate) use spells::{
+    apply_pending_possess_attacks, promote_deferred_savage_harvesting, trigger_savage_harvesting,
+};
 #[cfg(test)]
-pub(crate) use spells::wings_of_night_eligible_enemies as wings_of_night_eligible_enemies_pub;
+pub(crate) use spells::skip_enemy_attack_eligible_enemies as skip_enemy_attack_eligible_enemies_pub;
 mod spell_forge;
 mod training;
 mod tome_of_all_spells;
@@ -102,8 +109,8 @@ pub(crate) use self::peaceful_moment::enter_peaceful_moment_conversion_with_undo
 pub(crate) use self::utils::{
     eligible_action_hand_indices,
     eligible_colored_hand_cards, eligible_crystal_gain_colors, eligible_hand_card_indices,
-    free_recruit_unit_indices, hand_card_effect_choices, select_colored_hand_card,
-    ColoredHandCardScope, CrystalGainEligibility, HandCardDestination,
+    free_recruit_unit_indices, hand_card_effect_choices, has_eligible_discard_for_attack_card,
+    select_colored_hand_card, ColoredHandCardScope, CrystalGainEligibility, HandCardDestination,
 };
 pub(crate) use self::utils::{
     can_pay_blue_lake_mana, gain_crystal_color, replenish_aa_offer, replenish_spell_offer,
@@ -164,6 +171,8 @@ enum ResolveResult {
     AppliedWithManaSpent(mk_types::enums::ManaColor),
     /// Effect decomposed into sub-effects to push to queue front.
     Decomposed(Vec<CardEffect>),
+    /// Effect decomposed into sub-effects with explicit per-effect source attribution.
+    DecomposedWithSource(Vec<QueuedEffect>),
     /// Player must choose. Options are the available choices.
     NeedsChoice(Vec<CardEffect>),
     /// Player must choose, with a specific resolution strategy.
@@ -185,6 +194,9 @@ enum ResolveResult {
 struct QueueItem {
     queued: QueuedEffect,
     source_skill_id: Option<SkillId>,
+    /// When `true`, `queued.source_card_id` came from `ResolveResult::DecomposedWithSource`
+    /// and should override outer `PendingChoiceSource::Card` attribution if resolution pauses.
+    overrides_card_attribution: bool,
 }
 
 /// The effect queue. Created per-action, not persisted in game state.
@@ -193,7 +205,9 @@ pub struct EffectQueue {
     queue: VecDeque<QueueItem>,
     paused_source: Option<CardId>,
     paused_skill_id: Option<SkillId>,
+    pub(super) paused_overrides_card_attribution: bool,
     deferred_mana_enhancement_colors: Vec<mk_types::enums::ManaColor>,
+    movement_bonus_applied: bool,
 }
 
 impl EffectQueue {
@@ -202,8 +216,18 @@ impl EffectQueue {
             queue: VecDeque::new(),
             paused_source: None,
             paused_skill_id: None,
+            paused_overrides_card_attribution: false,
             deferred_mana_enhancement_colors: Vec::new(),
+            movement_bonus_applied: false,
         }
+    }
+
+    pub(super) fn set_movement_bonus_applied(&mut self, applied: bool) {
+        self.movement_bonus_applied = applied;
+    }
+
+    pub(super) fn movement_bonus_applied(&self) -> bool {
+        self.movement_bonus_applied
     }
 
     /// Push a single effect to the back of the queue.
@@ -214,6 +238,7 @@ impl EffectQueue {
                 source_card_id,
             },
             source_skill_id: None,
+            overrides_card_attribution: false,
         });
     }
 
@@ -230,6 +255,7 @@ impl EffectQueue {
                     source_card_id: source_card_id.clone(),
                 },
                 source_skill_id: None,
+                overrides_card_attribution: false,
             });
         }
     }
@@ -240,6 +266,7 @@ impl EffectQueue {
             self.queue.push_back(QueueItem {
                 queued: entry,
                 source_skill_id: None,
+                overrides_card_attribution: false,
             });
         }
     }
@@ -288,6 +315,7 @@ impl EffectQueue {
         let mut undo_holder = undo;
         self.paused_source = None;
         self.paused_skill_id = None;
+        self.paused_overrides_card_attribution = false;
         self.deferred_mana_enhancement_colors.clear();
         while let Some(item) = self.queue.pop_front() {
             let queued = item.queued;
@@ -296,11 +324,13 @@ impl EffectQueue {
                 CardEffect::ResolveCircletBasicSkill { skill_id } => Some(skill_id.clone()),
                 _ => item.source_skill_id,
             };
+            let overrides_card_attribution = item.overrides_card_attribution;
             match resolve::resolve_one(
                 state,
                 player_idx,
                 &queued.effect,
                 queued.source_card_id.as_ref(),
+                &mut self.movement_bonus_applied,
                 &mut undo_holder,
             ) {
                 ResolveResult::Applied => continue,
@@ -333,6 +363,16 @@ impl EffectQueue {
                                 source_card_id: source.clone(),
                             },
                             source_skill_id: skill_source.clone(),
+                            overrides_card_attribution,
+                        });
+                    }
+                }
+                ResolveResult::DecomposedWithSource(sub_effects) => {
+                    for queued in sub_effects.into_iter().rev() {
+                        self.queue.push_front(QueueItem {
+                            queued,
+                            source_skill_id: None,
+                            overrides_card_attribution: true,
                         });
                     }
                 }
@@ -340,6 +380,7 @@ impl EffectQueue {
                     // Remaining queue entries become the continuation.
                     self.paused_source = source;
                     self.paused_skill_id = skill_source;
+                    self.paused_overrides_card_attribution = overrides_card_attribution;
                     let continuation: Vec<QueuedEffect> =
                         self.queue.drain(..).map(|entry| entry.queued).collect();
                     return DrainResult::NeedsChoice {
@@ -351,6 +392,7 @@ impl EffectQueue {
                 ResolveResult::NeedsChoiceWith(options, resolution) => {
                     self.paused_source = source;
                     self.paused_skill_id = skill_source;
+                    self.paused_overrides_card_attribution = overrides_card_attribution;
                     let continuation: Vec<QueuedEffect> =
                         self.queue.drain(..).map(|entry| entry.queued).collect();
                     return DrainResult::NeedsChoice {
@@ -396,6 +438,11 @@ impl EffectQueue {
                     return DrainResult::PendingSet;
                 }
             }
+        }
+        if state.players[player_idx].pending.active.is_none() {
+            state.players[player_idx]
+                .flags
+                .remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
         }
         DrainResult::Complete
     }

@@ -25,7 +25,7 @@ export function TableQuestion({ children, testId, phase, isSpread = false }: Tab
   return (
     <div
       {...heldKeyboard}
-      className={`table-question ${isSpread ? "table-question--spread" : ""}`}
+      className={`table-question wt-scrim-in ${isSpread ? "table-question--spread" : ""}`}
       data-testid={testId}
       data-phase={phase}
     >

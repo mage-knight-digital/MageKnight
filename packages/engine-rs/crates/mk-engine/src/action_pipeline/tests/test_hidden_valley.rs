@@ -1151,3 +1151,65 @@ fn end_trigger_coop_solo_scoring_and_real_defeat() {
     assert!(coop_defeat.winning_player_id.is_none());
     assert_eq!(coop_defeat.final_score_result.as_ref().unwrap().objective_completed, Some(false));
 }
+
+#[test]
+fn hidden_valley_free_explore_promotes_immediately_without_popping_deferred_combat_rewards() {
+    let mut state = new_solo_hv();
+    let hex_coord = HexCoord::new(5, 0);
+    let mut hex = make_hex(hex_coord, TileId::Countryside12, Terrain::Plains);
+    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    hex.enemies.push(HexEnemy {
+        token_id: EnemyTokenId::from(format!("{ENEMY_CENTAUR_OUTRIDERS}_1")),
+        color: EnemyColor::Green,
+        is_revealed: true,
+    });
+    state.map.hexes.insert(hex_coord.key(), hex);
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.decks.artifact_deck_initialized = true;
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_BANNER_OF_COMMAND),
+        CardId::from(CARD_BANNER_OF_COURAGE),
+    ];
+
+    let token_ids = vec![EnemyTokenId::from(format!("{ENEMY_CENTAUR_OUTRIDERS}_1"))];
+    crate::combat::execute_enter_combat(
+        &mut state,
+        0,
+        &token_ids,
+        false,
+        Some(hex_coord),
+        Default::default(),
+    )
+    .unwrap();
+    state.combat.as_mut().unwrap().enemies[0].is_defeated = true;
+
+    super::sites::defer_combat_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+    super::combat_end::end_combat(&mut state, 0);
+
+    // FreeExplore promotes immediately mid-turn; deferred combat Artifact waits for EndTurn.
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::FreeExplore { remaining: 1 })
+    ));
+    assert!(state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        DeferredPending::Rewards(r) if matches!(r.front(), Some(SiteReward::Artifact { count: 1 }))
+    )));
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SkipFreeExplore)
+    });
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.players[0].pending.deferred.iter().any(|d| matches!(
+        d,
+        DeferredPending::Rewards(r) if matches!(r.front(), Some(SiteReward::Artifact { count: 1 }))
+    )));
+
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert!(matches!(
+        state.players[0].pending.active,
+        Some(ActivePending::ArtifactSelection(_))
+    ));
+}
+

@@ -319,8 +319,15 @@ function traceChamferedRect(
     .closePath();
 }
 
-const ENTRY_DELAY_MS = 200;
-const ENTRY_DURATION_MS = 300;
+import {
+  computeEnemyArrivalStaggerMs,
+  ENEMY_CARD_ARRIVAL_DELAY_BASE_MS,
+  ENEMY_CARD_ARRIVAL_DURATION_MS,
+  ENEMY_CARD_ARRIVAL_LIFT_PX,
+} from "./combatTransitions";
+
+const ENTRY_DELAY_MS = ENEMY_CARD_ARRIVAL_DELAY_BASE_MS;
+const ENTRY_DURATION_MS = ENEMY_CARD_ARRIVAL_DURATION_MS;
 
 export type EnemyTraitIconKind =
   | "fortified"
@@ -398,6 +405,14 @@ interface PixiEnemyCardProps {
   hoveredEnemyId?: string | null;
   /** Optional imperative hover channel to update Band 1 Nameplate inspect glow with zero React re-renders. */
   hoveredCardBridgeRef?: MutableRefObject<((instanceId: string | null) => void) | null>;
+  /** Stable key for the current combat encounter so mid-combat rebuilds never replay card arrivals. */
+  combatSessionKey?: string;
+  /** Skip arrival animation when entering via Undo, replay scrub, or mid-progress reload. */
+  skipEntryAnimation?: boolean;
+  /** Delay before action plates rise (sequenced after enemy tokens slam down). */
+  arrivalBaseDelayMs?: number;
+  /** Incremented by PlaytestTab's Replay Entry action to re-run the arrival sequence on demand. */
+  entryReplaySeq?: number;
 }
 
 interface NamePlateHoverRecord {
@@ -1884,6 +1899,10 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
   onEnemyHover,
   hoveredEnemyId = null,
   hoveredCardBridgeRef,
+  combatSessionKey,
+  skipEntryAnimation = false,
+  arrivalBaseDelayMs = ENTRY_DELAY_MS,
+  entryReplaySeq = 0,
 }: PixiEnemyCardProps) {
   const uniqueId = useId();
   const renderedCardsRef = useRef<Map<string, RenderedCardEntry>>(new Map());
@@ -1904,13 +1923,26 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     onEnemyHoverRef.current = onEnemyHover;
   }, [onEnemyClick, onMove, onMoveHover, onEnemyHover]);
 
+  const arrivedRef = useRef<Set<string>>(new Set());
+  const arrivalDeadlinesRef = useRef<Map<string, number>>(new Map());
+  const entryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const clearEntryTimers = useCallback(() => {
+    for (const timer of entryTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    entryTimersRef.current.clear();
+  }, []);
+
   const handleTeardown = useCallback(() => {
+    clearEntryTimers();
+    arrivalDeadlinesRef.current.clear();
     renderedCardsRef.current.clear();
     latestCardDataRef.current.clear();
     nameplateHoverRecordsRef.current.clear();
     prevBand3StateRef.current.clear();
     onMoveHoverRef.current?.(null);
-  }, []);
+  }, [clearEntryTimers]);
 
   const {
     app,
@@ -1919,14 +1951,24 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     rootContainerRef,
     animManagerRef,
     isDestroyedRef,
-    scheduleTimeout,
+    clearScheduledTimeouts,
   } = usePixiOverlay({
     label: `enemy-cards-${uniqueId}`,
     zIndex: PIXI_Z_INDEX.ENEMY_CARDS,
     onTeardown: handleTeardown,
   });
 
-  const arrivedRef = useRef<Set<string>>(new Set());
+  const effectiveSessionKey = `${combatSessionKey ?? ""}#${entryReplaySeq}`;
+  const seenSessionKeyRef = useRef<string>(effectiveSessionKey);
+  const lastAppliedReplaySeqRef = useRef<number>(entryReplaySeq);
+  useEffect(() => {
+    if (seenSessionKeyRef.current !== effectiveSessionKey) {
+      seenSessionKeyRef.current = effectiveSessionKey;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
+      arrivedRef.current.clear();
+    }
+  }, [effectiveSessionKey, clearEntryTimers]);
   const [chitPlateTexture, setChitPlateTexture] = useState<Texture | null>(
     getCachedChitPlateTexture,
   );
@@ -2169,6 +2211,25 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     const arrived = arrivedRef.current;
     const renderedCards = renderedCardsRef.current;
     const latestData = latestCardDataRef.current;
+    if (lastAppliedReplaySeqRef.current !== entryReplaySeq) {
+      lastAppliedReplaySeqRef.current = entryReplaySeq;
+      clearEntryTimers();
+      arrivalDeadlinesRef.current.clear();
+      arrived.clear();
+      clearScheduledTimeouts();
+      for (const [id, entry] of renderedCards.entries()) {
+        animationManager.cancel(`card-entry-${id}`);
+        animationManager.cancel(`band3-snap-${id}`);
+        animationManager.cancel(`band3-sheen-${id}`);
+        if (!entry.container.destroyed) {
+          entry.container.parent?.removeChild(entry.container);
+          entry.container.destroy({ children: true });
+        }
+        renderedCards.delete(id);
+        nameplateHoverRecordsRef.current.delete(id);
+        prevBand3StateRef.current.delete(id);
+      }
+    }
 
     latestData.clear();
     const activeIds = new Set<string>();
@@ -2196,7 +2257,9 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     const activeFortifiedTexture = isValidIconTexture(fortifiedIconTexture)
       ? fortifiedIconTexture
       : null;
-    for (const data of enemies) {
+    const staggerMs = computeEnemyArrivalStaggerMs(enemies.length);
+    for (let cardIndex = 0; cardIndex < enemies.length; cardIndex++) {
+      const data = enemies[cardIndex]!;
       const id = data.enemy.instanceId;
       const { primaryMove } = splitEnemyCardMoves(data);
       const isBlockedPhaseSeal =
@@ -2305,18 +2368,47 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
         }
       }
 
-      if (arrived.has(id) || prefersReducedMotion()) continue;
-
-      card.alpha = 0;
-      scheduleTimeout(() => {
-        if (isDestroyedRef.current || card.destroyed || !card.parent) return;
+      if (arrived.has(id) || skipEntryAnimation || prefersReducedMotion()) {
+        const prevTimer = entryTimersRef.current.get(id);
+        if (prevTimer !== undefined) {
+          clearTimeout(prevTimer);
+          entryTimersRef.current.delete(id);
+        }
+        arrivalDeadlinesRef.current.delete(id);
         arrived.add(id);
+        continue;
+      }
+
+      // Track per-enemy arrival deadline so mid-delay layout/texture rebuilds keep plates
+      // hidden until Beat 3 instead of popping in early behind the Clash Herald.
+      const prevTimer = entryTimersRef.current.get(id);
+      if (prevTimer !== undefined) {
+        clearTimeout(prevTimer);
+        entryTimersRef.current.delete(id);
+      }
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      let deadline = arrivalDeadlinesRef.current.get(id);
+      if (deadline === undefined) {
+        deadline = now + arrivalBaseDelayMs + cardIndex * staggerMs;
+        arrivalDeadlinesRef.current.set(id, deadline);
+      }
+      const remainingMs = Math.max(0, deadline - now);
+      const restY = card.y;
+      card.alpha = 0;
+      card.y = restY + ENEMY_CARD_ARRIVAL_LIFT_PX;
+      const timer = setTimeout(() => {
+        entryTimersRef.current.delete(id);
+        arrivalDeadlinesRef.current.delete(id);
+        arrived.add(id);
+        if (isDestroyedRef.current || card.destroyed || !card.parent) return;
         animationManager.animate(`card-entry-${id}`, card, {
           endAlpha: 1,
+          endY: restY,
           duration: ENTRY_DURATION_MS,
           easing: Easing.easeOutQuad,
         });
-      }, ENTRY_DELAY_MS);
+      }, remainingMs);
+      entryTimersRef.current.set(id, timer);
     }
 
     if (rebuiltAny) {
@@ -2332,13 +2424,17 @@ export const PixiEnemyCard = memo(function PixiEnemyCard({
     rootContainerRef,
     animManagerRef,
     isDestroyedRef,
-    scheduleTimeout,
+    clearEntryTimers,
     enemies,
     isNight,
     chitPlateTexture,
     fortifiedIconTexture,
     buildEnemyCard,
     applyNameplateHoverHighlight,
+    skipEntryAnimation,
+    arrivalBaseDelayMs,
+    entryReplaySeq,
+    clearScheduledTimeouts,
   ]);
 
   return null;

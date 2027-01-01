@@ -85,26 +85,26 @@ pub(crate) fn apply_unit_attack(
         boosted = boosted.max(0);
     }
     let boosted = boosted as u32;
+    if let Some(options) =
+        crate::effect_queue::bow_transformation_options(state, player_idx, boosted, combat_type, element)
+    {
+        record_unit_attack_or_block(state, player_idx, unit_instance_id);
+        state.players[player_idx].pending.active =
+            Some(ActivePending::Choice(mk_types::pending::PendingChoice {
+                card_id: None,
+                skill_id: None,
+                unit_instance_id: Some(unit_instance_id.clone()),
+                options,
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: mk_types::pending::ChoiceResolution::Standard,
+            }));
+        return;
+    }
     let pre_acc = state.players[player_idx].combat_accumulator.attack;
     apply_attack_with_modifiers(state, player_idx, boosted, combat_type, element);
     let post_acc = state.players[player_idx].combat_accumulator.attack;
-    let delta = AccumulatedAttack {
-        normal: post_acc.normal.saturating_sub(pre_acc.normal),
-        normal_elements: combat_resolution::subtract_elements(
-            &post_acc.normal_elements,
-            &pre_acc.normal_elements,
-        ),
-        ranged: post_acc.ranged.saturating_sub(pre_acc.ranged),
-        ranged_elements: combat_resolution::subtract_elements(
-            &post_acc.ranged_elements,
-            &pre_acc.ranged_elements,
-        ),
-        siege: post_acc.siege.saturating_sub(pre_acc.siege),
-        siege_elements: combat_resolution::subtract_elements(
-            &post_acc.siege_elements,
-            &pre_acc.siege_elements,
-        ),
-    };
+    let delta = combat_resolution::attack_accumulator_delta(&pre_acc, &post_acc);
     record_unit_attack_or_block(state, player_idx, unit_instance_id);
     crate::pvp::record_pvp_unit_attack_delta(state, unit_instance_id, delta);
 }
@@ -177,17 +177,22 @@ fn apply_unit_stat_effect(
             state.players[player_idx].influence_points += value;
         }
         UnitAbilityStatEffect::Heal { value } => {
-            let healed = crate::effect_queue::remove_wounds_from_hand(
-                &mut state.players[player_idx],
-                value,
-                true,
-            );
-            crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
-                state,
-                player_idx,
-                healed,
-                undo_stack,
-            );
+            if crate::unit_eligibility::has_allowed_wounded_unit(state, player_idx) {
+                state.players[player_idx].healing_points += value;
+            } else {
+                let healed = crate::effect_queue::remove_wounds_from_hand(
+                    &mut state.players[player_idx],
+                    value,
+                    true,
+                );
+                crate::effect_queue::apply_golden_grail_fame(state, player_idx, healed);
+                crate::effect_queue::apply_golden_grail_draw_on_heal_direct(
+                    state,
+                    player_idx,
+                    healed,
+                    undo_stack,
+                );
+            }
         }
         UnitAbilityStatEffect::OptimisticAttack { .. } | UnitAbilityStatEffect::None => {}
     }

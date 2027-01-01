@@ -10,7 +10,7 @@ use mk_types::pending::{
 };
 use mk_types::state::*;
 
-use super::ResolveResult;
+use super::{QueuedEffect, ResolveResult};
 use super::atomic::apply_gain_attack_with_outcome;
 use super::conditions::is_resolvable;
 use super::utils::*;
@@ -52,15 +52,16 @@ pub(super) fn apply_maximal_effect(
     ResolveResult::PendingSet
 }
 
-/// Apply DiscardForAttack effect — discard an action card, then gain attack based on card color.
+/// Apply DiscardForAttack effect — discard or throw away an action card, then gain attack based on card color.
 ///
 /// Finds eligible hand cards (BasicAction or AdvancedAction), presents as choice.
 /// Each choice option is the attack effect for the card's color.
-/// 0 eligible → skip. 1 eligible → auto-discard + resolve. N → NeedsChoice.
+/// 0 eligible → skip. 1 eligible → auto-resolve. N → NeedsChoice.
 pub(super) fn apply_discard_for_attack(
     state: &mut GameState,
     player_idx: usize,
     attacks_by_color: &[(BasicManaColor, CardEffect)],
+    destination: HandCardDestination,
 ) -> ResolveResult {
     if !crate::pvp::is_in_any_combat(state) {
         return ResolveResult::Skipped;
@@ -71,21 +72,25 @@ pub(super) fn apply_discard_for_attack(
     // Find eligible hand cards and their color-based attack effects
     let (eligible_indices, options) = hand_card_effect_choices(
         &player.hand,
+        |card_id| is_eligible_discard_for_attack_card(card_id, attacks_by_color),
         |card_id| {
-            is_action_card(card_id)
-                && mk_data::cards::get_card_color(card_id.as_str()).is_some_and(|color| {
-                    attacks_by_color.iter().any(|(attack_color, _)| *attack_color == color)
-                })
-        },
-        |card_id| {
-            mk_data::cards::get_card_color(card_id.as_str())
-                .and_then(|color| {
-                    attacks_by_color
-                        .iter()
-                        .find(|(attack_color, _)| *attack_color == color)
-                })
-                .map(|(_, effect)| effect.clone())
-                .unwrap_or(CardEffect::Noop)
+            let matching_effects: Vec<CardEffect> =
+                mk_data::cards::action_card_colors(card_id.as_str())
+                    .into_iter()
+                    .filter_map(|color| {
+                        attacks_by_color
+                            .iter()
+                            .find(|(attack_color, _)| *attack_color == color)
+                            .map(|(_, effect)| effect.clone())
+                    })
+                    .collect();
+            match matching_effects.len() {
+                0 => CardEffect::Noop,
+                1 => matching_effects.into_iter().next().expect("checked len == 1"),
+                _ => CardEffect::Choice {
+                    options: matching_effects,
+                },
+            }
         },
     );
 
@@ -93,14 +98,62 @@ pub(super) fn apply_discard_for_attack(
         eligible_indices,
         options,
         |hand_idx, attack_effect| {
-            // Auto-discard the only eligible card
             let player = &mut state.players[player_idx];
-            let discarded = player.hand.remove(hand_idx);
-            player.discard.push(discarded);
+            move_hand_card_to_destination(player, hand_idx, destination);
             ResolveResult::Decomposed(vec![attack_effect])
         },
-        |eligible_indices| ChoiceResolution::DiscardThenContinue { eligible_indices },
+        |eligible_indices| ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        },
     )
+}
+
+/// Apply DiscardCardsForAttack effect (Sword of Justice / Bow of Starsdawn basic).
+///
+/// Opens a `SubsetSelection` over all non-Wound cards in hand (0..N selections).
+/// When no non-Wound cards remain, skips cleanly so any trailing continuation runs immediately.
+pub(super) fn apply_discard_cards_for_attack(
+    state: &mut GameState,
+    player_idx: usize,
+    attack_per_card: u32,
+    combat_type: CombatType,
+    element: Element,
+    source_card_id: Option<&CardId>,
+) -> ResolveResult {
+    if !crate::pvp::is_in_any_combat(state) {
+        return ResolveResult::Skipped;
+    }
+
+    let eligible_hand_indices: Vec<usize> = state.players[player_idx]
+        .hand
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, card_id)| (card_id.as_str() != CARD_WOUND).then_some(idx))
+        .collect();
+
+    if eligible_hand_indices.is_empty() {
+        return ResolveResult::Skipped;
+    }
+
+    let pool_size = eligible_hand_indices.len();
+    state.players[player_idx].pending.active = Some(ActivePending::SubsetSelection(
+        mk_types::pending::SubsetSelectionState {
+            kind: mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices,
+                attack_per_card,
+                combat_type,
+                element,
+                source_card_id: source_card_id.cloned(),
+            },
+            pool_size,
+            max_selections: pool_size,
+            min_selections: 0,
+            selected: Vec::new(),
+        },
+    ));
+
+    ResolveResult::PendingSet
 }
 
 /// Basic colors Pure Magic grants an effect for right now (Blue/Red need Combat),
@@ -252,18 +305,20 @@ pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: u
 
 /// Move the chosen `CardBoost` target from hand to `play_area` and consume one
 /// matching `ShapeshiftActive` charge if it transforms the card's powered effect.
+/// Returns the moved card's ID, or `None` if `hand_idx` is out of bounds.
 pub(super) fn move_boost_target_to_play_area(
     state: &mut GameState,
     player_idx: usize,
     hand_idx: usize,
-) {
+) -> Option<CardId> {
     let card = {
         let player = &mut state.players[player_idx];
         if hand_idx >= player.hand.len() {
-            return;
+            return None;
         }
         let card = player.hand.remove(hand_idx);
         player.play_area.push(card.clone());
+        player.flags.insert(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
         card
     };
     if let Some(def) = mk_data::cards::get_card(card.as_str()) {
@@ -274,6 +329,7 @@ pub(super) fn move_boost_target_to_play_area(
             &def.powered_effect,
         );
     }
+    Some(card)
 }
 
 /// Apply CardBoost — find eligible hand cards, present boosted powered effects.
@@ -316,8 +372,11 @@ pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: 
         eligible_indices,
         options,
         |hand_idx, boosted_effect| {
-            move_boost_target_to_play_area(state, player_idx, hand_idx);
-            ResolveResult::Decomposed(vec![boosted_effect])
+            let boosted_card_id = move_boost_target_to_play_area(state, player_idx, hand_idx);
+            ResolveResult::DecomposedWithSource(vec![QueuedEffect {
+                effect: boosted_effect,
+                source_card_id: boosted_card_id,
+            }])
         },
         |eligible_hand_indices| ChoiceResolution::BoostTarget {
             eligible_hand_indices,
@@ -461,14 +520,13 @@ pub(super) fn apply_discard_cost(
             |idx, effect| {
                 // Auto-discard the only eligible card
                 let player = &mut state.players[player_idx];
-                let discarded = player.hand.remove(idx);
-                player.discard.push(discarded);
-                player
-                    .flags
-                    .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
+                move_hand_card_to_destination(player, idx, HandCardDestination::Discard);
                 ResolveResult::Decomposed(vec![effect])
             },
-            |eligible_indices| ChoiceResolution::DiscardThenContinue { eligible_indices },
+            |eligible_indices| ChoiceResolution::DiscardThenContinue {
+                eligible_indices,
+                destination: HandCardDestination::Discard,
+            },
         )
     } else {
         // Multi-card discard: not yet implemented, skip for Phase 2

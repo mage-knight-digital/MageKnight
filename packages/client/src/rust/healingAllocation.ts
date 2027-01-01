@@ -197,7 +197,7 @@ export function computeHealingBudget(
     poolHealingPoints,
     totalAvailablePoints,
     heroWoundsInHand,
-    canHealHero: isSiteMode && heroWoundsInHand > 0 && buyableHealingPoints > 0,
+    canHealHero: heroWoundsInHand > 0 && totalAvailablePoints > 0,
     woundedUnits,
   };
 }
@@ -234,11 +234,10 @@ export function evaluateHealingAllocation(
   const heroPoints = Math.max(0, heroWounds);
   const allocatedPoints = heroPoints + unitPoints;
 
-  // Pool healing points cover unit wounds first (SpendHealingOnUnit / HealUnitAtSite),
-  // while InteractSite purchases hero wound heals with Influence.
-  const poolPointsUsed = Math.min(budget.poolHealingPoints, unitPoints);
-  const boughtForUnits = unitPoints - poolPointsUsed;
-  const boughtPoints = boughtForUnits + heroPoints;
+  // Pool healing points are free and may cover either hero Wounds or wounded Units
+  // before Influence is spent at a healing site.
+  const poolPointsUsed = Math.min(budget.poolHealingPoints, allocatedPoints);
+  const boughtPoints = allocatedPoints - poolPointsUsed;
   const influenceCost = budget.healCost !== null ? boughtPoints * budget.healCost : 0;
 
   if (budget.mode === "pool" && boughtPoints > 0) {
@@ -274,8 +273,8 @@ export interface NextHealingStep {
 /**
  * Pick the next executable LegalAction to fulfill a confirmed HealingAllocationDraft.
  *
- * Executes unit heals first so pool healing points combine with site influence cleanly
- * before hero wounds are purchased via InteractSite.
+ * Executes unit heals first so pool healing points combine with site influence cleanly;
+ * for hero wounds, prefers free SpendHealingOnHero before paid InteractSite.
  */
 export function pickNextHealingAction(
   draft: HealingAllocationDraft,
@@ -316,8 +315,19 @@ export function pickNextHealingAction(
     };
   }
 
-  // 2. Hero wounds via InteractSite
+  // 2. Hero wounds (prefer free SpendHealingOnHero before paid InteractSite)
   if (draft.heroWounds > 0) {
+    const poolHeroAction = legalActions.find((a) => a === "SpendHealingOnHero");
+    if (poolHeroAction) {
+      return {
+        action: poolHeroAction,
+        remainingDraft: {
+          heroWounds: draft.heroWounds - 1,
+          unitHeals: { ...draft.unitHeals },
+        },
+      };
+    }
+
     const exact = legalActions.find(
       (a) =>
         typeof a !== "string" &&

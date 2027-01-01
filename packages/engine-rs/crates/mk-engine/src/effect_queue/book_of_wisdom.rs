@@ -67,7 +67,7 @@ pub(crate) fn apply_resolve_book_of_wisdom(
 
     match pending.phase {
         BookOfWisdomPhase::SelectCard => {
-            let Some((_, card_color)) = super::select_colored_hand_card(
+            let Some((removed_card, card_color)) = super::select_colored_hand_card(
                 &mut state.players[player_idx],
                 selection_index,
                 CARD_BOOK_OF_WISDOM,
@@ -80,50 +80,57 @@ pub(crate) fn apply_resolve_book_of_wisdom(
                     "ResolveBookOfWisdom: hand index is not an eligible card".to_string(),
                 ));
             };
+            let card_colors = mk_data::cards::action_card_colors(removed_card.as_str());
+            let is_dual_color = card_colors.len() > 1;
 
-            // Basic mode: find matching-color AAs from offer
-            // Powered mode: find matching-color spells from offer
+            // Basic mode: deduplicated union of matching-color AAs from offer
+            // Powered mode: deduplicated union of matching-color spells from offer
             let mut available: arrayvec::ArrayVec<CardId, { mk_types::pending::MAX_OFFER_CARDS }> =
                 arrayvec::ArrayVec::new();
-            let entries = match pending.mode {
-                EffectMode::Basic => super::utils::colored_card_offer_entries(
-                    &state.offers.advanced_actions,
-                    mk_data::cards::get_card_color,
-                ),
-                EffectMode::Powered => super::utils::colored_card_offer_entries(
-                    &state.offers.spells,
-                    mk_data::cards::get_spell_color,
-                ),
+            let offer = match pending.mode {
+                EffectMode::Basic => &state.offers.advanced_actions,
+                EffectMode::Powered => &state.offers.spells,
             };
-            for (_, card_id, _) in entries.into_iter().filter(|(_, _, color)| *color == card_color) {
-                if available.try_push(card_id).is_err() {
+            for (_, offer_card_id) in
+                super::utils::offer_entries_matching_any_color(offer, &card_colors)
+            {
+                if available.try_push(offer_card_id).is_err() {
                     break;
                 }
             }
 
             if available.is_empty() {
-                // No matching cards — card was still removed; powered mode still grants the crystal.
-                if pending.mode == EffectMode::Powered {
+                // Single-color powered still grants its crystal (#1754).
+                // Dual-color powered with 0 matching spells grants no crystal (#1780).
+                if pending.mode == EffectMode::Powered && !is_dual_color {
                     mana::gain_crystal(&mut state.players[player_idx], card_color);
                 }
                 Ok(())
             } else if available.len() == 1 {
-                // Auto-select the only option
+                // Auto-select the only option; for dual-color powered, grant the chosen spell's color.
                 let selected_id = available[0].clone();
+                let crystal_color = if pending.mode == EffectMode::Powered && is_dual_color {
+                    mk_data::cards::get_spell_color(selected_id.as_str()).unwrap_or(card_color)
+                } else {
+                    card_color
+                };
                 resolve_book_of_wisdom_selection(
                     state,
                     player_idx,
                     pending.mode,
-                    card_color,
+                    crystal_color,
                     &selected_id,
                     undo_stack,
                 );
                 Ok(())
             } else {
+                // For dual-color cards, leave thrown_card_color None so SelectFromOffer derives
+                // the granted crystal color from the chosen spell's single color (#1754 / #1780).
+                let thrown_card_color = (!is_dual_color).then_some(card_color);
                 state.players[player_idx].pending.active =
                     Some(ActivePending::BookOfWisdom(PendingBookOfWisdom {
                         phase: BookOfWisdomPhase::SelectFromOffer,
-                        thrown_card_color: Some(card_color),
+                        thrown_card_color,
                         available_offer_cards: available,
                         ..pending
                     }));

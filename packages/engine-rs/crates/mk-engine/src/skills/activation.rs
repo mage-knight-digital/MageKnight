@@ -269,6 +269,7 @@ pub(crate) fn is_skill_usable_in_context(
     // interaction (pending-choice enumeration hides its Influence option when not interacting).
     if !is_interacting
         && !crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+        && !crate::commerce::has_active_learning_discount(state, player_idx)
         && skill_id.as_str() != SKILL_KRANG_ARCANE_DISGUISE
     {
         if let Some(ref effect) = def.effect {

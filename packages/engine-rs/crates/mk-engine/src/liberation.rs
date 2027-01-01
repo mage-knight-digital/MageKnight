@@ -175,15 +175,7 @@ pub fn mark_location_for_liberation(
     }
     // Base setup leaves the Artifact deck empty. Seed it once when a scenario
     // opts in, including dynamic placements, without replacing a supplied deck.
-    if !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty() {
-        state.decks.artifact_deck = mk_data::cards::ARTIFACT_IDS
-            .iter()
-            .copied()
-            .map(mk_types::ids::CardId::from)
-            .collect();
-        state.rng.shuffle(&mut state.decks.artifact_deck);
-    }
-    state.decks.artifact_deck_initialized = true;
+    crate::setup::ensure_artifact_deck_initialized(state);
     let site = state
         .map
         .hexes
@@ -309,7 +301,7 @@ pub(crate) fn complete_liberation(state: &mut GameState, player_idx: usize, coor
         site_type: location.site_type,
     });
     if let Some(reward) = location.reward.clone() {
-        crate::action_pipeline::queue_site_reward(state, player_idx, reward);
+        crate::action_pipeline::defer_combat_reward(state, player_idx, reward);
     }
 }
 

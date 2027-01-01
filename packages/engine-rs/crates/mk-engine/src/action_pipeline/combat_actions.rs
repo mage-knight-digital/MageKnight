@@ -484,7 +484,9 @@ pub(super) fn apply_resolve_attack(
         .map(|&index| combat.enemies[index].enemy_id.clone())
         .collect();
 
-    let in_ranged_siege = combat_ref(state, "ResolveAttack")?.phase == CombatPhase::RangedSiege;
+    let phase = combat_ref(state, "ResolveAttack")?.phase;
+    let in_ranged_siege = phase == CombatPhase::RangedSiege;
+    let in_attack = phase == CombatPhase::Attack;
     let siege_only = evaluation.siege_only;
 
     // A reduced Faction Leader is still fighting, so the attack did not defeat every target.
@@ -513,10 +515,6 @@ pub(super) fn apply_resolve_attack(
             settlement.faction_tokens_drawn,
         );
         non_summoned_defeats = settlement.non_summoned_count;
-        if in_ranged_siege && settlement.non_summoned_count > 0 {
-            combat_mut(state, "ResolveAttack")?.ranged_siege_defeats +=
-                settlement.non_summoned_count;
-        }
         total_fame_gained = settlement.total_fame_gained;
         total_fame_gained += mark_faction_leader_levels(state, player_idx, &leader_outcomes)?;
 
@@ -528,32 +526,31 @@ pub(super) fn apply_resolve_attack(
 
     let player_id = state.players[player_idx].id.clone();
 
-    // Mark used attack as assigned (consumed whether success or failure)
-    // In RangedSiege phase, consume from both ranged and siege pools, preserving
-    // any Possess-restricted siege copy excluded from the declared targets.
-    let (_, excluded_siege) =
+    // Mark used attack as assigned (consumed whether success or failure).
+    // In RangedSiege and Attack phases, consume per pool while preserving any
+    // Possess-restricted amounts excluded from the declared targets.
+    let (excluded_normal, excluded_siege) =
         crate::modifiers::possess_excluded_elements(&state.active_modifiers, &player_id, &targets);
     let accumulator = &mut state.players[player_idx].combat_accumulator;
-    if in_ranged_siege {
-        let siege_avail = combat_resolution::subtract_elements(
-            &combat_resolution::subtract_elements(
-                &accumulator.attack.siege_elements,
-                &accumulator.assigned_attack.siege_elements,
-            ),
-            &excluded_siege,
-        );
+    if in_ranged_siege || in_attack {
+        let remaining = combat_resolution::unspent_attack(accumulator);
+        if in_attack {
+            let normal_avail =
+                combat_resolution::subtract_elements(&remaining.normal_elements, &excluded_normal);
+            accumulator.assigned_attack.normal_elements = combat_resolution::add_elements(
+                &accumulator.assigned_attack.normal_elements,
+                &normal_avail,
+            );
+        }
+        let siege_avail =
+            combat_resolution::subtract_elements(&remaining.siege_elements, &excluded_siege);
         accumulator.assigned_attack.siege_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.siege_elements,
             &siege_avail,
         );
-
-        let ranged_avail = combat_resolution::subtract_elements(
-            &accumulator.attack.ranged_elements,
-            &accumulator.assigned_attack.ranged_elements,
-        );
         accumulator.assigned_attack.ranged_elements = combat_resolution::add_elements(
             &accumulator.assigned_attack.ranged_elements,
-            &ranged_avail,
+            &remaining.ranged_elements,
         );
     } else {
         let assigned = match attack_type {
@@ -725,7 +722,7 @@ pub(super) fn apply_spend_move_on_cumbersome(
 /// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
 pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Result<bool, ApplyError> {
-    let player_id = state.players[player_idx].id.as_str();
+    let player_id = &state.players[player_idx].id;
     let combat = state
         .combat
         .as_ref()
@@ -743,7 +740,7 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
     let mut requests: Vec<SummonRequest> = Vec::new();
 
     for (idx, enemy) in combat.enemies.iter().enumerate() {
-        if enemy.is_defeated || !combat_resolution::player_faces_enemy(combat, player_id, enemy) {
+        if !combat_resolution::can_attack_player(combat, enemy, player_id, &state.active_modifiers) {
             continue;
         }
 
@@ -975,7 +972,7 @@ pub(super) fn apply_end_combat_phase(
                 let assigned = &state.players[player_idx].combat_accumulator.assigned_attack;
                 let r = &assigned.ranged_elements;
                 let s = &assigned.siege_elements;
-                c.ranged_siege_defeats == 0
+                c.phase_defeats == 0
                     && r.physical == 0
                     && r.fire == 0
                     && r.ice == 0
@@ -1001,32 +998,10 @@ pub(super) fn apply_end_combat_phase(
 
             // Clear ranged/siege per-enemy bonuses (Forked Lightning, Sorcerers).
             // Rules: attack points don't carry across phases.
-            let ranged_defeats = {
-                let combat = combat_mut(state, "EndCombatPhase")?;
-                combat.per_enemy_attack.clear();
-                combat.ranged_siege_defeats
-            };
+            combat_mut(state, "EndCombatPhase")?.per_enemy_attack.clear();
 
-            // Hook: BowPhaseFameTracking — award fame for enemies defeated in ranged/siege phase
-            let is_ghostly_attack =
-                combat_ref(state, "EndCombatPhase")?.combat_context == CombatContext::GhostlyAttack;
-            if ranged_defeats > 0 && !is_ghostly_attack {
-                let bonus_fame: u32 = crate::modifiers::modifiers_for(
-                    &state.active_modifiers,
-                    crate::modifiers::ModifierTarget::Player(&player_id),
-                )
-                .filter_map(|m| match &m.effect {
-                    mk_types::modifier::ModifierEffect::BowPhaseFameTracking { fame_per_enemy } => {
-                        Some(fame_per_enemy * ranged_defeats)
-                    }
-                    _ => None,
-                })
-                .sum();
-                if bonus_fame > 0 {
-                    let gained = crate::fame::award_fame(state, player_idx, bonus_fame);
-                    combat_mut(state, "EndCombatPhase")?.fame_gained += gained;
-                }
-            }
+            // Hook: BowPhaseFameTracking — award fame for enemies defeated in Ranged/Siege and expire.
+            settle_and_expire_bow_phase_fame(state, player_idx)?;
 
             // Early combat collapse: once `CombatState::is_won()` holds (all enemies
             // defeated in standard combat, or Volkare Ranged/Siege troop wipeout with no
@@ -1152,6 +1127,10 @@ pub(super) fn apply_end_combat_phase(
                 );
             }
 
+            // Settle and expire BowPhaseFameTracking and reset per-phase defeats before
+            // either early collapse or entering AssignDamage.
+            settle_and_expire_bow_phase_fame(state, player_idx)?;
+
             // Early combat collapse: if all enemies are already defeated (e.g. via
             // BurningShieldMode::Destroy, SelectCombatEnemy defeat, or DefeatIfBlocked
             // above), or Volkare's attack is blocked/cancelled/zeroed with no living
@@ -1265,6 +1244,10 @@ pub(super) fn apply_end_combat_phase(
             // `apply_assign_damage_to_hero` (official FAQ / #1643) so cards drawn by
             // Rush of Adrenaline afterward are not wiped out on phase transition.
 
+            // Settle and expire BowPhaseFameTracking and reset per-phase defeats before
+            // either early collapse/Ghostly exit or entering Attack.
+            settle_and_expire_bow_phase_fame(state, player_idx)?;
+
             // Early combat collapse: skip empty Attack phase once combat is won (after
             // applying any Paralyze hand discard above). Ghostly Attacks also end directly
             // after AssignDamage with no Attack phase (#505).
@@ -1322,6 +1305,8 @@ pub(super) fn apply_end_combat_phase(
 
             // Dueling: grant Attack 1 Physical at Block→Attack transition
             skills_complex::apply_dueling_attack_bonus(state, player_idx);
+            // Dodge and Weave: grant deferred Physical Melee Attack if no pre-attack wounds
+            crate::effect_queue::apply_dodge_and_weave_attack_bonus(state, player_idx);
 
             if let Some(event) =
                 advance_interactive_combat_reveal(state, player_idx, CombatPhase::Attack)
@@ -1336,6 +1321,7 @@ pub(super) fn apply_end_combat_phase(
             });
         }
         CombatPhase::Attack => {
+            settle_and_expire_bow_phase_fame(state, player_idx)?;
             // Combat completion is unconditionally irreversible (classified as Checkpoint
             // by undo_policy: conquest rewards, RNG rolls, token reconciliation, scenario end).
             return finish_combat_phase(state, player_idx);
@@ -1347,6 +1333,49 @@ pub(super) fn apply_end_combat_phase(
         game_ended: false,
         events: phase_events,
     })
+}
+
+/// Award `BowPhaseFameTracking` bonus Fame for non-summoned enemies defeated during
+/// the current combat phase (unless in a Ghostly Attack), reset `phase_defeats`,
+/// and expire that player's `BowPhaseFameTracking` modifiers at phase exit.
+fn settle_and_expire_bow_phase_fame(
+    state: &mut GameState,
+    player_idx: usize,
+) -> Result<(), ApplyError> {
+    let player_id = state.players[player_idx].id.clone();
+    let (phase_defeats, is_ghostly_attack) = {
+        let combat = combat_mut(state, "EndCombatPhase")?;
+        let defeats = combat.phase_defeats;
+        combat.phase_defeats = 0;
+        (defeats, combat.combat_context == CombatContext::GhostlyAttack)
+    };
+    if phase_defeats > 0 && !is_ghostly_attack {
+        let bonus_fame: u32 = crate::modifiers::modifiers_for(
+            &state.active_modifiers,
+            crate::modifiers::ModifierTarget::Player(&player_id),
+        )
+        .filter_map(|m| match &m.effect {
+            mk_types::modifier::ModifierEffect::BowPhaseFameTracking { fame_per_enemy } => {
+                Some(fame_per_enemy * phase_defeats)
+            }
+            _ => None,
+        })
+        .sum();
+        if bonus_fame > 0 {
+            let gained = crate::fame::award_fame(state, player_idx, bonus_fame);
+            combat_mut(state, "EndCombatPhase")?.fame_gained += gained;
+        }
+    }
+    state.active_modifiers.retain(|m| {
+        !(matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::BowPhaseFameTracking { .. }
+        ) && crate::modifiers::modifier_applies_to(
+            m,
+            crate::modifiers::ModifierTarget::Player(&player_id),
+        ))
+    });
+    Ok(())
 }
 
 

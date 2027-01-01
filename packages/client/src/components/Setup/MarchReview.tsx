@@ -138,6 +138,7 @@ interface MarchReviewProps {
   readonly cityLevel?: number;
   readonly customMap?: CustomMapConfig;
   readonly isLaunchable: boolean;
+  readonly stepDir?: "forward" | "back" | null;
   readonly onBack: () => void;
   readonly onLaunch: () => void;
 }
@@ -177,6 +178,7 @@ export function MarchReview({
   cityLevel,
   customMap,
   isLaunchable,
+  stepDir = null,
   onBack,
   onLaunch,
 }: MarchReviewProps) {
@@ -407,7 +409,10 @@ export function MarchReview({
   }, [activeRules.length, showAllRuleNotes, party.length, auctionHeroes]);
 
   return (
-    <div className="setup-beat setup-beat--enter setup-march">
+    <div
+      className="setup-beat setup-beat--enter setup-march"
+      data-step-dir={stepDir ?? undefined}
+    >
       <div
         className="setup-march__body"
         ref={bodyRef}

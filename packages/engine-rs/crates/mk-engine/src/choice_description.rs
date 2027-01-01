@@ -1,6 +1,8 @@
 //! Shared, index-preserving descriptions of pending choices.
 
-use mk_types::enums::{AttackElement, BasicManaColor, CombatType, Element, ManaColor};
+use mk_types::enums::{
+    AttackElement, BasicManaColor, CombatType, Element, HandCardDestination, Hero, ManaColor,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, EnemyId, SkillId, UnitId};
 use mk_types::legal_action::{GhostlyAttackDecision, VolkareAttackDecision};
@@ -17,8 +19,12 @@ pub enum ChoiceUnitAction {
     Ready,
     Heal,
     Select,
+    Disband,
+    AssignBannerOfCommand,
     ReadyWithBudget { remaining_levels: u32 },
+    ReadyForInfluence { cost: u32 },
     OfferSelect,
+    SpendRival { rival_hero: Hero, wounded: bool },
 }
 
 /// Typed enemy-targeting action for a choice option.
@@ -43,7 +49,9 @@ pub enum MysteriousBoxOptionMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChoiceCardTargetKind {
     Boost,
-    DiscardThenContinue,
+    DiscardThenContinue {
+        destination: HandCardDestination,
+    },
     ShapeshiftTransform,
     DiscardForCrystal,
     InvocationDiscard {
@@ -73,7 +81,7 @@ pub enum ChoiceCardTargetKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceManaColorKind {
     GainCrystal,
-    SacrificeCrystals,
+    ManaRadianceColor,
     SpendBasicMana,
     ManaStormDie(BasicManaColor),
     ManaClaimDie,
@@ -171,6 +179,14 @@ pub enum ChoiceResolutionOptionSemantics {
     },
     /// Multi-attack enemy target index (`Curse` or `Nature's Vengeance`).
     EnemyAttackIndex {
+        enemy_id: Option<EnemyId>,
+        attack_index: usize,
+        damage: Option<u32>,
+        element: Option<Element>,
+    },
+    /// *Dodge and Weave* enemy attack (or PvP hero/unit contribution) target.
+    DodgeAndWeaveTarget {
+        target_id: String,
         enemy_id: Option<EnemyId>,
         attack_index: usize,
         damage: Option<u32>,
@@ -369,8 +385,11 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow;
     match active {
         ActivePending::Choice(choice) => match choice.resolution {
-            ChoiceResolution::DiscardThenContinue { .. }
-            | ChoiceResolution::MagicTalentDiscardSelect { .. } => {
+            ChoiceResolution::DiscardThenContinue { destination, .. } => match destination {
+                HandCardDestination::Discard => Cow::Borrowed("Choose a card to discard"),
+                HandCardDestination::Removed => Cow::Borrowed("Choose a card to throw away"),
+            },
+            ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                 Cow::Borrowed("Choose a card to discard")
             }
             ChoiceResolution::MindReadRivalDiscard { color, .. } => Cow::Owned(format!(
@@ -459,6 +478,9 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => {
                 "Select wounds to discard"
             }
+            mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => {
+                "Select cards to discard for attack"
+            }
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation => "Select cards",
         }),
@@ -490,7 +512,13 @@ pub fn pending_label(active: &ActivePending) -> std::borrow::Cow<'static, str> {
             EffectMode::Basic => "Circlet of Proficiency: Choose a skill to use",
             EffectMode::Powered => "Circlet of Proficiency: Choose a skill to gain",
         }),
-        ActivePending::ArtifactSelection(_) => Cow::Borrowed("Select artifact to keep"),
+        ActivePending::ArtifactSelection(sel) => {
+            if sel.keep_count <= 1 {
+                Cow::Borrowed("Select artifact to keep")
+            } else {
+                Cow::Owned(format!("Select {} artifacts to keep", sel.keep_count))
+            }
+        }
         ActivePending::CrystalRollColorChoice { .. } => Cow::Borrowed("Choose crystal color"),
         ActivePending::CrystalChoice { remaining } => {
             Cow::Owned(format!("Choose crystal color ({remaining} remaining)"))
@@ -683,7 +711,8 @@ fn pending_options(active: &ActivePending, player: &PlayerState, state: &GameSta
             mk_types::pending::SubsetSelectionKind::Rethink
             | mk_types::pending::SubsetSelectionKind::MidnightMeditation
             | mk_types::pending::SubsetSelectionKind::AttackTargets { .. }
-            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. } => Vec::new(),
+            | mk_types::pending::SubsetSelectionKind::RestWoundDiscard { .. }
+            | mk_types::pending::SubsetSelectionKind::DiscardCardsForAttack { .. } => Vec::new(),
         },
         ActivePending::TomeOfAllSpells(tome) => match tome.phase {
             mk_types::pending::TomeOfAllSpellsPhase::SelectCard => player
@@ -1049,7 +1078,7 @@ pub fn describe_choice_resolution_semantics(
             .offers
             .advanced_actions
             .iter()
-            .filter(|card_id| mk_data::cards::get_card_color(card_id.as_str()) == Some(*color))
+            .filter(|card_id| mk_data::cards::card_has_color(card_id.as_str(), *color))
             .nth(choice_index)
             .map(|card_id| Sem::CardTarget {
                 card_id: card_id.clone(),
@@ -1066,6 +1095,45 @@ pub fn describe_choice_resolution_semantics(
                 card_id: card_id.clone(),
                 kind: ChoiceCardTargetKind::BloodPoweredAa,
             }),
+        ChoiceResolution::DodgeAndWeaveAttackTarget { targets, .. } => {
+            targets.get(choice_index).map(|(target_id, attack_index)| {
+                let (enemy_id, damage, element) = state
+                    .combat
+                    .as_deref()
+                    .and_then(|combat| {
+                        combat
+                            .enemies
+                            .iter()
+                            .find(|e| e.instance_id.as_str() == target_id.as_str())
+                            .map(|enemy| {
+                                let enemy_id = (!enemy.is_summoner_hidden)
+                                    .then(|| enemy.enemy_id.clone());
+                                let (dmg, elem) = crate::combat_resolution::enemy_definition(enemy)
+                                    .map(|def| {
+                                        let eff = crate::combat_resolution::effective_enemy_attack(
+                                            combat,
+                                            enemy,
+                                            def,
+                                            *attack_index,
+                                            &state.active_modifiers,
+                                            &player.id,
+                                        );
+                                        (Some(eff.damage), Some(eff.element))
+                                    })
+                                    .unwrap_or((None, None));
+                                (enemy_id, dmg, elem)
+                            })
+                    })
+                    .unwrap_or((None, None, None));
+                Sem::DodgeAndWeaveTarget {
+                    target_id: target_id.clone(),
+                    enemy_id,
+                    attack_index: *attack_index,
+                    damage,
+                    element,
+                }
+            })
+        }
         ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
         | ChoiceResolution::CrystalMasteryGainColor { eligible_colors }
         | ChoiceResolution::MindReadColorSelect {
@@ -1076,11 +1144,26 @@ pub fn describe_choice_resolution_semantics(
                 color: ManaColor::from(color),
                 kind: ChoiceManaColorKind::GainCrystal,
             }),
+        ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors,
+            optional,
+        } => {
+            if let Some(&color) = lost_colors.get(choice_index) {
+                Some(Sem::ManaColorOption {
+                    color: ManaColor::from(color),
+                    kind: ChoiceManaColorKind::GainCrystal,
+                })
+            } else if *optional && choice_index == lost_colors.len() {
+                Some(Sem::Skip)
+            } else {
+                None
+            }
+        }
         ChoiceResolution::ManaMeltdownColorSelect { available_colors } => available_colors
             .get(choice_index)
             .map(|&color| Sem::ManaColorOption {
                 color: ManaColor::from(color),
-                kind: ChoiceManaColorKind::SacrificeCrystals,
+                kind: ChoiceManaColorKind::ManaRadianceColor,
             }),
         ChoiceResolution::UniversalPowerMana { available_colors } => available_colors
             .get(choice_index)
@@ -1143,6 +1226,27 @@ pub fn describe_choice_resolution_semantics(
                 unit_id: u.unit_id.clone(),
                 action: ChoiceUnitAction::Select,
             }),
+        ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id,
+            eligible_unit_indices,
+            ..
+        } => {
+            if choice_index == 0 {
+                Some(Sem::Skip)
+            } else {
+                let rival = state.players.iter().find(|p| p.id == *rival_player_id)?;
+                eligible_unit_indices
+                    .get(choice_index - 1)
+                    .and_then(|&idx| rival.units.get(idx))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::SpendRival {
+                            rival_hero: rival.hero,
+                            wounded: u.wounded,
+                        },
+                    })
+            }
+        }
         ChoiceResolution::ReadyUnitsBudgetSelect {
             eligible_unit_indices,
             remaining_levels,
@@ -1158,6 +1262,49 @@ pub fn describe_choice_resolution_semantics(
                         action: ChoiceUnitAction::ReadyWithBudget {
                             remaining_levels: *remaining_levels,
                         },
+                    })
+            }
+        }
+        ChoiceResolution::ReadyUnitsForInfluenceSelect {
+            eligible_unit_indices,
+            cost_per_level,
+            ..
+        } => {
+            if choice_index == 0 {
+                Some(Sem::Done)
+            } else {
+                eligible_unit_indices
+                    .get(choice_index - 1)
+                    .and_then(|&idx| player.units.get(idx))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::ReadyForInfluence {
+                            cost: (u.level as u32).saturating_mul(*cost_per_level),
+                        },
+                    })
+            }
+        }
+        ChoiceResolution::FreeRecruitDisband {
+            eligible_unit_indices,
+        } => eligible_unit_indices
+            .get(choice_index)
+            .and_then(|&idx| player.units.get(idx))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::Disband,
+            }),
+        ChoiceResolution::BannerOfCommandAssign {
+            eligible_unit_instance_ids,
+        } => {
+            if choice_index == eligible_unit_instance_ids.len() {
+                Some(Sem::Skip)
+            } else {
+                eligible_unit_instance_ids
+                    .get(choice_index)
+                    .and_then(|iid| player.units.iter().find(|u| u.instance_id == *iid))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::AssignBannerOfCommand,
                     })
             }
         }
@@ -1246,6 +1393,11 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::WingsOfNightTarget {
             eligible_enemy_ids,
             targets_so_far,
+        }
+        | ChoiceResolution::BannerOfFearTarget {
+            eligible_enemy_ids,
+            targets_so_far,
+            ..
         } => {
             if *targets_so_far > 0 && choice_index == 0 {
                 Some(Sem::Done)
@@ -1269,12 +1421,17 @@ pub fn describe_choice_resolution_semantics(
                 card_id: card_id.clone(),
                 kind: ChoiceCardTargetKind::Boost,
             }),
-        ChoiceResolution::DiscardThenContinue { eligible_indices } => eligible_indices
+        ChoiceResolution::DiscardThenContinue {
+            eligible_indices,
+            destination,
+        } => eligible_indices
             .get(choice_index)
             .and_then(|&idx| player.hand.get(idx))
             .map(|card_id| Sem::CardTarget {
                 card_id: card_id.clone(),
-                kind: ChoiceCardTargetKind::DiscardThenContinue,
+                kind: ChoiceCardTargetKind::DiscardThenContinue {
+                    destination: *destination,
+                },
             }),
         ChoiceResolution::MindReadRivalDiscard {
             eligible_hand_indices,
@@ -1309,6 +1466,7 @@ pub fn describe_choice_resolution_semantics(
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids,
             optional,
+            ..
         } => {
             if *optional && choice_index == 0 {
                 Some(Sem::Skip)
@@ -1336,8 +1494,16 @@ pub fn describe_choice_resolution_semantics(
         } => {
             let hand_idx = *eligible_hand_indices.get(choice_index)?;
             let card_id = player.hand.get(hand_idx)?.clone();
-            let color = mk_data::cards::get_card(card_id.as_str())
-                .and_then(|def| def.color.to_basic_mana_color())?;
+            let colors = mk_data::cards::card_colors(card_id.as_str());
+            let color = colors
+                .iter()
+                .copied()
+                .find(|c| {
+                    state.offers.spells.iter().any(|spell_id| {
+                        mk_data::cards::get_spell_color(spell_id.as_str()) == Some(*c)
+                    })
+                })
+                .or_else(|| colors.first().copied())?;
             Some(Sem::CardTarget {
                 card_id,
                 kind: ChoiceCardTargetKind::MagicTalentDiscard { color },
@@ -1666,8 +1832,25 @@ pub(crate) fn describe_choice_resolution(
             ChoiceUnitAction::Select | ChoiceUnitAction::OfferSelect => {
                 format!("Select {}", unit_id)
             }
+            ChoiceUnitAction::Disband => format!("Disband {}", unit_id),
+            ChoiceUnitAction::AssignBannerOfCommand => {
+                format!("Assign Banner of Command to {}", unit_id)
+            }
             ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
                 format!("Ready {} (budget: {})", unit_id, remaining_levels)
+            }
+            ChoiceUnitAction::ReadyForInfluence { cost } => {
+                format!("Ready {} ({cost} Influence)", unit_id)
+            }
+            ChoiceUnitAction::SpendRival {
+                rival_hero,
+                wounded,
+            } => {
+                if wounded {
+                    format!("Spend {unit_id} ({rival_hero:?}) [wounded]")
+                } else {
+                    format!("Spend {unit_id} ({rival_hero:?})")
+                }
             }
         }),
         Sem::PeacefulMomentUnit { unit_id, is_heal } => Some(if is_heal {
@@ -1702,8 +1885,12 @@ pub(crate) fn describe_choice_resolution(
         }
         Sem::CardTarget { card_id, kind } => match kind {
             ChoiceCardTargetKind::Boost => Some(format!("Boost {}", card_id)),
-            ChoiceCardTargetKind::DiscardThenContinue => {
-                Some(format!("Discard {}", card_display_name(&card_id)))
+            ChoiceCardTargetKind::DiscardThenContinue { destination } => {
+                let verb = match destination {
+                    HandCardDestination::Discard => "Discard",
+                    HandCardDestination::Removed => "Throw away",
+                };
+                Some(format!("{verb} {}", card_display_name(&card_id)))
             }
             ChoiceCardTargetKind::ShapeshiftTransform => Some(format!("Transform {}", card_id)),
             ChoiceCardTargetKind::DiscardForCrystal => Some(format!("Discard {}", card_id)),
@@ -1739,7 +1926,7 @@ pub(crate) fn describe_choice_resolution(
         },
         Sem::ManaColorOption { color, kind } => Some(match kind {
             ChoiceManaColorKind::GainCrystal => format!("Gain {:?} crystal", color),
-            ChoiceManaColorKind::SacrificeCrystals => format!("Sacrifice {:?} crystals", color),
+            ChoiceManaColorKind::ManaRadianceColor => format!("Mana Radiance: {:?}", color),
             ChoiceManaColorKind::SpendBasicMana
             | ChoiceManaColorKind::PureMagicConsume => format!("Spend {:?} mana", color),
             ChoiceManaColorKind::BloodBasicMana(source) => format!(
@@ -1829,6 +2016,57 @@ pub(crate) fn describe_choice_resolution(
         }),
         Sem::EnemyAttackIndex { attack_index, .. } => {
             Some(format!("Target attack {}", attack_index + 1))
+        }
+        Sem::DodgeAndWeaveTarget {
+            target_id,
+            attack_index,
+            ..
+        } => {
+            let reduction = crate::effect_queue::dodge_and_weave::DODGE_AND_WEAVE_ATTACK_REDUCTION;
+            if state.pvp_combat.is_some() {
+                if target_id == crate::pvp::PVP_HERO_ATTACK_TARGET {
+                    Some(format!("Attack -{reduction}: Opponent Attack"))
+                } else {
+                    let name = state
+                        .pvp_combat
+                        .as_deref()
+                        .and_then(|pvp| {
+                            let (attacker_idx, _) = crate::pvp::pvp_attacker_and_blocker_idx(pvp);
+                            state.players.get(attacker_idx)
+                        })
+                        .and_then(|attacker| {
+                            attacker
+                                .units
+                                .iter()
+                                .find(|u| u.instance_id.as_str() == target_id.as_str())
+                        })
+                        .and_then(|unit| mk_data::units::get_unit(unit.unit_id.as_str()))
+                        .map(|def| def.name)
+                        .unwrap_or(target_id.as_str());
+                    Some(format!("Attack -{reduction}: {name}"))
+                }
+            } else {
+                let name = enemy_name_from_instance(&target_id, state);
+                let multi = state
+                    .combat
+                    .as_deref()
+                    .and_then(|combat| {
+                        combat
+                            .enemies
+                            .iter()
+                            .find(|e| e.instance_id.as_str() == target_id.as_str())
+                    })
+                    .and_then(crate::combat_resolution::enemy_definition)
+                    .is_some_and(|def| mk_data::enemies::attack_count(def) > 1);
+                if multi {
+                    Some(format!(
+                        "Attack -{reduction}: {name} (attack {})",
+                        attack_index + 1
+                    ))
+                } else {
+                    Some(format!("Attack -{reduction}: {name}"))
+                }
+            }
         }
         Sem::PuppetMasterMode { is_keep } => Some(if is_keep {
             "Keep a defeated enemy token".to_string()

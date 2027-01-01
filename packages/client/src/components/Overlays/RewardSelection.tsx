@@ -29,6 +29,7 @@ import { TableQuestion } from "../TableQuestion";
 const PENDING_KIND_ARTIFACT_SELECTION = "artifact_selection";
 const PENDING_KIND_CRYSTAL_ROLL_COLOR = "crystal_roll_color";
 const DEFAULT_QUESTION = "Choose your reward";
+const DEFAULT_CARD_REWARD_NOTE = "It goes on top of your Deed deck.";
 const CRYSTAL_ROLL_NOTE = "You rolled gold, so the color is yours to name.";
 const CRYSTAL_CHOICE_NOTE =
   "Choose a crystal color. If you already have 3 of that color, you gain a mana token instead.";
@@ -38,15 +39,16 @@ interface CardReward {
   readonly action: LegalAction;
 }
 
-function CardRewardPicker({ question, rewards, onTake }: {
+function CardRewardPicker({ question, note, rewards, onTake }: {
   readonly question: string;
+  readonly note?: string;
   readonly rewards: readonly CardReward[];
   readonly onTake: (action: LegalAction) => void;
 }) {
   return (
     <PiecePicker
       question={question}
-      note="It goes on top of your Deed deck."
+      note={note ?? DEFAULT_CARD_REWARD_NOTE}
       groups={[{
         id: PIECE_CARD,
         pieces: rewards.map(({ cardId, action }, index) => ({
@@ -72,7 +74,18 @@ export function RewardSelection() {
   if (pending.kind === PENDING_KIND_ARTIFACT_SELECTION) {
     const artifacts = extractArtifactSelectionOptions(legalActions);
     if (artifacts.length === 0) return null;
-    return <CardRewardPicker question={question} rewards={artifacts} onTake={sendAction} />;
+    const artifactNote =
+      pending.keepCount != null && pending.keepCount > 1
+        ? `Choose ${pending.keepCount} of ${artifacts.length} — each goes on top of your Deed deck.`
+        : DEFAULT_CARD_REWARD_NOTE;
+    return (
+      <CardRewardPicker
+        question={question}
+        note={artifactNote}
+        rewards={artifacts}
+        onTake={sendAction}
+      />
+    );
   }
 
   if (

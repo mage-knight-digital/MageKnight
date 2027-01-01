@@ -550,6 +550,54 @@ describe("HealingAllocationOverlay lifecycle with GameProvider", () => {
     }
   });
 
+  it("allocates pool healing points to hero wounds in pool-only mode and dispatches SpendHealingOnHero", () => {
+    const onClose = mock(() => {});
+    const heroPoolAction: LegalAction = "SpendHealingOnHero";
+    const unitPoolAction: LegalAction = { SpendHealingOnUnit: { unit_instance_id: "u_poison" } };
+
+    const initialSnapshot: WireSnapshot = {
+      epoch: 12,
+      state: makeMonasteryState({
+        isBurned: true,
+        isConquered: false,
+        healingPoints: 1,
+        influencePoints: 0,
+        unitWoundCount: 1,
+        heroWounds: 1,
+      }),
+      legalActions: [heroPoolAction, unitPoolAction],
+    };
+
+    const { harness, sentActions, flushOne } = mountHealingWithFakeSocket({
+      initialSnapshot,
+      onClose,
+      onServerAction: (_action, current) => ({
+        epoch: current.epoch + 1,
+        state: makeMonasteryState({
+          isBurned: true,
+          isConquered: false,
+          healingPoints: 0,
+          influencePoints: 0,
+          unitWoundCount: 1,
+          heroWounds: 0,
+        }),
+        legalActions: [],
+      }),
+    });
+
+    try {
+      flushOne();
+      clickPlusFor(harness.dom, "1 Wound in your hand");
+      const confirm = harness.dom.query('[data-testid="confirm-healing-btn"]') as HTMLButtonElement;
+      expect(confirm.disabled).toBe(false);
+      act(() => confirm.click());
+      expect(sentActions).toEqual([{ action: heroPoolAction, epoch: 12 }]);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      harness.dispose();
+    }
+  });
+
   it("enables site healing and dispatches InteractSite at X-space (-7) when IgnoreReputation makes it legal", () => {
     const onClose = mock(() => {});
     const healHero: LegalAction = { InteractSite: { healing: 1 } };

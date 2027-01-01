@@ -10,7 +10,7 @@
 
 use mk_types::enums::{ALL_BASIC_MANA_COLORS, UnitState};
 use mk_types::events::GameEvent;
-use mk_types::ids::{CardId, UnitInstanceId};
+use mk_types::ids::UnitInstanceId;
 use mk_types::legal_action::{HigherLevelDraftAction, LegalAction};
 use mk_types::pending::{ActivePending, PendingHigherLevelDraft};
 use mk_types::state::{GameState, PlayerUnit};
@@ -29,21 +29,6 @@ pub fn can_finish_draft(draft: &PendingHigherLevelDraft) -> bool {
     draft.free_aas_remaining == 0 || draft.drawn_aas.is_empty()
 }
 
-/// Ensure the Artifact deck is populated and shuffled once before drawing.
-/// Matches `liberation.rs`'s lazy-initialization invariant so Level-1 games
-/// never touch the RNG or populate the unused deck.
-fn ensure_artifact_deck_initialized(state: &mut GameState) {
-    if !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty() {
-        state.decks.artifact_deck = mk_data::cards::ARTIFACT_IDS
-            .iter()
-            .copied()
-            .map(CardId::from)
-            .collect();
-        state.rng.shuffle(&mut state.decks.artifact_deck);
-    }
-    state.decks.artifact_deck_initialized = true;
-}
-
 /// Deal the personal Higher-Level Start drafting pool and install
 /// `ActivePending::HigherLevelDraft` for `player_idx`.
 pub fn begin_higher_level_draft(state: &mut GameState, player_idx: usize) {
@@ -51,7 +36,7 @@ pub fn begin_higher_level_draft(state: &mut GameState, player_idx: usize) {
         .scenario_config
         .starting_level
         .clamp(1, mk_data::levels::MAX_LEVEL);
-    ensure_artifact_deck_initialized(state);
+    crate::setup::ensure_artifact_deck_initialized(state);
 
     let aa_count = if state.scenario_config.advanced_actions_available {
         (level + 2) as usize

@@ -15,10 +15,10 @@ use crate::commerce;
 use crate::select_enemy::select_enemy_has_target;
 use crate::unit_eligibility::{has_allowed_ready_unit_target, has_allowed_wounded_unit};
 
-/// Enumerate actions to spend accumulated healing points on wounded units.
+/// Enumerate actions to spend accumulated healing points on hand wounds or wounded units.
 ///
 /// Allowed at any point during a turn outside combat (including while Resting).
-/// Cost per wound is equal to the unit's level (1-4).
+/// Cost is 1 HP per hero Wound and `unit.level` HP (1-4) per unit wound.
 pub(super) fn enumerate_healing_pool_actions(
     state: &GameState,
     player_idx: usize,
@@ -31,6 +31,10 @@ pub(super) fn enumerate_healing_pool_actions(
     let player = &state.players[player_idx];
     if player.healing_points == 0 {
         return;
+    }
+
+    if player.hand.iter().any(|c| c.as_str() == CARD_WOUND) {
+        actions.push(LegalAction::SpendHealingOnHero);
     }
 
     for unit in &player.units {
@@ -95,8 +99,8 @@ pub(super) fn enumerate_unit_actions(
         site.and_then(|s| s.city_color)
     };
 
-    // Command limit check (normal slots + Bonds of Loyalty slot)
-    let slots = commerce::recruit_slot_availability(player);
+    // Command limit check (normal slots + Bonds of Loyalty slot + unattached play_area Banner of Command)
+    let slots = commerce::recruit_slot_availability_with_play_area_banner(player);
     if !slots.has_normal_slot && !slots.has_bonds_slot {
         return;
     }
@@ -143,7 +147,7 @@ pub(super) fn enumerate_unit_actions(
                 continue;
             }
 
-            let total_cost = commerce::compute_camp_or_site_recruit_cost(
+            let cost_options = commerce::compute_camp_or_site_recruit_cost_options(
                 state,
                 player_idx,
                 site,
@@ -153,17 +157,20 @@ pub(super) fn enumerate_unit_actions(
                 use_bonds_of_loyalty,
             );
 
-            // Check player can afford (using effective influence which includes blanket bonus)
-            if effective_influence < total_cost {
-                continue;
-            }
+            for option in cost_options {
+                // Check player can afford (using effective influence which includes blanket bonus)
+                if effective_influence < option.influence_cost {
+                    continue;
+                }
 
-            actions.push(LegalAction::RecruitUnit {
-                unit_id: unit_id.clone(),
-                offer_index: offer_idx,
-                influence_cost: total_cost,
-                use_bonds_of_loyalty,
-            });
+                actions.push(LegalAction::RecruitUnit {
+                    unit_id: unit_id.clone(),
+                    offer_index: offer_idx,
+                    influence_cost: option.influence_cost,
+                    use_bonds_of_loyalty,
+                    discount_reputation_penalty: option.reputation_penalty,
+                });
+            }
         }
     }
 }
@@ -269,34 +276,25 @@ pub(crate) fn ability_is_playable_in_combat(
     })
 }
 
-/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+/// Whether `attack_type` is blocked by fortification in PvE `CombatPhase::RangedSiege`.
 ///
 /// Reuses `eligible_attack_targets` (backed by `combat_resolution::enemy_fortification`) so
-/// unit Ranged abilities stay in parity with `is_wall_fortified`, `RuleOverride::IgnoreFortification`,
-/// `Unfortified` enemies, provoked rampagers, `Expose`, `AddSiegeToAttacks`, and declared targets.
-fn ranged_attack_blocked_by_fortification(
+/// unit Ranged abilities and resolved Bow choices stay in parity with `is_wall_fortified`,
+/// `RuleOverride::IgnoreFortification`, `Unfortified` enemies, provoked rampagers, `Expose`,
+/// and declared targets.
+pub(super) fn attack_type_blocked_in_rangedsiege(
     state: &GameState,
     player_idx: usize,
     combat: &CombatState,
+    attack_type: CombatType,
 ) -> bool {
     if combat.phase != CombatPhase::RangedSiege {
         return false;
     }
     let player_id = &state.players[player_idx].id;
-    let has_add_siege = crate::modifiers::modifiers_for(
-        &state.active_modifiers,
-        crate::modifiers::ModifierTarget::Player(player_id),
-    )
-    .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks));
-
-    let effective_type = if has_add_siege {
-        CombatType::Siege
-    } else {
-        CombatType::Ranged
-    };
     let eligible = super::combat::eligible_attack_targets(
         combat,
-        effective_type,
+        attack_type,
         &state.active_modifiers,
         Some(player_id.as_str()),
     );
@@ -308,6 +306,20 @@ fn ranged_attack_blocked_by_fortification(
         return !declared.iter().all(|target| eligible.contains(target));
     }
     eligible.is_empty()
+}
+
+/// Whether `UnitAbility::RangedAttack` is blocked by fortification in `CombatPhase::RangedSiege`.
+fn ranged_attack_blocked_by_fortification(
+    state: &GameState,
+    player_idx: usize,
+    combat: &CombatState,
+) -> bool {
+    let effective_type = if crate::combat::has_ranged_to_siege_modifier(state, player_idx) {
+        CombatType::Siege
+    } else {
+        CombatType::Ranged
+    };
+    attack_type_blocked_in_rangedsiege(state, player_idx, combat, effective_type)
 }
 
 /// `ability_is_playable_in_combat` with a caller-supplied mana affordability check.

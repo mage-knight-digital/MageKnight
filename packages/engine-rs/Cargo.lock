@@ -948,6 +948,7 @@ dependencies = [
 name = "mk-data"
 version = "0.1.0"
 dependencies = [
+ "arrayvec",
  "mk-types",
  "serde",
  "serde_json",

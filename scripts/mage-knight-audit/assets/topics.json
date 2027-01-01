@@ -1,0 +1,42 @@
+{
+  "conservation": {
+    "question": "When a hand contains duplicate cards, does undo restore their exact positions and leave the same choices available?",
+    "spec": "docs/rules/rulebook.md, Playing Cards and Movement. packages/engine-rs/AGENTS.md, undo contract.",
+    "method": "Compare the ordered hand, deck, play area, discard and RNG. Compare the full state after undo except the monotonic epoch. Use the legal representative of identical copies. Extend the bundled test to other reversible actions."
+  },
+  "nested-choice": {
+    "question": "Can a nested payment or discard resume the remaining effects twice or skip one when only one option remains?",
+    "spec": "Read the exact card entry in docs/reference and the continuation contract in packages/engine-rs/AGENTS.md.",
+    "method": "Compare a forced choice and an explicit equivalent choice. Cross one and two valid payments with a second queued effect. Count costs, grants and the actions available at each pause."
+  },
+  "combat-order": {
+    "question": "Does swapping two independently assigned enemy attacks change Wounds or consumed unit resistance?",
+    "spec": "docs/rules/rulebook.md, Assign Damage and enemy abilities. Check docs/reference/enemy-abilities.md for exceptions.",
+    "method": "Start with two attacks, no knockout, no on-hit triggers and two different units. Reverse the order. Introduce poison, then paralysis, separately. Derive an explicit expected result when ordering matters."
+  },
+  "mana": {
+    "question": "Does a failed or interrupted payment leave a die, token or crystal spent twice?",
+    "spec": "docs/rules/rulebook.md, mana use. Check the selected card's costs and timing in docs/reference.",
+    "method": "Contrast exact color, legal Gold and a disallowed substitute. Track source ownership, pending payments and reroll count through success, rejection and legal undo. Account for genuine draws and mandatory spends."
+  },
+  "multiplayer": {
+    "question": "Can an interrupted cooperative assault hand the next decision or a once-per-turn effect to the wrong seat?",
+    "spec": "docs/rules/rulebook.md, Cooperative City Assaults. Distinguish the owner, active player and interactive responder.",
+    "method": "Use two seats and a continuation. Check the legal menu for every seat before, during and after the interruption. Repeat with initiative reversed. Treat dummy and Volkare turns separately."
+  },
+  "progression": {
+    "question": "When a single turn crosses several Fame thresholds, does each promotion grant exactly its entitlement once?",
+    "spec": "docs/rules/rulebook.md, End of Turn and Level Up. Read the scenario exceptions.",
+    "method": "Compare one award and two smaller awards with the same total and no per-award bonuses. Derive levels, skill picks, Command, draw-up and post-turn scoring independently."
+  },
+  "information": {
+    "question": "Can changing a face-down card alter a legal choice or visible observation before its reveal?",
+    "spec": "Read the hidden-zone rules and engine undo contract. Include explicit look-ahead exceptions.",
+    "method": "Swap two hidden cards in paired diagnostic snapshots. Compare visible projections and legal actions, then prove that a real reveal diverges and checkpoints. Confirm reachability using checked play."
+  },
+  "scoring": {
+    "question": "Are city and achievement points still correct at a tie, at the final turn boundary and after a last-player capture?",
+    "spec": "docs/rules/rulebook.md, the selected scenario victory and achievement rules.",
+    "method": "Hand-score a small legal position, then add one independently priced item. Compare each component, live total, terminal total and outcome. Check two-player tie handling separately."
+  }
+}

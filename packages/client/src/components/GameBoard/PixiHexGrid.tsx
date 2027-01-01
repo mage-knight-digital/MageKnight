@@ -27,12 +27,18 @@ import { useIsMyTurn } from "../../hooks/useIsMyTurn";
 import { useGameIntro } from "../../contexts/GameIntroContext";
 import { useAnimationDispatcher } from "../../contexts/AnimationDispatcherContext";
 import { useCinematic } from "../../contexts/CinematicContext";
-import { useIsOverlayActive } from "../../contexts/OverlayContext";
+import { useIsOverlayActive, useOptionalBoardHoverSuppression } from "../../contexts/OverlayContext";
 import { useDebugDisplay } from "../../contexts/DebugDisplayContext";
 import { usePixiApp } from "../../contexts/PixiAppContext";
 import { useHexHover } from "../../hooks/useHexHover";
 import { HexTooltip } from "../HexTooltip";
 import { classifyMoveRisk } from "./moveRiskPreview";
+import {
+  classifyBoardPointerTarget,
+  shouldBlockBoardHover,
+  shouldDismissHexTooltipOnBlock,
+  type BoardPointerSurface,
+} from "./hexHoverGuard";
 import { SitePanel } from "../SitePanel";
 import { resolveMegapolisAnchorHex } from "../SitePanel/sitePresentation";
 import {
@@ -58,8 +64,16 @@ import { usePixiAppLifecycle } from "./hooks/usePixiAppLifecycle";
 import { usePixiDomInput } from "./hooks/usePixiDomInput";
 import { useGameBoardRenderer } from "./hooks/useGameBoardRenderer";
 import { adjustCameraForBottomClearance, syncCameraOnResize } from "./hooks/boardCameraFraming";
-import { applyCamera } from "./pixi/camera";
+import { clampCameraCenter, applyCamera } from "./pixi/camera";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
+import { CAMERA_MAX_ZOOM } from "./pixi/types";
 import { getPlayedCardTrayTopY } from "../Hand/playedCards";
+import {
+  COMBAT_BOARD_HIDE_DELAY_MS,
+  didArriveViaUndo,
+  resolveCombatFocusHex,
+} from "../Combat/combatTransitions";
 import type { WorldLayers } from "./pixi/types";
 import { AnimationManager } from "./pixi/animations";
 import { ParticleManager } from "./pixi/particles";
@@ -89,6 +103,10 @@ export interface PixiHexGridProps {
   onOpenOffer?: (pane: OfferPane) => void;
   /** Callback when user wants to open the healing allocation overlay */
   onOpenHealing?: () => void;
+  /** Fires once after Pixi initializes and the initial map finishes loading. */
+  onBoardReady?: () => void;
+  /** Hide the internal loading label while an opaque launch curtain covers the viewport. */
+  suppressLoadingOverlay?: boolean;
 }
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
@@ -118,6 +136,7 @@ function getDomTimeOfDayServerSnapshot(): string | null {
 interface HexTooltipBridge {
   enter: (coord: HexCoord, screenPos: { x: number; y: number }, screenHexRadius: number) => void;
   leave: () => void;
+  dismiss: () => void;
 }
 
 interface HexTooltipControllerProps {
@@ -168,17 +187,19 @@ const HexTooltipController = memo(function HexTooltipController({
     handleHexMouseLeave,
     handleTooltipMouseEnter,
     handleTooltipMouseLeave,
+    dismissTooltip,
   } = useHexHover({ delay: TOOLTIP_DEFAULT_DELAY_MS, getDelay: getHoverDelay });
 
   useEffect(() => {
     bridgeRef.current = {
       enter: handleHexMouseEnter,
       leave: handleHexMouseLeave,
+      dismiss: dismissTooltip,
     };
     return () => {
       bridgeRef.current = null;
     };
-  }, [bridgeRef, handleHexMouseEnter, handleHexMouseLeave]);
+  }, [bridgeRef, handleHexMouseEnter, handleHexMouseLeave, dismissTooltip]);
 
   const rawTooltipHex =
     tooltipHoveredHex && state ? state.map.hexes[hexKey(tooltipHoveredHex)] ?? null : null;
@@ -224,6 +245,8 @@ const HexTooltipController = memo(function HexTooltipController({
 export const PixiHexGrid = memo(function PixiHexGrid({
   onOpenOffer,
   onOpenHealing,
+  onBoardReady,
+  suppressLoadingOverlay = false,
 }: PixiHexGridProps = {}) {
   // Refs for PixiJS objects
   const containerRef = useRef<HTMLDivElement>(null);
@@ -259,13 +282,14 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   }, []);
 
   // Game state hooks
-  const { state, sendAction, myPlayerId, legalActions, epoch } = useGame();
+  const { state, sendAction, myPlayerId, legalActions, epoch, events, lastEvents } = useGame();
   const player = useMyPlayer();
   const isMyTurn = useIsMyTurn();
   const { startIntro, isIntroComplete, phase: introPhase } = useGameIntro();
   const { emit: emitAnimationEvent } = useAnimationDispatcher();
   const { playCinematic, isInCinematic } = useCinematic();
   const isOverlayActive = useIsOverlayActive();
+  const boardHoverSuppression = useOptionalBoardHoverSuppression();
   const { settings: debugDisplaySettings } = useDebugDisplay();
   const { setApp, setOverlayLayer } = usePixiApp();
 
@@ -281,8 +305,16 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     heroPosition: null,
   });
 
+  const preCombatCameraRef = useRef<{
+    readonly centerX: number;
+    readonly centerY: number;
+    readonly zoom: number;
+  } | null>(null);
+  const prevInCombatRef = useRef(false);
+
   const handlePixiResize = useCallback(
     (width: number, height: number) => {
+      preCombatCameraRef.current = null;
       syncCameraOnResize(cameraRef.current, width, height);
       const app = appRef.current;
       const world = worldRef.current;
@@ -316,12 +348,25 @@ export const PixiHexGrid = memo(function PixiHexGrid({
 
   const handlePointerDownWithTooltipDismiss = useCallback(
     (event: Parameters<typeof handlePointerDown>[0]) => {
+      if (!bottomClearanceStateRef.current.inCombat && (event.button === 1 || event.button === 2)) {
+        preCombatCameraRef.current = null;
+      }
       handlePointerDown(event);
       if (event.button === 1 || event.button === 2) {
-        tooltipBridgeRef.current?.leave();
+        tooltipBridgeRef.current?.dismiss();
       }
     },
     [handlePointerDown]
+  );
+
+  const handleWheelCancelRestore = useCallback(
+    (event: WheelEvent) => {
+      if (!bottomClearanceStateRef.current.inCombat) {
+        preCombatCameraRef.current = null;
+      }
+      handleWheel(event);
+    },
+    [handleWheel]
   );
 
   const isInitialized = usePixiAppLifecycle({
@@ -525,7 +570,7 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   usePixiDomInput({
     isInitialized,
     containerRef,
-    handleWheel,
+    handleWheel: handleWheelCancelRestore,
     handleKeyDown: handleGameKeyDown,
     handleKeyUp,
   });
@@ -646,50 +691,122 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     isInteractionBlocked: isOverlayActive || inCombat,
   });
 
+  // Board <-> Combat gentle camera push onto the engaged hex (clash burst) & restore.
+  const hideBoardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isUndoTransition = didArriveViaUndo(lastEvents ?? events);
+  const combatFocusHex = inCombat
+    ? (resolveCombatFocusHex(state?.map, playerPosition, combat) ?? playerPosition ?? null)
+    : null;
+
+  useEffect(() => {
+    const wasInCombat = prevInCombatRef.current;
+    prevInCombatRef.current = inCombat;
+    if (!isInitialized || !cameraReadyRef.current || wasInCombat === inCombat) return;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
+    const camera = cameraRef.current;
+    if (!inCombat) {
+      if (preCombatCameraRef.current) {
+        const saved = preCombatCameraRef.current;
+        preCombatCameraRef.current = null;
+        camera.targetZoom = saved.zoom;
+        camera.targetCenter.x = saved.centerX;
+        camera.targetCenter.y = saved.centerY;
+        if (isUndoTransition || prefersReducedMotion() || isSoftwareWebGLRenderer()) {
+          camera.zoom = saved.zoom;
+          camera.center.x = saved.centerX;
+          camera.center.y = saved.centerY;
+        }
+        clampCameraCenter(camera);
+      }
+      return;
+    }
+
+    const skipPlunge =
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      isUndoTransition;
+    if (skipPlunge) {
+      preCombatCameraRef.current = null;
+      return;
+    }
+
+    preCombatCameraRef.current = {
+      centerX: camera.center.x,
+      centerY: camera.center.y,
+      zoom: camera.zoom,
+    };
+    const targetZoom = Math.min(CAMERA_MAX_ZOOM, Math.max(camera.zoom * 1.35, 1.32));
+    camera.targetZoom = targetZoom;
+    if (combatFocusHex) {
+      const focusPx = hexToPixel(combatFocusHex);
+      camera.targetCenter.x = focusPx.x;
+      camera.targetCenter.y = focusPx.y;
+      const particleManager = particleManagerRef.current;
+      const layers = layersRef.current;
+      if (particleManager && layers) {
+        particleManager.conquestBurst(layers.particles, focusPx);
+        particleManager.magicSparkles(layers.particles, focusPx);
+      }
+    }
+    clampCameraCenter(camera);
+  }, [isInitialized, inCombat, combatFocusHex, isUndoTransition, cameraRef, cameraReadyRef]);
+
   useEffect(() => {
     if (!isInitialized) return;
     const world = worldRef.current;
     const background = backgroundRef.current;
+    if (hideBoardTimerRef.current !== null) {
+      clearTimeout(hideBoardTimerRef.current);
+      hideBoardTimerRef.current = null;
+    }
 
-    if (world) {
-      // Only toggle if intro is complete (world starts hidden during intro)
-      if (isIntroComplete) {
-        world.visible = !inCombat;
+    if (!inCombat) {
+      if (world && isIntroComplete) {
+        world.visible = true;
       }
+      if (background) {
+        background.getContainer().visible = true;
+      }
+      return;
     }
-    if (background) {
-      background.getContainer().visible = !inCombat;
+
+    // Keep the live map visible during the gentle plunge until the battleground vignette covers it.
+    if (
+      prefersReducedMotion() ||
+      isSoftwareWebGLRenderer() ||
+      !isIntroComplete ||
+      isUndoTransition
+    ) {
+      if (world && isIntroComplete) world.visible = false;
+      if (background) background.getContainer().visible = false;
+      return;
     }
-  }, [isInitialized, inCombat, isIntroComplete]);
+
+    hideBoardTimerRef.current = setTimeout(() => {
+      hideBoardTimerRef.current = null;
+      if (worldRef.current) worldRef.current.visible = false;
+      if (backgroundRef.current) backgroundRef.current.getContainer().visible = false;
+    }, COMBAT_BOARD_HIDE_DELAY_MS);
+
+    return () => {
+      if (hideBoardTimerRef.current !== null) {
+        clearTimeout(hideBoardTimerRef.current);
+        hideBoardTimerRef.current = null;
+      }
+    };
+  }, [isInitialized, inCombat, isIntroComplete, isUndoTransition]);
 
   /**
    * Handle tooltip hover events from hex overlays.
-   * Disabled when an overlay is active or while drag-panning the map.
+   * Disabled when an overlay is active, while drag-panning the map,
+   * while a hand card is hovered, or when a DOM UI surface sits above the canvas.
    */
   const isOverlayActiveRef = useRef(isOverlayActive);
-  useEffect(() => {
-    isOverlayActiveRef.current = isOverlayActive;
-    if (isOverlayActive) {
-      tooltipBridgeRef.current?.leave();
-    }
-  }, [isOverlayActive]);
-
-  const handleHexHoverWithPos = useCallback(
-    (event: HexHoverEvent | null) => {
-      if (isOverlayActiveRef.current || isDraggingRef.current) {
-        tooltipBridgeRef.current?.leave();
-        return;
-      }
-
-      if (event) {
-        tooltipBridgeRef.current?.enter(event.coord, event.screenPos, event.screenHexRadius);
-      } else {
-        tooltipBridgeRef.current?.leave();
-      }
-    },
-    [isDraggingRef]
-  );
-
+  const pointerSurfaceRef = useRef<BoardPointerSurface>("canvas");
+  const rawHoveredHexEventRef = useRef<HexHoverEvent | null>(null);
 
   // Interactive layer updates
   const mapHexes = state?.map.hexes ?? null;
@@ -708,6 +825,13 @@ export const PixiHexGrid = memo(function PixiHexGrid({
     reachableHexes,
     isNight,
   });
+
+  const boardReadyFiredRef = useRef(false);
+  useEffect(() => {
+    if (!isInitialized || isLoading || boardReadyFiredRef.current) return;
+    boardReadyFiredRef.current = true;
+    onBoardReady?.();
+  }, [isInitialized, isLoading, onBoardReady]);
 
   useEffect(() => {
     introStatusRef.current = { phase: introPhase, isIntroComplete, isBoardLoading: isLoading };
@@ -731,36 +855,145 @@ export const PixiHexGrid = memo(function PixiHexGrid({
   const hoveredHexRef = useRef<HexCoord | null>(null);
   const prevHoveredHexRef = useRef<HexCoord | null>(null);
 
+  const getBoardHoverBlockState = useCallback(
+    () => ({
+      isOverlayActive: isOverlayActiveRef.current,
+      isDragging: isDraggingRef.current,
+      pointerSurface: pointerSurfaceRef.current,
+      isExternalSuppressed: Boolean(boardHoverSuppression?.isSuppressed()),
+    }),
+    [isDraggingRef, boardHoverSuppression],
+  );
+
+  const applyHexHoverVisual = useCallback((nextHex: HexCoord | null) => {
+    const prevHex = hoveredHexRef.current;
+    const prevKey = prevHex ? hexKey(prevHex) : null;
+    const nextKey = nextHex ? hexKey(nextHex) : null;
+    if (prevKey === nextKey) return;
+
+    hoveredHexRef.current = nextHex;
+    const {
+      isInitialized: ready,
+      isIntroComplete: introDone,
+      playerPosition: heroPos,
+      validMoveTargets: moves,
+      reachableHexes: reachable,
+      isNight: night,
+    } = hoverRenderStateRef.current;
+    const layers = layersRef.current;
+    if (!ready || !introDone || !layers) return;
+
+    updateHexOverlayHover(layers, prevHoveredHexRef.current, nextHex);
+    prevHoveredHexRef.current = nextHex;
+    const { path, isTerminal } = computeHexPathPreview(nextHex, heroPos, moves, reachable);
+    renderPathPreview(layers, path, isTerminal, night);
+  }, []);
+
+  const syncBlockedHoverState = useCallback(() => {
+    const blockState = getBoardHoverBlockState();
+    if (shouldBlockBoardHover(blockState)) {
+      applyHexHoverVisual(null);
+      if (shouldDismissHexTooltipOnBlock(blockState)) {
+        tooltipBridgeRef.current?.dismiss();
+      }
+      return;
+    }
+
+    const pending = rawHoveredHexEventRef.current;
+    if (!pending) return;
+    if (!boardSnapshotRef.current.mapHexes?.[hexKey(pending.coord)]) return;
+
+    let { screenPos, screenHexRadius } = pending;
+    const world = worldRef.current;
+    if (world && !world.destroyed) {
+      const hexWorldPos = hexToPixel(pending.coord);
+      const globalPos = world.toGlobal(hexWorldPos);
+      const globalEdgePos = world.toGlobal({
+        x: hexWorldPos.x + (HEX_SIZE * Math.sqrt(3)) / 2,
+        y: hexWorldPos.y,
+      });
+      screenPos = { x: globalPos.x, y: globalPos.y };
+      screenHexRadius = globalEdgePos.x - globalPos.x;
+    }
+
+    applyHexHoverVisual(pending.coord);
+    tooltipBridgeRef.current?.enter(pending.coord, screenPos, screenHexRadius);
+  }, [getBoardHoverBlockState, applyHexHoverVisual]);
+
+  useEffect(() => {
+    isOverlayActiveRef.current = isOverlayActive;
+    syncBlockedHoverState();
+  }, [isOverlayActive, syncBlockedHoverState]);
+
+  useEffect(() => {
+    if (!boardHoverSuppression) return;
+    return boardHoverSuppression.subscribe(() => {
+      syncBlockedHoverState();
+    });
+  }, [boardHoverSuppression, syncBlockedHoverState]);
+
+  useEffect(() => {
+    if (!isInitialized) return;
+    const handleDocumentPointerMove = (event: PointerEvent) => {
+      const nextSurface = classifyBoardPointerTarget(event.target, appRef.current?.canvas);
+      if (nextSurface === pointerSurfaceRef.current) return;
+      pointerSurfaceRef.current = nextSurface;
+      syncBlockedHoverState();
+    };
+    document.addEventListener("pointermove", handleDocumentPointerMove, { passive: true });
+    return () => {
+      document.removeEventListener("pointermove", handleDocumentPointerMove);
+    };
+  }, [isInitialized, syncBlockedHoverState]);
+
+  const handleHexHoverWithPos = useCallback(
+    (event: HexHoverEvent | null) => {
+      if (!event) {
+        rawHoveredHexEventRef.current = null;
+        tooltipBridgeRef.current?.leave();
+        return;
+      }
+
+      if (event.nativeTarget !== undefined) {
+        pointerSurfaceRef.current = classifyBoardPointerTarget(
+          event.nativeTarget,
+          appRef.current?.canvas,
+        );
+      }
+      rawHoveredHexEventRef.current = event;
+
+      const blockState = getBoardHoverBlockState();
+      if (shouldBlockBoardHover(blockState)) {
+        if (shouldDismissHexTooltipOnBlock(blockState)) {
+          tooltipBridgeRef.current?.dismiss();
+        }
+        return;
+      }
+
+      tooltipBridgeRef.current?.enter(event.coord, event.screenPos, event.screenHexRadius);
+    },
+    [getBoardHoverBlockState],
+  );
+
   /**
    * Imperative Pixi hex hover + path preview handler: updates hover highlight and
    * route preview directly on the canvas with ZERO React state updates or re-renders.
    */
   const handleHexHoverImperative = useCallback(
-    (nextHex: HexCoord | null) => {
-      if (isDraggingRef.current && nextHex !== null) return;
-      const prevHex = hoveredHexRef.current;
-      const prevKey = prevHex ? hexKey(prevHex) : null;
-      const nextKey = nextHex ? hexKey(nextHex) : null;
-      if (prevKey === nextKey) return;
-
-      hoveredHexRef.current = nextHex;
-      const {
-        isInitialized: ready,
-        isIntroComplete: introDone,
-        playerPosition: heroPos,
-        validMoveTargets: moves,
-        reachableHexes: reachable,
-        isNight: night,
-      } = hoverRenderStateRef.current;
-      const layers = layersRef.current;
-      if (!ready || !introDone || !layers) return;
-
-      updateHexOverlayHover(layers, prevHoveredHexRef.current, nextHex);
-      prevHoveredHexRef.current = nextHex;
-      const { path, isTerminal } = computeHexPathPreview(nextHex, heroPos, moves, reachable);
-      renderPathPreview(layers, path, isTerminal, night);
+    (nextHex: HexCoord | null, nativeTarget?: EventTarget | null) => {
+      if (nextHex !== null && nativeTarget !== undefined) {
+        pointerSurfaceRef.current = classifyBoardPointerTarget(
+          nativeTarget,
+          appRef.current?.canvas,
+        );
+      }
+      if (nextHex !== null && shouldBlockBoardHover(getBoardHoverBlockState())) {
+        applyHexHoverVisual(null);
+        return;
+      }
+      applyHexHoverVisual(nextHex);
     },
-    [isDraggingRef]
+    [getBoardHoverBlockState, applyHexHoverVisual],
   );
 
   // Heavy topology/legal-action layer rebuild (does NOT rerun on hex hover or tooltip changes)
@@ -932,9 +1165,10 @@ export const PixiHexGrid = memo(function PixiHexGrid({
         data-testid="pixi-hex-grid"
       />
 
-      {/* Loading overlay - shown while assets are loading */}
-      {isLoading && (
+      {/* Loading overlay - shown while assets are loading (suppressed under LaunchCurtain) */}
+      {isLoading && !suppressLoadingOverlay && (
         <div
+          data-testid="pixi-loading-overlay"
           style={{
             position: "absolute",
             top: 0,

@@ -204,13 +204,36 @@ pub fn ruins_reward_to_site_reward(reward: RuinsRewardType) -> SiteReward {
 }
 
 /// Get the combined SiteReward for an enemy ruins token.
+///
+/// Multiple `Artifact` entries are aggregated into one `SiteReward::Artifact { count }`
+/// so players reveal `count + 1` Artifacts together and keep any `count` in any order
+/// (rulebook End of Turn step 5b).
 pub fn get_enemy_token_reward(token: &EnemyRuinsToken) -> SiteReward {
-    if token.rewards.len() == 1 {
-        ruins_reward_to_site_reward(token.rewards[0])
-    } else {
-        SiteReward::Compound {
-            rewards: token.rewards.iter().map(|&r| ruins_reward_to_site_reward(r)).collect(),
+    let mut rewards = Vec::with_capacity(token.rewards.len());
+    let mut artifact_count: u32 = 0;
+    let mut artifact_slot: Option<usize> = None;
+
+    for &reward in token.rewards {
+        if reward == RuinsRewardType::Artifact {
+            artifact_count += 1;
+            if let Some(idx) = artifact_slot {
+                rewards[idx] = SiteReward::Artifact {
+                    count: artifact_count,
+                };
+            } else {
+                artifact_slot = Some(rewards.len());
+                rewards.push(SiteReward::Artifact {
+                    count: artifact_count,
+                });
+            }
+        } else {
+            rewards.push(ruins_reward_to_site_reward(reward));
         }
+    }
+
+    match <[SiteReward; 1]>::try_from(rewards) {
+        Ok([single]) => single,
+        Err(rewards) => SiteReward::Compound { rewards },
     }
 }
 
@@ -371,6 +394,78 @@ mod tests {
             }
             _ => panic!("Expected enemy token"),
         }
+    }
+
+    #[test]
+    fn enemy_token_reward_aggregates_two_artifacts_and_preserves_mixed_and_single() {
+        const RUINS_TWO_ARTIFACT: &str = "enemy_brown_red_artifact_artifact";
+        const RUINS_ARTIFACT_SPELL: &str = "enemy_green_grey_artifact_spell";
+        const RUINS_ARTIFACT_AA: &str = "enemy_green_red_artifact_unit";
+        const RUINS_SINGLE_ARTIFACT: &str = "enemy_grey_brown_artifact";
+        const SYNTHETIC_NON_ADJACENT: &str = "synthetic_artifact_spell_artifact";
+
+        match get_ruins_token(RUINS_TWO_ARTIFACT).unwrap() {
+            RuinsTokenDef::Enemy(e) => {
+                assert_eq!(get_enemy_token_reward(e), SiteReward::Artifact { count: 2 });
+            }
+            _ => panic!("Expected enemy token"),
+        }
+
+        match get_ruins_token(RUINS_SINGLE_ARTIFACT).unwrap() {
+            RuinsTokenDef::Enemy(e) => {
+                assert_eq!(get_enemy_token_reward(e), SiteReward::Artifact { count: 1 });
+            }
+            _ => panic!("Expected enemy token"),
+        }
+
+        match get_ruins_token(RUINS_ARTIFACT_SPELL).unwrap() {
+            RuinsTokenDef::Enemy(e) => {
+                assert_eq!(
+                    get_enemy_token_reward(e),
+                    SiteReward::Compound {
+                        rewards: vec![
+                            SiteReward::Artifact { count: 1 },
+                            SiteReward::Spell { count: 1 },
+                        ],
+                    }
+                );
+            }
+            _ => panic!("Expected enemy token"),
+        }
+
+        match get_ruins_token(RUINS_ARTIFACT_AA).unwrap() {
+            RuinsTokenDef::Enemy(e) => {
+                assert_eq!(
+                    get_enemy_token_reward(e),
+                    SiteReward::Compound {
+                        rewards: vec![
+                            SiteReward::Artifact { count: 1 },
+                            SiteReward::AdvancedAction { count: 1 },
+                        ],
+                    }
+                );
+            }
+            _ => panic!("Expected enemy token"),
+        }
+
+        let synthetic = EnemyRuinsToken {
+            token_id: SYNTHETIC_NON_ADJACENT,
+            enemy_colors: &[EnemyColor::Brown, EnemyColor::Red],
+            rewards: &[
+                RuinsRewardType::Artifact,
+                RuinsRewardType::Spell,
+                RuinsRewardType::Artifact,
+            ],
+        };
+        assert_eq!(
+            get_enemy_token_reward(&synthetic),
+            SiteReward::Compound {
+                rewards: vec![
+                    SiteReward::Artifact { count: 2 },
+                    SiteReward::Spell { count: 1 },
+                ],
+            }
+        );
     }
 
     #[test]

@@ -20,9 +20,11 @@ import { LazyDebugPanel } from "./DebugPanel/LazyDebugPanel";
 
 export interface GameShellProps {
   readonly onReturnToMenu?: () => void;
+  readonly onReady?: () => void;
+  readonly suppressLoadingOverlay?: boolean;
 }
 
-export function GameShell({ onReturnToMenu }: GameShellProps = {}) {
+export function GameShell({ onReturnToMenu, onReady, suppressLoadingOverlay }: GameShellProps = {}) {
   const [debugToggleHost, setDebugToggleHost] = useState<HTMLElement | null>(null);
   return (
     <TurnNotificationProvider>
@@ -33,7 +35,12 @@ export function GameShell({ onReturnToMenu }: GameShellProps = {}) {
               <DebugDisplayProvider>
                 <PixiAppProvider>
                   <CardInteractionProvider>
-                    <GameView onReturnToMenu={onReturnToMenu} debugToggleRef={setDebugToggleHost} />
+                    <GameView
+                      onReturnToMenu={onReturnToMenu}
+                      onReady={onReady}
+                      suppressLoadingOverlay={suppressLoadingOverlay}
+                      debugToggleRef={setDebugToggleHost}
+                    />
                     <LazyDebugPanel toggleHost={debugToggleHost} />
                   </CardInteractionProvider>
                 </PixiAppProvider>

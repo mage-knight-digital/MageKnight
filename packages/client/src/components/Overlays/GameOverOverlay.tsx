@@ -537,7 +537,7 @@ function GameOverScoreboard({
   return (
     <div
       ref={dialogRef}
-      className="game-over-overlay"
+      className="game-over-overlay wt-scrim-in"
       data-testid="game-over-overlay"
       role="dialog"
       aria-modal="true"
@@ -545,7 +545,7 @@ function GameOverScoreboard({
       tabIndex={-1}
       onKeyDown={handleDialogKeyDown}
     >
-      <div className="game-over-card">
+      <div className="game-over-card wt-modal-in">
         <header className="game-over-card__header">
           <img
             className="game-over-card__crest"

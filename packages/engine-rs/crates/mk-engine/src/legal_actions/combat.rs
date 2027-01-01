@@ -518,7 +518,7 @@ pub(super) fn enumerate_thugs_damage_payment(
 
 /// Enumerate UseBannerFear actions during Block phase.
 ///
-/// For each Ready unit with banner_of_fear attached (unused this round) ×
+/// For each Ready unit with banner_of_fear attached ×
 /// each non-defeated, non-cancelled enemy attack → emit UseBannerFear.
 pub(super) fn enumerate_banner_fear(
     state: &GameState,
@@ -534,7 +534,7 @@ pub(super) fn enumerate_banner_fear(
         for banner in player
             .attached_banners
             .iter()
-            .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
+            .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR)
             .filter(|b| {
                 player.units.iter().any(|u| {
                     u.instance_id == b.unit_instance_id
@@ -565,11 +565,11 @@ pub(super) fn enumerate_banner_fear(
 
     let player = &state.players[player_idx];
 
-    // Collect eligible units (Ready, unwounded, banner_of_fear attached, unused this round)
+    // Collect eligible units (Ready, unwounded, banner_of_fear attached; no once-per-round cap)
     let eligible_units: Vec<_> = player
         .attached_banners
         .iter()
-        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR && !b.is_used_this_round)
+        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR)
         .filter(|b| {
             combat_resolution::is_unit_allowed_in_combat(
                 combat,

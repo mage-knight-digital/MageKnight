@@ -6,7 +6,7 @@
  * left says who is choosing and lets anyone change their mind.
  */
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { HeroId, TeamId } from "@mage-knight/shared";
 import { TEAM_LABELS } from "@mage-knight/shared";
 import { HeroChoices, HeroIntro, SeatList } from "./HeroPicker";
@@ -25,6 +25,7 @@ interface MusterStepProps {
   readonly isLostLegionEnabled?: boolean;
   readonly isSubmitting?: boolean;
   readonly errorMessage?: string | null;
+  readonly stepDir?: "forward" | "back" | null;
   readonly onSelectSeat: (index: number) => void;
   readonly onAssignHero: (hero: HeroId) => void;
   readonly onClearSeat: (index: number) => void;
@@ -47,6 +48,7 @@ export function MusterStep({
   isLostLegionEnabled = true,
   isSubmitting = false,
   errorMessage = null,
+  stepDir = null,
   onSelectSeat,
   onAssignHero,
   onClearSeat,
@@ -66,6 +68,26 @@ export function MusterStep({
   const isShared = seats.length > 1;
   const hasLocalTeams = Boolean(teams && teams.length === seats.length && !isOnlineCreator);
   const canProceed = allSelected && (!hasLocalTeams || teamsBalanced);
+  const isCtaEnabled = canProceed && !isSubmitting;
+  const [ctaPopTrack, setCtaPopTrack] = useState<{
+    readonly wasEnabled: boolean;
+    readonly isPopping: boolean;
+  }>({ wasEnabled: isCtaEnabled, isPopping: false });
+  if (isCtaEnabled !== ctaPopTrack.wasEnabled) {
+    setCtaPopTrack({
+      wasEnabled: isCtaEnabled,
+      isPopping: !ctaPopTrack.wasEnabled && isCtaEnabled,
+    });
+  }
+  const isCtaJustEnabled = ctaPopTrack.isPopping;
+
+  useEffect(() => {
+    if (!isCtaJustEnabled) return;
+    const timer = window.setTimeout(() => {
+      setCtaPopTrack((prev) => (prev.isPopping ? { ...prev, isPopping: false } : prev));
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [isCtaJustEnabled]);
   const pointAway = useCallback(() => setPointedHeroId(null), [setPointedHeroId]);
   const clearFocusedHero = useCallback(() => setFocusedHeroId(null), [setFocusedHeroId]);
   const seatNote = useCallback(
@@ -128,6 +150,7 @@ export function MusterStep({
   return (
     <div
       className={`setup-beat setup-beat--enter setup-party ${isShared ? "setup-party--shared" : ""}`}
+      data-step-dir={stepDir ?? undefined}
     >
       {isShared && (
         <SeatList
@@ -198,8 +221,11 @@ export function MusterStep({
         <div className="setup-party__actions">
           <button
             type="button"
-            className="setup-button setup-button--primary"
-            disabled={!canProceed || isSubmitting}
+            className={`setup-button setup-button--primary${isCtaJustEnabled ? " is-just-enabled" : ""}`}
+            disabled={!isCtaEnabled}
+            onAnimationEnd={() =>
+              setCtaPopTrack((prev) => (prev.isPopping ? { ...prev, isPopping: false } : prev))
+            }
             onClick={onNext}
           >
             {isOnlineCreator ? (isSubmitting ? "Creating room" : "Create room") : "Review the muster"}

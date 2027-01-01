@@ -11,9 +11,11 @@ use mk_engine::{
 use mk_types::{
     effect::CardEffect,
     enums::{
-        BasicManaColor, CombatPhase, Hero, ManaColor, RoundPhase, TimeOfDay, UnitState,
+        BasicManaColor, CombatPhase, Hero, ManaColor, PvpCombatPhase, PvpSubPhase, RoundPhase,
+        TimeOfDay, UnitState,
     },
     events::GameEvent,
+    hex::HexCoord,
     ids::{
         CardId, CombatInstanceId, EnemyId, ModifierId, SkillId, SourceDieId, UnitId,
         UnitInstanceId,
@@ -26,15 +28,15 @@ use mk_types::{
     },
     state::{
         CombatEnemy, CombatState, GameState, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit,
-        SourceDie, StoredManaDie,
+        PvpCombatState, SourceDie, StoredManaDie,
     },
 };
 use mk_data::cards::{
     CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_ENERGY_FLOW, CARD_EXPOSE,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_MAGIC_TALENT, CARD_MANA_BOLT, CARD_MANA_CLAIM, CARD_MARCH,
     CARD_MIND_READ, CARD_MIST_FORM, CARD_OFFERING, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION,
-    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_TRAINING, CARD_UNDERGROUND_TRAVEL, CARD_WHIRLWIND,
-    CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING,
+    CARD_UNDERGROUND_TRAVEL, CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
@@ -1380,3 +1382,426 @@ fn card_boost_training_consistent_across_hand_removal() {
         }
     }
 }
+
+fn time_bending_modifier_source(state: &GameState) -> Option<&ModifierSource> {
+    state.active_modifiers.iter().rev().find_map(|m| {
+        matches!(
+            m.effect,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive
+            }
+        )
+        .then_some(&m.source)
+    })
+}
+
+fn select_magic_talent_time_bending(state: &mut GameState, undo: &mut UndoStack) {
+    apply_action(
+        state,
+        undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+        },
+    );
+    let powered_idx = match &state.players[0].pending.active {
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::MagicTalentSpellSelect { spell_entries },
+            ..
+        })) => spell_entries
+            .iter()
+            .position(|e| {
+                e.spell_id.as_str() == CARD_SPACE_BENDING && e.mode == EffectMode::Powered
+            })
+            .expect("Powered Space Bending (Time Bending) must be offered"),
+        other => panic!("Expected MagicTalentSpellSelect, got {other:?}"),
+    };
+    apply_action(
+        state,
+        undo,
+        LegalAction::ResolveChoice {
+            choice_index: powered_idx,
+        },
+    );
+}
+
+#[test]
+fn magic_talent_time_bending_sets_aside_magic_talent_and_returns_at_round_end() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Night;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+    state.source.dice.clear();
+    state.offers.spells = vec![CardId::from(CARD_SPACE_BENDING)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
+    state.players[0].hand = [CARD_MARCH, CARD_MAGIC_TALENT, CARD_SNOWSTORM]
+        .into_iter()
+        .map(CardId::from)
+        .collect();
+    state.players[0].deck.clear();
+    state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    give_token(&mut state, ManaColor::Blue);
+    give_token(&mut state, ManaColor::Black);
+    let mut undo = UndoStack::new();
+
+    // Play March first so we verify other played cards return to hand.
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+    );
+    // Magic Talent basic auto-discards Snowstorm (only Blue card matching Space Bending).
+    select_magic_talent_time_bending(&mut state, &mut undo);
+    assert!(!state.players[0].pending.has_active());
+    assert_eq!(
+        time_bending_modifier_source(&state),
+        Some(&ModifierSource::Card {
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            player_id: state.players[0].id.clone(),
+        })
+    );
+
+    apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+    let player = &state.players[0];
+    assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+    assert_eq!(
+        player.time_bending_set_aside_cards,
+        vec![CardId::from(CARD_MAGIC_TALENT)]
+    );
+    assert_eq!(player.hand, vec![CardId::from(CARD_MARCH)]);
+    assert!(!player.hand.contains(&CardId::from(CARD_MAGIC_TALENT)));
+
+    // Round end returns the set-aside Magic Talent into the player's deck.
+    apply_action(&mut state, &mut undo, LegalAction::AnnounceEndOfRound);
+    assert_eq!(state.round, 2);
+    let player = &state.players[0];
+    assert!(player.time_bending_set_aside_cards.is_empty());
+    assert!(
+        player.deck.contains(&CardId::from(CARD_MAGIC_TALENT))
+            || player.hand.contains(&CardId::from(CARD_MAGIC_TALENT))
+    );
+}
+
+#[test]
+fn magic_talent_time_bending_via_mana_source_select_sets_aside_magic_talent() {
+    for payment_choice_index in [0, 1] {
+        let mut state = setup_state(
+            &[CARD_MARCH, CARD_MAGIC_TALENT, CARD_SNOWSTORM],
+            &[CARD_SPACE_BENDING],
+        );
+        state.time_of_day = TimeOfDay::Night;
+        give_token(&mut state, ManaColor::Blue);
+        state.players[0].crystals.blue = 1;
+        give_token(&mut state, ManaColor::Black);
+        let mut undo = UndoStack::new();
+
+        apply_action(
+            &mut state,
+            &mut undo,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+        );
+        select_magic_talent_time_bending(&mut state, &mut undo);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::ManaSourceSelect { ref payments, .. },
+                ..
+            })) if payments.len() == 2
+        ));
+        apply_action(
+            &mut state,
+            &mut undo,
+            LegalAction::ResolveChoice {
+                choice_index: payment_choice_index,
+            },
+        );
+        assert_eq!(
+            time_bending_modifier_source(&state),
+            Some(&ModifierSource::Card {
+                card_id: CardId::from(CARD_MAGIC_TALENT),
+                player_id: state.players[0].id.clone(),
+            })
+        );
+
+        apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+        let player = &state.players[0];
+        assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert_eq!(
+            player.time_bending_set_aside_cards,
+            vec![CardId::from(CARD_MAGIC_TALENT)]
+        );
+        assert_eq!(player.hand, vec![CardId::from(CARD_MARCH)]);
+    }
+}
+
+#[test]
+fn magic_talent_time_bending_in_pvp_combat_sets_aside_magic_talent() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.time_of_day = TimeOfDay::Night;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+    state.source.dice.clear();
+    state.offers.spells = vec![CardId::from(CARD_SPACE_BENDING)];
+    state.decks.spell_deck = vec![CardId::from(CARD_RESTORATION)];
+    state.players[0].hand = [CARD_MARCH, CARD_MAGIC_TALENT, CARD_SNOWSTORM]
+        .into_iter()
+        .map(CardId::from)
+        .collect();
+    give_token(&mut state, ManaColor::Blue);
+    give_token(&mut state, ManaColor::Black);
+    let p0_id = state.players[0].id.clone();
+    let p1_id = state.players[1].id.clone();
+    let mut undo = UndoStack::new();
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+    );
+    state.pvp_combat = Some(Box::new(PvpCombatState {
+        aggressor_id: p0_id.clone(),
+        aggressor_idx: 0,
+        defender_id: p1_id,
+        defender_idx: 1,
+        combat_hex_coord: HexCoord::new(0, 0),
+        aggressor_origin: None,
+        is_at_fortified_site: false,
+        phase: PvpCombatPhase::Melee,
+        sub_phase: PvpSubPhase::Attack,
+        current_attacker_id: Some(p0_id.clone()),
+        defender_attendance: None,
+        consecutive_passes: 0,
+        pre_attendance_plunder_checked: false,
+        pending_attack: None,
+        swiftness_removed: false,
+        current_attack_unit_ids: Vec::new(),
+        current_attack_unit_pools: Default::default(),
+        current_block_unit_ids: Vec::new(),
+        current_attack_mana_spent: 0,
+        last_block_reduced_to_zero_by: None,
+        blocked_units_by_player: Default::default(),
+        blocked_enemy_counts_by_player: Default::default(),
+        possessed_attacks: Default::default(),
+        deferred_melee_attacks: Default::default(),
+        wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
+    }));
+    select_magic_talent_time_bending(&mut state, &mut undo);
+    assert_eq!(
+        time_bending_modifier_source(&state),
+        Some(&ModifierSource::Card {
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            player_id: p0_id,
+        })
+    );
+
+    state.pvp_combat = None;
+    apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+    let player = &state.players[0];
+    assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+    assert_eq!(
+        player.time_bending_set_aside_cards,
+        vec![CardId::from(CARD_MAGIC_TALENT)]
+    );
+    assert_eq!(player.hand, vec![CardId::from(CARD_MARCH)]);
+}
+
+#[test]
+fn direct_time_bending_sets_aside_space_bending_control() {
+    let mut state = setup_state(&[CARD_MARCH, CARD_SPACE_BENDING], &[]);
+    state.time_of_day = TimeOfDay::Night;
+    give_token(&mut state, ManaColor::Blue);
+    give_token(&mut state, ManaColor::Black);
+    let mut undo = UndoStack::new();
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SPACE_BENDING),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert_eq!(
+        time_bending_modifier_source(&state),
+        Some(&ModifierSource::Card {
+            card_id: CardId::from(CARD_SPACE_BENDING),
+            player_id: state.players[0].id.clone(),
+        })
+    );
+
+    apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+    let player = &state.players[0];
+    assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+    assert_eq!(
+        player.time_bending_set_aside_cards,
+        vec![CardId::from(CARD_SPACE_BENDING)]
+    );
+    assert_eq!(player.hand, vec![CardId::from(CARD_MARCH)]);
+}
+
+#[test]
+fn time_bending_sets_aside_at_most_one_matching_copy() {
+    let cases = [
+        (CARD_MAGIC_TALENT, true, CARD_MAGIC_TALENT),
+        (CARD_SPACE_BENDING, true, CARD_SPACE_BENDING),
+        (CARD_SPACE_BENDING, false, CARD_SPACE_BENDING),
+    ];
+    for (duplicate_card, card_source, expected_set_aside) in cases {
+        let mut state = setup_state(&[], &[]);
+        let player_id = state.players[0].id.clone();
+        state.players[0].play_area = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(duplicate_card),
+            CardId::from(duplicate_card),
+        ];
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        let source = if card_source {
+            ModifierSource::Card {
+                card_id: CardId::from(expected_set_aside),
+                player_id: player_id.clone(),
+            }
+        } else {
+            ModifierSource::Skill {
+                skill_id: SkillId::from(SKILL_KRANG_MANA_ENHANCEMENT),
+                player_id: player_id.clone(),
+            }
+        };
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from(MOD_RULE),
+            source,
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive,
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+        let mut undo = UndoStack::new();
+
+        apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+        let player = &state.players[0];
+        assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+        assert_eq!(
+            player.time_bending_set_aside_cards,
+            vec![CardId::from(expected_set_aside)]
+        );
+        assert_eq!(
+            player.hand,
+            vec![CardId::from(CARD_MARCH), CardId::from(duplicate_card)]
+        );
+    }
+}
+
+#[test]
+fn tome_of_all_spells_powered_time_bending_sets_aside_nothing() {
+    let mut state = setup_state(
+        &[
+            CARD_MARCH,
+            CARD_SPACE_BENDING,
+            CARD_TOME_OF_ALL_SPELLS,
+            CARD_DETERMINATION,
+        ],
+        &[CARD_SPACE_BENDING],
+    );
+    state.time_of_day = TimeOfDay::Night;
+    give_token(&mut state, ManaColor::Blue);
+    give_token(&mut state, ManaColor::Black);
+    let mut undo = UndoStack::new();
+
+    // Populate play_area with both a generic card and an earlier Space Bending basic cast.
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SPACE_BENDING),
+        },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            mana_color: None,
+        },
+    );
+    assert!(
+        state.players[0]
+            .removed_cards
+            .contains(&CardId::from(CARD_TOME_OF_ALL_SPELLS)),
+        "Tome of All Spells powered must already be removed from play_area"
+    );
+    // Discard Determination (index 0) and select Space Bending (index 0 -> Time Bending).
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+    );
+    apply_action(
+        &mut state,
+        &mut undo,
+        LegalAction::ResolveTomeOfAllSpells { selection_index: 0 },
+    );
+    assert_eq!(
+        time_bending_modifier_source(&state),
+        Some(&ModifierSource::Card {
+            card_id: CardId::from(CARD_TOME_OF_ALL_SPELLS),
+            player_id: state.players[0].id.clone(),
+        })
+    );
+
+    apply_action(&mut state, &mut undo, LegalAction::EndTurn);
+
+    let player = &state.players[0];
+    assert!(player.flags.contains(PlayerFlags::IS_TIME_BENT_TURN));
+    assert!(
+        player.time_bending_set_aside_cards.is_empty(),
+        "Destroyed Tome of All Spells must not set aside another play-area card"
+    );
+    assert_eq!(
+        player.hand,
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)]
+    );
+}
+
+

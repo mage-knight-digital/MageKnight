@@ -1,0 +1,260 @@
+/* ============================================================
+   Combat Exit Parting Shutters & Victory Sunburst (Pass 7 W5)
+   Strictly non-blocking (pointer-events: none on frame 0,
+   z-index: 350, overflow: hidden) so the tabletop underneath is
+   immediately interactive at t = 0ms.
+   ============================================================ */
+
+.combat-exit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* Split twilight battlefield shutters parting outward to reveal overworld. */
+.combat-exit-overlay__shutter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.5%;
+  background: linear-gradient(180deg, rgb(18 24 38 / 0.88) 0%, rgb(10 14 24 / 0.94) 100%);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.combat-exit-overlay__shutter--left {
+  left: 0;
+  border-right: 2px solid rgb(239 195 55 / 0.52);
+  animation: combat-shutter-left-open 440ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-exit-overlay__shutter--right {
+  right: 0;
+  border-left: 2px solid rgb(239 195 55 / 0.52);
+  animation: combat-shutter-right-open 440ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-exit-overlay--dissolve .combat-exit-overlay__shutter {
+  animation-duration: 320ms;
+}
+
+.combat-exit-overlay__veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.combat-exit-overlay--dissolve .combat-exit-overlay__veil {
+  background: radial-gradient(
+    ellipse 86% 86% at 50% 48%,
+    rgb(18 24 38 / 0.38) 0%,
+    rgb(10 14 24 / 0.68) 100%
+  );
+  animation: combat-exit-dissolve 340ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+.combat-exit-overlay--victory .combat-exit-overlay__veil {
+  background:
+    radial-gradient(ellipse 68% 64% at 50% 44%, rgb(239 195 55 / 0.28) 0%, transparent 66%),
+    radial-gradient(ellipse 96% 96% at 50% 50%, transparent 48%, rgb(239 195 55 / 0.22) 100%);
+  animation: combat-exit-victory-veil 1150ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-exit-overlay__center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  pointer-events: none;
+  animation: combat-exit-victory-crest 1150ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+/* Rotating antique-gold sunburst halo behind Victory crest. */
+.combat-exit-overlay__rays {
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  width: min(520px, 80vw);
+  height: min(520px, 80vw);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgb(255 224 120 / 0.26) 0deg 10deg,
+    transparent 10deg 26deg
+  );
+  -webkit-mask-image: radial-gradient(circle, rgb(0 0 0 / 0.9) 10%, transparent 68%);
+  mask-image: radial-gradient(circle, rgb(0 0 0 / 0.9) 10%, transparent 68%);
+  pointer-events: none;
+  animation: combat-victory-rays 1150ms linear both;
+}
+
+/* Expanding golden shockwave ring behind Victory crest. */
+.combat-exit-overlay__ring {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  width: 140px;
+  height: 140px;
+  margin-left: -70px;
+  margin-top: -70px;
+  border-radius: 50%;
+  border: 3px solid rgb(255 232 148 / 0.85);
+  box-shadow: 0 0 28px rgb(239 195 55 / 0.6);
+  pointer-events: none;
+  animation: combat-victory-ring 680ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 60ms both;
+}
+
+.combat-exit-overlay__crest {
+  position: relative;
+  z-index: 2;
+  width: clamp(92px, 13vw, 140px);
+  height: clamp(92px, 13vw, 140px);
+  object-fit: contain;
+  filter: drop-shadow(0 10px 24px rgb(6 9 16 / 0.8));
+  animation: combat-victory-stamp 420ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.combat-exit-overlay__plaque {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: min(260px, 76vw);
+  padding: 0.56rem 2.3rem 0.62rem;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 12px 22px;
+  border-image-source: var(--ui-overlay-banner);
+  border-image-slice: 24 34 24 34 fill;
+  border-image-width: 12px 22px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 8px 22px rgb(6 9 16 / 0.78));
+  animation: combat-victory-plaque 320ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 90ms both;
+}
+
+.combat-exit-overlay__glint {
+  position: absolute;
+  inset: -12px -22px;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgb(255 244 196 / 0.48) 50%,
+    transparent 66%
+  );
+  transform: translateX(-110%);
+  pointer-events: none;
+  animation: combat-victory-glint 680ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 200ms both;
+}
+
+.combat-exit-overlay__label {
+  position: relative;
+  margin: 0;
+  font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
+  font-size: clamp(1.55rem, 3.2vw, 2.35rem);
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: #fff4c8;
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.9), 0 0 22px rgb(239 195 55 / 0.48);
+}
+
+@keyframes combat-shutter-left-open {
+  0% { transform: translateX(0); opacity: 0.92; }
+  100% { transform: translateX(-104%); opacity: 0; }
+}
+
+@keyframes combat-shutter-right-open {
+  0% { transform: translateX(0); opacity: 0.92; }
+  100% { transform: translateX(104%); opacity: 0; }
+}
+
+@keyframes combat-exit-dissolve {
+  from { opacity: 0.88; }
+  to { opacity: 0; }
+}
+
+@keyframes combat-exit-victory-veil {
+  0% { opacity: 0; }
+  16% { opacity: 1; }
+  74% { opacity: 0.82; }
+  100% { opacity: 0; }
+}
+
+@keyframes combat-victory-rays {
+  0% { opacity: 0; transform: translate(-50%, -50%) rotate(0deg) scale(0.75); }
+  22% { opacity: 0.95; transform: translate(-50%, -50%) rotate(6deg) scale(1); }
+  78% { opacity: 0.72; transform: translate(-50%, -50%) rotate(22deg) scale(1.06); }
+  100% { opacity: 0; transform: translate(-50%, -50%) rotate(30deg) scale(1.1); }
+}
+
+@keyframes combat-victory-ring {
+  0% { opacity: 0.92; transform: scale(0.35); }
+  100% { opacity: 0; transform: scale(2.6); }
+}
+
+@keyframes combat-victory-stamp {
+  0% { opacity: 0; transform: scale(1.85); }
+  56% { opacity: 1; transform: scale(0.95); }
+  80% { opacity: 1; transform: scale(1.05); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes combat-victory-plaque {
+  0% { opacity: 0; clip-path: inset(0 45% 0 45%); }
+  100% { opacity: 1; clip-path: inset(0 0% 0 0%); }
+}
+
+@keyframes combat-victory-glint {
+  0% { transform: translateX(-110%); opacity: 0; }
+  24% { opacity: 1; }
+  100% { transform: translateX(115%); opacity: 0; }
+}
+
+@keyframes combat-exit-victory-crest {
+  0% { opacity: 1; transform: scale(1) translateY(0); }
+  76% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(1.05) translateY(-16px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-exit-overlay__shutter,
+  .combat-exit-overlay__rays,
+  .combat-exit-overlay__ring,
+  .combat-exit-overlay__glint {
+    display: none;
+  }
+  .combat-exit-overlay__crest,
+  .combat-exit-overlay__plaque {
+    animation: none;
+  }
+  .combat-exit-overlay--dissolve .combat-exit-overlay__veil,
+  .combat-exit-overlay--victory .combat-exit-overlay__veil,
+  .combat-exit-overlay__center {
+    animation: combat-exit-reduced 100ms linear both;
+  }
+}
+
+@keyframes combat-exit-reduced {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
+}
+
+:root[data-software-webgl="true"] .combat-exit-overlay__crest {
+  filter: none;
+}
+
+:root[data-software-webgl="true"] .combat-exit-overlay__plaque {
+  filter: none;
+  box-shadow: 0 10px 28px rgb(4 6 12 / 0.72);
+}
+
+:root[data-software-webgl="true"] .combat-exit-overlay__ring {
+  box-shadow: none;
+}

@@ -685,6 +685,46 @@ describe("Site Parley view-model (Rust commerce.rs parity)", () => {
     expect(bondsModel.categories[0]?.cards[0]?.recruitSlotOptions).toHaveLength(2);
   });
 
+  it("exposes optional -1 Rep recruit discount alongside full-price option", () => {
+    const setup = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      { influencePoints: 5 },
+      {
+        offers: {
+          units: [UNIT_SCOUTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const fullScouts: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_SCOUTS,
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+      },
+    };
+    const discountedScouts: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_SCOUTS,
+        offer_index: 0,
+        influence_cost: 3,
+        use_bonds_of_loyalty: false,
+        discount_reputation_penalty: -1,
+      },
+    };
+    const model = buildSiteParleyModel(setup.state, setup.player, [
+      fullScouts,
+      discountedScouts,
+    ]);
+    const card = model.categories[0]?.cards[0];
+    expect(card?.canAcquire).toBe(true);
+    expect(card?.caption).toBe("Recruit (5 Inf or 3 -1 Rep)");
+    expect(card?.recruitSlotOptions).toHaveLength(2);
+  });
+
   it("formats crisp arrival preview copy and classifies Parley card modes + unspent purchases", () => {
     const village = makeParleyState(
       makeSite(SITE_VILLAGE),
@@ -1174,5 +1214,175 @@ describe("SiteParleyBar, SiteParleyTray, SitePanel, UnifiedCardMenu & TurnAction
     } finally {
       dom.unmount();
     }
+  });
+
+  it("mirrors commerce.rs RecruitDiscount modifiers in unaffordable unit shortfall and detail text", () => {
+    // 1. Charm (-3, 0 Rep) on Peasants (base 4): 0 Inf -> need 1 more (display 1 Inf, base 4).
+    const charmState = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      {
+        influencePoints: 0,
+        reputation: 0,
+        recruitDiscounts: [{ discount: 3, reputationChange: 0 }],
+      },
+      {
+        offers: {
+          units: [UNIT_PEASANTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const charmModel = buildSiteParleyModel(charmState.state, charmState.player, []);
+    const charmUnit = charmModel?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(charmUnit?.caption).toBe("Need 1 more Influence");
+    expect(charmUnit?.detail).toBe("1 Influence (base 4)");
+
+    // 2. Ruthless Coercion (-2, -1 Rep) on Utem Guardsmen (base 5): 1 Inf -> need 2 more, notes -1 Rep.
+    const coercionState = makeParleyState(
+      makeSite(SITE_KEEP, { isConquered: true, owner: "player_0" }),
+      {
+        influencePoints: 1,
+        reputation: 0,
+        recruitDiscounts: [{ discount: 2, reputationChange: -1 }],
+      },
+      {
+        offers: {
+          units: [UNIT_UTEM_GUARDSMEN],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const coercionModel = buildSiteParleyModel(coercionState.state, coercionState.player, []);
+    const coercionUnit = coercionModel?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(coercionUnit?.caption).toBe("Need 2 more Influence");
+    expect(coercionUnit?.detail).toBe("3 Influence (-1 Rep, base 5)");
+
+    // 3. When non-penalizing discount is >= penalizing discount, do not attach a Rep penalty.
+    const bothCharmWins = makeParleyState(
+      makeSite(SITE_KEEP, { isConquered: true, owner: "player_0" }),
+      {
+        influencePoints: 0,
+        reputation: 0,
+        recruitDiscounts: [
+          { discount: 3, reputationChange: 0 },
+          { discount: 2, reputationChange: -1 },
+        ],
+      },
+      {
+        offers: {
+          units: [UNIT_UTEM_GUARDSMEN],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const charmWinsCard = buildSiteParleyModel(bothCharmWins.state, bothCharmWins.player, [])
+      ?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(charmWinsCard?.caption).toBe("Need 2 more Influence");
+    expect(charmWinsCard?.detail).toBe("2 Influence (base 5)");
+
+    // 4. When penalizing discount is strictly stronger than non-penalizing discount, show its shortfall + Rep penalty.
+    const bothPenalizingWins = makeParleyState(
+      makeSite(SITE_KEEP, { isConquered: true, owner: "player_0" }),
+      {
+        influencePoints: 0,
+        reputation: 0,
+        recruitDiscounts: [
+          { discount: 1, reputationChange: 0 },
+          { discount: 3, reputationChange: -1 },
+        ],
+      },
+      {
+        offers: {
+          units: [UNIT_UTEM_GUARDSMEN],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const penalizingWinsCard = buildSiteParleyModel(
+      bothPenalizingWins.state,
+      bothPenalizingWins.player,
+      [],
+    )?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(penalizingWinsCard?.caption).toBe("Need 2 more Influence");
+    expect(penalizingWinsCard?.detail).toBe("2 Influence (-1 Rep, base 5)");
+
+    // 5. Magical Glade respects RecruitDiscount too (Altem Mages base 8, Charm -3 -> 5 Inf).
+    const gladeState = makeParleyState(
+      makeSite(SITE_MAGICAL_GLADE),
+      {
+        influencePoints: 2,
+        reputation: 0,
+        recruitDiscounts: [{ discount: 3, reputationChange: 0 }],
+      },
+      {
+        offers: {
+          units: [UNIT_MAGIC_FAMILIARS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const gladeUnit = buildSiteParleyModel(gladeState.state, gladeState.player, [])
+      ?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    const familiarBase = 6;
+    expect(gladeUnit?.caption).toBe(`Need ${familiarBase - 3 - 2} more Influence`);
+    expect(gladeUnit?.detail).toBe(`3 Influence (base ${familiarBase})`);
+
+    // 6. Bonds of Loyalty reducing pre-discount cost to 0 (e.g. Peasants base 4 - 5 = 0) ignores penalizing discount (no Rep penalty / shortfall).
+    const bondsZero = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      {
+        influencePoints: 0,
+        reputation: 0,
+        commandTokens: 1,
+        skills: [SKILL_NOROWAS_BONDS_OF_LOYALTY],
+        recruitDiscounts: [{ discount: 2, reputationChange: -1 }],
+      },
+      {
+        offers: {
+          units: [UNIT_PEASANTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const bondsZeroCard = buildSiteParleyModel(bondsZero.state, bondsZero.player, [])
+      ?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(bondsZeroCard?.caption).toBe("Cannot recruit this turn");
+    expect(bondsZeroCard?.detail).toBeUndefined();
+
+    // 7. Reversed reputation (Thugs base 5, rep +2 -> +1) with Ruthless Coercion (-2, -1 Rep):
+    //    netPrice = 5 + 1 = 6; with Coercion -> 4; played 0 -> shortfall 4, detail notes reversed rep + -1 Rep.
+    const thugsCoercion = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      {
+        influencePoints: 0,
+        reputation: 2,
+        reputationBonusAppliedThisTurn: false,
+        recruitDiscounts: [{ discount: 2, reputationChange: -1 }],
+      },
+      {
+        offers: {
+          units: [UNIT_THUGS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const thugsCard = buildSiteParleyModel(thugsCoercion.state, thugsCoercion.player, [])
+      ?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(thugsCard?.caption).toBe("Need 4 more Influence");
+    expect(thugsCard?.detail).toBe("4 Influence, reversed rep, -1 Rep (base 5)");
   });
 });

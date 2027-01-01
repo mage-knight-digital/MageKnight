@@ -219,7 +219,7 @@ fn volkare_attack_encodes_defender_and_distinguishes_responses() {
 
 #[test]
 fn golden_v2_slot_indices_are_pinned_independently_of_encoder() {
-    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 5);
+    assert_eq!(mk_features::FEATURE_ENCODING_VERSION, 6);
     assert_eq!(ACTION_SCALAR_DIM, 34);
 
     // Pin every scalar slot index to its exact v2 wire position so swapping any
@@ -700,6 +700,7 @@ fn discard_for_crystal_optional_skip_offset_and_card_ids() {
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)],
             optional: true,
+            consume_savage_harvesting: false,
         },
     ));
 
@@ -934,7 +935,9 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     // and Skip (option 2) leaves the revealed artifact unused (no card target).
     let mut box_state = setup_base_state();
     box_state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    box_state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    box_state.offers.artifacts.clear();
+    box_state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    box_state.decks.artifact_deck_initialized = true;
     let mut box_undo = UndoStack::new();
     let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &box_undo);
     let play_box = LegalAction::PlayCardBasic {
@@ -953,13 +956,13 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         .collect();
     assert_eq!(box_resolve_actions.len(), 3);
     let encoded = encode_actions(&box_state, 0, &box_resolve_actions);
-    // Option 0: Basic
+    // Option 0: Basic (Compound unpacking exposes Ruby Ring's inner Red mana/crystal)
     assert_eq!(encoded[0].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[0].scalars[SLOT_HAS_CARD], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_BASIC], 1.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_POWERED], 0.0);
     assert_eq!(encoded[0].scalars[SLOT_IS_END], 0.0);
-    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 0.0);
+    assert_eq!(encoded[0].scalars[SLOT_MANA_COLOR_RED], 1.0);
     // Option 1: Powered
     assert_eq!(encoded[1].card_id, known_card(CARD_RUBY_RING));
     assert_eq!(encoded[1].scalars[SLOT_HAS_CARD], 1.0);
@@ -987,6 +990,11 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
         mk_types::pending::EnemyAttackIndexTarget::Curse,
         mk_types::pending::EnemyAttackIndexTarget::NaturesVengeance { is_return: false },
         mk_types::pending::EnemyAttackIndexTarget::WolfsHowl,
+        mk_types::pending::EnemyAttackIndexTarget::SelectEnemyAttackReduction {
+            amount: -2,
+            minimum: 0,
+            unit_index: None,
+        },
     ] {
         state.players[0].pending.active = Some(make_choice(
             vec![CardEffect::Noop, CardEffect::Noop],

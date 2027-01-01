@@ -853,6 +853,50 @@ export class CombatVfxPool {
     this.dirty = true;
   }
 
+  /** Heavy oak-table dust & brass-spark impact shockwave when an enemy token slams in (`320ms`). */
+  spawnLandingImpact(x: number, y: number, radius: number): void {
+    if (prefersReducedMotion()) return;
+
+    const ring = this.allocShape();
+    ring.kind = SHAPE_KIND_RING;
+    ring.x = x;
+    ring.y = y;
+    ring.radius = radius;
+    ring.startScale = 0.88;
+    ring.endScale = 1.48;
+    ring.startWidth = 5;
+    ring.endWidth = 1;
+    ring.color = 0xefc337;
+    ring.secondaryColor = 0xfff2c6;
+    ring.startAlpha = 0.78;
+    ring.delayMs = 0;
+    ring.ageMs = 0;
+    ring.lifeMs = 300;
+
+    const dustCount = scaleParticleCount(12, 4);
+    for (let i = 0; i < dustCount; i++) {
+      const p = this.allocParticle();
+      const angle = (i / Math.max(1, dustCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const speed = 70 + Math.random() * 95;
+      p.x = x + Math.cos(angle) * radius * 0.75;
+      p.y = y + Math.sin(angle) * radius * 0.75;
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed;
+      p.gravity = 55;
+      p.size = 2.4 + Math.random() * 2.2;
+      p.color = i % 3 === 0 ? 0xffdf78 : i % 2 === 0 ? 0xb8a378 : 0x7c7060;
+      p.alpha = 0.85;
+      p.ageMs = 0;
+      p.lifeMs = 240 + Math.random() * 140;
+      p.rotation = angle;
+      p.spin = 0;
+      p.wobblePhase = 0;
+      p.wobbleAmp = 0;
+      p.kind = PARTICLE_KIND_CIRCLE;
+    }
+    this.dirty = true;
+  }
+
   /** Step active shapes & particles and redraw onto the single pooled Graphics instance. */
   update(deltaMs: number): void {
     if (this.particleCount === 0 && this.shapeCount === 0) {

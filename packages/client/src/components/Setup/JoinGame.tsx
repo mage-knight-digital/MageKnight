@@ -54,6 +54,10 @@ interface JoinGameProps {
   readonly initialLobby?: LobbyState | null;
   readonly onJoined: (session: OnlineSessionParams) => void;
   readonly onBackToMenu: () => void;
+  /** Render inside a persistent MenuScene owned by App so Menu ↔ Join keeps the citadel vista anchored. */
+  readonly embedded?: boolean;
+  readonly onMenuTitleChange?: (title: string) => void;
+  readonly onSceneFullScreenChange?: (isFullScreen: boolean) => void;
 }
 
 export function JoinGame({
@@ -63,6 +67,9 @@ export function JoinGame({
   initialLobby = null,
   onJoined,
   onBackToMenu,
+  embedded = false,
+  onMenuTitleChange,
+  onSceneFullScreenChange,
 }: JoinGameProps) {
   const initialParsedCode = initialGameId ? parseGameCodeInput(initialGameId) : null;
   const [codeInput, setCodeInput] = useState(initialGameId ?? "");
@@ -273,79 +280,100 @@ export function JoinGame({
     }
   }, [isJoining, lobby, onJoined, selectedHero, serverUrl, updateLobby]);
 
+  const isStartedLobby = lobby?.status === LOBBY_STATUS_STARTED;
+  const isLobbyHeroStage = Boolean(lobby && !isStartedLobby && mySeatIndex >= 0);
+  const sceneTitle = !lobby ? "Join Game" : isStartedLobby ? "Game Started" : "Room Full";
+
+  useEffect(() => {
+    if (!embedded) return;
+    onSceneFullScreenChange?.(isLobbyHeroStage);
+    if (!isLobbyHeroStage) {
+      onMenuTitleChange?.(sceneTitle);
+    }
+  }, [embedded, isLobbyHeroStage, onMenuTitleChange, onSceneFullScreenChange, sceneTitle]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    return () => {
+      onSceneFullScreenChange?.(false);
+    };
+  }, [embedded, onSceneFullScreenChange]);
+
   // Stage 1: Room code / invite link entry (or loading direct link)
   if (!lobby) {
-    return (
-      <MenuScene title="Join Game">
-        <form className="setup-join" onSubmit={handleCodeSubmit}>
-          {error && (
-            <div className="setup-alert" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="setup-field">
-            <label htmlFor="join-room-code">Room code or invite link</label>
-            <input
-              id="join-room-code"
-              type="text"
-              placeholder="ABC123"
-              autoComplete="off"
-              value={codeInput}
-              onChange={(event) => setCodeInput(event.target.value)}
-              autoFocus
-              disabled={isLookingUp}
-            />
+    const entryForm = (
+      <form className="setup-join setup-join--swap" key="join-entry" onSubmit={handleCodeSubmit}>
+        {error && (
+          <div className="setup-alert" role="alert">
+            {error}
           </div>
-          <div className="setup-join__actions">
-            <button
-              type="submit"
-              className="setup-button setup-button--primary"
-              disabled={isLookingUp || !codeInput.trim()}
-            >
-              {isLookingUp ? "Finding room" : "Find room"}
-            </button>
-            <button
-              type="button"
-              className="setup-button setup-button--ghost"
-              onClick={onBackToMenu}
-            >
-              Main Menu
-            </button>
-          </div>
-        </form>
-      </MenuScene>
+        )}
+        <div className="setup-field">
+          <label htmlFor="join-room-code">Room code or invite link</label>
+          <input
+            id="join-room-code"
+            type="text"
+            placeholder="ABC123"
+            autoComplete="off"
+            value={codeInput}
+            onChange={(event) => setCodeInput(event.target.value)}
+            autoFocus
+            disabled={isLookingUp}
+          />
+        </div>
+        <div className="setup-join__actions">
+          <button
+            type="submit"
+            className="setup-button setup-button--primary"
+            disabled={isLookingUp || !codeInput.trim()}
+          >
+            {isLookingUp ? "Finding room" : "Find room"}
+          </button>
+          <button
+            type="button"
+            className="setup-button setup-button--ghost"
+            onClick={onBackToMenu}
+          >
+            Main Menu
+          </button>
+        </div>
+      </form>
     );
+    return embedded ? entryForm : <MenuScene title="Join Game">{entryForm}</MenuScene>;
   }
 
-  const isStarted = lobby.status === LOBBY_STATUS_STARTED;
+  const isStarted = isStartedLobby;
 
   if (isStarted || mySeatIndex < 0) {
-    return (
-      <MenuScene title={isStarted ? "Game Started" : "Room Full"}>
-        <div className="setup-join">
-          <p>
-            {isStarted
-              ? `Room ${lobby.gameId} is already playing, so it can't be joined.`
-              : `Every seat in room ${lobby.gameId} is taken.`}
-          </p>
-          <div className="setup-join__actions">
-            <button
-              type="button"
-              className="setup-button setup-button--primary"
-              onClick={handleResetToCodeEntry}
-            >
-              Try another code
-            </button>
-            <button
-              type="button"
-              className="setup-button setup-button--ghost"
-              onClick={onBackToMenu}
-            >
-              Main Menu
-            </button>
-          </div>
+    const statusView = (
+      <div className="setup-join setup-join--swap" key={`join-status:${lobby.gameId}`}>
+        <p>
+          {isStarted
+            ? `Room ${lobby.gameId} is already playing, so it can't be joined.`
+            : `Every seat in room ${lobby.gameId} is taken.`}
+        </p>
+        <div className="setup-join__actions">
+          <button
+            type="button"
+            className="setup-button setup-button--primary"
+            onClick={handleResetToCodeEntry}
+          >
+            Try another code
+          </button>
+          <button
+            type="button"
+            className="setup-button setup-button--ghost"
+            onClick={onBackToMenu}
+          >
+            Main Menu
+          </button>
         </div>
-      </MenuScene>
+      </div>
+    );
+    return embedded ? (
+      statusView
+    ) : (
+      <MenuScene title={isStarted ? "Game Started" : "Room Full"}>{statusView}</MenuScene>
     );
   }
 
@@ -357,7 +385,7 @@ export function JoinGame({
   const friendlyLabels = formatFriendlyVariantLabels(lobby.friendlyVariants);
 
   return (
-    <div className="setup-screen">
+    <div className="setup-screen setup-join-lobby">
       <header className="setup-spine">
         <div className="setup-spine__brand">
           <b>Mage Knight</b>

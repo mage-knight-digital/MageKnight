@@ -3,6 +3,8 @@
  * and Local Hotseat, listed beside the castle from the game's own day board.
  */
 
+import type { CSSProperties } from "react";
+import { playSound } from "../../utils/audioManager";
 import { MenuScene } from "./MenuScene";
 
 interface MainMenuProps {
@@ -12,6 +14,8 @@ interface MainMenuProps {
   readonly onSelectHotseat: () => void;
   readonly onPrefetchSetup?: () => void;
   readonly onPrefetchJoin?: () => void;
+  /** Render only the choice list when hosted inside a persistent MenuScene (keeps vista anchored on Menu ↔ Join). */
+  readonly embedded?: boolean;
 }
 
 export function MainMenu({
@@ -21,6 +25,7 @@ export function MainMenu({
   onSelectHotseat,
   onPrefetchSetup,
   onPrefetchJoin,
+  embedded = false,
 }: MainMenuProps) {
   const choices = [
     {
@@ -53,27 +58,38 @@ export function MainMenu({
     },
   ];
 
-  return (
-    <MenuScene title="Mage Knight">
-      <ul className="setup-menu__choices" aria-label="Game modes">
-        {choices.map(({ title, description, onSelect, onPrefetch, isPrimary }) => (
-          <li key={title}>
-            <button
-              type="button"
-              className={`setup-menu__choice${isPrimary ? " setup-menu__choice--primary" : ""}`}
-              onClick={onSelect}
-              onMouseEnter={onPrefetch}
-              onFocus={onPrefetch}
-            >
-              <span className="setup-menu__choice-head">
-                <span className="setup-menu__choice-title">{title}</span>
-                <span className="setup-menu__choice-arrow" aria-hidden="true" />
-              </span>
-              <span className="setup-menu__choice-desc">{description}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </MenuScene>
+  const choiceList = (
+    <ul className="setup-menu__choices" aria-label="Game modes">
+      {choices.map(({ title, description, onSelect, onPrefetch, isPrimary }, index) => (
+        <li
+          key={title}
+          className="setup-menu__choice-item"
+          style={{ "--choice-index": index } as CSSProperties}
+        >
+          <button
+            type="button"
+            className={`setup-menu__choice${isPrimary ? " setup-menu__choice--primary" : ""}`}
+            onClick={() => {
+              playSound("uiClick");
+              onSelect();
+            }}
+            onMouseEnter={onPrefetch}
+            onFocus={onPrefetch}
+          >
+            <span className="setup-menu__choice-head">
+              <span className="setup-menu__choice-title">{title}</span>
+              <span className="setup-menu__choice-arrow" aria-hidden="true" />
+            </span>
+            <span className="setup-menu__choice-desc">{description}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
+
+  if (embedded) {
+    return choiceList;
+  }
+
+  return <MenuScene title="Mage Knight">{choiceList}</MenuScene>;
 }

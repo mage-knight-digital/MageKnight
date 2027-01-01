@@ -19,7 +19,9 @@ fn mysterious_box_basic_choice_preserves_public_effect_without_revealing_artifac
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck_initialized = true;
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play = LegalAction::PlayCardBasic {
@@ -71,7 +73,9 @@ fn mysterious_box_powered_and_skip_events_do_not_expose_the_artifact() {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck_initialized = true;
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     let play = LegalAction::PlayCardBasic {
@@ -118,7 +122,9 @@ fn mysterious_box_distinguishes_staff_modes_without_naming_the_artifact() {
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_DRUIDIC_STAFF)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_DRUIDIC_STAFF)];
+    state.decks.artifact_deck_initialized = true;
     let mut undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     apply_legal_action(

@@ -1,0 +1,398 @@
+/* ============================================================
+   Combat Entry Clash Herald — Blizzard-tier theatrical impact (Pass 7 W5)
+   Strictly non-blocking (pointer-events: none, z-index: 350),
+   wrapped inside fixed inset:0 overflow:hidden so slam/slash/ring
+   animations never flash viewport scrollbars.
+   ============================================================ */
+
+.combat-clash-herald-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 350;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Subtle cinema edge vignettes sliding in & retracting without obscuring HUD text. */
+.combat-clash-herald__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(22px, 3.8vh, 44px);
+  background: linear-gradient(180deg, rgb(6 9 16 / 0.62) 0%, transparent 100%);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.combat-clash-herald__bar--top {
+  top: 0;
+  transform: translateY(-100%);
+}
+
+.combat-clash-herald__bar--bottom {
+  bottom: 0;
+  background: linear-gradient(0deg, rgb(6 9 16 / 0.62) 0%, transparent 100%);
+  transform: translateY(100%);
+}
+
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--top,
+.combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__bar--top {
+  animation: clash-bar-top-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-clash-herald-wrap[data-herald-phase="exiting"] .combat-clash-herald__bar--top {
+  animation: clash-bar-top-out 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__bar--bottom,
+.combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__bar--bottom {
+  animation: clash-bar-bottom-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-clash-herald-wrap[data-herald-phase="exiting"] .combat-clash-herald__bar--bottom {
+  animation: clash-bar-bottom-out 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+/* Brief warm brass-white impact flash on combat engage. */
+.combat-clash-herald__flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 72% 54% at 50% 42%,
+    rgb(255 232 162 / 0.34) 0%,
+    rgb(239 145 55 / 0.14) 42%,
+    transparent 74%
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+.combat-clash-herald-wrap[data-herald-phase="entering"] .combat-clash-herald__flash,
+.combat-clash-herald-wrap[data-herald-phase="holding"] .combat-clash-herald__flash {
+  animation: clash-impact-flash 320ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-clash-herald {
+  position: absolute;
+  left: 50%;
+  top: var(--clash-herald-top, 34vh);
+  width: min(500px, 88vw);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] {
+  animation: clash-herald-shake 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.combat-clash-herald[data-herald-phase="holding"] {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.combat-clash-herald[data-herald-phase="exiting"] {
+  animation: clash-herald-exit 260ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+/* Expanding radial antique-brass shockwave behind crest. */
+.combat-clash-herald__ring {
+  position: absolute;
+  top: 42px;
+  left: 50%;
+  width: 112px;
+  height: 112px;
+  margin-left: -56px;
+  margin-top: -56px;
+  border-radius: 50%;
+  border: 3px solid rgb(255 224 128 / 0.88);
+  box-shadow: 0 0 24px rgb(239 195 55 / 0.55);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__ring,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__ring {
+  animation: clash-shockwave-ring 520ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 60ms both;
+}
+
+/* Blazing horizontal steel-and-gold blade slash ripping across center. */
+.combat-clash-herald__slash {
+  position: absolute;
+  top: 52%;
+  left: 50%;
+  width: min(92vw, 980px);
+  height: 5px;
+  transform: translate(-50%, -50%) scaleX(0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(239 195 55 / 0.72) 22%,
+    #fff9e0 50%,
+    rgb(239 195 55 / 0.72) 78%,
+    transparent 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__slash,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__slash {
+  animation: clash-slash-rip 380ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 30ms both;
+}
+
+.combat-clash-herald__crest {
+  position: relative;
+  z-index: 2;
+  width: clamp(78px, 10.5vw, 118px);
+  height: clamp(78px, 10.5vw, 118px);
+  object-fit: contain;
+  filter: drop-shadow(0 10px 24px rgb(6 9 16 / 0.82));
+  will-change: transform, opacity;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__crest,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__crest {
+  animation: clash-crest-slam 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.combat-clash-herald__plaque {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: min(290px, 82vw);
+  padding: 0.68rem 2.5rem 0.74rem;
+  border-style: solid;
+  border-color: transparent;
+  border-width: 14px 24px;
+  border-image-source: var(--ui-overlay-banner);
+  border-image-slice: 24 34 24 34 fill;
+  border-image-width: 14px 24px;
+  border-image-repeat: stretch;
+  filter: drop-shadow(0 10px 26px rgb(6 9 16 / 0.84));
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__plaque,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__plaque {
+  animation: clash-plaque-unfurl 260ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 55ms both;
+}
+
+/* Specular diagonal brass glint sweeping across the banner. */
+.combat-clash-herald__glint {
+  position: absolute;
+  inset: -14px -24px;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgb(255 240 190 / 0.42) 50%,
+    transparent 66%
+  );
+  transform: translateX(-110%);
+  pointer-events: none;
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__glint,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__glint {
+  animation: clash-glint-sweep 620ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 140ms both;
+}
+
+.combat-clash-herald__headline {
+  position: relative;
+  margin: 0;
+  font-family: var(--font-title, "IM Fell English SC", "Spectral", Georgia, serif);
+  font-size: clamp(1.5rem, 3.1vw, 2.25rem);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: 0.1em;
+  color: #fff6dc;
+  text-shadow: 0 2px 0 rgb(8 11 18 / 0.9), 0 0 18px rgb(239 195 55 / 0.38);
+  white-space: nowrap;
+}
+
+.combat-clash-herald__badge {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.78rem;
+  border: 1px solid var(--brass-rim, rgb(154 129 80 / 0.72));
+  border-radius: 3px;
+  background: var(--plate-surface, #1b212e);
+  font-family: var(--font-ui, "Spectral", Georgia, serif);
+  font-size: max(12px, 0.86rem);
+  font-weight: 600;
+  color: var(--text-primary, #f6f1db);
+  box-shadow: var(--elev-2);
+}
+
+.combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__badge,
+.combat-clash-herald[data-herald-phase="holding"] .combat-clash-herald__badge {
+  animation: clash-badge-in 240ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) 120ms both;
+}
+
+.combat-clash-herald__badge img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+@keyframes clash-bar-top-in {
+  from { transform: translateY(-100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes clash-bar-top-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-100%); opacity: 0; }
+}
+
+@keyframes clash-bar-bottom-in {
+  from { transform: translateY(100%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes clash-bar-bottom-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(100%); opacity: 0; }
+}
+
+@keyframes clash-impact-flash {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes clash-shockwave-ring {
+  0% { opacity: 0.92; transform: scale(0.35); }
+  100% { opacity: 0; transform: scale(2.45); }
+}
+
+@keyframes clash-slash-rip {
+  0% { opacity: 0; transform: translate(-50%, -50%) scaleX(0) scaleY(1.8); }
+  28% { opacity: 1; transform: translate(-50%, -50%) scaleX(1.08) scaleY(1.2); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scaleX(1.25) scaleY(0.15); }
+}
+
+@keyframes clash-crest-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.15) rotate(-14deg);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(0.92) rotate(2deg);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1.06) rotate(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes clash-herald-shake {
+  0% { transform: translate(-50%, -50%); }
+  22% { transform: translate(calc(-50% - 5px), calc(-50% + 4px)); }
+  40% { transform: translate(calc(-50% + 5px), calc(-50% - 3px)); }
+  62% { transform: translate(calc(-50% - 2px), calc(-50% + 2px)); }
+  100% { transform: translate(-50%, -50%); }
+}
+
+@keyframes clash-plaque-unfurl {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 46% 0 46%);
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0%);
+    transform: scale(1);
+  }
+}
+
+@keyframes clash-glint-sweep {
+  0% { transform: translateX(-110%); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateX(115%); opacity: 0; }
+}
+
+@keyframes clash-badge-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes clash-herald-exit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% - 14px)) scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-clash-herald__bar,
+  .combat-clash-herald__flash,
+  .combat-clash-herald__ring,
+  .combat-clash-herald__slash,
+  .combat-clash-herald__glint {
+    display: none;
+  }
+  .combat-clash-herald[data-herald-phase="entering"],
+  .combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__crest,
+  .combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__plaque,
+  .combat-clash-herald[data-herald-phase="entering"] .combat-clash-herald__badge {
+    animation: none;
+  }
+  .combat-clash-herald[data-herald-phase="entering"] {
+    animation: clash-herald-reduced-in 90ms linear both;
+  }
+  .combat-clash-herald[data-herald-phase="exiting"] {
+    animation: clash-herald-reduced-out 90ms linear both;
+  }
+}
+
+@keyframes clash-herald-reduced-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes clash-herald-reduced-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root[data-software-webgl="true"] .combat-clash-herald__crest {
+  filter: none;
+}
+
+:root[data-software-webgl="true"] .combat-clash-herald__plaque {
+  filter: none;
+  box-shadow: 0 10px 28px rgb(4 6 12 / 0.72);
+}
+
+:root[data-software-webgl="true"] .combat-clash-herald__ring {
+  box-shadow: none;
+}
+
+@media (max-height: 680px) {
+  .combat-clash-herald__crest {
+    width: 64px;
+    height: 64px;
+  }
+}

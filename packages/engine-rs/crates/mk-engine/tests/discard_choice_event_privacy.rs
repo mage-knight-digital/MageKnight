@@ -29,6 +29,7 @@ fn discard_choice_public_event_describes_effect_without_revealing_card() {
         movement_bonus_applied: false,
         resolution: ChoiceResolution::DiscardThenContinue {
             eligible_indices: vec![0],
+            destination: mk_types::enums::HandCardDestination::Discard,
         },
     }));
     let owner = to_client_state(&state, &state.players[0].id);

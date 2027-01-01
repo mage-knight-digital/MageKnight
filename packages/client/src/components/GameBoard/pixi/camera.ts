@@ -46,9 +46,10 @@ export function createInitialCameraState(): CameraState {
  * If the visible area exceeds bounds, centers on bounds.
  */
 export function clampCameraCenter(camera: CameraState): void {
-  // Calculate how much world space is visible at current zoom
-  const visibleWidth = camera.screenWidth / camera.zoom;
-  const visibleHeight = camera.screenHeight / camera.zoom;
+  // Clamp against the destination zoom so zoom-in targets aren't overwritten by the old zoomed-out scale.
+  const effectiveZoom = Math.max(camera.minZoom, camera.targetZoom || camera.zoom);
+  const visibleWidth = camera.screenWidth / effectiveZoom;
+  const visibleHeight = camera.screenHeight / effectiveZoom;
 
   // Calculate the allowed center range so the camera doesn't show outside bounds
   const halfVisibleW = visibleWidth / 2;

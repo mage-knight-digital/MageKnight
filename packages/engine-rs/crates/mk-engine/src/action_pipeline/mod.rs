@@ -38,6 +38,7 @@ pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub(crate) use choices::on_skill_acquired;
 
 // Crate-internal re-exports (used by other modules within this crate)
+pub(crate) use choices::is_common_pool_skill_selectable_for_level_up;
 pub(crate) use combat_end::{
     check_city_conquered_scenario_end, check_mines_liberation_scenario_end,
     final_turns_after_scenario_objective, sync_megapolis_conquest_state,
@@ -48,7 +49,10 @@ pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
 pub(crate) use tactics::{
     assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
 };
-pub(crate) use units::apply_recruitment_bonuses;
+pub(crate) use units::{
+    apply_recruitment_bonuses, attach_banner_of_command_from_play_area,
+    maybe_offer_banner_of_command_assignment, remove_player_unit,
+};
 pub(crate) use turn_flow::{
     declare_rest_violation, end_turn_result_to_apply, validate_declare_rest,
 };
@@ -178,6 +182,14 @@ pub fn apply_legal_action(
             player_idx,
             Some(undo_stack),
         );
+    }
+
+    if !state.players[player_idx].pending.has_active()
+        && state.players[player_idx].pending.continuation.is_empty()
+    {
+        state.players[player_idx]
+            .flags
+            .remove(mk_types::state::PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     }
 
     if state.pvp_combat.as_ref().is_some_and(|p| {
@@ -468,6 +480,9 @@ fn dispatch_action(
         LegalAction::HealUnitAtSite { unit_instance_id } => {
             sites::apply_heal_unit_at_site(state, player_idx, unit_instance_id)
         }
+        LegalAction::SpendHealingOnHero => {
+            sites::apply_spend_healing_on_hero(state, player_idx, undo_stack)
+        }
         LegalAction::SpendHealingOnUnit { unit_instance_id } => {
             sites::apply_spend_healing_on_unit(state, player_idx, unit_instance_id)
         }
@@ -585,6 +600,7 @@ fn dispatch_action(
             offer_index,
             influence_cost,
             use_bonds_of_loyalty,
+            discount_reputation_penalty,
         } => units::apply_recruit_unit(
             state,
             player_idx,
@@ -592,6 +608,7 @@ fn dispatch_action(
             *offer_index,
             *influence_cost,
             *use_bonds_of_loyalty,
+            *discount_reputation_penalty,
         ),
         LegalAction::ActivateUnit {
             unit_instance_id,
@@ -812,6 +829,17 @@ fn dispatch_action(
         LegalAction::BuyCityAdvancedActionFromDeck => {
             sites::apply_buy_city_aa_from_deck(state, player_idx)
         }
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            offer_index,
+            destination,
+        } => sites::apply_buy_learning_advanced_action(
+            state,
+            player_idx,
+            card_id,
+            *offer_index,
+            *destination,
+        ),
         LegalAction::AddEliteToOffer => sites::apply_add_elite_to_offer(state, player_idx),
         LegalAction::AddRegularUnitToOffer => {
             sites::apply_add_regular_unit_to_offer(state, player_idx)
@@ -820,7 +848,7 @@ fn dispatch_action(
             sites::apply_pursue_stragglers(state, player_idx, *target)
         }
         LegalAction::SelectArtifact { card_id } => {
-            sites::apply_select_artifact(state, player_idx, card_id)
+            sites::apply_select_artifact(state, player_idx, card_id, undo_stack)
         }
         LegalAction::BuySpell {
             card_id,
@@ -838,7 +866,7 @@ fn dispatch_action(
         LegalAction::PerformIncantation => sites::apply_perform_incantation(state, player_idx),
         LegalAction::SelectReward {
             card_id, unit_id, ..
-        } => sites::apply_select_reward(state, player_idx, card_id, unit_id.as_ref()),
+        } => sites::apply_select_reward(state, player_idx, card_id, unit_id.as_ref(), undo_stack),
         LegalAction::AltarTribute { mana_sources } => {
             sites::apply_altar_tribute(state, player_idx, mana_sources)
         }
@@ -908,7 +936,9 @@ fn dispatch_action(
         LegalAction::ResolveCrystalRollColor { color } => {
             sites::apply_resolve_crystal_roll_color(state, player_idx, *color, undo_stack)
         }
-        LegalAction::ForfeitUnitReward => sites::apply_forfeit_unit_reward(state, player_idx),
+        LegalAction::ForfeitUnitReward => {
+            sites::apply_forfeit_unit_reward(state, player_idx, undo_stack)
+        }
         LegalAction::DisbandUnitForReward {
             unit_instance_id,
             reward_unit_id,
@@ -917,6 +947,7 @@ fn dispatch_action(
             player_idx,
             unit_instance_id,
             reward_unit_id,
+            undo_stack,
         ),
     }
 }
@@ -936,6 +967,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::AbandonMazeEntry
         | LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. }
         | LegalAction::RecruitUnit { .. }
         | LegalAction::ActivateUnit { .. }
@@ -959,6 +991,7 @@ fn action_leaves_turn_start(action: &LegalAction) -> bool {
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::BuyLearningAdvancedAction { .. }
         | LegalAction::AddEliteToOffer
         | LegalAction::AddRegularUnitToOffer
         | LegalAction::UseFactionToken { .. }
@@ -1074,6 +1107,7 @@ fn action_commits_turn(state: &GameState, player_idx: usize, action: &LegalActio
         | LegalAction::AbandonMazeEntry
         | LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. }
         | LegalAction::RecruitUnit { .. }
         | LegalAction::ActivateUnit { .. }
@@ -1095,6 +1129,7 @@ fn action_commits_turn(state: &GameState, player_idx: usize, action: &LegalActio
         | LegalAction::BuyArtifact
         | LegalAction::BuyCityAdvancedAction { .. }
         | LegalAction::BuyCityAdvancedActionFromDeck
+        | LegalAction::BuyLearningAdvancedAction { .. }
         | LegalAction::AddEliteToOffer
         | LegalAction::AddRegularUnitToOffer
         | LegalAction::UseFactionToken { .. }
@@ -1220,10 +1255,10 @@ use combat_actions::resolve_soul_harvester_crystals;
 #[cfg(test)]
 use skills_interactive::{init_master_of_chaos_if_needed, rotate_clockwise};
 #[cfg(test)]
-use sites::promote_site_reward;
+use sites::{promote_site_reward, queue_site_reward};
 
 pub(crate) use combat_end::{conquer_non_city_site, settle_faction_leader};
-pub(crate) use sites::queue_site_reward;
+pub(crate) use sites::defer_combat_reward;
 
 #[cfg(test)]
 mod tests;

@@ -17,7 +17,8 @@ use mk_types::{
 };
 use mk_data::cards::{
     CARD_BRAEVALAR_DRUIDIC_PATHS, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY, CARD_MARCH,
-    CARD_RESTORATION, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_RESTORATION, CARD_MIND_READ, CARD_SWIFTNESS, CARD_TOME_OF_ALL_SPELLS, CARD_WINGS_OF_WIND,
+    CARD_WOUND,
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
 use mk_data::enemy_piles::format_enemy_token_id;
@@ -27,7 +28,7 @@ use mk_data::skills::{
     SKILL_KRANG_MANA_ENHANCEMENT, SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_TOVAK_SHIELD_MASTERY,
     SKILL_WOLFHAWK_WOLFS_HOWL,
 };
-use mk_data::units::UNIT_MAGIC_FAMILIARS;
+use mk_data::units::{UNIT_MAGIC_FAMILIARS, UNIT_UTEM_GUARDSMEN};
 
 const FAMILIARS_INSTANCE: &str = "test_familiars";
 
@@ -453,6 +454,7 @@ fn discard_choice_uses_card_display_name() {
         movement_bonus_applied: false,
         resolution: ChoiceResolution::DiscardThenContinue {
             eligible_indices: vec![0],
+            destination: mk_types::enums::HandCardDestination::Discard,
         },
     }));
     let name = mk_data::cards::get_card(CARD_WINGS_OF_WIND).unwrap().name;
@@ -646,6 +648,8 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
 
     let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
+    // Mark player as interacting so selecting Charm triggers its interaction bonus choice.
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].hand = vec![
         CardId::from(CARD_TOME_OF_ALL_SPELLS),
         CardId::from(CARD_WOUND),
@@ -789,7 +793,7 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
     let mut powered = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
     powered.round_phase = RoundPhase::PlayerTurns;
     powered.players[0].hand = vec![CardId::from(CARD_TOME_OF_ALL_SPELLS), CardId::from(CARD_SWIFTNESS)];
-    powered.offers.spells = vec![CardId::from(CARD_CHARM)];
+    powered.offers.spells = vec![CardId::from(CARD_MIND_READ)];
     let mut powered_undo = UndoStack::new();
     let legal = enumerate_legal_actions_with_undo(&powered, 0, &powered_undo);
     apply_legal_action(
@@ -823,8 +827,8 @@ fn tome_of_all_spells_exposes_phase_and_filtered_ordered_options_and_redacts_opp
         owner_pending.phase.as_deref(),
         Some(PENDING_PHASE_SELECT_SPELL)
     );
-    assert_eq!(owner_pending.card_ids, vec![CardId::from(CARD_CHARM)]);
-    assert_eq!(owner_pending.options, ["Cast Charm"]);
+    assert_eq!(owner_pending.card_ids, vec![CardId::from(CARD_MIND_READ)]);
+    assert_eq!(owner_pending.options, ["Cast Mind Read"]);
     let opponent = to_client_state(&powered, &powered.players[1].id);
     let opp_pending = opponent.players[0].pending.as_ref().unwrap();
     assert_eq!(opp_pending.label, "Tome of All Spells");
@@ -1117,4 +1121,98 @@ fn wolfs_howl_armor_and_attack_target_choices_agree_with_events() {
 
     let after_armor = assert_choice_agrees(&p0_combat_state, 0, "Armor -1: Prowlers");
     assert_choice_agrees(&after_armor, 1, "Attack -1: Diggers");
+}
+
+#[test]
+fn energy_flow_spend_rival_unit_labels_agree_with_events() {
+    let mut state = create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("p1_healthy"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("p1_wounded"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: true,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    let rival_id = state.players[1].id.clone();
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 3],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id,
+            eligible_unit_indices: vec![0, 1],
+            remaining_rival_ids: Vec::new(),
+            max_level: 2,
+        },
+    }));
+
+    assert_choice_agrees(&state, 0, "Skip");
+    let spent_healthy =
+        assert_choice_agrees(&state, 1, &format!("Spend {UNIT_UTEM_GUARDSMEN} (Tovak)"));
+    assert_eq!(spent_healthy.players[1].units[0].state, UnitState::Spent);
+    let spent_wounded = assert_choice_agrees(
+        &state,
+        2,
+        &format!("Spend {UNIT_UTEM_GUARDSMEN} (Tovak) [wounded]"),
+    );
+    assert_eq!(spent_wounded.players[1].units[1].state, UnitState::Spent);
+    assert!(spent_wounded.players[1].units[1].wounded);
+}
+
+#[test]
+fn mana_meltdown_and_mana_radiance_choices_agree() {
+    use mk_types::enums::BasicManaColor;
+
+    let mut radiance_state = create_solo_game(42, Hero::Arythea);
+    radiance_state.round_phase = RoundPhase::PlayerTurns;
+    radiance_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(mk_data::cards::CARD_MANA_MELTDOWN)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 4],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ManaMeltdownColorSelect {
+            available_colors: mk_types::enums::ALL_BASIC_MANA_COLORS.to_vec(),
+        },
+    }));
+    assert_choice_agrees(&radiance_state, 0, "Mana Radiance: Red");
+
+    let mut gain_state = create_solo_game(42, Hero::Arythea);
+    gain_state.round_phase = RoundPhase::PlayerTurns;
+    gain_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(mk_data::cards::CARD_MANA_MELTDOWN)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 3],
+        continuation: vec![],
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::ManaMeltdownGainCrystal {
+            lost_colors: vec![BasicManaColor::Red, BasicManaColor::Blue],
+            optional: true,
+        },
+    }));
+    assert_choice_agrees(&gain_state, 0, "Gain Red crystal");
+    assert_choice_agrees(&gain_state, 2, "Skip");
 }

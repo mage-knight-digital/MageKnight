@@ -4884,10 +4884,12 @@ mod tests {
         use crate::legal_actions::enumerate_legal_actions;
         use crate::undo::UndoStack;
         use mk_data::cards::{
-            CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_MIST_FORM, CARD_SPACE_BENDING,
+            CARD_CONCENTRATION, CARD_CRYSTALLIZE, CARD_MANA_CLAIM, CARD_SPACE_BENDING,
             CARD_TOME_OF_ALL_SPELLS,
         };
-        use mk_types::pending::{ActivePending, TomeOfAllSpellsPhase};
+        use mk_types::pending::{ActivePending, ChoiceResolution, TomeOfAllSpellsPhase};
+
+        const DIE_RED: &str = "die_tome_red";
 
         let city_pos = HexCoord::new(2, 0);
         let mut state = setup_coop_game(city_pos, 2);
@@ -4948,13 +4950,14 @@ mod tests {
         assert_eq!(state.players[1].hand, hand_before);
         assert_eq!(state.players[1].pure_mana.len(), mana_before);
 
-        // 3) When Mist Form (Blue) + Space Bending (Blue) are in the offer and invitee discards a
+        // 3) When Mana Claim (Blue) + Space Bending (Blue) are in the offer and invitee discards a
         // Blue card via Tome of All Spells powered, Space Bending must be filtered out while
-        // permitted same-color Mist Form remains selectable and resolves cleanly.
+        // permitted same-color Mana Claim remains selectable and resolves cleanly.
         state.offers.spells = vec![
-            CardId::from(CARD_MIST_FORM),
+            CardId::from(CARD_MANA_CLAIM),
             CardId::from(CARD_SPACE_BENDING),
         ];
+        state.source.dice = make_source_dice(&[(DIE_RED, ManaColor::Red, false)]);
         state.players[1].hand = vec![
             CardId::from(CARD_TOME_OF_ALL_SPELLS),
             CardId::from(CARD_CRYSTALLIZE), // Blue action card
@@ -4986,11 +4989,11 @@ mod tests {
                 assert_eq!(tome.phase, TomeOfAllSpellsPhase::SelectSpell);
                 assert_eq!(
                     tome.available_spells,
-                    vec![CardId::from(CARD_MIST_FORM)],
-                    "Space Bending must be filtered out while same-color Mist Form stays available"
+                    vec![CardId::from(CARD_MANA_CLAIM)],
+                    "Space Bending must be filtered out while same-color Mana Claim stays available"
                 );
             }
-            other => panic!("Expected Tome SelectSpell with Mist Form only, got {:?}", other),
+            other => panic!("Expected Tome SelectSpell with Mana Claim only, got {:?}", other),
         }
 
         let select_spell = enumerate_legal_actions(&state, 1);
@@ -5006,12 +5009,15 @@ mod tests {
             select_spell.epoch,
         )
         .unwrap();
-        assert!(state.players[1].pending.active.is_none());
         assert!(
-            state.players[1]
-                .flags
-                .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
-            "Selected Mist Form powered effect must resolve cleanly"
+            matches!(
+                &state.players[1].pending.active,
+                Some(ActivePending::Choice(choice))
+                    if matches!(choice.resolution, ChoiceResolution::ManaClaimModeSelect { with_curse: true, .. })
+                        || matches!(choice.resolution, ChoiceResolution::ManaClaimDieSelect { with_curse: true, .. })
+            ),
+            "Selected powered Mana Claim must transition into ManaClaim resolution, got {:?}",
+            state.players[1].pending.active
         );
     }
 
@@ -7303,7 +7309,13 @@ mod tests {
             "Disease must only apply to P0's blocked enemy"
         );
 
-        let won_ids = crate::effect_queue::wings_of_night_eligible_enemies_pub(&state, 0);
+        // Reset blocked flags so skip-attack / Possess checks target unblocked enemies.
+        for e in &mut state.combat.as_mut().unwrap().enemies {
+            e.is_blocked = false;
+            e.attacks_blocked.clear();
+        }
+
+        let won_ids = crate::effect_queue::skip_enemy_attack_eligible_enemies_pub(&state, 0);
         assert_eq!(won_ids, vec![p0_enemy_id.clone()]);
 
         let mut q_possess = crate::effect_queue::EffectQueue::new();

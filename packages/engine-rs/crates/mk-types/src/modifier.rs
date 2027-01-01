@@ -417,6 +417,12 @@ pub enum ModifierEffect {
     IgnoreNextWound,
     /// Vampiric Chalice: discard up to min(enemies_defeated, 4) wounds from hand when combat ends.
     VampiricChalicePending,
+    /// Krang Savage Harvesting: after each hex move this turn, may discard a non-wound
+    /// card for a crystal of its color (or any basic color for an Artifact).
+    /// `remaining: Some(1)` for Basic (once per turn), `None` for Powered (every space).
+    SavageHarvesting {
+        remaining: Option<u32>,
+    },
 }
 
 /// Burning Shield mode.
@@ -429,6 +435,7 @@ pub enum BurningShieldMode {
 
 /// Learning discount destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LearningDestination {
     Hand,
@@ -560,8 +567,17 @@ impl ModifierEffect {
             ModifierEffect::TransformAttacksColdFire => {
                 Some("Attacks become ColdFire".to_string())
             }
-            ModifierEffect::RecruitDiscount { discount, .. } => {
-                Some(format!("Recruit discount -{discount}"))
+            ModifierEffect::RecruitDiscount {
+                discount,
+                reputation_change,
+            } => {
+                if *reputation_change != 0 {
+                    Some(format!(
+                        "Recruit discount -{discount} ({reputation_change:+} Rep)"
+                    ))
+                } else {
+                    Some(format!("Recruit discount -{discount}"))
+                }
             }
             ModifierEffect::RecruitmentBonus {
                 reputation_per_recruit,
@@ -646,10 +662,30 @@ impl ModifierEffect {
             ModifierEffect::VampiricChalicePending => {
                 Some("After combat, discard up to 4 wounds from hand".to_string())
             }
+            ModifierEffect::SavageHarvesting {
+                remaining: Some(1),
+            } => Some("Once this turn on move: discard a card for a crystal".to_string()),
+            ModifierEffect::SavageHarvesting {
+                remaining: Some(n),
+            } => Some(format!(
+                "{n}x this turn on move: discard a card for a crystal"
+            )),
+            ModifierEffect::SavageHarvesting { remaining: None } => {
+                Some("On each move this turn: discard a card for a crystal".to_string())
+            }
             ModifierEffect::ColdToughnessBlock { element } => Some(format!(
                 "+1 {} Block per enemy ability, resistance, or attack color",
                 element.label()
             )),
+            ModifierEffect::LearningDiscount { cost, destination } => {
+                let dest = match destination {
+                    LearningDestination::Hand => "hand",
+                    LearningDestination::Discard => "discard pile",
+                };
+                Some(format!(
+                    "Pay {cost} Influence to gain an Advanced Action to {dest}"
+                ))
+            }
             _ => None,
         }
     }

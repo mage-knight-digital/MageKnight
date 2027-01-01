@@ -1,0 +1,361 @@
+{
+  "commit": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083 (bundled reference for other tests)",
+  "started": "20270101T151005Z",
+  "tests": {
+    "combat::altem_hags": {
+      "outcome": "FAILED",
+      "signature": "83347ca6494fb57c0db1",
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "known failure"
+    },
+    "combat::attack_phase_swiftness": {
+      "outcome": "FAILED",
+      "signature": "1228eeb985d9107e4800",
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "known failure"
+    },
+    "combat::control_hags": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "passing"
+    },
+    "combat::control_natural_hags": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "passing"
+    },
+    "combat::control_opening_volley": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "passing"
+    },
+    "combat::elemental_properties": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "passing"
+    },
+    "combat::final_attack_partition_invariance": {
+      "outcome": "FAILED",
+      "signature": "54dae6fe590a2e0a420b",
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "known failure"
+    },
+    "combat::natural_altem_mages": {
+      "outcome": "FAILED",
+      "signature": "12583139380c0c79fa2f",
+      "source": "618ff302626fa91a0338669f382abab3cab53de68750a1a4c1b2b0b0fe052674",
+      "status": "known failure"
+    },
+    "conservation::sideways_move_conserves_cards_and_undo_replays": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3574c9cf596db30d881c4d79d609028bb2d569436b6cf23ed7a63f9965c69fb7",
+      "status": "passing"
+    },
+    "conservation::wrong_card_same_epoch_is_atomic": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3574c9cf596db30d881c4d79d609028bb2d569436b6cf23ed7a63f9965c69fb7",
+      "status": "passing"
+    },
+    "effects::box_reads_real_deck": {
+      "outcome": "FAILED",
+      "signature": "6867cd197f21528701b9",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::control_box_with_legacy_offer": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_direct_cure_in_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_direct_time_bending": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_grail_empty_deck_also_checkpointed": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_monastery_with_full_deck": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_tome_outside_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::control_tranquility_only_unit": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::grail_hidden_draw_bars_undo": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "passing"
+    },
+    "effects::seed_31_peasants_without_injected_state": {
+      "outcome": "FAILED",
+      "signature": "4555b550610b5bfb7b15",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::seed_462_tome_in_attack": {
+      "outcome": "FAILED",
+      "signature": "2ec5162e8b783e672c78",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::seed_5_monastery_reward_no_edits": {
+      "outcome": "FAILED",
+      "signature": "32dc4f411ac2df024142",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::time_bending_sets_aside_magic_talent": {
+      "outcome": "FAILED",
+      "signature": "e5b89eeba22dc9f27fa6",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::tome_cannot_heal_during_combat": {
+      "outcome": "FAILED",
+      "signature": "fd9cc041a7bc091598d7",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "effects::tranquility_can_heal_unit_with_hero_wounded": {
+      "outcome": "FAILED",
+      "signature": "c9b55cac4efdc2cbee06",
+      "source": "6743e32b1c0fc5aa8cdff66d85c048f1989733cc806e7d356767683e4f047c09",
+      "status": "known failure"
+    },
+    "features::control_opening_flags": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "8908aa2565960f7367cc4b7ff0c8549cad018899c9754a0cf275e13f25ff6e94",
+      "status": "passing"
+    },
+    "features::final_phase_flags": {
+      "outcome": "FAILED",
+      "signature": "0892a515db12149f09f2",
+      "source": "8908aa2565960f7367cc4b7ff0c8549cad018899c9754a0cf275e13f25ff6e94",
+      "status": "known failure"
+    },
+    "multiplayer::borrowed_time_bending_sets_aside": {
+      "outcome": "FAILED",
+      "signature": "fce4e4479ed433f61f43",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::control_base_hand_limit": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "passing"
+    },
+    "multiplayer::direct_time_bending_sets_aside": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "passing"
+    },
+    "multiplayer::ordinary_turn_gets_token": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "passing"
+    },
+    "multiplayer::portal_once_only": {
+      "outcome": "FAILED",
+      "signature": "d6193b62d6a7eb07e478",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::right_moment_gets_token": {
+      "outcome": "FAILED",
+      "signature": "fd2109aa3771e27e5ebd",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::space_bending_distance_bound": {
+      "outcome": "FAILED",
+      "signature": "1aa09c420a44d1e2fdeb",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::space_bending_explore": {
+      "outcome": "FAILED",
+      "signature": "7ad8a095ed8f5ce730ff",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::space_bending_pvp": {
+      "outcome": "FAILED",
+      "signature": "2109a4c49443e0bd200d",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::sustained_claim_from_draft": {
+      "outcome": "FAILED",
+      "signature": "1637d46f790298df1194",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::time_bending_gets_token": {
+      "outcome": "FAILED",
+      "signature": "fd2109aa3771e27e5ebd",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "multiplayer::unmodified_space_bending": {
+      "outcome": "FAILED",
+      "signature": "30e265ac68cb52262ed4",
+      "source": "f2cf1784eda5f1ad6defdb610a230773369e940bcf11bd7e1965d4f5b9f6b2ac",
+      "status": "known failure"
+    },
+    "progression::control_foreign_skill_and_bottom_card": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "passing"
+    },
+    "progression::control_hit_at_seven": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "passing"
+    },
+    "progression::control_no_new_command_slot": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "passing"
+    },
+    "progression::control_single_artifact_draft": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "passing"
+    },
+    "progression::double_artifact_draft": {
+      "outcome": "FAILED",
+      "signature": "689e22f80b76bcc71413",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::explore_cannot_reduce_same_turn_damage": {
+      "outcome": "FAILED",
+      "signature": "49c5274a00945753386b",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::explore_natural": {
+      "outcome": "FAILED",
+      "signature": "2ab1444fbd81feb5e500",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::natural_double_artifact": {
+      "outcome": "FAILED",
+      "signature": "a8070996618f91dd5608",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::natural_unit_reward": {
+      "outcome": "FAILED",
+      "signature": "1b75aa41b68281aa040f",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::no_personal_repick_at_level_four": {
+      "outcome": "FAILED",
+      "signature": "51c5e183b25adc892425",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::same_turn_reward_draw": {
+      "outcome": "FAILED",
+      "signature": "f854d3ed820aea319ee1",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::solo_dummy_addition": {
+      "outcome": "FAILED",
+      "signature": "b52468d8e4c0bb2d13ca",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::unit_reward_before_turn_end": {
+      "outcome": "FAILED",
+      "signature": "2ddd1e8e73199774e934",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    },
+    "progression::unit_reward_new_command_slot": {
+      "outcome": "FAILED",
+      "signature": "e60d4f32d3910979b4a3",
+      "source": "3161fc02bb57931446c52d5d219c872e7985279349a5fd9af3d08531cb3a6e57",
+      "status": "known failure"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "combat",
+    "conservation",
+    "effects",
+    "features",
+    "multiplayer",
+    "progression"
+  ],
+  "mutations": {
+    "attack": "caught",
+    "block": "caught"
+  },
+  "dirty_at_start": true,
+  "sweep_requested": "first_reconnaissance:110",
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "sweep": {
+    "walks": 1,
+    "endings": {
+      "end": 1
+    },
+    "probes": 442,
+    "errors": 0,
+    "state_comparisons": 7,
+    "score_comparisons": 162,
+    "stale_rejections": 6,
+    "alerts": 0,
+    "first_alerts": []
+  },
+  "worktree_status_unchanged": true,
+  "counts": {
+    "known failure": 31,
+    "passing": 22
+  },
+  "exit": 0
+}

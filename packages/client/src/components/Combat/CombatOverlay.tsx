@@ -41,6 +41,23 @@ import {
   estimatePhaseTrackBottom,
   getEnemyRow,
 } from "./combatLayout";
+import { CombatClashHerald } from "./CombatClashHerald";
+import {
+  CLASH_HERALD_DELAY_MS,
+  COMBAT_PHASE_BOTTOM_CSS_VAR,
+  computeCombatSessionKey,
+  computeEnemyArrivalBaseDelayMs,
+  DEV_COMBAT_TRANSITION_CLASH,
+  DEV_COMBAT_TRANSITION_REPLAY_ENTRY,
+  ENEMY_ARRIVAL_BASE_DELAY_MS,
+  ENEMY_CARD_ARRIVAL_DELAY_BASE_MS,
+  getClashHeraldCopy,
+  shouldSuppressCombatEntry,
+  subscribeDevCombatTransitionPreview,
+} from "./combatTransitions";
+import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
+import { playSound } from "../../utils/audioManager";
+import { SESSION_MODE_REPLAY } from "../../rust/types";
 import { DamageAssignmentPanel } from "./DamageAssignmentPanel";
 import { EnemyDetailPanel } from "./EnemyDetailPanel";
 import {
@@ -115,7 +132,8 @@ export const CombatOverlay = memo(function CombatOverlay({
   isOfferViewVisible = false,
 }: CombatOverlayProps) {
   const { enemies, phase } = combat;
-  const { state, sendAction, legalActions } = useGame();
+  const { state, sendAction, legalActions, events, lastEvents, sessionMode } = useGame();
+  const recentEvents = lastEvents ?? events;
   const cardInteraction = useContext(CardInteractionContext);
   const cardInteractionState = cardInteraction?.state ?? { type: CARD_INTERACTION_STATE_IDLE };
   const cardInteractionDispatch = cardInteraction?.dispatch;
@@ -191,7 +209,7 @@ export const CombatOverlay = memo(function CombatOverlay({
     const el = phaseTrackRef.current;
     if (!el) return;
     const update = () => {
-      const bottom = Math.ceil(el.getBoundingClientRect().bottom);
+      const bottom = Math.ceil(el.offsetHeight || el.getBoundingClientRect().bottom);
       if (bottom > 0) setMeasuredPhaseBottom((prev) => (prev === bottom ? prev : bottom));
       if (typeof document !== "undefined") {
         let minTop = Infinity;
@@ -577,16 +595,142 @@ export const CombatOverlay = memo(function CombatOverlay({
     return summary.totalDamage > 0 ? summary : null;
   }, [phase, combat]);
 
+  const isReplayMode = sessionMode === SESSION_MODE_REPLAY;
+  const combatSessionKey = useMemo(() => computeCombatSessionKey(combat), [combat]);
+  const [entryState, setEntryState] = useState<{
+    readonly sessionKey: string;
+    readonly skipEntry: boolean;
+    readonly showHerald: boolean;
+    readonly heraldSeq: number;
+    readonly heraldDelayMs: number;
+    readonly entryReplaySeq: number;
+    readonly headline: string;
+    readonly badge: string | null;
+  }>(() => {
+    const skip = shouldSuppressCombatEntry({ combat, events: recentEvents, isReplay: isReplayMode });
+    const copy = getClashHeraldCopy(combat);
+    const delayMs = isSoftwareWebGLRenderer() ? 0 : CLASH_HERALD_DELAY_MS;
+    return {
+      sessionKey: combatSessionKey,
+      skipEntry: skip,
+      showHerald: !skip,
+      heraldSeq: skip ? 0 : 1,
+      heraldDelayMs: skip ? 0 : delayMs,
+      entryReplaySeq: 0,
+      headline: copy.headline,
+      badge: copy.badge,
+    };
+  });
+
+  if (entryState.sessionKey !== combatSessionKey) {
+    const skip = shouldSuppressCombatEntry({ combat, events: recentEvents, isReplay: isReplayMode });
+    const copy = getClashHeraldCopy(combat);
+    const delayMs = isSoftwareWebGLRenderer() ? 0 : CLASH_HERALD_DELAY_MS;
+    setEntryState({
+      sessionKey: combatSessionKey,
+      skipEntry: skip,
+      showHerald: !skip,
+      heraldSeq: entryState.heraldSeq + (skip ? 0 : 1),
+      heraldDelayMs: skip ? 0 : delayMs,
+      entryReplaySeq: entryState.entryReplaySeq,
+      headline: copy.headline,
+      badge: copy.badge,
+    });
+  }
+
+  const lastPlayedEnterSeqRef = useRef(0);
+  useEffect(() => {
+    if (!entryState.showHerald || entryState.heraldSeq === 0) return;
+    if (lastPlayedEnterSeqRef.current === entryState.heraldSeq) return;
+    const seq = entryState.heraldSeq;
+    if (entryState.heraldDelayMs <= 0) {
+      lastPlayedEnterSeqRef.current = seq;
+      playSound("combatEnter");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (lastPlayedEnterSeqRef.current === seq) return;
+      lastPlayedEnterSeqRef.current = seq;
+      playSound("combatEnter");
+    }, entryState.heraldDelayMs);
+    return () => window.clearTimeout(timer);
+  }, [entryState.showHerald, entryState.heraldSeq, entryState.heraldDelayMs]);
+
+  const combatRef = useRef(combat);
+  useEffect(() => {
+    combatRef.current = combat;
+  }, [combat]);
+
+  // Listen for PlaytestTab's dev-only Clash Herald and Replay Entry triggers.
+  useEffect(() => {
+    return subscribeDevCombatTransitionPreview((kind) => {
+      if (kind !== DEV_COMBAT_TRANSITION_CLASH && kind !== DEV_COMBAT_TRANSITION_REPLAY_ENTRY) return;
+      const copy = getClashHeraldCopy(combatRef.current);
+      const isReplayEntry = kind === DEV_COMBAT_TRANSITION_REPLAY_ENTRY;
+      setEntryState((prev) => ({
+        ...prev,
+        skipEntry: isReplayEntry ? false : prev.skipEntry,
+        showHerald: true,
+        heraldSeq: prev.heraldSeq + 1,
+        heraldDelayMs: 0,
+        entryReplaySeq: isReplayEntry ? prev.entryReplaySeq + 1 : prev.entryReplaySeq,
+        headline: copy.headline,
+        badge: copy.badge,
+      }));
+    });
+  }, []);
+
+  const enemyArrivalDelayMs = computeEnemyArrivalBaseDelayMs(entryState.heraldDelayMs);
+  const enemyCardArrivalDelayMs =
+    enemyArrivalDelayMs + (ENEMY_CARD_ARRIVAL_DELAY_BASE_MS - ENEMY_ARRIVAL_BASE_DELAY_MS);
+
+  const handleDismissHerald = useCallback(() => {
+    setEntryState((prev) => (prev.showHerald ? { ...prev, showHerald: false } : prev));
+  }, []);
+
   const topHud = useTopHudGap(Boolean(interactiveCombat));
-  const interactiveTopY = (measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport)) + 8;
+  const phaseBottomY = measuredPhaseBottom ?? estimatePhaseTrackBottom(viewport);
+  const interactiveTopY = phaseBottomY + 8;
   const interactiveBannerStyle = {
     top: `${interactiveTopY}px`,
     left: `${topHud.gap.center}px`,
     maxWidth: `${topHud.gap.width}px`,
   };
 
+  // Publish measured PhaseTrack bottom so InteractiveCombatBanner never overlaps at 1280x600/960x640.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.style.setProperty(COMBAT_PHASE_BOTTOM_CSS_VAR, `${interactiveTopY + 4}px`);
+    return () => {
+      root.style.removeProperty(COMBAT_PHASE_BOTTOM_CSS_VAR);
+    };
+  }, [interactiveTopY]);
+
+  const isCompactHeight = viewport.height <= 640;
+  const heraldBandBottom = Math.min(enemyControlsBottomY, viewport.height * 0.72);
+  const heraldAnchorTopPx = Math.max(
+    phaseBottomY + (isCompactHeight ? 50 : 64),
+    Math.min(
+      viewport.height - 96,
+      Math.round(
+        phaseBottomY + (heraldBandBottom - phaseBottomY) * (isCompactHeight ? 0.36 : 0.5),
+      ),
+    ),
+  );
+
   return (
     <div data-testid="combat-overlay" data-enemy-controls-bottom={enemyControlsBottomY}>
+      {entryState.showHerald && (
+        <CombatClashHerald
+          key={`herald-${entryState.heraldSeq}`}
+          headline={entryState.headline}
+          badge={entryState.badge}
+          anchorTopPx={heraldAnchorTopPx}
+          delayMs={entryState.heraldDelayMs}
+          onDone={handleDismissHerald}
+        />
+      )}
       <PixiScreenEffects
         activeEffect={effect}
         effectKey={count}
@@ -595,6 +739,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         justWonCombat={justWonCombat}
       />
       <CombatPhaseTrack
+        key={`phase-track-${entryState.entryReplaySeq}`}
         phase={phase}
         isWon={combat.isCombatWon || justWonCombat}
         activeFighterLabel={activeFighterLabel}
@@ -608,6 +753,7 @@ export const CombatOverlay = memo(function CombatOverlay({
         incomingDamage={incomingDamage}
         isOfferViewVisible={isOfferViewVisible}
         trackRef={phaseTrackRef}
+        entryDelayMs={entryState.skipEntry ? 0 : enemyArrivalDelayMs}
       />
       {interactiveCombat && interactiveColorOptions.length > 0 && (
         <div
@@ -682,6 +828,10 @@ export const CombatOverlay = memo(function CombatOverlay({
         effectKey={count}
         hoveredTarget={focusedTokenPreview}
         hoveredBridgeRef={hoveredTokenBridgeRef}
+        combatSessionKey={combatSessionKey}
+        skipEntryAnimation={entryState.skipEntry}
+        arrivalBaseDelayMs={enemyArrivalDelayMs}
+        entryReplaySeq={entryState.entryReplaySeq}
       />
       <PixiEnemyCard
         enemies={cards}
@@ -692,6 +842,10 @@ export const CombatOverlay = memo(function CombatOverlay({
         onEnemyHover={handleEnemyInspectHover}
         hoveredEnemyId={focusedDetailEnemyId}
         hoveredCardBridgeRef={hoveredCardBridgeRef}
+        combatSessionKey={combatSessionKey}
+        skipEntryAnimation={entryState.skipEntry}
+        arrivalBaseDelayMs={enemyCardArrivalDelayMs}
+        entryReplaySeq={entryState.entryReplaySeq}
       />
 
       {/* The enemies are drawn on the canvas. This is the same row for keyboards and screen readers. */}

@@ -68,13 +68,16 @@ if TYPE_CHECKING:
 # - vocabulary v28 (#475): added Auctioning the Heroes PickAuctionHero, BidHeroAuction, PassHeroAuction, mode, and sources.
 # - vocabulary v29 (#493): added Drafting at the Start InitialAaDraft & DraftedAaDeckInsert actions, modes, and sources.
 # - vocabulary v30 (#492): added Action Upgrades deck-building variant action, mode, and sources.
+# - vocabulary v31 (#1845): added dedicated pooled healing action types and sources.
 # - encoding v5 (#1671): combat_resolution parity in state/action encoders, rampager deduplication,
 #   Fame / 100.0 scaling, and distinct encodings for supported payloads (identical unit copies remain indistinguishable).
 # - arch_version 2 (#1704): replaced scalar MSE critic + ValueNormalizer with DistributionalValueHead.
 # - encoding v6 / arch_version 3 (#1673, #1674): Encoder v2 pre-unified flat entity sequence +
 #   EntityTransformerNetwork + PointerActionHead (clean-cut v1 retirement).
-CHECKPOINT_VOCABULARY_VERSION = 30
-CHECKPOINT_ENCODING_VERSION = 6
+# - encoding v7 (#1771): unpack CardEffect::Compound in shared choice action scalar enrichment
+#   while preserving the first non-zero SLOT_AMOUNT.
+CHECKPOINT_VOCABULARY_VERSION = 31
+CHECKPOINT_ENCODING_VERSION = 7
 CHECKPOINT_ARCH_VERSION = 3
 _LOGIT_CLAMP = 50.0
 MAX_ENTROPY_FLOOR_BOOST_RATIO = 10.0

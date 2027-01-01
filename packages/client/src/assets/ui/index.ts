@@ -54,6 +54,7 @@ import emblemColdFire from "./emblem-cold-fire.webp";
 import emblemDefend from "./emblem-defend.webp";
 import emblemFortified from "./emblem-fortified.webp";
 import mapCartographyCorner from "./map-cartography-corner.webp";
+import combatClashCrest from "./combat-clash-crest.webp";
 
 export const UI_ART = {
   tableSurfaceDay,
@@ -97,6 +98,7 @@ export const UI_ART = {
   emblemDefend,
   emblemFortified,
   mapCartographyCorner,
+  combatClashCrest,
 } as const;
 
 export const MANA_CRYSTAL_ART: Readonly<Record<ManaColor, string>> = {

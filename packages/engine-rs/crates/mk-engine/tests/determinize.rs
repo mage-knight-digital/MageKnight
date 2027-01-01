@@ -1573,6 +1573,7 @@ fn opponent_hand_constrained_pendings_keep_hand_fixed_while_shuffling_deck() {
                 movement_bonus_applied: false,
                 resolution: ChoiceResolution::DiscardThenContinue {
                     eligible_indices: vec![0],
+                    destination: mk_types::enums::HandCardDestination::Discard,
                 },
             }),
         ),

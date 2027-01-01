@@ -16,12 +16,20 @@ pub(crate) enum ColoredHandCardScope {
 }
 
 impl ColoredHandCardScope {
-    /// Resolve the basic mana color of `card_id` under this scope.
+    /// Resolve the primary basic mana color of `card_id` under this scope.
     pub(crate) fn card_color(self, card_id: &CardId) -> Option<BasicManaColor> {
+        self.card_colors(card_id).first().copied()
+    }
+
+    /// Resolve all basic mana colors of `card_id` under this scope (1 for single-color,
+    /// 2 for Ultimate Edition dual-color AAs, empty for wounds/artifacts).
+    pub(crate) fn card_colors(
+        self,
+        card_id: &CardId,
+    ) -> arrayvec::ArrayVec<BasicManaColor, 2> {
         match self {
-            Self::ActionCards => mk_data::cards::get_card_color(card_id.as_str()),
-            Self::AllColored => mk_data::cards::get_card(card_id.as_str())
-                .and_then(|def| def.color.to_basic_mana_color()),
+            Self::ActionCards => mk_data::cards::action_card_colors(card_id.as_str()),
+            Self::AllColored => mk_data::cards::card_colors(card_id.as_str()),
         }
     }
 }
@@ -53,15 +61,39 @@ pub(crate) fn is_action_card(card_id: &CardId) -> bool {
     })
 }
 
-/// Check whether a card ID refers to a Spell, Basic Action, or Advanced Action
-/// matching `color`. Excludes colored Artifacts (e.g. Ring artifacts).
-pub(crate) fn is_spell_or_action_of_color(card_id: &CardId, color: BasicManaColor) -> bool {
-    mk_data::cards::get_card(card_id.as_str()).is_some_and(|definition| {
-        matches!(
-            definition.card_type,
-            DeedCardType::BasicAction | DeedCardType::AdvancedAction | DeedCardType::Spell
-        ) && definition.color.to_basic_mana_color() == Some(color)
+/// Check whether `card_id` is an Action card with any printed color in `attacks_by_color`.
+pub(crate) fn is_eligible_discard_for_attack_card(
+    card_id: &CardId,
+    attacks_by_color: &[(BasicManaColor, CardEffect)],
+) -> bool {
+    is_action_card(card_id)
+        && mk_data::cards::action_card_colors(card_id.as_str())
+            .into_iter()
+            .any(|color| {
+                attacks_by_color
+                    .iter()
+                    .any(|(attack_color, _)| *attack_color == color)
+            })
+}
+
+/// Check whether `hand` contains an Action card matching `attacks_by_color`,
+/// optionally excluding `excluded_hand_index`.
+pub(crate) fn has_eligible_discard_for_attack_card(
+    hand: &[CardId],
+    excluded_hand_index: Option<usize>,
+    attacks_by_color: &[(BasicManaColor, CardEffect)],
+) -> bool {
+    hand.iter().enumerate().any(|(idx, card_id)| {
+        excluded_hand_index != Some(idx)
+            && is_eligible_discard_for_attack_card(card_id, attacks_by_color)
     })
+}
+
+/// Check whether a card ID refers to a Spell, Basic Action, or Advanced Action
+/// matching `color` (including either color of a dual-color AA). Excludes colored
+/// Artifacts (e.g. Ring artifacts).
+pub(crate) fn is_spell_or_action_of_color(card_id: &CardId, color: BasicManaColor) -> bool {
+    mk_data::cards::card_has_color(card_id.as_str(), color)
 }
 
 /// Check whether `source_card_id` qualifies as a standalone single Action card for
@@ -82,6 +114,12 @@ pub(crate) fn is_eligible_single_action_card_source(
         || card_id.as_str() == mk_data::cards::CARD_CONCENTRATION
         || card_id.as_str() == mk_data::cards::CARD_GOLDYX_WILL_FOCUS
         || card_id.as_str() == mk_data::cards::CARD_MAXIMAL_EFFECT
+    {
+        return false;
+    }
+    if state.players[player_idx]
+        .flags
+        .contains(mk_types::state::PlayerFlags::CARD_BOOST_COMBO_ACTIVE)
     {
         return false;
     }
@@ -145,9 +183,36 @@ pub(crate) fn eligible_colored_hand_cards(
         .collect()
 }
 
+/// Collect offer cards matching any color in `colors`, preserving offer index order
+/// and returning each matching offer slot at most once.
+pub(crate) fn offer_entries_matching_any_color(
+    offer: &[CardId],
+    colors: &[BasicManaColor],
+) -> Vec<(usize, CardId)> {
+    offer
+        .iter()
+        .enumerate()
+        .filter(|(_, card_id)| {
+            colors
+                .iter()
+                .any(|&color| mk_data::cards::card_has_color(card_id.as_str(), color))
+        })
+        .map(|(index, card_id)| (index, card_id.clone()))
+        .collect()
+}
+
+/// Collect offer cards matching `color`, preserving offer index order.
+pub(crate) fn offer_entries_matching_color(
+    offer: &[CardId],
+    color: BasicManaColor,
+) -> Vec<(usize, CardId)> {
+    offer_entries_matching_any_color(offer, &[color])
+}
+
 /// Return hand indices of colored cards matching `scope` (excluding optional
-/// `excluded_card_id` and `excluded_hand_index`) whose color matches at least
-/// one spell in `state.offers.spells` satisfying `spell_matches`.
+/// `excluded_card_id` and `excluded_hand_index`) whose color (either color for
+/// dual-color AAs) matches at least one spell in `state.offers.spells` satisfying
+/// `spell_matches`.
 pub(crate) fn hand_indices_matching_offer_spells(
     state: &GameState,
     player_idx: usize,
@@ -166,24 +231,29 @@ pub(crate) fn hand_indices_matching_offer_spells(
     let offer_spells =
         colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color);
 
-    eligible_colored_hand_cards(
-        &state.players[player_idx].hand,
-        excluded_card_id,
-        excluded_hand_index,
-        scope,
-    )
-    .into_iter()
-    .filter_map(|(index, color)| {
-        let slot = color_slot(color);
-        let has_match = *color_has_matching_spell[slot].get_or_insert_with(|| {
-            offer_spells.iter().any(|(_, spell_id, spell_color)| {
-                *spell_color == color
-                    && mk_data::cards::get_spell_card(spell_id.as_str())
-                        .is_some_and(|spell_def| spell_matches(spell_id, &spell_def))
-            })
-        });
-        has_match.then_some(index)
-    })
-    .collect()
+    state.players[player_idx]
+        .hand
+        .iter()
+        .enumerate()
+        .filter_map(|(index, card_id)| {
+            if excluded_hand_index == Some(index)
+                || excluded_card_id.is_some_and(|id| card_id.as_str() == id)
+            {
+                return None;
+            }
+            let colors = scope.card_colors(card_id);
+            let has_match = colors.into_iter().any(|color| {
+                let slot = color_slot(color);
+                *color_has_matching_spell[slot].get_or_insert_with(|| {
+                    offer_spells.iter().any(|(_, spell_id, spell_color)| {
+                        *spell_color == color
+                            && mk_data::cards::get_spell_card(spell_id.as_str())
+                                .is_some_and(|spell_def| spell_matches(spell_id, &spell_def))
+                    })
+                })
+            });
+            has_match.then_some(index)
+        })
+        .collect()
 }
 

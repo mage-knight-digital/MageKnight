@@ -63,15 +63,13 @@ pub enum EffectType {
     ManaDrawPickDie,
     ManaDrawSetColor,
 
-    // === Terrain ===
-    TerrainBasedBlock,
-
     // === Costs ===
     TakeWound,
     DiscardCard,
     DiscardWounds,
     DiscardCost,
     DiscardForAttack,
+    DiscardCardsForAttack,
     DiscardForBonus,
     DiscardForCrystal,
     PayMana,
@@ -188,12 +186,9 @@ pub enum EffectType {
 
     // === Horn of Wrath ===
     RollDieForWound,
-    ChooseBonusWithRisk,
-    ResolveBonusChoice,
 
     // === Endless Gem Pouch ===
     RollForCrystals,
-    ResolveCrystalRollChoice,
 
     // === Shapeshift ===
     ShapeshiftResolve,
@@ -250,6 +245,9 @@ pub enum EffectType {
 
     // === Rush of Adrenaline ===
     RushOfAdrenaline,
+
+    // === Dodge and Weave ===
+    DodgeAndWeave,
 
     // === Puppet Master ===
     PuppetMasterKeep,
@@ -441,10 +439,18 @@ pub enum CardEffect {
     MaximalEffect {
         mode: crate::pending::EffectMode,
     },
-    /// Discard an action card for a color-based attack.
+    /// Discard or throw away an action card for a color-based attack.
     /// `attacks_by_color` maps each card color to the attack effect.
     DiscardForAttack {
         attacks_by_color: Vec<(BasicManaColor, CardEffect)>,
+        #[serde(default)]
+        destination: HandCardDestination,
+    },
+    /// Discard any number (0..N) of non-Wound cards for a single combined attack.
+    DiscardCardsForAttack {
+        attack_per_card: u32,
+        combat_type: CombatType,
+        element: Element,
     },
     /// Pure Magic: pay a mana token, gain an effect based on its color.
     /// Green→Move, White→Influence, Blue→Block, Red→Attack.
@@ -486,7 +492,9 @@ pub enum CardEffect {
     /// Disease: set armor to 1 for all fully-blocked enemies in combat.
     Disease,
 
-    /// Energy Flow: ready a spent unit (any level), optionally heal if wounded.
+    /// Energy Flow / Energy Steal: ready a spent unit (any level); if you do, optionally spend
+    /// one ready unit in each other active player's unit area (level <= II, or <= III when `heal`
+    /// is true). When `heal` is true, also heal one wound on the readied unit if wounded.
     EnergyFlow {
         heal: bool,
     },
@@ -519,10 +527,21 @@ pub enum CardEffect {
     RushOfAdrenaline {
         mode: crate::pending::EffectMode,
     },
-    /// Power of Crystals basic: gain crystal of a color below max.
+    /// Dodge and Weave: reduce one enemy attack by 2 (basic) or 4 / two attacks by 2 (powered),
+    /// and gain conditional Melee Attack 1 (basic) or 2 (powered) in the Attack phase if no
+    /// wounds were added to hand in previous combat phases.
+    DodgeAndWeave {
+        mode: crate::pending::EffectMode,
+    },
+    /// Power of Crystals basic: gain crystal of a color you do not own yet.
     PowerOfCrystalsBasic,
-    /// Power of Crystals powered: choice of Move/Heal/Draw scaled by complete crystal sets.
-    PowerOfCrystalsPowered,
+    /// Power of Crystals powered: independent base + per-set choices of Move/Heal/Draw.
+    /// `move_boost` applies a flat `CardBoost` bonus (Concentration `+2`, Will Focus `+3`)
+    /// to the base Move option only.
+    PowerOfCrystalsPowered {
+        #[serde(default, skip_serializing_if = "crate::state::is_zero_u32")]
+        move_boost: u32,
+    },
     /// Crystal Mastery basic: gain crystal of a color you already own (below cap).
     CrystalMasteryBasic,
     /// Crystal Mastery powered: set flag for end-of-turn crystal return.
@@ -557,7 +576,8 @@ pub enum CardEffect {
 
     // === Spell effects (new) ===
 
-    /// Mana Meltdown: basic (solo: skip), powered (Mana Radiance: choose color → wounds → crystals).
+    /// Mana Meltdown (basic: rivals lose 1 random crystal or take a Wound; caster may gain 1 lost)
+    /// / Mana Radiance (powered: choose basic color; all active players take wounds per crystal, then caster gains 2).
     ManaMeltdown { powered: bool },
     /// Mind Read: basic/powered (solo: choose color → gain crystal).
     MindRead { powered: bool },
@@ -567,12 +587,20 @@ pub enum CardEffect {
     FreeRecruit,
     /// Wings of Night: iterative enemy targeting (skip attack, scaling move cost).
     WingsOfNight,
+    /// Banner of Fear (powered): iterative enemy targeting (skip up to 3 attacks, 0 move cost).
+    BannerOfFearPowered,
     /// Possess Enemy: target enemy → skip attack + gain melee attack equal to enemy's attack.
     PossessEnemy,
     /// Meditation: basic (random 2 cards from discard) / powered (choose 2 from discard).
     Meditation { powered: bool },
     /// Ready Units Budget: iteratively ready spent units up to total_levels.
     ReadyUnitsBudget { total_levels: u32 },
+    /// Ready Units for Influence: iteratively ready spent units up to `max_level`
+    /// by paying `cost_per_level * unit.level` Influence each. Always offers "Done".
+    ReadyUnitsForInfluence {
+        max_level: u8,
+        cost_per_level: u32,
+    },
     /// Grant wound immunity: next wound from enemy is ignored (Mist Form powered).
     GrantWoundImmunity,
 
@@ -590,18 +618,9 @@ pub enum CardEffect {
         /// If true, summoned enemies don't count.
         exclude_summoned: bool,
     },
-    /// Roll N dice; for each black/red result, take a wound (Horn of Wrath basic).
+    /// Roll N dice; for each black/red result, take a wound (Horn of Wrath basic & powered).
     RollDieForWound {
         die_count: u32,
-    },
-    /// Iterative risk/reward: roll die, +bonus siege attack per safe roll, wound on black/red.
-    /// Player can stop anytime after first roll (Horn of Wrath powered).
-    ChooseBonusWithRisk {
-        bonus_per_roll: u32,
-        combat_type: CombatType,
-        element: Element,
-        accumulated: u32,
-        rolled: bool,
     },
     /// Roll N dice; gain crystal matching each die color (Endless Gem Pouch basic).
     /// Black → fame +1 instead of crystal.
@@ -628,7 +647,9 @@ pub enum CardEffect {
     MysteriousBox,
     /// Druidic Staff basic: discard card → effect based on card color.
     DruidicStaffBasic,
-    /// Druidic Staff powered: choose one of 6 dual-color combinations.
+    /// Druidic Staff white effect: move 0, 1, or 2 revealed spaces to a safe space at 0 move cost.
+    DruidicStaffMove,
+    /// Druidic Staff powered: choose two of the four color options.
     DruidicStaffPowered,
 
     /// BowAttackTransformation resolved: apply the chosen attack (doubled or converted).
@@ -653,6 +674,13 @@ pub enum CardEffect {
     /// PvP phase-skip effect: cancel the current attack (skip Block and Damage phases).
     SkipBlockAndDamage,
 
+    /// Block equal to the unmodified move cost of the player's current space
+    /// (5 on Mountain, 2 on Lake; Fire Block by day, Ice Block by night), plus any `CardBoost` bonus.
+    TerrainBasedBlock {
+        #[serde(default)]
+        bonus: u32,
+    },
+
     /// Catch-all for effect types not yet fully modeled.
     /// Stores the effect type discriminant for routing.
     Other {
@@ -664,7 +692,7 @@ pub enum CardEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CardEndTurnEffect {
-    /// Optionally move an eligible card from the discard pile to the hand.
+    /// Optionally discard an eligible card from hand to return the source card from play to hand.
     OfferDiscardReclaim { allow_wounds: bool },
     /// Optionally move the source card from play to the deck.
     OfferDeckPlacement {
@@ -788,7 +816,14 @@ impl CardEffect {
             }
             CardEffect::DiscardForBonus { .. } => Some("Discard cards for bonus".to_string()),
             CardEffect::MaximalEffect { .. } => Some("Maximal Effect".to_string()),
-            CardEffect::DiscardForAttack { .. } => Some("Discard card for attack".to_string()),
+            CardEffect::DiscardForAttack { destination, .. } => Some(
+                match destination {
+                    HandCardDestination::Discard => "Discard card for attack",
+                    HandCardDestination::Removed => "Throw away card for attack",
+                }
+                .to_string(),
+            ),
+            CardEffect::DiscardCardsForAttack { .. } => Some("Discard cards for attack".to_string()),
             CardEffect::SelectCombatEnemy { template } => {
                 let mut parts = Vec::new();
                 if template.skip_attack {
@@ -836,8 +871,9 @@ impl CardEffect {
             CardEffect::SelectUnitForModifier { .. } => Some("Enhance unit".to_string()),
             CardEffect::SongOfWindPowered => Some("Move 2, terrain reductions".to_string()),
             CardEffect::RushOfAdrenaline { .. } => Some("Rush of Adrenaline".to_string()),
+            CardEffect::DodgeAndWeave { .. } => Some("Dodge and Weave".to_string()),
             CardEffect::PowerOfCrystalsBasic => Some("Gain crystal".to_string()),
-            CardEffect::PowerOfCrystalsPowered => Some("Crystal set bonus".to_string()),
+            CardEffect::PowerOfCrystalsPowered { .. } => Some("Crystal set bonus".to_string()),
             CardEffect::CrystalMasteryBasic => Some("Gain owned crystal".to_string()),
             CardEffect::CrystalMasteryPowered => Some("Return spent crystals".to_string()),
             CardEffect::ManaStormBasic
@@ -860,6 +896,9 @@ impl CardEffect {
             }),
             CardEffect::MindRead { .. } => Some("Gain crystal".to_string()),
             CardEffect::WingsOfNight => Some("Skip enemy attacks".to_string()),
+            CardEffect::BannerOfFearPowered => {
+                Some("Up to 3 enemies do not attack this combat".to_string())
+            }
             CardEffect::PossessEnemy => Some("Possess enemy".to_string()),
             CardEffect::Meditation { .. } => Some("Reclaim 2 cards from discard".to_string()),
             CardEffect::GrantWoundImmunity => Some("Wound immunity".to_string()),
@@ -873,9 +912,6 @@ impl CardEffect {
                 let die_word = if *die_count == 1 { "die" } else { "dice" };
                 Some(format!("Roll {die_count} {die_word} for wounds"))
             }
-            CardEffect::ChooseBonusWithRisk { bonus_per_roll, .. } => {
-                Some(format!("+{bonus_per_roll} attack per safe roll"))
-            }
             CardEffect::CircletOfProficiencyBasic => Some("Use offer skill".to_string()),
             CardEffect::ResolveCircletBasicSkill { skill_id } => {
                 Some(format!("Use {}", skill_id.as_str()))
@@ -883,7 +919,10 @@ impl CardEffect {
             CardEffect::CircletOfProficiencyPowered => Some("Gain offer skill".to_string()),
             CardEffect::MysteriousBox => Some("Mysterious Box".to_string()),
             CardEffect::DruidicStaffBasic => Some("Druidic Staff".to_string()),
-            CardEffect::DruidicStaffPowered => Some("Druidic Staff (dual mana)".to_string()),
+            CardEffect::DruidicStaffMove => {
+                Some("Move up to 2 revealed spaces (safe space)".to_string())
+            }
+            CardEffect::DruidicStaffPowered => Some("Druidic Staff (choose two)".to_string()),
             CardEffect::GainAttackBowResolved { amount, element, combat_type } => {
                 let combat = match combat_type {
                     CombatType::Melee => "",
@@ -899,7 +938,7 @@ impl CardEffect {
                 Some(format!("{combat}Attack {amount}{elem}"))
             }
             CardEffect::ScheduleEndTurn { effect } => Some(match effect {
-                CardEndTurnEffect::OfferDiscardReclaim { .. } => "Reclaim discard card at end of turn".to_string(),
+                CardEndTurnEffect::OfferDiscardReclaim { .. } => "Discard a hand card to reclaim this card at end of turn".to_string(),
                 CardEndTurnEffect::OfferDeckPlacement { .. } => "Place card on deck at end of turn".to_string(),
             }),
             CardEffect::Disease => Some("Disease (set armor to 1)".to_string()),
@@ -922,6 +961,12 @@ impl CardEffect {
             CardEffect::ReadyUnitsBudget { total_levels } => {
                 Some(format!("Ready units (up to {total_levels} levels)"))
             }
+            CardEffect::ReadyUnitsForInfluence {
+                max_level,
+                cost_per_level,
+            } => Some(format!(
+                "Ready units (up to level {max_level}, {cost_per_level} Influence/level)"
+            )),
             CardEffect::RollForCrystals { .. } => Some("Roll for crystals".to_string()),
             CardEffect::ApplyModifier { effect, .. } => effect.describe(),
             CardEffect::Noop => None,
@@ -1036,9 +1081,11 @@ impl CardEffect {
                 "Reduce 1 terrain move cost by {} (min {minimum_cost})",
                 -*reduction
             )),
-            CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
-                Some("Block (terrain cost)".to_string())
-            }
+            CardEffect::TerrainBasedBlock { bonus } => Some(if *bonus == 0 {
+                "Block (terrain cost)".to_string()
+            } else {
+                format!("Block (terrain cost + {bonus})")
+            }),
             _ => None,
         }
     }

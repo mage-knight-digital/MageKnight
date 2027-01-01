@@ -1,11 +1,16 @@
 use super::*;
 use super::utils::{boost_card_effect, colored_card_offer_entries, scale_effect};
 use mk_data::cards::{
-    CARD_AMBUSH, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CHILL,
-    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DRUIDIC_STAFF, CARD_ENDLESS_BAG_OF_GOLD,
+    CARD_AMBUSH, CARD_BANNER_OF_FORTITUDE, CARD_BLOOD_RAGE, CARD_BOOK_OF_WISDOM,
+    CARD_BOW_OF_STARSDAWN, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CHILL,
+    CARD_CONCENTRATION, CARD_DECOMPOSE, CARD_DEMOLISH, CARD_DIAMOND_RING, CARD_DRUIDIC_STAFF,
+    CARD_EMERALD_RING, CARD_ENDLESS_BAG_OF_GOLD,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_FORCE_OF_NATURE, CARD_FROST_BRIDGE, CARD_GOLDEN_GRAIL,
-    CARD_ICE_BOLT, CARD_INTIMIDATE, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MIND_READ, CARD_MIST_FORM,
-    CARD_PEACEFUL_MOMENT, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RITUAL_ATTACK,
+    CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS, CARD_HORN_OF_WRATH, CARD_ICE_BOLT,
+    CARD_INTIMIDATE, CARD_MAGIC_TALENT,
+    CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_MIND_READ, CARD_MIST_FORM,
+    CARD_PEACEFUL_MOMENT, CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RAGE,
+    CARD_RESTORATION, CARD_RITUAL_ATTACK,
     CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_SNOWSTORM, CARD_SONG_OF_WIND, CARD_STAMINA,
     CARD_STOUT_RESOLVE, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS,
     CARD_TRANQUILITY, CARD_WINGS_OF_WIND, CARD_WOUND,
@@ -16,13 +21,14 @@ use mk_data::enemies::{
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
 use mk_data::units::{
-    UNIT_ALTEM_MAGES, UNIT_MAGIC_FAMILIARS, UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS,
+    UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_AMOTEP_FREEZERS, UNIT_MAGIC_FAMILIARS,
+    UNIT_PEASANTS, UNIT_RED_CAPE_MONKS, UNIT_SHOCKTROOPS,
 };
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::hex::HexCoord;
 use mk_types::ids::{
-    CardId, CombatInstanceId, EnemyId, PlayerId, SourceDieId, UnitId, UnitInstanceId,
+    CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId, SourceDieId, UnitId, UnitInstanceId,
 };
 use mk_types::modifier::*;
 use mk_types::pending::{
@@ -39,6 +45,9 @@ const TEST_ANY_PHASE_UNIT_ID: &str = UNIT_SHOCKTROOPS;
 const TEST_FREE_RECRUIT_UNIT_ID: &str = UNIT_PEASANTS;
 const TEST_ENEMY_INSTANCE_0: &str = "enemy_0";
 const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
+const TEST_LEVEL_4_UNIT_INSTANCE: &str = "u_l4";
+const TEST_LEVEL_3_UNIT_INSTANCE: &str = "u_l3";
+const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
 
     /// Create a minimal GameState for testing with one player.
     fn test_state() -> GameState {
@@ -166,6 +175,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             units_healed_this_turn: vec![],
             units_attacked_or_blocked_this_turn: vec![],
             units_recruited_this_interaction: vec![],
+            units_recruited_this_turn: vec![],
             spell_colors_cast_this_turn: vec![],
             spells_cast_by_color_this_turn: Default::default(),
             meditation_hand_limit_bonus: 0,
@@ -890,33 +900,71 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn mana_radiance_skips_without_crystals() {
+    fn mana_radiance_offers_all_four_colors_even_without_crystals() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ManaMeltdown { powered: true }, None);
 
         let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
+            panic!("Expected all 4 basic color choices even with 0 crystals");
+        };
+        assert_eq!(options.len(), 4);
+        assert!(matches!(
+            &resolution,
+            ChoiceResolution::ManaMeltdownColorSelect { available_colors }
+                if available_colors == &ALL_BASIC_MANA_COLORS.to_vec()
+        ));
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
         assert!(state.players[0].hand.is_empty());
-        assert_eq!(state.players[0].crystals, Crystals::default());
+        assert_eq!(state.players[0].crystals.red, 2);
+        assert_eq!(state.players[0].crystals.blue, 0);
+        assert_eq!(state.players[0].crystals.green, 0);
+        assert_eq!(state.players[0].crystals.white, 0);
     }
 
     #[test]
-    fn mana_radiance_auto_resolves_the_only_color_with_crystals() {
+    fn mana_radiance_takes_pre_gain_wounds_and_overflows_at_cap_three() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::ManaMeltdown { powered: true }, None);
 
         let result = queue.drain(&mut state, 0);
+        let DrainResult::NeedsChoice { options, resolution, .. } = result else {
+            panic!("Expected all 4 basic color choices");
+        };
+        assert_eq!(options.len(), 4);
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: vec![],
+            movement_bonus_applied: false,
+            resolution,
+        }));
 
-        assert!(matches!(result, DrainResult::Complete));
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
         assert_eq!(state.players[0].hand.len(), 3);
         assert_eq!(state.players[0].crystals.red, 3);
         assert_eq!(state.players[0].crystals.blue, 0);
         assert_eq!(state.players[0].crystals.green, 0);
         assert_eq!(state.players[0].crystals.white, 0);
+        assert_eq!(state.players[0].pure_mana.len(), 2);
+        assert!(state.players[0].pure_mana.iter().all(|t| t.color == ManaColor::Red));
     }
 
     #[test]
@@ -929,9 +977,9 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
         let result = queue.drain(&mut state, 0);
         let DrainResult::NeedsChoice { options, resolution, .. } = result else {
-            panic!("Expected a choice between blue and green crystals");
+            panic!("Expected all 4 basic color choices");
         };
-        assert_eq!(options.len(), 2);
+        assert_eq!(options.len(), 4);
         state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: None,
             skill_id: None,
@@ -942,13 +990,197 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution,
         }));
 
-        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        // Index 2 is Green in ALL_BASIC_MANA_COLORS [Red, Blue, Green, White].
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
 
         assert_eq!(state.players[0].hand.len(), 3);
         assert_eq!(state.players[0].crystals.blue, 1);
         assert_eq!(state.players[0].crystals.green, 3);
         assert_eq!(state.players[0].crystals.red, 0);
         assert_eq!(state.players[0].crystals.white, 0);
+        assert_eq!(state.players[0].pure_mana.len(), 2);
+        assert!(state.players[0].pure_mana.iter().all(|t| t.color == ManaColor::Green));
+    }
+
+    #[test]
+    fn non_enemy_spell_wound_ignores_veil_honors_cloak_and_triggers_combat_knockout_and_rush() {
+        use mk_types::ids::ModifierId;
+
+        // 1. Veil of Mist (WOUND_IMMUNITY_ACTIVE) is NOT consumed and does NOT block spell wound.
+        let mut state = test_state();
+        state.wound_pile_count = Some(5);
+        state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        super::apply_non_enemy_spell_wound(&mut state, 0, 1, true, None);
+        assert!(
+            state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "Veil of Mist must not be consumed by non-enemy spell wound"
+        );
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+        assert_eq!(state.wound_pile_count, Some(4));
+
+        // 2. Cloak of Shielding (IgnoreNextWound) IS consumed in active combat and blocks 1 wound.
+        let pid = state.players[0].id.clone();
+        state.turn_order = vec![pid.clone()];
+        state.current_player_index = 0;
+        state.combat = Some(Box::new(CombatState::default()));
+        state.active_modifiers.push(ActiveModifier {
+            id: ModifierId::from("cloak_mod"),
+            source: ModifierSource::Skill {
+                skill_id: SkillId::from("cloak"),
+                player_id: pid.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::IgnoreNextWound,
+            created_at_round: 1,
+            created_by_player_id: pid.clone(),
+        });
+        super::apply_non_enemy_spell_wound(&mut state, 0, 2, true, None);
+        assert!(
+            !state.active_modifiers.iter().any(|m| matches!(m.effect, ModifierEffect::IgnoreNextWound)),
+            "Cloak of Shielding must be consumed"
+        );
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+        assert_eq!(state.wound_pile_count, Some(3));
+
+        // 3. PvE combat knockout discards non-wounds BEFORE Rush draws and checkpoints undo.
+        let mut pve = combat_state();
+        pve.turn_order = vec![pve.players[0].id.clone()];
+        pve.current_player_index = 0;
+        pve.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+        pve.players[0].deck = vec![CardId::from(CARD_RAGE)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RushOfAdrenaline { mode: EffectMode::Basic }, None);
+        queue.drain(&mut pve, 0);
+        let mut undo = UndoStack::new();
+        undo.save(&pve);
+        let limit = crate::combat_resolution::printed_hand_limit(&pve.players[0]);
+        super::apply_non_enemy_spell_wound(&mut pve, 0, limit, true, Some(&mut undo));
+        assert!(pve.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+        assert!(pve.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+        assert!(pve.players[0].discard.iter().any(|c| c.as_str() == CARD_SWIFTNESS));
+        assert!(
+            pve.players[0].hand.iter().any(|c| c.as_str() == CARD_RAGE),
+            "Rush of Adrenaline must draw after Knockout discard without re-discarding"
+        );
+        assert!(!undo.can_undo(), "newly-triggered Knockout must checkpoint undo");
+        assert_eq!(
+            pve.combat
+                .as_ref()
+                .unwrap()
+                .wounds_to_hand_by_player
+                .get(&pve.players[0].id)
+                .copied(),
+            Some(limit)
+        );
+        assert_eq!(pve.combat.as_ref().unwrap().wounds_this_combat, limit);
+
+        // 4. PvP combat knockout discards non-wounds, sets KNOCKED_OUT, checkpoints undo.
+        let mut pvp_state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        pvp_state.round_phase = RoundPhase::PlayerTurns;
+        pvp_state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        let pvp_p1_id = pvp_state.players[1].id.clone();
+        let combat_hex = pvp_state.players[1].position.unwrap();
+        crate::pvp::enter_pvp_combat(&mut pvp_state, 0, 1, combat_hex, None, false);
+        let mut pvp_undo = UndoStack::new();
+        pvp_undo.save(&pvp_state);
+        let def_limit = crate::combat_resolution::printed_hand_limit(&pvp_state.players[1]);
+        super::apply_non_enemy_spell_wound(&mut pvp_state, 1, def_limit, true, Some(&mut pvp_undo));
+        assert!(pvp_state.players[1].flags.contains(PlayerFlags::KNOCKED_OUT));
+        assert!(pvp_state.players[1].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+        assert!(!pvp_undo.can_undo(), "PvP Knockout must checkpoint undo");
+        assert_eq!(
+            pvp_state
+                .pvp_combat
+                .as_ref()
+                .unwrap()
+                .wounds_to_hand_by_player
+                .get(&pvp_p1_id)
+                .copied(),
+            Some(def_limit)
+        );
+    }
+
+    #[test]
+    fn mana_radiance_coop_combat_scopes_wounds_cloak_and_shared_total() {
+        use mk_data::scenarios::{full_conquest_3p, SCENARIO_FULL_CONQUEST_3P};
+        use mk_types::ids::ModifierId;
+
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            full_conquest_3p(),
+            SCENARIO_FULL_CONQUEST_3P,
+        );
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![
+            state.players[0].id.clone(),
+            state.players[1].id.clone(),
+            state.players[2].id.clone(),
+        ];
+        state.current_player_index = 0;
+
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+
+        // P0 (active turn owner) and P2 are in cooperative combat; P1 is NOT participating.
+        let mut combat = CombatState::default();
+        combat.cooperative_participants = vec![p0_id.clone(), p2_id.clone()];
+        combat.active_cooperative_participant_idx = Some(0);
+        state.combat = Some(Box::new(combat));
+
+        for idx in 0..3 {
+            state.players[idx].hand.clear();
+            state.players[idx].crystals = Crystals::default();
+        }
+        state.players[0].crystals.red = 1;
+        state.players[1].crystals.red = 2;
+        state.players[2].crystals.red = 2;
+
+        // Give Cloak of Shielding (IgnoreNextWound) to both non-participant P1 and coop teammate P2.
+        for (mod_name, pid) in [("cloak_p1", &p1_id), ("cloak_p2", &p2_id)] {
+            state.active_modifiers.push(ActiveModifier {
+                id: ModifierId::from(mod_name),
+                source: ModifierSource::Skill {
+                    skill_id: SkillId::from("cloak"),
+                    player_id: pid.clone(),
+                },
+                duration: ModifierDuration::Combat,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::IgnoreNextWound,
+                created_at_round: 1,
+                created_by_player_id: pid.clone(),
+            });
+        }
+
+        super::spells::resolve_mana_radiance(&mut state, 0, BasicManaColor::Red, None);
+
+        // P0 (active turn owner): 1 wound, counted in both per-player map and shared total.
+        assert_eq!(state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        // P1 (non-participant): 2 wounds, Cloak NOT consumed, NOT tracked in combat.
+        assert_eq!(state.players[1].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 2);
+        assert!(
+            state.active_modifiers.iter().any(|m| m.id.as_str() == "cloak_p1"),
+            "non-participant Cloak must not be consumed"
+        );
+        // P2 (inactive coop participant): Cloak consumed (2 -> 1 wound), tracked per-player,
+        // NOT added to active turn owner's shared `combat.wounds_this_combat`.
+        assert_eq!(state.players[2].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(), 1);
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id.as_str() == "cloak_p2"),
+            "coop participant Cloak must be consumed"
+        );
+
+        let combat = state.combat.as_ref().unwrap();
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p0_id).copied(), Some(1));
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p1_id), None);
+        assert_eq!(combat.wounds_to_hand_by_player.get(&p2_id).copied(), Some(1));
+        assert_eq!(
+            combat.wounds_this_combat, 1,
+            "shared combat.wounds_this_combat must only count the active turn owner's wounds"
+        );
     }
 
     #[test]
@@ -1866,14 +2098,15 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
-    fn hand_limit_bonus_increments_hand_limit() {
+    fn hand_limit_bonus_increments_one_shot_bonus() {
         let mut state = test_state();
         let initial_limit = state.players[0].hand_limit;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::HandLimitBonus { bonus: 2 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        assert_eq!(state.players[0].hand_limit, initial_limit + 2);
+        assert_eq!(state.players[0].hand_limit, initial_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 2);
     }
 
     #[test]
@@ -1893,7 +2126,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.players[0].move_points, 1);
-        assert_eq!(state.players[0].hand_limit, initial_limit + 1);
+        assert_eq!(state.players[0].hand_limit, initial_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 1);
     }
 
     // ---- ReadyUnit effect ----
@@ -2639,19 +2873,62 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Discard,
             },
             Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
 
-        // Card discarded
+        // Card discarded and flag set
         assert!(state.players[0].hand.is_empty());
-        assert_eq!(state.players[0].discard.len(), 1);
+        assert_eq!(state.players[0].discard, vec![CardId::from(CARD_MARCH)]);
+        assert!(state.players[0].removed_cards.is_empty());
+        assert!(state.players[0]
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
 
         // Attack applied
         let acc = &state.players[0].combat_accumulator.attack;
         assert_eq!(acc.siege, 2);
+    }
+
+    #[test]
+    fn discard_for_attack_auto_throws_away_single_eligible_card() {
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState::default()));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)]; // Green card
+
+        let attacks = vec![(
+            BasicManaColor::Green,
+            CardEffect::GainAttack {
+                amount: 2,
+                combat_type: CombatType::Siege,
+                element: Element::Physical,
+            },
+        )];
+
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::DiscardForAttack {
+                attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
+            },
+            Some(CardId::from(CARD_RITUAL_ATTACK)),
+        );
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+
+        assert!(state.players[0].hand.is_empty());
+        assert!(state.players[0].discard.is_empty());
+        assert_eq!(
+            state.players[0].removed_cards,
+            vec![CardId::from(CARD_MARCH)]
+        );
+        assert!(!state.players[0]
+            .flags
+            .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+        assert_eq!(state.players[0].combat_accumulator.attack.siege, 2);
     }
 
     #[test]
@@ -2675,13 +2952,16 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             None,
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        // Card NOT discarded
+        // Card NOT discarded or removed
         assert_eq!(state.players[0].hand.len(), 1);
+        assert!(state.players[0].discard.is_empty());
+        assert!(state.players[0].removed_cards.is_empty());
     }
 
     #[test]
@@ -2716,12 +2996,13 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             Some(CardId::from(CARD_RITUAL_ATTACK)),
         );
         let result = queue.drain(&mut state, 0);
 
-        // Should need a choice: which card to discard
+        // Should need a choice: which card to throw away
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 2);
@@ -2744,8 +3025,62 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                 ));
                 assert!(matches!(
                     resolution,
-                    ChoiceResolution::DiscardThenContinue { .. }
+                    ChoiceResolution::DiscardThenContinue {
+                        destination: HandCardDestination::Removed,
+                        ..
+                    }
                 ));
+
+                // Install pending choice and verify labels + resolution throw away instead of discarding.
+                let pending = ActivePending::Choice(PendingChoice {
+                    card_id: Some(CardId::from(CARD_RITUAL_ATTACK)),
+                    skill_id: None,
+                    unit_instance_id: None,
+                    options,
+                    continuation: Vec::new(),
+                    movement_bonus_applied: false,
+                    resolution,
+                });
+                assert_eq!(
+                    crate::choice_description::pending_label(&pending),
+                    "Choose a card to throw away"
+                );
+                state.players[0].pending.active = Some(pending);
+                let owner_view =
+                    crate::client_state::to_client_state(&state, &state.players[0].id);
+                let opt_label = &owner_view.players[0].pending.as_ref().unwrap().options[1];
+                assert!(
+                    opt_label.starts_with("Throw away "),
+                    "expected 'Throw away ...' label, got {opt_label}"
+                );
+                assert_eq!(
+                    CardEffect::DiscardForAttack {
+                        attacks_by_color: vec![],
+                        destination: HandCardDestination::Removed,
+                    }
+                    .describe(),
+                    Some("Throw away card for attack".to_string())
+                );
+                assert_eq!(
+                    CardEffect::DiscardForAttack {
+                        attacks_by_color: vec![],
+                        destination: HandCardDestination::Discard,
+                    }
+                    .describe(),
+                    Some("Discard card for attack".to_string())
+                );
+
+                resolve_pending_choice(&mut state, 0, 1).unwrap();
+                assert_eq!(state.players[0].hand, vec![CardId::from(CARD_MARCH)]);
+                assert!(state.players[0].discard.is_empty());
+                assert_eq!(
+                    state.players[0].removed_cards,
+                    vec![CardId::from(CARD_RAGE)]
+                );
+                assert!(!state.players[0]
+                    .flags
+                    .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+                assert_eq!(state.players[0].combat_accumulator.attack.normal, 5);
             }
             _ => panic!("Expected NeedsChoice, got {:?}", result),
         }
@@ -2772,11 +3107,39 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(
             CardEffect::DiscardForAttack {
                 attacks_by_color: attacks,
+                destination: HandCardDestination::Removed,
             },
             None,
         );
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+    }
+
+    #[test]
+    fn discard_for_attack_serde_defaults_destination_to_discard() {
+        let effect: CardEffect = serde_json::from_str(
+            r#"{"type":"discard_for_attack","attacks_by_color":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            effect,
+            CardEffect::DiscardForAttack {
+                destination: HandCardDestination::Discard,
+                ..
+            }
+        ));
+
+        let resolution: ChoiceResolution = serde_json::from_str(
+            r#"{"DiscardThenContinue":{"eligible_indices":[0]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            resolution,
+            ChoiceResolution::DiscardThenContinue {
+                destination: HandCardDestination::Discard,
+                ..
+            }
+        ));
     }
 
     // =========================================================================
@@ -2983,14 +3346,51 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
 
     #[test]
     fn discard_for_attack_is_resolvable() {
-        let state = test_state();
-        assert!(is_resolvable(
+        let attacks = vec![(
+            BasicManaColor::Red,
+            CardEffect::GainAttack {
+                amount: 5,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+            },
+        )];
+        let effect = CardEffect::DiscardForAttack {
+            attacks_by_color: attacks,
+            destination: HandCardDestination::Removed,
+        };
+
+        // Outside combat: not resolvable even with a matching Action card.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        assert!(!is_resolvable(&state, 0, &effect));
+
+        // In combat with empty attacks_by_color: not resolvable.
+        state.combat = Some(Box::new(CombatState::default()));
+        assert!(!is_resolvable(
             &state,
             0,
             &CardEffect::DiscardForAttack {
-                attacks_by_color: vec![]
+                attacks_by_color: vec![],
+                destination: HandCardDestination::Removed,
             }
         ));
+
+        // In combat with matching Action card: resolvable when not excluded, rejected when excluded.
+        assert!(is_resolvable(&state, 0, &effect));
+        assert!(!is_resolvable_excluding_hand_index(
+            &state,
+            0,
+            &effect,
+            Some(0)
+        ));
+
+        // In combat with non-Action cards (Wound, Spell, Artifact): not resolvable.
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_RUBY_RING),
+        ];
+        assert!(!is_resolvable(&state, 0, &effect));
     }
 
     // =========================================================================
@@ -4211,7 +4611,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
         let mut state = test_state();
 
-        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+        for effect in [
+            CardEffect::WingsOfNight,
+            CardEffect::BannerOfFearPowered,
+            CardEffect::PossessEnemy,
+        ] {
             // Outside combat: not resolvable.
             state.combat = None;
             assert!(!is_resolvable(&state, 0, &effect));
@@ -4268,7 +4672,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             ..CombatState::default()
         }));
 
-        for effect in [CardEffect::WingsOfNight, CardEffect::PossessEnemy] {
+        for effect in [
+            CardEffect::WingsOfNight,
+            CardEffect::BannerOfFearPowered,
+            CardEffect::PossessEnemy,
+        ] {
             assert!(
                 !is_resolvable(&state, 0, &effect),
                 "hidden summoner should not make {:?} resolvable",
@@ -4302,6 +4710,64 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         });
 
         assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
+        assert!(!is_resolvable(&state, 0, &CardEffect::BannerOfFearPowered));
+    }
+
+    #[test]
+    fn skip_enemy_attack_excludes_other_skip_modifier_and_cancelled_or_blocked_attacks() {
+        const TARGETABLE_ENEMY: &str = ENEMY_ORC_STONETHROWERS;
+        const MULTI_ATTACK_ENEMY: &str = mk_data::enemies::ENEMY_HYDRA;
+        let mut state = test_state();
+        let mut cancelled_enemy = make_combat_enemy(TEST_ENEMY_INSTANCE_1, TARGETABLE_ENEMY, false);
+        cancelled_enemy.attacks_cancelled = vec![true];
+        let mut blocked_enemy = make_combat_enemy("enemy_2", TARGETABLE_ENEMY, false);
+        blocked_enemy.attacks_blocked = vec![true];
+        let mut mixed_enemy = make_combat_enemy("enemy_3", MULTI_ATTACK_ENEMY, false);
+        mixed_enemy.attacks_cancelled = vec![true, false, true];
+        mixed_enemy.attacks_blocked = vec![false, true, false];
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, TARGETABLE_ENEMY, false),
+                cancelled_enemy,
+                blocked_enemy,
+                mixed_enemy,
+            ],
+            ..CombatState::default()
+        }));
+        let player_id = state.players[0].id.clone();
+        // Enemy 0 skipped by a different source (Charm / Possess).
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("possess_skip_0"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_CHARM),
+                player_id: player_id.clone(),
+            },
+            duration: ModifierDuration::Combat,
+            scope: ModifierScope::OneEnemy {
+                enemy_id: TEST_ENEMY_INSTANCE_0.to_string(),
+            },
+            effect: ModifierEffect::EnemySkipAttack,
+            created_at_round: state.round,
+            created_by_player_id: player_id,
+        });
+
+        assert!(!is_resolvable(&state, 0, &CardEffect::WingsOfNight));
+        assert!(!is_resolvable(&state, 0, &CardEffect::BannerOfFearPowered));
+
+        // Unblock 1 attack on the mixed multi-attack enemy -> becomes the sole eligible target.
+        state.combat.as_mut().unwrap().enemies[3].attacks_blocked[1] = false;
+        assert_eq!(
+            super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
+            vec!["enemy_3".to_string()]
+        );
+
+        // Enemy 1 uncancelled becomes eligible alongside enemy_3; enemy 0 and enemy 2 stay excluded.
+        state.combat.as_mut().unwrap().enemies[1].attacks_cancelled = vec![false];
+        assert_eq!(
+            super::skip_enemy_attack_eligible_enemies_pub(&state, 0),
+            vec![TEST_ENEMY_INSTANCE_1.to_string(), "enemy_3".to_string()]
+        );
     }
 
     // =========================================================================
@@ -5133,7 +5599,7 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     // ---- Power of Crystals ----
 
     #[test]
-    fn power_crystals_basic_all_below_max_4_colors() {
+    fn power_crystals_basic_all_unowned_4_colors() {
         let mut state = test_state();
         // All at 0 — 4 eligible colors
         let mut queue = EffectQueue::new();
@@ -5142,32 +5608,87 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 4);
-                assert!(matches!(resolution, ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors } if eligible_colors.len() == 4));
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors
+                            == vec![
+                                BasicManaColor::Red,
+                                BasicManaColor::Blue,
+                                BasicManaColor::Green,
+                                BasicManaColor::White,
+                            ]
+                ));
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
     }
 
     #[test]
-    fn power_crystals_basic_one_at_max_3_colors() {
+    fn power_crystals_basic_one_owned_3_colors() {
         let mut state = test_state();
-        state.players[0].crystals.red = 3;
+        state.players[0].crystals.red = 1;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         match result {
             DrainResult::NeedsChoice { options, resolution, .. } => {
                 assert_eq!(options.len(), 3);
-                if let ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors } = &resolution {
-                    assert!(!eligible_colors.contains(&BasicManaColor::Red));
-                }
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors
+                            == vec![
+                                BasicManaColor::Blue,
+                                BasicManaColor::Green,
+                                BasicManaColor::White,
+                            ]
+                ));
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
     }
 
     #[test]
-    fn power_crystals_basic_one_below_max_auto() {
+    fn power_crystals_basic_two_owned_2_colors() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.green = 2;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::PowerOfCrystalsBasic, None);
+        let result = queue.drain(&mut state, 0);
+        match result {
+            DrainResult::NeedsChoice { options, resolution, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    resolution,
+                    ChoiceResolution::PowerOfCrystalsGainColor { eligible_colors }
+                        if eligible_colors == vec![BasicManaColor::Blue, BasicManaColor::White]
+                ));
+            }
+            other => panic!("Expected NeedsChoice, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn power_crystals_basic_one_unowned_auto() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 0;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::PowerOfCrystalsBasic, None);
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.green, 1);
+        assert_eq!(state.players[0].crystals.white, 1);
+    }
+
+    #[test]
+    fn power_crystals_basic_all_owned_below_max_skips() {
         let mut state = test_state();
         state.players[0].crystals.red = 3;
         state.players[0].crystals.blue = 3;
@@ -5177,20 +5698,27 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        assert_eq!(state.players[0].crystals.white, 3);
+        assert_eq!(state.players[0].crystals.red, 3);
+        assert_eq!(state.players[0].crystals.blue, 3);
+        assert_eq!(state.players[0].crystals.green, 3);
+        assert_eq!(state.players[0].crystals.white, 2);
     }
 
     #[test]
-    fn power_crystals_basic_all_at_max_skips() {
+    fn power_crystals_basic_all_owned_at_one_skips() {
         let mut state = test_state();
-        state.players[0].crystals.red = 3;
-        state.players[0].crystals.blue = 3;
-        state.players[0].crystals.green = 3;
-        state.players[0].crystals.white = 3;
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::PowerOfCrystalsBasic, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].crystals.red, 1);
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.green, 1);
+        assert_eq!(state.players[0].crystals.white, 1);
     }
 
     #[test]
@@ -5219,16 +5747,26 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn power_crystals_powered_no_combat_3_options() {
         let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
                 assert_eq!(options.len(), 3);
                 // Move(4), Heal(2), Draw(2) with 0 complete sets
                 assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
                 assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
                 assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert!(continuation.is_empty());
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5241,14 +5779,37 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].crystals.blue = 1;
         state.players[0].crystals.green = 1;
         state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
-                assert!(matches!(options[0], CardEffect::GainMove { amount: 6 }));
-                assert!(matches!(options[1], CardEffect::GainHealing { amount: 3 }));
-                assert!(matches!(options[2], CardEffect::DrawCards { count: 3 }));
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
+                assert_eq!(options.len(), 3);
+                assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
+                assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+                assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert_eq!(continuation.len(), 1);
+                assert_eq!(
+                    continuation[0].source_card_id.as_ref().map(|c| c.as_str()),
+                    Some(CARD_POWER_OF_CRYSTALS)
+                );
+                match &continuation[0].effect {
+                    CardEffect::Choice { options: set_opts } => {
+                        assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                        assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                        assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+                    }
+                    other => panic!("Expected per-set Choice continuation, got {:?}", other),
+                }
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5261,14 +5822,39 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.players[0].crystals.blue = 2;
         state.players[0].crystals.green = 2;
         state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_RAGE),
+        ];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+            Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+        );
         let result = queue.drain(&mut state, 0);
         match result {
-            DrainResult::NeedsChoice { options, .. } => {
-                assert!(matches!(options[0], CardEffect::GainMove { amount: 8 }));
-                assert!(matches!(options[1], CardEffect::GainHealing { amount: 4 }));
-                assert!(matches!(options[2], CardEffect::DrawCards { count: 4 }));
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                ..
+            } => {
+                assert_eq!(options.len(), 3);
+                assert!(matches!(options[0], CardEffect::GainMove { amount: 4 }));
+                assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+                assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+                assert_eq!(continuation.len(), 2);
+                for entry in &continuation {
+                    match &entry.effect {
+                        CardEffect::Choice { options: set_opts } => {
+                            assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                            assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                            assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+                        }
+                        other => panic!("Expected per-set Choice continuation, got {:?}", other),
+                    }
+                }
             }
             other => panic!("Expected NeedsChoice, got {:?}", other),
         }
@@ -5277,22 +5863,574 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn power_crystals_powered_in_combat_skips() {
         let mut state = combat_state();
+        let effect = CardEffect::PowerOfCrystalsPowered { move_boost: 0 };
+        assert!(!is_resolvable(&state, 0, &effect));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::PowerOfCrystalsPowered, None);
+        queue.push(effect, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].move_points, 0);
+        assert_eq!(state.players[0].healing_points, 0);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_draw_unlocks_heal_on_next_step() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand.clear();
+        state.players[0].deck = vec![CardId::from(CARD_WOUND), CardId::from(CARD_MARCH)];
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::ChoiceInstalled
+        );
+
+        // Step 1: 0 wounds -> ONLY [Move 4, Draw 2]
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert_eq!(c1.options.len(), 2);
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(c1.options[1], CardEffect::DrawCards { count: 2 }));
+
+        // Pick Draw 2 -> checkpoint set, Wound drawn into hand, deck now empty
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(!undo.can_undo());
+        assert!(state.players[0].deck.is_empty());
+        assert!(
+            state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+
+        // Step 2: newly drawn Wound unlocks Heal 1, empty deck omits Draw 1
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert_eq!(c2.options.len(), 2);
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+
+        // Pick Heal 1 -> heals the Wound drawn on Step 1
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(
+            !state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_heal_drops_dead_heal_and_draw_drops_dead_draw() {
+        // Case A: Heal 2 removes the only Wound -> Step 2 omits Heal 1
+        {
+            let mut state = test_state();
+            state.players[0].crystals.red = 1;
+            state.players[0].crystals.blue = 1;
+            state.players[0].crystals.green = 1;
+            state.players[0].crystals.white = 1;
+            state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+            state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            crate::effect_queue::continuation::run_effects(
+                &mut state,
+                0,
+                vec![QueuedEffect {
+                    effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                    source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+                }],
+                crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                    CARD_POWER_OF_CRYSTALS,
+                )),
+                Some(&mut undo),
+            );
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                1,
+                Some(&mut undo),
+            )
+            .unwrap();
+            let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+                panic!("Expected set 1 choice after Heal 2");
+            };
+            assert_eq!(c2.options.len(), 2);
+            assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+            assert!(matches!(c2.options[1], CardEffect::DrawCards { count: 1 }));
+            assert!(undo.can_undo());
+        }
+
+        // Case B: Draw 2 empties the deck -> Step 2 omits Draw 1
+        {
+            let mut state = test_state();
+            state.players[0].crystals.red = 1;
+            state.players[0].crystals.blue = 1;
+            state.players[0].crystals.green = 1;
+            state.players[0].crystals.white = 1;
+            state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+            state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            crate::effect_queue::continuation::run_effects(
+                &mut state,
+                0,
+                vec![QueuedEffect {
+                    effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                    source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+                }],
+                crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                    CARD_POWER_OF_CRYSTALS,
+                )),
+                Some(&mut undo),
+            );
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                2,
+                Some(&mut undo),
+            )
+            .unwrap();
+            let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+                panic!("Expected set 1 choice after Draw 2");
+            };
+            assert_eq!(c2.options.len(), 2);
+            assert_eq!(
+                c2.card_id.as_ref().map(|c| c.as_str()),
+                Some(CARD_POWER_OF_CRYSTALS)
+            );
+            assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+            assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+            assert!(!undo.can_undo());
+
+            // Pick Move 2: completes cleanly with source retained and base Draw 2 not replayed
+            crate::effect_queue::resolve_pending_choice_with_undo(
+                &mut state,
+                0,
+                0,
+                Some(&mut undo),
+            )
+            .unwrap();
+            assert_eq!(state.players[0].move_points, 2);
+            assert_eq!(state.players[0].hand.len(), 3);
+            assert!(state.players[0].deck.is_empty());
+            assert!(state.players[0].pending.active.is_none());
+        }
+    }
+
+    #[test]
+    fn power_crystals_powered_auto_resolves_move_when_no_wounds_or_deck() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand.clear();
+        state.players[0].deck.clear();
+        state.players[0].units.clear();
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::Complete
+        );
+        assert_eq!(state.players[0].move_points, 8);
+        assert!(state.players[0].pending.active.is_none());
+        assert!(undo.can_undo());
+    }
+
+    #[test]
+    fn boost_card_effect_power_crystals_powered_adds_move_boost_only() {
+        let raw = CardEffect::PowerOfCrystalsPowered { move_boost: 0 };
+        assert!(matches!(
+            boost_card_effect(&raw, 2),
+            CardEffect::PowerOfCrystalsPowered { move_boost: 2 }
+        ));
+        let stacked = boost_card_effect(&boost_card_effect(&raw, 2), 3);
+        assert!(matches!(
+            stacked,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 5 }
+        ));
+
+        // Wire compatibility: zero move_boost omitted on serialize, defaults to 0 on deserialize
+        let json = serde_json::to_value(&raw).unwrap();
+        assert_eq!(json, serde_json::json!({ "type": "power_of_crystals_powered" }));
+        let roundtrip: CardEffect =
+            serde_json::from_value(serde_json::json!({ "type": "power_of_crystals_powered" }))
+                .unwrap();
+        assert!(matches!(
+            roundtrip,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 }
+        ));
+    }
+
+    #[test]
+    fn power_crystals_powered_will_focus_boosts_only_base_move() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+        let boosted = boost_card_effect(&CardEffect::PowerOfCrystalsPowered { move_boost: 0 }, 3);
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect: boosted,
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 7 }));
+        assert!(matches!(c1.options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(c1.options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(c1.continuation.len(), 2);
+
+        // Pick Move 7 -> set 1 & set 2 stay unboosted at Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 7);
+
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+        assert!(matches!(c2.options[2], CardEffect::DrawCards { count: 1 }));
+
+        // Pick Move 2 -> total 9
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 9);
+
+        let Some(ActivePending::Choice(c3)) = &state.players[0].pending.active else {
+            panic!("Expected set 2 choice pending");
+        };
+        assert!(matches!(c3.options[0], CardEffect::GainMove { amount: 2 }));
+    }
+
+    #[test]
+    fn power_crystals_powered_maximal_effect_preserves_copy_2_continuation() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_POWER_OF_CRYSTALS), CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+        state.players[0].pending.active = Some(ActivePending::MaximalEffect(
+            mk_types::pending::PendingMaximalEffect {
+                source_card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+                multiplier: 2,
+                effect_kind: EffectMode::Powered,
+            },
+        ));
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveMaximalEffect { hand_index: 0 },
+            epoch,
+        )
+        .unwrap();
+
+        // Copy 1 base choice: continuation holds copy 1 set 1 + copy 2 PowerOfCrystalsPowered
+        let Some(ActivePending::Choice(c1_base)) = &state.players[0].pending.active else {
+            panic!("Expected copy 1 base choice pending");
+        };
+        assert_eq!(c1_base.continuation.len(), 2);
+        assert!(matches!(c1_base.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(
+            c1_base.continuation[1].effect,
+            CardEffect::PowerOfCrystalsPowered { move_boost: 0 }
+        ));
+
+        // Copy 1 base -> Move 4
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        // Copy 1 set 1 -> Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+
+        // Copy 2 base choice should now be active with its own set 1 continuation
+        let Some(ActivePending::Choice(c2_base)) = &state.players[0].pending.active else {
+            panic!("Expected copy 2 base choice pending");
+        };
+        assert!(matches!(c2_base.options[0], CardEffect::GainMove { amount: 4 }));
+        assert_eq!(c2_base.continuation.len(), 1);
+
+        // Copy 2 base -> Move 4, set 1 -> Move 2
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 12);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_independent_mixed_choices_with_undo() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 2;
+        state.players[0].crystals.blue = 2;
+        state.players[0].crystals.green = 2;
+        state.players[0].crystals.white = 2;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_RAGE),
+        ];
+
+        let mut undo = crate::undo::UndoStack::new();
+        undo.save(&state);
+
+        let effect = mk_data::cards::get_card(CARD_POWER_OF_CRYSTALS)
+            .unwrap()
+            .powered_effect;
+        let run = crate::effect_queue::continuation::run_effects(
+            &mut state,
+            0,
+            vec![QueuedEffect {
+                effect,
+                source_card_id: Some(CardId::from(CARD_POWER_OF_CRYSTALS)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_POWER_OF_CRYSTALS,
+            )),
+            Some(&mut undo),
+        );
+        assert_eq!(
+            run,
+            crate::effect_queue::continuation::ContinuationOutcome::ChoiceInstalled
+        );
+
+        // Step 1 (base): Move 4 / Heal 2 / Draw 2
+        let Some(ActivePending::Choice(c1)) = &state.players[0].pending.active else {
+            panic!("Expected base choice pending");
+        };
+        assert_eq!(c1.options.len(), 3);
+        assert!(matches!(c1.options[0], CardEffect::GainMove { amount: 4 }));
+        assert!(matches!(c1.options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(c1.options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(c1.continuation.len(), 2);
+
+        // Pick Move 4 — still undoable
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            0,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 4);
+        assert!(undo.can_undo());
+
+        // Step 2 (set 1): Move 2 / Heal 1 / Draw 1
+        let Some(ActivePending::Choice(c2)) = &state.players[0].pending.active else {
+            panic!("Expected set 1 choice pending");
+        };
+        assert_eq!(c2.options.len(), 3);
+        assert!(matches!(c2.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c2.options[1], CardEffect::GainHealing { amount: 1 }));
+        assert!(matches!(c2.options[2], CardEffect::DrawCards { count: 1 }));
+        assert_eq!(c2.continuation.len(), 1);
+
+        // Pick Heal 1 — heals Wound, still undoable
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert!(
+            !state.players[0]
+                .hand
+                .iter()
+                .any(|c| c.as_str() == CARD_WOUND)
+        );
+        assert!(undo.can_undo());
+
+        // Step 3 (set 2): Wound is gone so only Move 2 / Draw 1 remain
+        let Some(ActivePending::Choice(c3)) = &state.players[0].pending.active else {
+            panic!("Expected set 2 choice pending");
+        };
+        assert_eq!(c3.options.len(), 2);
+        assert!(matches!(c3.options[0], CardEffect::GainMove { amount: 2 }));
+        assert!(matches!(c3.options[1], CardEffect::DrawCards { count: 1 }));
+        assert!(c3.continuation.is_empty());
+
+        // Pick Draw 1 — draws 1 card and sets undo checkpoint
+        let hand_before_draw = state.players[0].hand.len();
+        crate::effect_queue::resolve_pending_choice_with_undo(
+            &mut state,
+            0,
+            1,
+            Some(&mut undo),
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 4);
+        assert_eq!(state.players[0].hand.len(), hand_before_draw + 1);
+        assert!(!undo.can_undo());
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn power_crystals_powered_concentration_boosts_only_base_move() {
+        let mut state = test_state();
+        state.players[0].crystals.red = 1;
+        state.players[0].crystals.blue = 1;
+        state.players[0].crystals.green = 1;
+        state.players[0].crystals.white = 1;
+        state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+        state.players[0].deck = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+
+        let raw = mk_data::cards::get_card(CARD_POWER_OF_CRYSTALS)
+            .unwrap()
+            .powered_effect;
+        let boosted = boost_card_effect(&raw, 2);
+
+        let mut queue = EffectQueue::new();
+        queue.push(boosted, Some(CardId::from(CARD_POWER_OF_CRYSTALS)));
+        let DrainResult::NeedsChoice {
+            options,
+            continuation,
+            ..
+        } = queue.drain(&mut state, 0)
+        else {
+            panic!("Expected base choice for boosted Power of Crystals");
+        };
+        assert_eq!(options.len(), 3);
+        assert!(matches!(options[0], CardEffect::GainMove { amount: 6 }));
+        assert!(matches!(options[1], CardEffect::GainHealing { amount: 2 }));
+        assert!(matches!(options[2], CardEffect::DrawCards { count: 2 }));
+        assert_eq!(continuation.len(), 1);
+        match &continuation[0].effect {
+            CardEffect::Choice { options: set_opts } => {
+                assert!(matches!(set_opts[0], CardEffect::GainMove { amount: 2 }));
+                assert!(matches!(set_opts[1], CardEffect::GainHealing { amount: 1 }));
+                assert!(matches!(set_opts[2], CardEffect::DrawCards { count: 1 }));
+            }
+            other => panic!("Expected unboosted set 1 Choice, got {:?}", other),
+        }
     }
 
     #[test]
     fn power_crystals_basic_resolvable() {
         let state = test_state();
         assert!(is_resolvable(&state, 0, &CardEffect::PowerOfCrystalsBasic));
-        let mut state2 = test_state();
-        state2.players[0].crystals.red = 3;
-        state2.players[0].crystals.blue = 3;
-        state2.players[0].crystals.green = 3;
-        state2.players[0].crystals.white = 3;
-        assert!(!is_resolvable(&state2, 0, &CardEffect::PowerOfCrystalsBasic));
+
+        let mut partial = test_state();
+        partial.players[0].crystals.red = 1;
+        partial.players[0].crystals.blue = 2;
+        partial.players[0].crystals.green = 3;
+        partial.players[0].crystals.white = 0;
+        assert!(is_resolvable(&partial, 0, &CardEffect::PowerOfCrystalsBasic));
+
+        let mut all_owned = test_state();
+        all_owned.players[0].crystals.red = 1;
+        all_owned.players[0].crystals.blue = 1;
+        all_owned.players[0].crystals.green = 1;
+        all_owned.players[0].crystals.white = 1;
+        assert!(!is_resolvable(&all_owned, 0, &CardEffect::PowerOfCrystalsBasic));
     }
 
     // ---- Crystal Mastery ----
@@ -6904,6 +8042,10 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.active_modifiers.len(), initial_mod_count + 1);
+        assert_eq!(
+            state.active_modifiers.last().unwrap().duration,
+            ModifierDuration::Turn
+        );
         assert!(matches!(
             &state.active_modifiers.last().unwrap().effect,
             ModifierEffect::FamePerEnemyDefeated { fame_per_enemy: 1, exclude_summoned: false }
@@ -6966,63 +8108,571 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(final_wounds >= initial_wounds);
     }
 
+    fn find_crystal_roll_seed(predicate: impl Fn(ManaColor, ManaColor) -> bool) -> (u32, ManaColor, ManaColor) {
+        for seed in 1u32..10_000 {
+            let mut rng = RngState::new(seed);
+            let d1 = ManaColor::roll(&mut rng);
+            let d2 = ManaColor::roll(&mut rng);
+            if predicate(d1, d2) {
+                return (seed, d1, d2);
+            }
+        }
+        panic!("could not find seed matching crystal roll predicate");
+    }
+
+    fn assert_four_basic_crystal_options(options: &[CardEffect]) {
+        let colors: Vec<Option<BasicManaColor>> = options
+            .iter()
+            .map(|opt| match opt {
+                CardEffect::GainCrystal { color } => *color,
+                other => panic!("expected GainCrystal option, got {:?}", other),
+            })
+            .collect();
+        assert_eq!(
+            colors,
+            vec![
+                Some(BasicManaColor::Red),
+                Some(BasicManaColor::Blue),
+                Some(BasicManaColor::Green),
+                Some(BasicManaColor::White),
+            ]
+        );
+    }
+
+    fn install_pending_choice(
+        state: &mut GameState,
+        player_idx: usize,
+        options: Vec<CardEffect>,
+        continuation: Vec<QueuedEffect>,
+        resolution: ChoiceResolution,
+    ) {
+        let continuation = continuation
+            .into_iter()
+            .map(|q| ContinuationEntry {
+                effect: q.effect,
+                source_card_id: q.source_card_id,
+            })
+            .collect();
+        state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation,
+            resolution,
+            movement_bonus_applied: false,
+        }));
+    }
+
+    fn crystal_tuple(state: &GameState, player_idx: usize) -> (u8, u8, u8, u8) {
+        let c = &state.players[player_idx].crystals;
+        (c.red, c.blue, c.green, c.white)
+    }
+
+    fn add_basic_crystal(counts: &mut (u8, u8, u8, u8), color: ManaColor) {
+        match color {
+            ManaColor::Red => counts.0 += 1,
+            ManaColor::Blue => counts.1 += 1,
+            ManaColor::Green => counts.2 += 1,
+            ManaColor::White => counts.3 += 1,
+            _ => panic!("expected basic mana color, got {:?}", color),
+        }
+    }
+
     #[test]
-    fn roll_for_crystals_grants_crystals() {
+    fn roll_for_crystals_no_gold_completes_with_exact_gains() {
+        let (seed, d1, d2) = find_crystal_roll_seed(|a, b| a != ManaColor::Gold && b != ManaColor::Gold);
         let mut state = test_state();
-        state.rng = mk_types::rng::RngState::new(42);
+        state.rng = RngState::new(seed);
         let initial_fame = state.players[0].fame;
-        let initial_crystals = state.players[0].crystals.red
-            + state.players[0].crystals.blue
-            + state.players[0].crystals.green
-            + state.players[0].crystals.white;
+        let mut expected_crystals = crystal_tuple(&state, 0);
+        let mut expected_fame = initial_fame;
+        for die in [d1, d2] {
+            if die == ManaColor::Black {
+                expected_fame += 1;
+            } else {
+                add_basic_crystal(&mut expected_crystals, die);
+            }
+        }
+
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
-        let final_crystals = state.players[0].crystals.red
-            + state.players[0].crystals.blue
-            + state.players[0].crystals.green
-            + state.players[0].crystals.white;
-        let final_fame = state.players[0].fame;
-        // Should have gained 2 items (crystals or fame)
-        let crystal_gain = final_crystals - initial_crystals;
-        let fame_gain = final_fame - initial_fame;
-        assert_eq!(crystal_gain as i32 + fame_gain, 2);
+        assert_eq!(crystal_tuple(&state, 0), expected_crystals);
+        assert_eq!(state.players[0].fame, expected_fame);
+        let final_crystals = crystal_tuple(&state, 0);
+        let crystal_gain = (final_crystals.0 + final_crystals.1 + final_crystals.2 + final_crystals.3) as i32;
+        assert_eq!(crystal_gain + (state.players[0].fame - initial_fame), 2);
     }
 
     #[test]
-    fn choose_bonus_with_risk_first_call_must_roll() {
+    fn roll_for_crystals_gold_first_preserves_continuation_and_allows_non_white() {
+        let (seed, _d1, d2) = find_crystal_roll_seed(|a, b| {
+            a == ManaColor::Gold && matches!(b, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
+        });
+        let second_basic = match d2 {
+            ManaColor::Red => BasicManaColor::Red,
+            ManaColor::Blue => BasicManaColor::Blue,
+            ManaColor::Green => BasicManaColor::Green,
+            ManaColor::White => BasicManaColor::White,
+            _ => unreachable!(),
+        };
         let mut state = test_state();
-        state.combat = Some(Box::new(CombatState::default()));
+        state.rng = RngState::new(seed);
         let mut queue = EffectQueue::new();
-        queue.push(
-            CardEffect::ChooseBonusWithRisk {
-                bonus_per_roll: 5,
-                combat_type: CombatType::Siege,
-                element: Element::Physical,
-                accumulated: 0,
-                rolled: false,
-            },
-            None,
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold roll must pause for crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainCrystal { color: Some(c) } if c == second_basic
+        ));
+        // Second die must not have resolved before the first choice.
+        assert_eq!(crystal_tuple(&state, 0), (0, 0, 0, 0));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Pick Red (index 0, non-White).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+
+        let mut expected = (1, 0, 0, 0);
+        add_basic_crystal(&mut expected, d2);
+        assert_eq!(crystal_tuple(&state, 0), expected);
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_second_applies_first_then_pauses() {
+        let (seed, d1, _d2) = find_crystal_roll_seed(|a, b| {
+            matches!(a, ManaColor::Red | ManaColor::Blue | ManaColor::Green | ManaColor::White)
+                && b == ManaColor::Gold
+        });
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Second Gold roll must pause for crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert!(continuation.is_empty());
+
+        let mut expected_before_choice = (0, 0, 0, 0);
+        add_basic_crystal(&mut expected_before_choice, d1);
+        assert_eq!(crystal_tuple(&state, 0), expected_before_choice);
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Pick Green (index 2, non-White).
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+
+        let mut expected_after = expected_before_choice;
+        expected_after.2 += 1;
+        assert_eq!(crystal_tuple(&state, 0), expected_after);
+    }
+
+    #[test]
+    fn roll_for_crystals_double_gold_two_sequential_choices() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Gold);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Double Gold roll must pause for first crystal color choice");
+        };
+        assert!(matches!(resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainCrystal { color: None }
+        ));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Choice #1: Red (index 0).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(crystal_tuple(&state, 0), (1, 0, 0, 0));
+
+        let Some(ActivePending::Choice(second)) = &state.players[0].pending.active else {
+            panic!("Resolving first Gold must open second Gold choice");
+        };
+        assert!(matches!(second.resolution, ChoiceResolution::Standard));
+        assert_four_basic_crystal_options(&second.options);
+        assert!(second.continuation.is_empty());
+
+        // Choice #2: Blue (index 1).
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(crystal_tuple(&state, 0), (1, 1, 0, 0));
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_plus_black_awards_fame_and_crosses_level() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Black);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        state.players[0].level = 1;
+        state.players[0].fame = 2; // 1 below Level 2 threshold (3)
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold + Black roll must pause for crystal color choice");
+        };
+        assert_four_basic_crystal_options(&options);
+        assert_eq!(continuation.len(), 1);
+        assert!(matches!(
+            continuation[0].effect,
+            CardEffect::GainFame { amount: 1 }
+        ));
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert!(state.players[0].pending.active.is_none());
+        assert_eq!(crystal_tuple(&state, 0), (1, 0, 0, 0));
+        assert_eq!(state.players[0].fame, 3);
+
+        crate::end_turn::process_level_ups_pub(&mut state, 0);
+        assert_eq!(state.players[0].level, 2);
+    }
+
+    #[test]
+    fn roll_for_crystals_gold_overflow_keeps_choice_and_grants_mana_token() {
+        let (seed, _d1, _d2) =
+            find_crystal_roll_seed(|a, b| a == ManaColor::Gold && b == ManaColor::Black);
+        let mut state = test_state();
+        state.rng = RngState::new(seed);
+        state.players[0].crystals.red = MAX_CRYSTALS_PER_COLOR;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::RollForCrystals { die_count: 2 }, None);
+
+        let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
+            panic!("Gold roll must pause for crystal color choice even at crystal cap");
+        };
+        assert_four_basic_crystal_options(&options);
+
+        install_pending_choice(&mut state, 0, options, continuation, resolution);
+        // Choose Red while already at MAX_CRYSTALS_PER_COLOR.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.red, MAX_CRYSTALS_PER_COLOR);
+        assert_eq!(
+            state.players[0].pure_mana,
+            vec![ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Crystal,
+                cannot_power_spells: false,
+            }]
         );
-        let result = queue.drain(&mut state, 0);
-        // First call with accumulated=0: must roll (decomposed into rolled=true)
-        assert!(matches!(result, DrainResult::Complete | DrainResult::NeedsChoice { .. }));
+        assert_eq!(state.players[0].fame, 1);
+    }
+
+    fn count_roll_wounds(rng: &RngState, die_count: u32) -> usize {
+        let mut sim = rng.clone();
+        (0..die_count)
+            .filter(|_| matches!(ManaColor::roll(&mut sim), ManaColor::Black | ManaColor::Red))
+            .count()
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_all_six_options_grant_siege_and_roll_exact_dice() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let zero_wound_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) == 0)
+            .expect("must find seed producing 0 wounds on 5 rolls");
+        let multi_wound_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 2)
+            .expect("must find seed producing >=2 wounds on 5 rolls");
+
+        for seed in [zero_wound_seed, multi_wound_seed] {
+            for extra in 0u32..=5 {
+                let mut state = combat_state();
+                state.rng = RngState::new(seed);
+                let rng_counter_before = state.rng.counter;
+                let expected_wounds = count_roll_wounds(&state.rng, extra);
+
+                let mut queue = EffectQueue::new();
+                queue.push(horn_powered.clone(), Some(CardId::from(CARD_HORN_OF_WRATH)));
+                drain_and_set_pending(&mut queue, &mut state, 0);
+
+                match &state.players[0].pending.active {
+                    Some(ActivePending::Choice(choice)) => {
+                        assert_eq!(choice.options.len(), 6);
+                    }
+                    other => panic!("Expected 6-option Choice, got {other:?}"),
+                }
+
+                let mut undo = crate::undo::UndoStack::new();
+                let epoch = state.action_epoch;
+                crate::action_pipeline::apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &mk_types::legal_action::LegalAction::ResolveChoice {
+                        choice_index: extra as usize,
+                    },
+                    epoch,
+                )
+                .unwrap();
+
+                assert!(!state.players[0].pending.has_active());
+                let atk = &state.players[0].combat_accumulator.attack;
+                assert_eq!(atk.siege, 5 + extra, "seed={seed} extra={extra}");
+                assert_eq!(atk.siege_elements.physical, 5 + extra, "seed={seed} extra={extra}");
+                let wounds_in_hand = state.players[0]
+                    .hand
+                    .iter()
+                    .filter(|c| c.as_str() == CARD_WOUND)
+                    .count();
+                assert_eq!(wounds_in_hand, expected_wounds, "seed={seed} extra={extra}");
+                assert_eq!(
+                    state.rng.counter,
+                    rng_counter_before + extra,
+                    "seed={seed} extra={extra}"
+                );
+                assert_eq!(
+                    state.players[0].wounds_received_this_turn.hand,
+                    expected_wounds as u32,
+                    "seed={seed} extra={extra}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_with_bow_of_starsdawn_preserves_wound_dice_continuation() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let roll_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 3) >= 1)
+            .expect("must find seed producing >=1 wound on 3 rolls");
+
+        for (bow_idx, expected_siege, expected_ranged) in [(0usize, 8u32, 0u32), (1usize, 0u32, 16u32)]
+        {
+            let mut state = combat_state_with_bow();
+            state.rng = RngState::new(roll_seed);
+            let expected_wounds = count_roll_wounds(&state.rng, 3);
+
+            let mut queue = EffectQueue::new();
+            queue.push(horn_powered.clone(), Some(CardId::from(CARD_HORN_OF_WRATH)));
+            drain_and_set_pending(&mut queue, &mut state, 0);
+
+            let mut undo = crate::undo::UndoStack::new();
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 3 },
+                epoch,
+            )
+            .unwrap();
+
+            // Single Bow choice for the combined Siege 8 attack with RollDieForWound(3) preserved.
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(choice.options.len(), 2);
+                    assert!(matches!(
+                        choice.options[0],
+                        CardEffect::GainAttackBowResolved {
+                            amount: 8,
+                            combat_type: CombatType::Siege,
+                            element: Element::Physical,
+                        }
+                    ));
+                    assert!(matches!(
+                        choice.options[1],
+                        CardEffect::GainAttackBowResolved {
+                            amount: 16,
+                            combat_type: CombatType::Ranged,
+                            element: Element::Physical,
+                        }
+                    ));
+                    assert!(
+                        choice
+                            .continuation
+                            .iter()
+                            .any(|entry| matches!(
+                                entry.effect,
+                                CardEffect::RollDieForWound { die_count: 3 }
+                            )),
+                        "RollDieForWound(3) must remain in continuation while Bow choice is pending"
+                    );
+                }
+                other => panic!("Expected Bow choice, got {other:?}"),
+            }
+
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &mk_types::legal_action::LegalAction::ResolveChoice {
+                    choice_index: bow_idx,
+                },
+                epoch,
+            )
+            .unwrap();
+
+            assert!(!state.players[0].pending.has_active());
+            let atk = &state.players[0].combat_accumulator.attack;
+            assert_eq!(atk.siege, expected_siege);
+            assert_eq!(atk.ranged, expected_ranged);
+            let wounds_in_hand = state.players[0]
+                .hand
+                .iter()
+                .filter(|c| c.as_str() == CARD_WOUND)
+                .count();
+            assert_eq!(wounds_in_hand, expected_wounds);
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_wound_immunity_and_ignore_next_wound_mitigate_rolled_wounds() {
+        let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+            .unwrap()
+            .powered_effect;
+        let roll_seed = (1u32..1000)
+            .find(|&seed| count_roll_wounds(&RngState::new(seed), 5) >= 3)
+            .expect("must find seed producing >=3 wounds on 5 rolls");
+
+        let mut state = combat_state();
+        state.rng = RngState::new(roll_seed);
+        let rolled_wounds = count_roll_wounds(&state.rng, 5);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+        let pid = state.players[0].id.clone();
+        let cloak_id = crate::modifiers::push_modifier(
+            &mut state,
+            0,
+            "cloak_horn_test",
+            ModifierSource::Card {
+                card_id: CardId::from(CARD_MARCH),
+                player_id: pid,
+            },
+            ModifierDuration::Turn,
+            ModifierScope::SelfScope,
+            ModifierEffect::IgnoreNextWound,
+        );
+
+        let mut queue = EffectQueue::new();
+        queue.push(horn_powered, Some(CardId::from(CARD_HORN_OF_WRATH)));
+        drain_and_set_pending(&mut queue, &mut state, 0);
+
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &mk_types::legal_action::LegalAction::ResolveChoice { choice_index: 5 },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.players[0].combat_accumulator.attack.siege, 10);
+        assert!(
+            !state.players[0]
+                .flags
+                .contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+            "WOUND_IMMUNITY_ACTIVE must be consumed on first rolled wound"
+        );
+        assert!(
+            !state.active_modifiers.iter().any(|m| m.id == cloak_id),
+            "IgnoreNextWound must be consumed on second rolled wound"
+        );
+        let wounds_in_hand = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+        assert_eq!(wounds_in_hand, rolled_wounds - 2);
+    }
+
+    fn is_same_color_crystal_choice(effect: &CardEffect) -> bool {
+        let CardEffect::Choice { options } = effect else {
+            return false;
+        };
+        let expected_colors = [
+            BasicManaColor::Red,
+            BasicManaColor::Blue,
+            BasicManaColor::Green,
+            BasicManaColor::White,
+        ];
+        options.len() == 4
+            && options.iter().zip(expected_colors).all(|(opt, color)| {
+                matches!(
+                    opt,
+                    CardEffect::Compound { effects }
+                        if effects.len() == 2
+                            && effects.iter().all(|e| matches!(
+                                e,
+                                CardEffect::GainCrystal { color: Some(c) } if *c == color
+                            ))
+                )
+            })
+    }
+
+    fn make_hex(coord: HexCoord, terrain: Terrain) -> HexState {
+        HexState {
+            coord,
+            terrain,
+            tile_id: TileId::StartingA,
+            site: None,
+            rampaging_enemies: Default::default(),
+            enemies: Default::default(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        }
     }
 
     #[test]
     fn druidic_staff_powered_offers_six_choices() {
         let mut state = test_state();
+        let origin = HexCoord::new(0, 0);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::DruidicStaffPowered, None);
         let result = queue.drain(&mut state, 0);
         match result {
             DrainResult::NeedsChoice { options, .. } => {
                 assert_eq!(options.len(), 6);
-                // All should be Compound effects
                 for opt in &options {
-                    assert!(matches!(opt, CardEffect::Compound { .. }));
+                    assert!(matches!(opt, CardEffect::Compound { effects } if effects.len() == 2));
                 }
+                let CardEffect::Compound { effects: wb } = &options[0] else {
+                    unreachable!()
+                };
+                assert!(matches!(wb[0], CardEffect::DruidicStaffMove));
+                assert!(is_same_color_crystal_choice(&wb[1]));
+
+                let CardEffect::Compound { effects: wr } = &options[1] else {
+                    unreachable!()
+                };
+                assert!(matches!(wr[0], CardEffect::DruidicStaffMove));
+                assert!(matches!(wr[1], CardEffect::ReadyUnit { max_level: 3 }));
+
+                let CardEffect::Compound { effects: rg } = &options[5] else {
+                    unreachable!()
+                };
+                assert!(matches!(rg[0], CardEffect::ReadyUnit { max_level: 3 }));
+                assert!(matches!(rg[1], CardEffect::GainHealing { amount: 3 }));
             }
             _ => panic!("Expected NeedsChoice with 6 options"),
         }
@@ -7046,6 +8696,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn druidic_staff_basic_with_cards_offers_discard_choice() {
         let mut state = test_state();
+        let origin = HexCoord::new(0, 0);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
         state.players[0].hand = vec![
             CardId::from(CARD_WOUND),
             CardId::from(CARD_DRUIDIC_STAFF),
@@ -7065,34 +8717,26 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
                     options[0],
                     CardEffect::GainHealing { amount: 3 }
                 ));
-                assert!(matches!(
-                    options[1],
-                    CardEffect::Compound { ref effects }
-                        if effects.len() == 2
-                            && effects.iter().all(|effect| matches!(
-                                effect,
-                                CardEffect::GainCrystal { color: None }
-                            ))
-                ));
-                assert!(matches!(
-                    options[2],
-                    CardEffect::Compound { ref effects }
-                        if matches!(effects[0], CardEffect::GainMove { amount: 2 })
-                            && matches!(effects[1], CardEffect::ApplyModifier { .. })
-                ));
+                assert!(is_same_color_crystal_choice(&options[1]));
+                assert!(matches!(options[2], CardEffect::DruidicStaffMove));
                 assert!(matches!(
                     options[3],
-                    CardEffect::ReadyUnit { max_level: 255 }
+                    CardEffect::ReadyUnit { max_level: 3 }
                 ));
                 assert!(matches!(options[4], CardEffect::Noop));
                 assert!(matches!(
                     &pending.resolution,
-                    ChoiceResolution::DiscardThenContinue { eligible_indices }
-                        if eligible_indices.as_slice() == [2, 3, 4, 5, 6]
+                    ChoiceResolution::DiscardThenContinue {
+                        eligible_indices,
+                        destination: HandCardDestination::Discard,
+                    } if eligible_indices.as_slice() == [2, 3, 4, 5, 6]
                 ));
 
                 resolve_pending_choice(&mut state, 0, 4).unwrap();
                 assert_eq!(state.players[0].discard, vec![CardId::from(CARD_RUBY_RING)]);
+                assert!(state.players[0]
+                    .flags
+                    .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
                 assert_eq!(state.players[0].hand.len(), 6);
             }
             other => panic!("Expected pending choice with DiscardThenContinue, got {other:?}"),
@@ -7100,10 +8744,459 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     }
 
     #[test]
+    fn druidic_staff_red_caps_at_level_3_and_powered_description_fixed() {
+        assert_eq!(
+            CardEffect::DruidicStaffPowered.describe(),
+            Some("Druidic Staff (choose two)".to_string())
+        );
+
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)]; // Red card
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_LEVEL_4_UNIT_INSTANCE),
+            unit_id: UnitId::from(UNIT_ALTEM_GUARDIANS), // Level 4
+            level: 4,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(
+            state.players[0].units[0].state,
+            UnitState::Spent,
+            "Druidic Staff Red must not ready a Level IV unit"
+        );
+
+        // Now add a spent Level III unit; Red must ready only the Level III unit.
+        state.players[0].hand = vec![CardId::from(CARD_RAGE)];
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(TEST_LEVEL_3_UNIT_INSTANCE),
+            unit_id: UnitId::from(UNIT_AMOTEP_FREEZERS), // Level 3
+            level: 3,
+            state: UnitState::Spent,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    }
+
+    #[test]
+    fn druidic_staff_blue_grants_two_same_color_crystals_with_overflow() {
+        // Case 1: start at 2 Blue crystals -> 1 fills to 3, 2nd overflows to 1 Blue mana token.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_STAMINA)]; // Blue card
+        state.players[0].crystals.blue = 2;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap(); // discard Blue card
+
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert_eq!(choice.options.len(), 4);
+                assert!(matches!(choice.resolution, ChoiceResolution::Standard));
+            }
+            other => panic!("Expected 4-color crystal choice, got {other:?}"),
+        }
+
+        // Option 1 = Blue.
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 3);
+        assert_eq!(
+            state.players[0].pure_mana.iter().filter(|m| m.color == ManaColor::Blue).count(),
+            1
+        );
+
+        // Case 2: start at 3 Red crystals -> both overflow to Red mana tokens.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_STAMINA)];
+        state.players[0].crystals.red = 3;
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        // Option 0 = Red.
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+        assert_eq!(state.players[0].crystals.red, 3);
+        assert_eq!(
+            state.players[0].pure_mana.iter().filter(|m| m.color == ManaColor::Red).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn druidic_staff_white_safe_space_move_0_1_2_and_reveal() {
+        let origin = HexCoord::new(0, 0);
+        let east = HexCoord::new(1, 0);
+        let far_east = HexCoord::new(2, 0);
+        let north_east = HexCoord::new(1, -1);
+        let far_north = HexCoord::new(0, -2);
+        let keep_hex = HexCoord::new(3, 0);
+
+        let setup_map = || {
+            let mut state = test_state();
+            state.players[0].position = Some(origin);
+            state.players[0].move_points = 0;
+            state.players[0].units_recruited_this_interaction.push(UnitId::from(UNIT_PEASANTS));
+            state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
+            // Bridge hex is an unsafe Mountain with a rampager AND a wall — still bridges distance 2!
+            let mut bridge = make_hex(east, Terrain::Mountain);
+            bridge.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+            state.map.hexes.insert(east.key(), bridge);
+            state.map.walls.insert(mk_types::hex::HexEdge::new(origin, east));
+            state.map.walls.insert(mk_types::hex::HexEdge::new(east, far_east));
+            state.map.hexes.insert(far_east.key(), make_hex(far_east, Terrain::Plains));
+            state.map.hexes.insert(north_east.key(), make_hex(north_east, Terrain::Plains));
+            // Distance 2 hex with NO revealed bridge must be excluded.
+            state.map.hexes.insert(far_north.key(), make_hex(far_north, Terrain::Plains));
+            // Keep adjacent to far_east (not adjacent to origin) with unrevealed garrison.
+            let mut keep = make_hex(keep_hex, Terrain::Plains);
+            keep.site = Some(Site {
+                site_type: SiteType::Keep,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            });
+            keep.enemies.push(HexEnemy {
+                token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 0)),
+                color: EnemyColor::Gray,
+                is_revealed: false,
+            });
+            state.map.hexes.insert(keep_hex.key(), keep);
+            state
+        };
+
+        // 0-space stay: no HAS_MOVED_THIS_TURN, keeps units_recruited_this_interaction, undo remains available.
+        {
+            let mut state = setup_map();
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let coords: Vec<HexCoord> = options.iter().map(|o| o.coord).collect();
+            assert!(coords.contains(&origin), "Must include 0-space stay");
+            assert!(coords.contains(&north_east), "Must include dist-1 safe hex");
+            assert!(coords.contains(&far_east), "Must include dist-2 safe hex across mountain/wall/rampager");
+            assert!(!coords.contains(&east), "Must exclude unsafe rampager mountain");
+            assert!(!coords.contains(&far_north), "Must exclude dist-2 hex without revealed bridge");
+            assert!(options.iter().all(|o| o.move_cost == 0), "All Druidic Staff White moves cost 0");
+
+            let stay_idx = options.iter().position(|o| o.coord == origin).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, stay_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(origin));
+            assert!(!state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+            assert_eq!(state.players[0].units_recruited_this_interaction.len(), 1);
+            assert!(undo.can_undo(), "0-space stay must remain reversible");
+        }
+
+        // Distance-1 safe move with no reveal: moves, sets HAS_MOVED_THIS_TURN, stays undoable.
+        {
+            let mut state = setup_map();
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let ne_idx = options.iter().position(|o| o.coord == north_east).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, ne_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(north_east));
+            assert_eq!(state.players[0].move_points, 0);
+            assert!(state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+            assert!(state.players[0].units_recruited_this_interaction.is_empty());
+            assert!(undo.can_undo(), "Safe move without reveal must remain undoable");
+        }
+
+        // Distance-2 move adjacent to Keep reveals garrison and ruins, and checkpoints undo.
+        {
+            let mut state = setup_map();
+            state.map.hexes.get_mut(&far_east.key()).unwrap().ruins_token = Some(RuinsToken {
+                token_id: mk_types::ids::RuinsTokenId::from(TEST_RUINS_TOKEN_ID),
+                is_revealed: false,
+            });
+            let mut undo = crate::undo::UndoStack::new();
+            undo.save(&state);
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffMove, None);
+            drain_and_set_pending_with_undo(&mut queue, &mut state, 0, Some(&mut undo));
+            let Some(ActivePending::Choice(choice)) = &state.players[0].pending.active else {
+                panic!("Expected FlightDestination choice");
+            };
+            let ChoiceResolution::FlightDestination { options } = &choice.resolution else {
+                panic!("Expected FlightDestination resolution");
+            };
+            let fe_idx = options.iter().position(|o| o.coord == far_east).unwrap();
+            resolve_pending_choice_with_undo(&mut state, 0, fe_idx, Some(&mut undo)).unwrap();
+            assert_eq!(state.players[0].position, Some(far_east));
+            assert_eq!(state.players[0].move_points, 0);
+            assert!(
+                state.map.hexes[&keep_hex.key()].enemies[0].is_revealed,
+                "Keep garrison should be revealed"
+            );
+            assert!(
+                state.map.hexes[&far_east.key()]
+                    .ruins_token
+                    .as_ref()
+                    .unwrap()
+                    .is_revealed,
+                "Ruins token should be revealed"
+            );
+            assert!(!undo.can_undo(), "Reveal must checkpoint undo");
+        }
+    }
+
+    #[test]
+    fn druidic_staff_white_excludes_unsafe_starting_hex() {
+        let mountain = HexCoord::new(0, 0);
+        let safe_east = HexCoord::new(1, 0);
+        let mut state = test_state();
+        state.players[0].position = Some(mountain);
+        state.map.hexes.insert(mountain.key(), make_hex(mountain, Terrain::Mountain));
+        state.map.hexes.insert(safe_east.key(), make_hex(safe_east, Terrain::Plains));
+
+        // Direct 0-space execution on unsafe terrain must be rejected.
+        let stay_opt = mk_types::pending::FlightOption {
+            coord: mountain,
+            move_cost: 0,
+        };
+        assert!(
+            crate::skills::skills_complex::execute_flight_destination(
+                &mut state,
+                0,
+                &stay_opt,
+                None,
+            )
+            .is_err(),
+            "Must reject 0-space stay on unsafe Mountain"
+        );
+
+        // Only the adjacent safe Plains hex should be offered (single option auto-moves).
+        let options = crate::skills::skills_complex::safe_space_move_destinations(
+            &state,
+            0,
+            Some(0),
+            true,
+        );
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].coord, safe_east);
+        assert_eq!(options[0].move_cost, 0);
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffMove, None);
+        assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+        assert_eq!(state.players[0].position, Some(safe_east));
+
+        // Trapped on unsafe Mountain with no safe hexes within distance 2 -> unresolvable
+        // across DruidicStaffMove, Basic (White-only hand), and Powered (no White pairs).
+        state.players[0].position = Some(mountain);
+        state.map.hexes.remove(&safe_east.key());
+        state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffMove));
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+
+        let mut powered_queue = EffectQueue::new();
+        powered_queue.push(CardEffect::DruidicStaffPowered, None);
+        match powered_queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 3);
+                assert!(options.iter().all(|opt| {
+                    matches!(
+                        opt,
+                        CardEffect::Compound { effects }
+                            if !effects.iter().any(|e| matches!(e, CardEffect::DruidicStaffMove))
+                    )
+                }));
+            }
+            other => panic!("Expected 3 non-White powered options when trapped, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn druidic_staff_white_gated_when_interacting_or_after_action() {
+        for flag in [
+            PlayerFlags::IS_INTERACTING,
+            PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN,
+            PlayerFlags::IS_RESTING,
+            PlayerFlags::HAS_RESTED_THIS_TURN,
+            PlayerFlags::PURSUIT_RESOLVED_THIS_TURN,
+            PlayerFlags::MOVEMENT_ENDED_THIS_TURN,
+        ] {
+            let mut state = test_state();
+            let origin = HexCoord::new(0, 0);
+            state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
+            state.players[0].flags.insert(flag);
+            state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)]; // White only
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic),
+                "White-only Basic must not be resolvable with {flag:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::DruidicStaffMove),
+                "DruidicStaffMove must not be resolvable with {flag:?}"
+            );
+
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DruidicStaffPowered, None);
+            match queue.drain(&mut state, 0) {
+                DrainResult::NeedsChoice { options, .. } => {
+                    assert_eq!(options.len(), 3, "Powered must exclude White pairs with {flag:?}");
+                    assert!(options.iter().all(|opt| {
+                        matches!(
+                            opt,
+                            CardEffect::Compound { effects }
+                                if !effects.iter().any(|e| matches!(e, CardEffect::DruidicStaffMove))
+                        )
+                    }));
+                }
+                other => panic!("Expected 3 powered options with {flag:?}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn druidic_staff_combat_gating() {
+        let mut state = test_state();
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::RangedSiege,
+            ..Default::default()
+        }));
+
+        // Only White, Green, Wound, Druidic Staff, Colorless -> Basic NOT resolvable.
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_DRUIDIC_STAFF),
+            CardId::from(CARD_SWIFTNESS), // White
+            CardId::from(CARD_MARCH),     // Green
+            CardId::from(CARD_RUBY_RING), // Colorless
+        ];
+        assert!(!is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+
+        // Add Blue and Red -> Basic ONLY offers Blue and Red.
+        state.players[0].hand.push(CardId::from(CARD_STAMINA)); // Blue (idx 5)
+        state.players[0].hand.push(CardId::from(CARD_RAGE));    // Red  (idx 6)
+        assert!(is_resolvable(&state, 0, &CardEffect::DruidicStaffBasic));
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffBasic, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(
+                    &choice.resolution,
+                    ChoiceResolution::DiscardThenContinue {
+                        eligible_indices,
+                        destination: HandCardDestination::Discard,
+                    } if eligible_indices.as_slice() == [5, 6]
+                ));
+                assert!(is_same_color_crystal_choice(&choice.options[0]));
+                assert!(matches!(choice.options[1], CardEffect::ReadyUnit { max_level: 3 }));
+            }
+            other => panic!("Expected Blue/Red-only DiscardThenContinue in combat, got {other:?}"),
+        }
+
+        // Powered in combat auto-decomposes directly to Blue + Red (pauses on Blue 4-color choice, with ReadyUnit continuation).
+        state.players[0].pending.active = None;
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffPowered, None);
+        match queue.drain(&mut state, 0) {
+            DrainResult::NeedsChoice {
+                options,
+                continuation,
+                resolution,
+            } => {
+                assert!(matches!(resolution, ChoiceResolution::Standard));
+                assert_eq!(options.len(), 4, "Should jump directly into 4-color Blue crystal choice");
+                assert!(continuation.iter().any(|e| matches!(e.effect, CardEffect::ReadyUnit { max_level: 3 })));
+            }
+            other => panic!("Expected auto-decomposed Blue choice + ReadyUnit continuation in combat, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn druidic_staff_powered_white_blue_continuation_order() {
+        let origin = HexCoord::new(0, 0);
+        let east = HexCoord::new(1, 0);
+        let mut state = test_state();
+        state.players[0].position = Some(origin);
+        state.map.hexes.insert(origin.key(), make_hex(origin, Terrain::Plains));
+        state.map.hexes.insert(east.key(), make_hex(east, Terrain::Plains));
+
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DruidicStaffPowered, None);
+        drain_and_set_pending(&mut queue, &mut state, 0);
+
+        // Step 1: Choose White + Blue (index 0).
+        resolve_pending_choice(&mut state, 0, 0).unwrap();
+
+        // Step 2: Must pause on FlightDestination first.
+        let dest_idx = match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => match &choice.resolution {
+                ChoiceResolution::FlightDestination { options } => {
+                    assert_eq!(choice.continuation.len(), 1);
+                    assert!(is_same_color_crystal_choice(&choice.continuation[0].effect));
+                    options.iter().position(|o| o.coord == east).unwrap()
+                }
+                other => panic!("Expected FlightDestination, got {other:?}"),
+            },
+            other => panic!("Expected FlightDestination pending, got {other:?}"),
+        };
+
+        // Pick east -> moves to east and resumes into 4-color Blue crystal choice.
+        resolve_pending_choice(&mut state, 0, dest_idx).unwrap();
+        assert_eq!(state.players[0].position, Some(east));
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::Standard));
+                assert_eq!(choice.options.len(), 4);
+            }
+            other => panic!("Expected Blue 4-color crystal choice after FlightDestination, got {other:?}"),
+        }
+
+        // Pick Green (index 2) -> gains 2 Green crystals.
+        resolve_pending_choice(&mut state, 0, 2).unwrap();
+        assert_eq!(state.players[0].crystals.green, 2);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    #[test]
     fn mysterious_box_reveals_artifact_and_offers_choices() {
         let mut state = test_state();
-        // Put ruby_ring in artifact offer
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        // Put ruby_ring on top of artifact_deck
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
@@ -7120,14 +9213,23 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         let box_state = state.players[0].mysterious_box_state.as_ref().unwrap();
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
-        // Artifact should have been removed from offer
-        assert!(state.offers.artifacts.is_empty());
+        // Artifact should have been removed from deck
+        assert!(state.decks.artifact_deck.is_empty());
     }
 
     /// Helper: drain queue and convert NeedsChoice to pending (like card_play does).
     fn drain_and_set_pending(queue: &mut EffectQueue, state: &mut GameState, player_idx: usize) {
+        drain_and_set_pending_with_undo(queue, state, player_idx, None);
+    }
+
+    fn drain_and_set_pending_with_undo(
+        queue: &mut EffectQueue,
+        state: &mut GameState,
+        player_idx: usize,
+        undo: Option<&mut crate::undo::UndoStack>,
+    ) {
         use mk_types::pending::{ActivePending, PendingChoice, ContinuationEntry};
-        let result = queue.drain(state, player_idx);
+        let result = queue.drain_with_undo(state, player_idx, undo);
         if let DrainResult::NeedsChoice { options, continuation, resolution } = result {
             state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
                 card_id: None,
@@ -7150,7 +9252,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_basic_choice_grants_fame_and_effect() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -7169,7 +9272,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_powered_choice_sets_powered_usage() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         drain_and_set_pending(&mut queue, &mut state, 0);
@@ -7188,7 +9292,8 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
     #[test]
     fn mysterious_box_skip_choice_no_fame() {
         let mut state = test_state();
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         let initial_fame = state.players[0].fame;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
@@ -7203,19 +9308,22 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(matches!(box_state.used_as, MysteriousBoxUsage::Unused));
         // No fame gained
         assert_eq!(state.players[0].fame, initial_fame);
-        // Artifact removed from offer (revealed), held in mysterious_box_state for end-of-turn return
-        assert!(state.offers.artifacts.is_empty());
+        // Artifact removed from deck (revealed), held in mysterious_box_state for end-of-turn return
+        assert!(state.decks.artifact_deck.is_empty());
         assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_RUBY_RING);
     }
 
     #[test]
     fn mysterious_box_empty_artifacts_skipped() {
         let mut state = test_state();
-        // No artifacts in offer
+        // Exhausted artifact deck
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::MysteriousBox, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
+        assert!(state.players[0].mysterious_box_state.is_none());
     }
 
     #[test]
@@ -7375,9 +9483,18 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         // RollForCrystals: always
         assert!(is_resolvable(&state, 0, &CardEffect::RollForCrystals { die_count: 2 }));
 
-        // MysteriousBox: need artifacts in offer
+        // MysteriousBox: requires available artifacts in artifact_deck (uninitialized or non-empty)
+        state.decks.artifact_deck.clear();
+        state.decks.artifact_deck_initialized = true;
         assert!(!is_resolvable(&state, 0, &CardEffect::MysteriousBox));
-        state.offers.artifacts.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = false;
+        let rng_before = state.rng;
+        assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
+        assert_eq!(state.rng, rng_before);
+        assert!(state.decks.artifact_deck.is_empty());
+        assert!(!state.decks.artifact_deck_initialized);
+        state.decks.artifact_deck.push(CardId::from(CARD_RUBY_RING));
+        state.decks.artifact_deck_initialized = true;
         assert!(is_resolvable(&state, 0, &CardEffect::MysteriousBox));
     }
 
@@ -7542,28 +9659,29 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         match result {
             DrainResult::NeedsChoice { options, .. } => {
                 assert_eq!(options.len(), 2);
-                // opt0: doubled siege (8)
+                // opt0: unchanged siege (4)
                 match &options[0] {
                     CardEffect::GainAttackBowResolved {
                         amount,
                         combat_type,
                         element,
                     } => {
-                        assert_eq!(*amount, 8);
+                        assert_eq!(*amount, 4);
                         assert_eq!(*combat_type, CombatType::Siege);
                         assert_eq!(*element, Element::Fire);
                     }
                     other => panic!("Expected GainAttackBowResolved, got {:?}", other),
                 }
-                // opt1: converted ranged (4)
+                // opt1: doubled ranged (8)
                 match &options[1] {
                     CardEffect::GainAttackBowResolved {
                         amount,
                         combat_type,
-                        ..
+                        element,
                     } => {
-                        assert_eq!(*amount, 4);
+                        assert_eq!(*amount, 8);
                         assert_eq!(*combat_type, CombatType::Ranged);
+                        assert_eq!(*element, Element::Fire);
                     }
                     other => panic!("Expected GainAttackBowResolved, got {:?}", other),
                 }
@@ -7637,9 +9755,117 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             None,
         );
         let result = queue.drain(&mut state, 0);
-        // Should pass through without choice since not RangedSiege phase
+        // Should pass through without choice since not RangedSiege or Attack phase
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    }
+
+    #[test]
+    fn bow_active_during_attack_phase_for_ranged_and_siege() {
+        let mut state = combat_state_with_bow();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+
+        let mut ranged_q = EffectQueue::new();
+        ranged_q.push(
+            CardEffect::GainAttack {
+                amount: 3,
+                combat_type: CombatType::Ranged,
+                element: Element::Ice,
+            },
+            None,
+        );
+        match ranged_q.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 6,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Ice,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 3,
+                        combat_type: CombatType::Siege,
+                        element: Element::Ice,
+                    }
+                ));
+            }
+            other => panic!("Expected NeedsChoice for Ranged in Attack phase, got {other:?}"),
+        }
+
+        let mut siege_q = EffectQueue::new();
+        siege_q.push(
+            CardEffect::GainAttack {
+                amount: 4,
+                combat_type: CombatType::Siege,
+                element: Element::Fire,
+            },
+            None,
+        );
+        match siege_q.drain(&mut state, 0) {
+            DrainResult::NeedsChoice { options, .. } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 4,
+                        combat_type: CombatType::Siege,
+                        element: Element::Fire,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainAttackBowResolved {
+                        amount: 8,
+                        combat_type: CombatType::Ranged,
+                        element: Element::Fire,
+                    }
+                ));
+            }
+            other => panic!("Expected NeedsChoice for Siege in Attack phase, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sword_and_bow_powered_use_turn_duration() {
+        let sword = mk_data::cards::get_card(CARD_SWORD_OF_JUSTICE).unwrap();
+        match &sword.powered_effect {
+            CardEffect::Compound { effects } => {
+                let durations: Vec<_> = effects
+                    .iter()
+                    .filter_map(|e| match e {
+                        CardEffect::ApplyModifier { effect, duration, .. } => {
+                            Some((effect, *duration))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(durations.len(), 2);
+                assert!(matches!(
+                    durations[0],
+                    (ModifierEffect::DoublePhysicalAttacks, ModifierDuration::Turn)
+                ));
+                assert!(matches!(
+                    durations[1],
+                    (ModifierEffect::RemovePhysicalResistance, ModifierDuration::Turn)
+                ));
+            }
+            other => panic!("Expected Sword powered Compound, got {other:?}"),
+        }
+
+        let bow = mk_data::cards::get_card(CARD_BOW_OF_STARSDAWN).unwrap();
+        assert!(matches!(
+            bow.powered_effect,
+            CardEffect::ApplyModifier {
+                effect: ModifierEffect::BowAttackTransformation,
+                duration: ModifierDuration::Turn,
+                ..
+            }
+        ));
     }
 
     // =========================================================================
@@ -7774,6 +10000,141 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         assert!(state.active_modifiers.iter().any(|m|
             matches!(&m.effect, ModifierEffect::GoldenGrailFameTracking { .. })
         ));
+    }
+
+    #[test]
+    fn golden_grail_fame_tracking_scoped_to_owner_player() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        state.players[0].hand.push(CardId::from(CARD_WOUND));
+        state.players[1].hand.push(CardId::from(CARD_WOUND));
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("gg_p0_only"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points: 2,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id,
+        });
+
+        let p0_initial_fame = state.players[0].fame;
+        let p1_initial_fame = state.players[1].fame;
+
+        // Player 1 healing must not gain Fame or consume player 0's tracker.
+        let mut q1 = EffectQueue::new();
+        q1.push(CardEffect::GainHealing { amount: 1 }, None);
+        q1.drain(&mut state, 1);
+
+        assert!(!state.players[1].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+        assert_eq!(state.players[1].wounds_healed_from_hand_this_turn, 1);
+        assert_eq!(state.players[1].fame, p1_initial_fame);
+        let remaining_after_p1 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p1, Some(2));
+
+        // Player 0 healing consumes 1 point from their own tracker and awards +1 Fame.
+        let mut q0 = EffectQueue::new();
+        q0.push(CardEffect::GainHealing { amount: 1 }, None);
+        q0.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].fame, p0_initial_fame + 1);
+        let remaining_after_p0 = state.active_modifiers.iter().find_map(|m| {
+            if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+                Some(*remaining_healing_points)
+            } else {
+                None
+            }
+        });
+        assert_eq!(remaining_after_p0, Some(1));
+    }
+
+    #[test]
+    fn golden_grail_fame_tracking_drains_stacked_owner_trackers_preserving_opponent() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        state.players[0].hand.extend([
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+        ]);
+
+        let push_tracker = |state: &mut GameState, id: &str, owner: &PlayerId, remaining: u32| {
+            state.active_modifiers.push(ActiveModifier {
+                id: mk_types::ids::ModifierId::from(id),
+                source: ModifierSource::Card {
+                    card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                    player_id: owner.clone(),
+                },
+                duration: ModifierDuration::Turn,
+                scope: ModifierScope::SelfScope,
+                effect: ModifierEffect::GoldenGrailFameTracking {
+                    remaining_healing_points: remaining,
+                },
+                created_at_round: 1,
+                created_by_player_id: owner.clone(),
+            });
+        };
+
+        push_tracker(&mut state, "gg_p0_first", &p0_id, 1);
+        push_tracker(&mut state, "gg_p1_other", &p1_id, 2);
+        push_tracker(&mut state, "gg_p0_second", &p0_id, 2);
+
+        let initial_fame = state.players[0].fame;
+        let tracker_remaining = |state: &GameState, id: &str| {
+            state.active_modifiers.iter().find_map(|m| {
+                if m.id.as_str() == id {
+                    match &m.effect {
+                        ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } => {
+                            Some(*remaining_healing_points)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            })
+        };
+
+        // Healing 2 drains gg_p0_first (1) and 1 from gg_p0_second, leaving gg_p1_other untouched.
+        let mut q1 = EffectQueue::new();
+        q1.push(CardEffect::GainHealing { amount: 2 }, None);
+        q1.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 2);
+        assert_eq!(
+            state.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+            1
+        );
+        assert_eq!(state.players[0].fame, initial_fame + 2);
+        assert_eq!(tracker_remaining(&state, "gg_p0_first"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p0_second"), Some(1));
+        assert_eq!(tracker_remaining(&state, "gg_p1_other"), Some(2));
+
+        // Healing the 3rd wound exhausts gg_p0_second while still preserving gg_p1_other.
+        let mut q2 = EffectQueue::new();
+        q2.push(CardEffect::GainHealing { amount: 1 }, None);
+        q2.drain(&mut state, 0);
+
+        assert_eq!(state.players[0].wounds_healed_from_hand_this_turn, 3);
+        assert!(!state.players[0].hand.iter().any(|c| c.as_str() == CARD_WOUND));
+        assert_eq!(state.players[0].fame, initial_fame + 3);
+        assert_eq!(tracker_remaining(&state, "gg_p0_first"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p0_second"), None);
+        assert_eq!(tracker_remaining(&state, "gg_p1_other"), Some(2));
     }
 
     #[test]
@@ -8350,12 +10711,21 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
         state.offers.units = vec![UnitId::from(TEST_FREE_RECRUIT_UNIT_ID)];
         assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
-        // Fill the 1 available level-1 command slot
+        // Fill the 1 available level-1 command slot with a disbandable unit -> still resolvable (disband-first)
         state.players[0].units.push(crate::make_unit("u0", TEST_UNIT_ID, 1, false));
+        assert!(is_resolvable(&state, 0, &CardEffect::FreeRecruit));
+
+        // If the only unit is bound to Bonds of Loyalty, it cannot be disbanded -> unresolvable
+        state.players[0].bonds_of_loyalty_unit_instance_id =
+            Some(mk_types::ids::UnitInstanceId::from("u0"));
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
 
+        state.players[0].bonds_of_loyalty_unit_instance_id = None;
         state.players[0].units.clear();
         state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
+        assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
+
+        state.offers.units = vec![UnitId::from(mk_data::units::UNIT_DELPHANA_MASTERS)];
         assert!(!is_resolvable(&state, 0, &CardEffect::FreeRecruit));
     }
 
@@ -8558,11 +10928,11 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             resolution,
         }));
 
-        // Option 0: doubled ranged 6; TransformAttacksColdFire -> ColdFire; AddSiegeToAttacks -> also +6 ColdFire siege.
+        // Option 0: doubled ranged 6; TransformAttacksColdFire -> ColdFire; AddSiegeToAttacks -> routed directly to siege.
         resolve_pending_choice(&mut state, 0, 0).unwrap();
         let atk = &state.players[0].combat_accumulator.attack;
-        assert_eq!(atk.ranged, 6);
-        assert_eq!(atk.ranged_elements.cold_fire, 6);
+        assert_eq!(atk.ranged, 0);
+        assert_eq!(atk.ranged_elements.cold_fire, 0);
         assert_eq!(atk.ranged_elements.physical, 0);
         assert_eq!(atk.siege, 6);
         assert_eq!(atk.siege_elements.cold_fire, 6);
@@ -8810,4 +11180,1054 @@ const TEST_ENEMY_INSTANCE_1: &str = "enemy_1";
             format!("{err:?}"),
             "InternalError(\"AltemMagesAttackModifier: no black mana available\")"
         );
+    }
+
+    fn make_test_pvp_combat(
+        p0: PlayerId,
+        p1: PlayerId,
+        phase: PvpCombatPhase,
+        sub_phase: PvpSubPhase,
+    ) -> Box<PvpCombatState> {
+        Box::new(PvpCombatState {
+            aggressor_id: p0.clone(),
+            aggressor_idx: 0,
+            defender_id: p1.clone(),
+            defender_idx: 1,
+            combat_hex_coord: HexCoord::new(0, 0),
+            aggressor_origin: None,
+            is_at_fortified_site: false,
+            phase,
+            sub_phase,
+            current_attacker_id: Some(p0),
+            defender_attendance: Some(PvpDefenderAttendance::Full),
+            consecutive_passes: 0,
+            pre_attendance_plunder_checked: true,
+            pending_attack: None,
+            swiftness_removed: false,
+            current_attack_unit_ids: vec![],
+            current_attack_unit_pools: Default::default(),
+            current_block_unit_ids: vec![],
+            current_attack_mana_spent: 0,
+            last_block_reduced_to_zero_by: None,
+            blocked_units_by_player: Default::default(),
+            blocked_enemy_counts_by_player: Default::default(),
+            possessed_attacks: Default::default(),
+            deferred_melee_attacks: Default::default(),
+            wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
+        })
+    }
+
+    #[test]
+    fn banner_of_fortitude_powered_heals_without_readying() {
+        let mut state = test_state();
+        let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+        unit.state = UnitState::Spent;
+        unit.apply_poison_wound();
+        let unit_iid = unit.instance_id.clone();
+        state.players[0].units.push(unit);
+
+        let def = mk_data::cards::get_artifact_card(CARD_BANNER_OF_FORTITUDE).unwrap();
+        let mut queue = EffectQueue::new();
+        queue.push(def.powered_effect, None);
+        let result = queue.drain(&mut state, 0);
+        assert!(matches!(result, DrainResult::Complete));
+        assert_eq!(state.players[0].units[0].wound_count(), 0);
+        assert!(!state.players[0].units[0].wounded);
+        assert!(!state.players[0].units[0].poisoned);
+        assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+        assert!(state.players[0].units_healed_this_turn.contains(&unit_iid));
+    }
+
+    #[test]
+    fn ready_all_units_and_heal_all_units_blocked_in_pve_and_pvp_combat() {
+        let pve_phases = [
+            CombatPhase::RangedSiege,
+            CombatPhase::Block,
+            CombatPhase::AssignDamage,
+            CombatPhase::Attack,
+        ];
+        for phase in pve_phases {
+            let mut state = test_state();
+            let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+            unit.state = UnitState::Spent;
+            unit.apply_poison_wound();
+            state.players[0].units.push(unit);
+            state.combat = Some(Box::new(CombatState {
+                phase,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::ReadyAllUnits),
+                "ReadyAllUnits must be unresolvable in PvE {phase:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::HealAllUnits),
+                "HealAllUnits must be unresolvable in PvE {phase:?}"
+            );
+
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+
+            assert!(matches!(
+                super::artifacts::apply_ready_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert!(matches!(
+                super::artifacts::apply_heal_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+        }
+
+        let pvp_phases = [
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Attack),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::Block),
+            (PvpCombatPhase::RangedSiege, PvpSubPhase::AssignDamage),
+            (PvpCombatPhase::Melee, PvpSubPhase::Attack),
+            (PvpCombatPhase::Melee, PvpSubPhase::Block),
+            (PvpCombatPhase::Melee, PvpSubPhase::AssignDamage),
+        ];
+        for (phase, sub_phase) in pvp_phases {
+            let mut state = test_state();
+            let mut unit = crate::make_unit("u0", TEST_UNIT_ID, 1, true);
+            unit.state = UnitState::Spent;
+            unit.apply_poison_wound();
+            state.players[0].units.push(unit);
+            let p0 = state.players[0].id.clone();
+            let p1 = PlayerId::from("player_1");
+            state.pvp_combat = Some(make_test_pvp_combat(p0, p1, phase, sub_phase));
+
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::ReadyAllUnits),
+                "ReadyAllUnits must be unresolvable in PvP {phase:?}/{sub_phase:?}"
+            );
+            assert!(
+                !is_resolvable(&state, 0, &CardEffect::HealAllUnits),
+                "HealAllUnits must be unresolvable in PvP {phase:?}/{sub_phase:?}"
+            );
+
+            let fame_before = state.players[0].fame;
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::ReadyAllUnits, None);
+            queue.push(CardEffect::HealAllUnits, None);
+            queue.push(CardEffect::GainFame { amount: 1 }, None);
+            assert!(matches!(queue.drain(&mut state, 0), DrainResult::Complete));
+            assert_eq!(state.players[0].fame, fame_before + 1);
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+
+            assert!(matches!(
+                super::artifacts::apply_ready_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert!(matches!(
+                super::artifacts::apply_heal_all_units(&mut state, 0),
+                ResolveResult::Skipped
+            ));
+            assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+            assert_eq!(state.players[0].units[0].wound_count(), 2);
+            assert!(state.players[0].units_healed_this_turn.is_empty());
+        }
+    }
+
+    #[test]
+    fn flame_wave_pve_scaling_and_phase_option_pruning() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions_with_undo;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::pending::ActivePending;
+
+        let make_state = |enemy_count: usize, phase: CombatPhase| {
+            let mut state = test_state();
+            state.time_of_day = TimeOfDay::Night;
+            state.round_phase = RoundPhase::PlayerTurns;
+            state.source.dice.clear();
+            state.players[0].hand = vec![CardId::from(CARD_FLAME_WALL)];
+            state.players[0].pure_mana.push(make_mana_token(ManaColor::Red));
+            state.players[0].pure_mana.push(make_mana_token(ManaColor::Black));
+            let enemies = (0..enemy_count)
+                .map(|i| {
+                    let instance = format!("enemy_{i}");
+                    make_combat_enemy(&instance, ENEMY_PROWLERS, false)
+                })
+                .collect();
+            state.combat = Some(Box::new(CombatState {
+                phase,
+                enemies,
+                ..CombatState::default()
+            }));
+            state
+        };
+
+        // RangedSiege: Flame Wave is dominated (matches basic Flame Wall).
+        let rs_state = make_state(2, CombatPhase::RangedSiege);
+        let rs_undo = UndoStack::new();
+        let rs_actions = enumerate_legal_actions_with_undo(&rs_state, 0, &rs_undo);
+        assert!(
+            !rs_actions.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+            )),
+            "Flame Wave must be dominated in RangedSiege"
+        );
+
+        // PvE 1, 2, 3 live enemies -> Attack (7, 9, 11) and Block (9, 11, 13).
+        for n in 1..=3usize {
+            let expected_attack = 5 + 2 * n as u32;
+            let expected_block = 7 + 2 * n as u32;
+
+            // Attack phase: PlayCardPowered is enumerated; choice options show scaled values; only index 0 is legal.
+            let mut atk_state = make_state(n, CombatPhase::Attack);
+            let mut atk_undo = UndoStack::new();
+            let atk_play_actions = enumerate_legal_actions_with_undo(&atk_state, 0, &atk_undo);
+            assert!(
+                atk_play_actions.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+                )),
+                "Flame Wave PlayCardPowered must be legal in Attack phase for n={n}"
+            );
+            let epoch = atk_state.action_epoch;
+            apply_legal_action(
+                &mut atk_state,
+                &mut atk_undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_FLAME_WALL),
+                    mana_color: Some(BasicManaColor::Red),
+                },
+                epoch,
+            )
+            .unwrap();
+            match atk_state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => {
+                    assert!(matches!(
+                        choice.options.as_slice(),
+                        [
+                            CardEffect::GainAttack {
+                                amount,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            },
+                            CardEffect::GainBlock {
+                                amount: blk,
+                                element: Element::Fire,
+                            },
+                        ] if *amount == expected_attack && *blk == expected_block
+                    ));
+                }
+                other => panic!("Expected scaled Choice in Attack for n={n}, got {other:?}"),
+            }
+            let atk_choices: Vec<usize> =
+                enumerate_legal_actions_with_undo(&atk_state, 0, &atk_undo)
+                    .actions
+                    .into_iter()
+                    .filter_map(|a| match a {
+                        LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                        _ => None,
+                    })
+                    .collect();
+            assert_eq!(atk_choices, vec![0], "Attack phase must offer only Fire Attack");
+            let epoch = atk_state.action_epoch;
+            apply_legal_action(
+                &mut atk_state,
+                &mut atk_undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(
+                atk_state.players[0].combat_accumulator.attack.normal_elements.fire,
+                expected_attack
+            );
+
+            // Block phase: PlayCardPowered is enumerated; choice options show scaled values; only index 1 is legal.
+            let mut blk_state = make_state(n, CombatPhase::Block);
+            let mut blk_undo = UndoStack::new();
+            let blk_play_actions = enumerate_legal_actions_with_undo(&blk_state, 0, &blk_undo);
+            assert!(
+                blk_play_actions.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_FLAME_WALL
+                )),
+                "Flame Wave PlayCardPowered must be legal in Block phase for n={n}"
+            );
+            let epoch = blk_state.action_epoch;
+            apply_legal_action(
+                &mut blk_state,
+                &mut blk_undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_FLAME_WALL),
+                    mana_color: Some(BasicManaColor::Red),
+                },
+                epoch,
+            )
+            .unwrap();
+            match blk_state.players[0].pending.active.as_ref() {
+                Some(ActivePending::Choice(choice)) => {
+                    assert!(matches!(
+                        choice.options.as_slice(),
+                        [
+                            CardEffect::GainAttack {
+                                amount,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            },
+                            CardEffect::GainBlock {
+                                amount: blk,
+                                element: Element::Fire,
+                            },
+                        ] if *amount == expected_attack && *blk == expected_block
+                    ));
+                }
+                other => panic!("Expected scaled Choice in Block for n={n}, got {other:?}"),
+            }
+            let blk_choices: Vec<usize> =
+                enumerate_legal_actions_with_undo(&blk_state, 0, &blk_undo)
+                    .actions
+                    .into_iter()
+                    .filter_map(|a| match a {
+                        LegalAction::ResolveChoice { choice_index } => Some(choice_index),
+                        _ => None,
+                    })
+                    .collect();
+            assert_eq!(blk_choices, vec![1], "Block phase must offer only Fire Block");
+            let epoch = blk_state.action_epoch;
+            apply_legal_action(
+                &mut blk_state,
+                &mut blk_undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 1 },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(blk_state.players[0].combat_accumulator.block, expected_block);
+            assert_eq!(
+                blk_state.players[0].combat_accumulator.block_elements.fire,
+                expected_block
+            );
+        }
+    }
+
+    #[test]
+    fn flame_wave_excludes_defeated_summoned_and_unassigned_enemies() {
+        let powered = mk_data::cards::get_card(CARD_FLAME_WALL)
+            .unwrap()
+            .powered_effect;
+
+        // 4 entries: 2 live, 1 defeated, 1 summoned -> N = 2 -> Fire Attack 9 / Fire Block 11.
+        // (Also distinguishes scaling from the old hardcoded 7/9 values.)
+        let mut state = test_state();
+        let mut summoned = make_combat_enemy("enemy_3", ENEMY_PROWLERS, false);
+        summoned.summoned_by_instance_id = Some(CombatInstanceId::from(TEST_ENEMY_INSTANCE_0));
+        state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, false),
+                make_combat_enemy("enemy_2", ENEMY_PROWLERS, true),
+                summoned,
+            ],
+            ..CombatState::default()
+        }));
+        let mut queue = EffectQueue::new();
+        queue.push(powered.clone(), Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = queue.drain(&mut state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave with defeated and summoned enemies");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 9, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 11, element: Element::Fire },
+            ]
+        ));
+
+        // 3 entries: 1 live, 1 defeated, 1 summoned -> N = 1 -> Fire Attack 7 / Fire Block 9.
+        let mut one_live_state = test_state();
+        let mut summoned_one = make_combat_enemy("enemy_2", ENEMY_PROWLERS, false);
+        summoned_one.summoned_by_instance_id = Some(CombatInstanceId::from(TEST_ENEMY_INSTANCE_0));
+        one_live_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Attack,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, true),
+                summoned_one,
+            ],
+            ..CombatState::default()
+        }));
+        let mut one_live_queue = EffectQueue::new();
+        one_live_queue.push(powered.clone(), Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = one_live_queue.drain(&mut one_live_state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave with 1 live enemy");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 7, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 9, element: Element::Fire },
+            ]
+        ));
+
+        // Cooperative Assault: 3 live enemies, 2 assigned to p1 and 1 to p2 -> N = 2 -> 9 / 11.
+        let mut coop_state = test_state();
+        coop_state.combat = Some(Box::new(CombatState {
+            phase: CombatPhase::Block,
+            enemies: vec![
+                make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false),
+                make_combat_enemy(TEST_ENEMY_INSTANCE_1, ENEMY_PROWLERS, false),
+                make_combat_enemy("enemy_2", ENEMY_PROWLERS, false),
+            ],
+            enemy_assignments: Some(std::collections::BTreeMap::from([
+                (
+                    "p1".to_string(),
+                    vec![TEST_ENEMY_INSTANCE_0.to_string(), TEST_ENEMY_INSTANCE_1.to_string()],
+                ),
+                ("p2".to_string(), vec!["enemy_2".to_string()]),
+            ])),
+            ..CombatState::default()
+        }));
+        let mut coop_queue = EffectQueue::new();
+        coop_queue.push(powered, Some(CardId::from(CARD_FLAME_WALL)));
+        let DrainResult::NeedsChoice { options, .. } = coop_queue.drain(&mut coop_state, 0) else {
+            panic!("Expected NeedsChoice for Flame Wave in Cooperative Assault");
+        };
+        assert!(matches!(
+            options.as_slice(),
+            [
+                CardEffect::GainAttack { amount: 9, combat_type: CombatType::Melee, element: Element::Fire },
+                CardEffect::GainBlock { amount: 11, element: Element::Fire },
+            ]
+        ));
+    }
+
+    #[test]
+    fn discard_for_crystal_ring_artifact_offers_four_colors() {
+        for ring_id in [
+            CARD_RUBY_RING,
+            CARD_SAPPHIRE_RING,
+            CARD_DIAMOND_RING,
+            CARD_EMERALD_RING,
+        ] {
+            let mut state = test_state();
+            state.players[0].hand = vec![CardId::from(ring_id)];
+            let mut queue = EffectQueue::new();
+            queue.push(CardEffect::DiscardForCrystal { optional: false }, None);
+
+            match queue.drain(&mut state, 0) {
+                DrainResult::NeedsChoice { options, .. } => {
+                    assert!(
+                        matches!(
+                            options.as_slice(),
+                            [
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
+                                CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
+                            ]
+                        ),
+                        "Expected 4-color crystal choice for {ring_id}"
+                    );
+                }
+                other => panic!("Expected 4-color crystal choice for {ring_id}, got {other:?}"),
+            }
+            assert_eq!(state.players[0].discard, vec![CardId::from(ring_id)]);
+            assert!(state.players[0].flags.contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
+            assert_eq!(state.players[0].crystals.red, 0);
+            assert_eq!(state.players[0].crystals.blue, 0);
+            assert_eq!(state.players[0].crystals.green, 0);
+            assert_eq!(state.players[0].crystals.white, 0);
+        }
+    }
+
+    #[test]
+    fn discard_for_crystal_multi_card_ring_artifact_offers_four_colors_and_non_artifact_is_fixed() {
+        // Multi-card choice: discarding Ruby Ring opens 4-color crystal choice; pick Blue -> Blue crystal.
+        let mut state = test_state();
+        state.players[0].hand = vec![CardId::from(CARD_RUBY_RING), CardId::from(CARD_MARCH)];
+        let mut queue = EffectQueue::new();
+        queue.push(CardEffect::DiscardForCrystal { optional: true }, None);
+
+        let DrainResult::NeedsChoice { options, resolution, continuation } =
+            queue.drain(&mut state, 0)
+        else {
+            panic!("Expected NeedsChoice for multi-card DiscardForCrystal");
+        };
+        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: continuation
+                .into_iter()
+                .map(|q| ContinuationEntry {
+                    effect: q.effect,
+                    source_card_id: q.source_card_id,
+                })
+                .collect(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+
+        // index 0 = Skip, index 1 = CARD_RUBY_RING
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.red, 0);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(
+                    choice.options.as_slice(),
+                    [
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Red) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Blue) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::Green) },
+                        CardEffect::GainCrystal { color: Some(BasicManaColor::White) },
+                    ]
+                ));
+            }
+            other => panic!("Expected 4-color crystal choice after discarding Ruby Ring, got {other:?}"),
+        }
+        // Pick index 1 = Blue
+        resolve_pending_choice(&mut state, 0, 1).unwrap();
+        assert_eq!(state.players[0].crystals.blue, 1);
+        assert_eq!(state.players[0].crystals.red, 0);
+        assert!(state.players[0].pending.active.is_none());
+
+        // Non-artifact colored card (March = Green) immediately grants Green crystal.
+        let mut non_art_state = test_state();
+        non_art_state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        let mut q2 = EffectQueue::new();
+        q2.push(CardEffect::DiscardForCrystal { optional: true }, None);
+        let DrainResult::NeedsChoice { options, resolution, .. } = q2.drain(&mut non_art_state, 0)
+        else {
+            panic!("Expected NeedsChoice");
+        };
+        non_art_state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: None,
+            skill_id: None,
+            unit_instance_id: None,
+            options,
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution,
+        }));
+        resolve_pending_choice(&mut non_art_state, 0, 1).unwrap();
+        assert_eq!(non_art_state.players[0].crystals.green, 1);
+        assert!(non_art_state.players[0].pending.active.is_none());
+    }
+
+    #[test]
+    fn terrain_based_block_mountain_lake_ocean_and_scaling() {
+        let cases = [
+            (Terrain::Mountain, TimeOfDay::Day, 0, Some((5, Element::Fire))),
+            (Terrain::Mountain, TimeOfDay::Night, 0, Some((5, Element::Ice))),
+            (Terrain::Lake, TimeOfDay::Day, 0, Some((2, Element::Fire))),
+            (Terrain::Lake, TimeOfDay::Night, 0, Some((2, Element::Ice))),
+            (Terrain::Plains, TimeOfDay::Day, 0, Some((2, Element::Fire))),
+            (Terrain::Plains, TimeOfDay::Night, 0, Some((2, Element::Ice))),
+            (Terrain::Ocean, TimeOfDay::Day, 0, None),
+            (Terrain::Ocean, TimeOfDay::Night, 0, None),
+            (Terrain::Mountain, TimeOfDay::Day, 2, Some((7, Element::Fire))),
+            (Terrain::Lake, TimeOfDay::Night, 3, Some((5, Element::Ice))),
+        ];
+
+        for (terrain, time_of_day, bonus, expected) in cases {
+            let mut state = test_state();
+            state.time_of_day = time_of_day;
+            let pos = HexCoord::new(0, 0);
+            state.players[0].position = Some(pos);
+            state.map.hexes.insert(pos.key(), make_hex(pos, terrain));
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::Block,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+
+            let mut queue = EffectQueue::new();
+            queue.push(
+                CardEffect::TerrainBasedBlock { bonus },
+                Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+            );
+            let result = queue.drain(&mut state, 0);
+            assert!(matches!(result, DrainResult::Complete));
+            match expected {
+                Some((amount, Element::Fire)) => {
+                    assert_eq!(state.players[0].combat_accumulator.block, amount);
+                    assert_eq!(state.players[0].combat_accumulator.block_elements.fire, amount);
+                }
+                Some((amount, Element::Ice)) => {
+                    assert_eq!(state.players[0].combat_accumulator.block, amount);
+                    assert_eq!(state.players[0].combat_accumulator.block_elements.ice, amount);
+                }
+                None => {
+                    assert_eq!(
+                        state.players[0].combat_accumulator.block, 0,
+                        "Ocean must skip TerrainBasedBlock"
+                    );
+                }
+                Some((_, other)) => panic!("unexpected element {other:?}"),
+            }
+        }
+
+        // Both boost_card_effect and scale_effect increment TerrainBasedBlock.bonus.
+        let base = CardEffect::TerrainBasedBlock { bonus: 1 };
+        assert!(matches!(
+            boost_card_effect(&base, 2),
+            CardEffect::TerrainBasedBlock { bonus: 3 }
+        ));
+        assert!(matches!(
+            scale_effect(&base, 3),
+            CardEffect::TerrainBasedBlock { bonus: 4 }
+        ));
+    }
+
+    #[test]
+    fn one_with_the_land_boost_element_tokens_and_wound_auto_resolve() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_data::faction_tokens::{FIRE_GEM, ICE_SHARD};
+        use mk_types::ids::FactionTokenId;
+        use mk_types::legal_action::LegalAction;
+
+        let setup_owtl = |terrain: Terrain, time_of_day: TimeOfDay| -> (GameState, UndoStack) {
+            let mut state = test_state();
+            state.time_of_day = time_of_day;
+            state
+                .scenario_config
+                .enabled_expansions
+                .push(mk_types::scoring::ExpansionId::ShadesOfTezla);
+            let pos = HexCoord::new(0, 0);
+            state.players[0].position = Some(pos);
+            state.map.hexes.insert(pos.key(), make_hex(pos, terrain));
+            state.combat = Some(Box::new(CombatState {
+                phase: CombatPhase::Block,
+                enemies: vec![make_combat_enemy(TEST_ENEMY_INSTANCE_0, ENEMY_PROWLERS, false)],
+                ..CombatState::default()
+            }));
+            (state, UndoStack::new())
+        };
+
+        // 1. Concentration powered (+2) targeting One With The Land on Mountain at Day -> Fire Block 7.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![
+                CardId::from(CARD_CONCENTRATION),
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_CONCENTRATION),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(state.players[0].pending.active.is_none());
+            assert_eq!(state.players[0].combat_accumulator.block, 7);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 7);
+        }
+
+        // 2. Will Focus powered (+3) targeting One With The Land on Lake at Night -> Ice Block 5.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Lake, TimeOfDay::Night);
+            state.players[0].hand = vec![
+                CardId::from(CARD_GOLDYX_WILL_FOCUS),
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_GOLDYX_WILL_FOCUS),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(state.players[0].pending.active.is_none());
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.ice, 5);
+        }
+
+        // 3. Fire Gem + One With The Land powered at Night on Plains -> ColdFire Block 2 & consumed.
+        //    (Plains night_cost() is 2; see mk-types/src/enums.rs:195.)
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Plains, TimeOfDay::Night);
+            state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            state.players[0].faction_tokens.push(OwnedFactionToken {
+                token_id: FactionTokenId::from(FIRE_GEM),
+                acquired_this_turn: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseFactionToken {
+                    token_id: FactionTokenId::from(FIRE_GEM),
+                },
+                epoch,
+            )
+            .unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].combat_accumulator.block, 2);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 2);
+            assert!(
+                !state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })),
+                "Fire Gem SingleCardElement must be consumed"
+            );
+        }
+
+        // 4. Ice Shard + One With The Land powered at Day on Mountain -> ColdFire Block 5 & consumed.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            state.players[0].faction_tokens.push(OwnedFactionToken {
+                token_id: FactionTokenId::from(ICE_SHARD),
+                acquired_this_turn: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::UseFactionToken {
+                    token_id: FactionTokenId::from(ICE_SHARD),
+                },
+                epoch,
+            )
+            .unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.cold_fire, 5);
+            assert!(
+                !state
+                    .active_modifiers
+                    .iter()
+                    .any(|m| matches!(m.effect, ModifierEffect::SingleCardElement { .. })),
+                "Ice Shard SingleCardElement must be consumed"
+            );
+        }
+
+        // 5. With a Wound in hand during Block, GainHealing is filtered out and Block auto-resolves.
+        {
+            let (mut state, mut undo) = setup_owtl(Terrain::Mountain, TimeOfDay::Day);
+            state.players[0].hand = vec![
+                CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                CardId::from(CARD_WOUND),
+            ];
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::PlayCardPowered {
+                    hand_index: 0,
+                    card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+                    mana_color: Some(BasicManaColor::Green),
+                },
+                epoch,
+            )
+            .unwrap();
+            assert!(
+                state.players[0].pending.active.is_none(),
+                "Healing option must be filtered out in combat so TerrainBasedBlock auto-resolves"
+            );
+            assert_eq!(state.players[0].combat_accumulator.block, 5);
+            assert_eq!(state.players[0].combat_accumulator.block_elements.fire, 5);
+            assert_eq!(
+                state.players[0]
+                    .hand
+                    .iter()
+                    .filter(|c| c.as_str() == CARD_WOUND)
+                    .count(),
+                1,
+                "Wound in hand must not be healed"
+            );
+        }
+    }
+
+    #[test]
+    fn card_boost_attributes_source_card_id_to_boosted_card() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::undo::UndoStack;
+        use mk_types::legal_action::LegalAction;
+
+        let concentration_powered = || LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        };
+
+        let setup_boost_state = |hand: &[&str]| -> (GameState, UndoStack) {
+            let mut state = test_state();
+            state.players[0].hand = hand.iter().map(|id| CardId::from(*id)).collect();
+            state.players[0].pure_mana.push(ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
+            (state, UndoStack::new())
+        };
+
+        // 1. Single-target auto-resolve: Concentration boosting Crystal Joy schedules
+        //    CardEndTurnEffect attributed to Crystal Joy, not Concentration.
+        {
+            let (mut state, mut undo) =
+                setup_boost_state(&[CARD_CONCENTRATION, CARD_GOLDYX_CRYSTAL_JOY]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+                        "single-target CardBoost must attribute Crystal Joy's color PendingChoice to Crystal Joy"
+                    );
+                }
+                other => panic!("expected Choice pending from Crystal Joy, got {other:?}"),
+            }
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            let scheduled = &state.players[0].scheduled_card_effects;
+            assert_eq!(scheduled.len(), 1);
+            assert_eq!(
+                scheduled[0].source_card_id,
+                CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+                "single-target CardBoost must attribute CardEndTurnEffect to Crystal Joy"
+            );
+        }
+
+        // 2. Single-target auto-resolve: Concentration boosting One With The Land (with Wound in
+        //    hand so Choice stays interactive outside combat) attributes PendingChoice.card_id
+        //    to One With The Land, not Concentration.
+        {
+            let (mut state, mut undo) = setup_boost_state(&[
+                CARD_CONCENTRATION,
+                CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+                CARD_WOUND,
+            ]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+                        "single-target CardBoost must attribute PendingChoice.card_id to One With The Land"
+                    );
+                }
+                other => panic!("expected Choice pending from One With The Land, got {other:?}"),
+            }
+        }
+
+        // 3. Multi-target BoostTarget: Concentration boosting Crystal Joy (with March in hand)
+        //    schedules CardEndTurnEffect attributed to Crystal Joy.
+        {
+            let (mut state, mut undo) =
+                setup_boost_state(&[CARD_CONCENTRATION, CARD_GOLDYX_CRYSTAL_JOY, CARD_MARCH]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_GOLDYX_CRYSTAL_JOY)),
+                        "multi-target BoostTarget must attribute Crystal Joy's color PendingChoice to Crystal Joy"
+                    );
+                }
+                other => panic!("expected Choice pending from Crystal Joy, got {other:?}"),
+            }
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            let scheduled = &state.players[0].scheduled_card_effects;
+            assert_eq!(scheduled.len(), 1);
+            assert_eq!(
+                scheduled[0].source_card_id,
+                CardId::from(CARD_GOLDYX_CRYSTAL_JOY),
+                "multi-target BoostTarget must attribute CardEndTurnEffect to Crystal Joy"
+            );
+        }
+
+        // 4. Multi-target BoostTarget: Concentration boosting One With The Land (with March +
+        //    Wound in hand) attributes PendingChoice.card_id to One With The Land.
+        {
+            let (mut state, mut undo) = setup_boost_state(&[
+                CARD_CONCENTRATION,
+                CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+                CARD_MARCH,
+                CARD_WOUND,
+            ]);
+            let epoch = state.action_epoch;
+            apply_legal_action(&mut state, &mut undo, 0, &concentration_powered(), epoch).unwrap();
+            let epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                epoch,
+            )
+            .unwrap();
+            match &state.players[0].pending.active {
+                Some(ActivePending::Choice(choice)) => {
+                    assert_eq!(
+                        choice.card_id,
+                        Some(CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND)),
+                        "multi-target BoostTarget must attribute PendingChoice.card_id to One With The Land"
+                    );
+                }
+                other => panic!("expected Choice pending from One With The Land, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_card_boost_preserves_concentration_source_on_second_boost_target() {
+        let mut state = test_state();
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        let mut undo = UndoStack::new();
+        let outcome = super::continuation::run_effect(
+            &mut state,
+            0,
+            QueuedEffect {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            },
+            vec![mk_types::pending::ContinuationEntry {
+                effect: CardEffect::CardBoost { bonus: 2 },
+                source_card_id: Some(CardId::from(CARD_CONCENTRATION)),
+            }],
+            super::continuation::PendingChoiceAttribution::card(CardId::from(CARD_CONCENTRATION)),
+            Some(&mut undo),
+        );
+        assert_eq!(outcome, super::continuation::ContinuationOutcome::ChoiceInstalled);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(choice.card_id, Some(CardId::from(CARD_CONCENTRATION)));
+            }
+            other => panic!("expected first BoostTarget Choice pending, got {other:?}"),
+        }
+
+        // Select March for the first boost; the second BoostTarget prompt must still
+        // identify Concentration rather than leaking March from the first boost.
+        resolve_pending_choice_with_undo(&mut state, 0, 0, Some(&mut undo)).unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        match &state.players[0].pending.active {
+            Some(ActivePending::Choice(choice)) => {
+                assert!(matches!(choice.resolution, ChoiceResolution::BoostTarget { .. }));
+                assert_eq!(
+                    choice.card_id,
+                    Some(CardId::from(CARD_CONCENTRATION)),
+                    "second repeated BoostTarget must retain Concentration attribution"
+                );
+            }
+            other => panic!("expected second BoostTarget Choice pending, got {other:?}"),
+        }
     }

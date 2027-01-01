@@ -8,7 +8,31 @@ use mk_types::state::{PlayerFlags, VolkareCoopPhase};
 
 use crate::undo::UndoStack;
 
-use super::cards::{is_pending_option_dominated, CombatPlayabilityContext};
+use super::cards::{
+    contains_combat_forbidden_effect, is_pending_option_dominated, CombatPlayabilityContext,
+};
+
+fn is_mysterious_box_option_blocked(
+    state: &mk_types::state::GameState,
+    player_idx: usize,
+    option: &mk_types::effect::CardEffect,
+    in_combat: bool,
+) -> bool {
+    let inner = match option {
+        mk_types::effect::CardEffect::Compound { effects } => effects.first().unwrap_or(option),
+        _ => option,
+    };
+    if in_combat {
+        contains_combat_forbidden_effect(inner)
+            || !crate::effect_queue::is_resolvable_excluding_hand_index(
+                state, player_idx, inner, None,
+            )
+    } else {
+        // Outside combat, keep Option 0/1 legal when the wrapped GainFame(1) is resolvable
+        // (pinned by mysterious_box_circlet_powered_resumes_fame_continuation_and_skips_when_empty).
+        !crate::effect_queue::is_resolvable_excluding_hand_index(state, player_idx, option, None)
+    }
+}
 
 pub(super) fn enumerate_pending(
     active: &ActivePending,
@@ -26,13 +50,33 @@ pub(super) fn enumerate_pending(
                 .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
             let pre_filter_len = actions.len();
 
+            let is_mysterious_box = matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::MysteriousBoxUse { .. }
+            );
             let skip_domination = matches!(
                 choice.resolution,
                 mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
             );
             let allow_inf_explore =
-                crate::faction_scenarios::can_use_influence_for_explore(state, player_idx);
+                crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
+                    || crate::commerce::has_active_learning_discount(state, player_idx);
             for (i, option) in choice.options.iter().enumerate() {
+                if is_mysterious_box {
+                    // Positional contract: 0 = basic, 1 = powered, 2 = skip (never dominated).
+                    if i == 2 {
+                        actions.push(LegalAction::ResolveChoice { choice_index: i });
+                        continue;
+                    }
+                    if is_mysterious_box_option_blocked(
+                        state,
+                        player_idx,
+                        option,
+                        combat_ctx.is_some(),
+                    ) {
+                        continue;
+                    }
+                }
                 if !skip_domination
                     && is_pending_option_dominated(
                         option,
@@ -180,13 +224,13 @@ pub(super) fn enumerate_pending(
             }
         }
         ActivePending::LevelUpReward(reward) => {
-            enumerate_level_up_reward(reward, state, actions);
+            enumerate_level_up_reward(reward, state, player_idx, actions);
         }
         ActivePending::CardEndTurnEffect(ref pending) => {
             match pending.effect {
                 mk_types::effect::CardEndTurnEffect::OfferDiscardReclaim { allow_wounds } => {
                     let player = &state.players[player_idx];
-                    for (i, card) in player.discard.iter().enumerate() {
+                    for (i, card) in player.hand.iter().enumerate() {
                         if allow_wounds || card.as_str() != CARD_WOUND {
                             actions.push(LegalAction::ResolveCardEndTurnEffect {
                                 decision: CardEndTurnDecision::SelectDiscard {
@@ -491,6 +535,7 @@ fn enumerate_tactic_decision(
 fn enumerate_level_up_reward(
     reward: &PendingLevelUpReward,
     state: &mk_types::state::GameState,
+    player_idx: usize,
     actions: &mut Vec<LegalAction>,
 ) {
     use mk_types::pending::LevelUpRewardPhase;
@@ -504,11 +549,16 @@ fn enumerate_level_up_reward(
                 });
             }
             // Option B: Choose from common skill pool (forced lowest AA, auto-resolved).
-            for (i, _skill) in state.offers.common_skills.iter().enumerate() {
-                actions.push(LegalAction::ChooseLevelUpSkill {
-                    skill_index: i,
-                    from_common_pool: true,
-                });
+            // Rulebook: players may only take another hero's skill token on level-up.
+            let hero = state.players[player_idx].hero;
+            for (i, skill) in state.offers.common_skills.iter().enumerate() {
+                if crate::action_pipeline::is_common_pool_skill_selectable_for_level_up(hero, skill)
+                {
+                    actions.push(LegalAction::ChooseLevelUpSkill {
+                        skill_index: i,
+                        from_common_pool: true,
+                    });
+                }
             }
         }
         LevelUpRewardPhase::SelectAdvancedAction => {

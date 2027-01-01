@@ -95,6 +95,7 @@ pub(super) fn apply_move(
             if move_result.revealed_information || state.pvp_combat.is_some() {
                 undo_stack.set_checkpoint();
             }
+            crate::effect_queue::trigger_savage_harvesting(state, player_idx);
             ApplyResult {
                 needs_reenumeration: true,
                 game_ended: false,
@@ -443,6 +444,7 @@ pub(super) fn apply_add_rampaging_hex(
 
     if pending.available_hexes.is_empty() {
         enter_rampaging_challenge_combat(state, player_idx, &pending, undo_stack)?;
+        crate::effect_queue::promote_deferred_savage_harvesting(state, player_idx);
     } else {
         state.players[player_idx].pending.active =
             Some(ActivePending::ChallengeRampagingSelection(pending));
@@ -472,6 +474,7 @@ pub(super) fn apply_confirm_rampaging_challenge(
     };
 
     enter_rampaging_challenge_combat(state, player_idx, &pending, undo_stack)?;
+    crate::effect_queue::promote_deferred_savage_harvesting(state, player_idx);
 
     Ok(ApplyResult {
         needs_reenumeration: true,

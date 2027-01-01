@@ -274,6 +274,9 @@ describe("production bundle check", () => {
 
     expect(distNotices).toBe(sourceNotices);
     expect(distHtml).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
+    expect(distHtml).not.toContain("MK_DEV_FONT_PRELOAD_START");
+    expect((distHtml.match(/rel="preload"\s+as="font"/g) ?? []).length).toBe(3);
+    expect((distHtml.match(/data-mk-fonts="true"/g) ?? []).length).toBe(1);
 
     const jsFiles = distEntries.filter((name) => name.endsWith(".js"));
     expect(jsFiles.length).toBeGreaterThan(0);

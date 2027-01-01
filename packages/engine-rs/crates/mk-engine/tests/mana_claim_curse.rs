@@ -321,20 +321,21 @@ fn mana_curse_gold_as_wild_covers_single_either_and_any_basic() {
     assert_eq!(state.players[1].wounds_received_this_turn.hand, 0);
     assert_eq!(count_wounds_in_hand(&state, 1), 0);
 
-    // (c1) Gold die powering CARD_GOLDYX_CRYSTAL_JOY (PoweredBy::AnyBasic) as Red via ManaSourceSelect triggers Red curse.
+    // (c1) Gold die powering CARD_RUSH_OF_ADRENALINE (PoweredBy::Either(Red, Green)) as Red via ManaSourceSelect triggers Red curse.
+    // Note: no card in mk-data currently uses PoweredBy::AnyBasic after Crystal Joy became Blue-only (#1774).
     let mut state = setup_2p_day();
     let mut undo = UndoStack::new();
     push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
     state.current_player_index = 1;
     state.source.dice = vec![source_die(DIE_GOLD, ManaColor::Gold)];
     state.players[1].pure_mana = vec![mana_token(ManaColor::Red)];
-    state.players[1].hand = vec![CardId::from(CARD_GOLDYX_CRYSTAL_JOY)];
+    state.players[1].hand = vec![CardId::from(CARD_RUSH_OF_ADRENALINE)];
     state.players[1].discard = vec![CardId::from(CARD_MARCH)];
     apply_action(
         &mut state,
         &mut undo,
         1,
-        &play_powered(0, CARD_GOLDYX_CRYSTAL_JOY, Some(BasicManaColor::Red)),
+        &play_powered(0, CARD_RUSH_OF_ADRENALINE, Some(BasicManaColor::Red)),
     );
     let gold_idx = match &state.players[1].pending.active {
         Some(ActivePending::Choice(choice)) => match &choice.resolution {
@@ -361,7 +362,13 @@ fn mana_curse_gold_as_wild_covers_single_either_and_any_basic() {
             choice_index: gold_idx,
         },
     );
-    assert_eq!(count_wounds_in_hand(&state, 1), 1);
+    // Rush of Adrenaline Powered throws away the hand wound retroactively (#1759).
+    assert_eq!(state.players[1].wounds_received_this_turn.hand, 1);
+    assert_eq!(count_wounds_in_hand(&state, 1), 0);
+    assert!(state.players[1]
+        .removed_cards
+        .iter()
+        .any(|c| c.as_str() == CARD_WOUND));
 
     // (c2) Gold die powering CARD_GOLDYX_CRYSTAL_JOY as Blue does NOT trigger Red curse.
     let mut state = setup_2p_day();
@@ -791,6 +798,7 @@ fn mana_curse_out_of_turn_exclusion_and_full_pvp_inclusion() {
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     apply_action(
         &mut state,
@@ -836,6 +844,7 @@ fn mana_curse_out_of_turn_exclusion_and_full_pvp_inclusion() {
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     apply_action(
         &mut state,

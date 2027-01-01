@@ -493,6 +493,27 @@ describe("narrateRustEvent", () => {
     ).toBe("Krang discarded Wounds while resting");
   });
 
+  it("narrates discard_cards_for_attack subset confirmations for 0, 1, and multiple cards", () => {
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 0 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang kept their cards");
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 1 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang discarded 1 card for attack");
+    expect(
+      narrateRustEvent(
+        { type: "subsetSelectionConfirmed", player_id: "player_0", kind: "discard_cards_for_attack", count: 3 },
+        PLAYERS,
+      )?.text,
+    ).toBe("Krang discarded 3 cards for attack");
+  });
+
   it("formats darknessCheck for both Eternal Nightfall and Day continuation", () => {
     expect(
       narrateRustEvent(

@@ -176,7 +176,7 @@ fn player_has_circlet_access(state: &GameState, player_idx: usize) -> bool {
                     == mk_data::cards::CARD_CIRCLET_OF_PROFICIENCY
         }
         None => {
-            !state.offers.artifacts.is_empty()
+            crate::setup::has_available_artifacts(&state.decks)
                 && player_has_card(player, mk_data::cards::CARD_MYSTERIOUS_BOX)
         }
     }
@@ -989,6 +989,7 @@ pub(crate) fn settle_defeated_enemies(
     }
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
+        combat.phase_defeats += non_summoned_count;
     }
     if !keepable_tokens.is_empty() {
         player.keepable_enemy_tokens.extend(keepable_tokens);
@@ -1118,6 +1119,23 @@ pub(crate) fn has_add_siege_to_attacks(state: &GameState, player_idx: usize) -> 
     .any(|m| matches!(m.effect, mk_types::modifier::ModifierEffect::AddSiegeToAttacks))
 }
 
+/// Whether `player_idx` has an active modifier that converts/mirrors Ranged attacks
+/// into Siege attacks during `RangedSiege` (`AddSiegeToAttacks` or `BowAttackTransformation`).
+pub(crate) fn has_ranged_to_siege_modifier(state: &GameState, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    crate::modifiers::modifiers_for(
+        &state.active_modifiers,
+        crate::modifiers::ModifierTarget::Player(player_id),
+    )
+    .any(|m| {
+        matches!(
+            m.effect,
+            mk_types::modifier::ModifierEffect::AddSiegeToAttacks
+                | mk_types::modifier::ModifierEffect::BowAttackTransformation
+        )
+    })
+}
+
 /// Whether the current combat phase allows melee attack additions (Attack, or
 /// Ranged/Siege when `AddSiegeToAttacks` mirrors melee attacks to Siege).
 pub(crate) fn phase_allows_melee_attack(state: &GameState, player_idx: usize) -> bool {
@@ -1201,10 +1219,9 @@ pub(crate) fn apply_attack_with_modifiers(
         }
     }
 
-    let in_pvp = state.pvp_combat.is_some();
     let acc = &mut state.players[player_idx].combat_accumulator.attack;
-    if has_siege_add && in_pvp {
-        // In PvP, eligible pools sum ranged+siege (or normal+ranged+siege in Melee);
+    if has_siege_add {
+        // Eligible pools sum ranged+siege (or normal+ranged+siege in Attack/PvP Melee);
         // route directly into siege so AddSiegeToAttacks never double-counts.
         acc.siege += total_amount;
         add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
@@ -1222,12 +1239,6 @@ pub(crate) fn apply_attack_with_modifiers(
                 acc.siege += total_amount;
                 add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
             }
-        }
-
-        // AddSiegeToAttacks: mirror non-Siege attacks into the siege pool (PvE).
-        if has_siege_add && combat_type != CombatType::Siege {
-            acc.siege += total_amount;
-            add_to_elemental(&mut acc.siege_elements, effective_element, total_amount);
         }
     }
 
@@ -1602,6 +1613,24 @@ mod tests {
             ElementalValues {
                 fire: 4,
                 ..ElementalValues::default()
+            }
+        );
+        assert_eq!(acc.ranged, 0);
+        assert_eq!(acc.ranged_elements, ElementalValues::default());
+        assert_eq!(acc.normal, 0);
+        assert_eq!(acc.normal_elements, ElementalValues::default());
+
+        apply_attack_with_modifiers(&mut state, 0, 2, CombatType::Melee, Element::Physical);
+        apply_attack_with_modifiers(&mut state, 0, 3, CombatType::Ranged, Element::Ice);
+        let acc = &state.players[0].combat_accumulator.attack;
+        assert_eq!(acc.siege, 9);
+        assert_eq!(
+            acc.siege_elements,
+            ElementalValues {
+                physical: 2,
+                fire: 4,
+                ice: 3,
+                cold_fire: 0,
             }
         );
         assert_eq!(acc.ranged, 0);

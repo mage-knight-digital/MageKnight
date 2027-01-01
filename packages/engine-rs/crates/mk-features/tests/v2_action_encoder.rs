@@ -382,7 +382,8 @@ fn assert_step_v2_valid(
                         [&(OfferKind::MonasteryAdvancedAction, *offer_index)]
                 );
             }
-            LegalAction::BuyCityAdvancedAction { offer_index, .. } => {
+            LegalAction::BuyCityAdvancedAction { offer_index, .. }
+            | LegalAction::BuyLearningAdvancedAction { offer_index, .. } => {
                 assert_primary_type(EntityType::Offer);
                 assert_eq!(
                     p as usize,
@@ -471,7 +472,8 @@ fn assert_step_v2_valid(
                         }
                         SubsetSelectionKind::Rethink
                         | SubsetSelectionKind::MidnightMeditation
-                        | SubsetSelectionKind::RestWoundDiscard { .. } => {
+                        | SubsetSelectionKind::RestWoundDiscard { .. }
+                        | SubsetSelectionKind::DiscardCardsForAttack { .. } => {
                             assert_eq!(end - start, ss.selected.len());
                             for &t in &af.target_entity_indices[start..end] {
                                 assert_eq!(entities[t as usize].entity_type, EntityType::HandCard);
@@ -587,12 +589,30 @@ fn assert_step_v2_valid(
                             }
                             | ChoiceResolution::SelectUnitModifier {
                                 eligible_unit_indices,
+                            }
+                            | ChoiceResolution::FreeRecruitDisband {
+                                eligible_unit_indices,
                             } => {
                                 let unit_idx = eligible_unit_indices[*choice_index];
                                 let expected = check_map.unit_by_instance_id
                                     [player.units[unit_idx].instance_id.as_str()];
                                 assert_primary_type(EntityType::Unit);
                                 assert_eq!(p as usize, expected);
+                            }
+                            ChoiceResolution::EnergyFlowSpendRivalUnit {
+                                rival_player_id, ..
+                            } => {
+                                if *choice_index == 0 {
+                                    assert_eq!(p, -1);
+                                    assert_eq!(s, -1);
+                                } else {
+                                    assert_primary_type(EntityType::OtherPlayer);
+                                    assert_eq!(
+                                        p as usize,
+                                        check_map.other_player_by_id[rival_player_id.as_str()]
+                                    );
+                                    assert_eq!(s, -1);
+                                }
                             }
                             ChoiceResolution::MazeUnitSelect {
                                 hex_coord,
@@ -625,7 +645,9 @@ fn assert_step_v2_valid(
                                 assert_primary_if_present(EntityType::HandCard);
                             }
                             ChoiceResolution::ReadyUnitsBudgetSelect { .. }
-                            | ChoiceResolution::PeacefulMomentConversion { .. } => {
+                            | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
+                            | ChoiceResolution::PeacefulMomentConversion { .. }
+                            | ChoiceResolution::BannerOfCommandAssign { .. } => {
                                 assert_primary_if_present(EntityType::Unit);
                             }
                             ChoiceResolution::CallToArmsUnitSelect { .. }
@@ -650,6 +672,8 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::WolfsHowlAttackTarget { .. }
                             | ChoiceResolution::PossessEnemyTarget { .. }
                             | ChoiceResolution::WingsOfNightTarget { .. }
+                            | ChoiceResolution::BannerOfFearTarget { .. }
+                            | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
                             | ChoiceResolution::ForkedLightningTarget { .. }
                             | ChoiceResolution::CurseMode { .. }
                             | ChoiceResolution::KnowYourPreyOption { .. }
@@ -697,6 +721,7 @@ fn assert_step_v2_valid(
                             | ChoiceResolution::ManaStormDieSelect { .. }
                             | ChoiceResolution::BloodBasicManaSelect { .. }
                             | ChoiceResolution::BloodPoweredWoundSelect
+                            | ChoiceResolution::ManaMeltdownGainCrystal { .. }
                             | ChoiceResolution::ManaMeltdownColorSelect { .. }
                             | ChoiceResolution::MindReadColorSelect { .. }
                             | ChoiceResolution::MindStealSelect { .. }
@@ -761,7 +786,8 @@ fn assert_step_v2_valid(
                         }
                         SubsetSelectionKind::Rethink
                         | SubsetSelectionKind::MidnightMeditation
-                        | SubsetSelectionKind::RestWoundDiscard { .. } => {
+                        | SubsetSelectionKind::RestWoundDiscard { .. }
+                        | SubsetSelectionKind::DiscardCardsForAttack { .. } => {
                             assert_primary_type(EntityType::HandCard);
                         }
                         SubsetSelectionKind::ManaSearch { .. } => assert_eq!(p, -1),
@@ -825,7 +851,7 @@ fn assert_step_v2_valid(
             LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
                 CardEndTurnDecision::SelectDiscard {
                     discard_index: Some(_),
-                } => assert_primary_type(EntityType::DiscardCard),
+                } => assert_primary_type(EntityType::HandCard),
                 CardEndTurnDecision::Accept
                 | CardEndTurnDecision::Skip
                 | CardEndTurnDecision::SelectDiscard {
@@ -843,6 +869,7 @@ fn assert_step_v2_valid(
             | LegalAction::ActivateTactic
             | LegalAction::InitiateManaSearch
             | LegalAction::BeginPeacefulMomentHealing
+            | LegalAction::SpendHealingOnHero
             | LegalAction::AbandonMazeEntry
             | LegalAction::DeclinePlunder
             | LegalAction::SkipFreeExplore
@@ -990,7 +1017,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
     assert_eq!(step.actions.target_entity_idx[9], -1);
     assert_eq!(
         step.actions.target_entity_idx[10] as usize,
-        idx_map.discard_by_card_id[CARD_SWIFTNESS]
+        idx_map.hand_by_index[0]
     );
 
     // 2. Meditation (SelectCards & PlaceCards) + Preparation
@@ -1055,6 +1082,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
         (
             ChoiceResolution::DiscardThenContinue {
                 eligible_indices: vec![1],
+                destination: mk_types::enums::HandCardDestination::Discard,
             },
             1,
         ),
@@ -1120,6 +1148,7 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
         resolution: ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(CARD_RAGE)],
             optional: true,
+            consume_savage_harvesting: false,
         },
     }));
     assert_eq!(
@@ -1153,6 +1182,31 @@ fn hand_deck_discard_duplicate_cards_and_degenerate_empty_edge_cases() {
     let sub_conf = resolve_action_entity_pointers(&LegalAction::SubsetConfirm, &state, 0, &idx_map);
     assert_eq!(sub_conf.primary as usize, idx_map.hand_by_index[2]);
     assert_eq!(sub_conf.targets, vec![idx_map.hand_by_index[2] as i32]);
+
+    // DiscardCardsForAttack SubsetSelect + SubsetConfirm
+    state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
+        kind: SubsetSelectionKind::DiscardCardsForAttack {
+            eligible_hand_indices: vec![0, 1],
+            attack_per_card: 2,
+            combat_type: CombatType::Ranged,
+            element: Element::Physical,
+            source_card_id: None,
+        },
+        pool_size: 2,
+        max_selections: 2,
+        min_selections: 0,
+        selected: vec![1],
+    }));
+    let dc_sel = resolve_action_entity_pointers(
+        &LegalAction::SubsetSelect { index: 1 },
+        &state,
+        0,
+        &idx_map,
+    );
+    assert_eq!(dc_sel.primary as usize, idx_map.hand_by_index[1]);
+    let dc_conf = resolve_action_entity_pointers(&LegalAction::SubsetConfirm, &state, 0, &idx_map);
+    assert_eq!(dc_conf.primary as usize, idx_map.hand_by_index[1]);
+    assert_eq!(dc_conf.targets, vec![idx_map.hand_by_index[1] as i32]);
 
     // 4. Degenerate empty actions -> CSR length 1 ([0])
     let empty_step = encode_step_v2(&state, 0, &[]);
@@ -1271,6 +1325,7 @@ fn map_frontier_skills_modifiers_and_all_six_offer_pools() {
             offer_index: 1,
             influence_cost: 2,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         LegalAction::BuySpell {
             card_id: CardId::from(CARD_MANA_BOLT),
@@ -1919,6 +1974,7 @@ fn combat_paired_actions_hidden_summoner_shift_multi_target_and_pvp_other_player
         possessed_attacks: BTreeMap::new(),
         deferred_melee_attacks: BTreeMap::new(),
         wounds_to_hand_by_player: BTreeMap::new(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
     let pvp_actions = vec![
         LegalAction::UseBannerFear {
@@ -2625,4 +2681,67 @@ fn multi_seed_playout_fuzz_solo_first_recon_2p_coop_and_pvp() {
     }
 
     assert_eq!(total_scenarios_run, 10);
+}
+
+#[test]
+fn energy_flow_spend_rival_unit_points_to_other_player_or_none_on_skip() {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Arythea, Hero::Tovak],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    let rival_id = state.players[1].id.clone();
+    state.players[1].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("rival_u0"),
+        unit_id: UnitId::from(UNIT_UTEM_GUARDSMEN),
+        level: 2,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![CardEffect::Noop; 2],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::EnergyFlowSpendRivalUnit {
+            rival_player_id: rival_id.clone(),
+            eligible_unit_indices: vec![0],
+            remaining_rival_ids: Vec::new(),
+            max_level: 2,
+        },
+    }));
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    let (_obs, map) = mk_features::v2::state_encoder::encode_state_v2(&state, 0);
+    let act_feats =
+        mk_features::v2::action_encoder::encode_actions_v2(&state, 0, &legal.actions, &map);
+
+    let skip_idx = legal
+        .actions
+        .iter()
+        .position(|a| *a == LegalAction::ResolveChoice { choice_index: 0 })
+        .unwrap();
+    let spend_idx = legal
+        .actions
+        .iter()
+        .position(|a| *a == LegalAction::ResolveChoice { choice_index: 1 })
+        .unwrap();
+
+    assert_eq!(act_feats.target_entity_idx[skip_idx], -1);
+    assert_eq!(act_feats.secondary_entity_idx[skip_idx], -1);
+    assert_eq!(
+        act_feats.target_entity_idx[spend_idx],
+        map.other_player_by_id[rival_id.as_str()] as i32
+    );
+    assert_eq!(act_feats.secondary_entity_idx[spend_idx], -1);
 }

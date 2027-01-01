@@ -36,11 +36,18 @@ pub(super) fn resolve_one(
     player_idx: usize,
     effect: &CardEffect,
     source_card_id: Option<&CardId>,
+    movement_bonus_applied: &mut bool,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
     match effect {
         // === Atomic effects ===
-        CardEffect::GainMove { amount } => apply_gain_move(state, player_idx, *amount),
+        CardEffect::GainMove { amount } => apply_gain_move(
+            state,
+            player_idx,
+            *amount,
+            source_card_id,
+            movement_bonus_applied,
+        ),
         CardEffect::GainInfluence { amount } => apply_gain_influence(state, player_idx, *amount),
         CardEffect::GainAttack {
             amount,
@@ -110,7 +117,9 @@ pub(super) fn resolve_one(
             scope,
         } => apply_modifier(state, player_idx, effect, duration, scope, source_card_id),
         CardEffect::HandLimitBonus { bonus } => {
-            state.players[player_idx].hand_limit += bonus;
+            let player = &mut state.players[player_idx];
+            player.meditation_hand_limit_bonus =
+                player.meditation_hand_limit_bonus.saturating_add(*bonus);
             ResolveResult::Applied
         }
         CardEffect::ReadyUnit { max_level } => apply_ready_unit(state, player_idx, *max_level),
@@ -130,9 +139,22 @@ pub(super) fn resolve_one(
             source_card_id,
         ),
         CardEffect::Decompose { mode } => apply_decompose(state, player_idx, *mode, source_card_id),
-        CardEffect::DiscardForAttack { attacks_by_color } => {
-            apply_discard_for_attack(state, player_idx, attacks_by_color)
-        }
+        CardEffect::DiscardForAttack {
+            attacks_by_color,
+            destination,
+        } => apply_discard_for_attack(state, player_idx, attacks_by_color, *destination),
+        CardEffect::DiscardCardsForAttack {
+            attack_per_card,
+            combat_type,
+            element,
+        } => apply_discard_cards_for_attack(
+            state,
+            player_idx,
+            *attack_per_card,
+            *combat_type,
+            *element,
+            source_card_id,
+        ),
         CardEffect::PureMagic { amount } => apply_pure_magic(state, player_idx, *amount),
         CardEffect::AttackWithDefeatBonus {
             amount,
@@ -205,13 +227,18 @@ pub(super) fn resolve_one(
             apply_select_unit_for_modifier(state, player_idx, modifier, duration)
         }
         CardEffect::SongOfWindPowered => {
-            apply_song_of_wind_powered(state, player_idx, source_card_id)
+            apply_song_of_wind_powered(state, player_idx, source_card_id, movement_bonus_applied)
         }
         CardEffect::RushOfAdrenaline { mode } => {
             apply_rush_of_adrenaline(state, player_idx, *mode, undo)
         }
+        CardEffect::DodgeAndWeave { mode } => {
+            super::dodge_and_weave::apply_dodge_and_weave(state, player_idx, *mode)
+        }
         CardEffect::PowerOfCrystalsBasic => apply_power_of_crystals_basic(state, player_idx),
-        CardEffect::PowerOfCrystalsPowered => apply_power_of_crystals_powered(state, player_idx),
+        CardEffect::PowerOfCrystalsPowered { move_boost } => {
+            apply_power_of_crystals_powered(state, player_idx, *move_boost)
+        }
         CardEffect::CrystalMasteryBasic => apply_crystal_mastery_basic(state, player_idx),
         CardEffect::CrystalMasteryPowered => apply_crystal_mastery_powered(state, player_idx),
         CardEffect::ManaStormBasic => apply_mana_storm_basic(state, player_idx, undo),
@@ -239,11 +266,16 @@ pub(super) fn resolve_one(
         CardEffect::CallToArms => apply_call_to_arms(state, player_idx),
         CardEffect::FreeRecruit => apply_free_recruit(state, player_idx),
         CardEffect::WingsOfNight => apply_wings_of_night(state, player_idx),
+        CardEffect::BannerOfFearPowered => apply_banner_of_fear_powered(state, player_idx),
         CardEffect::PossessEnemy => apply_possess_enemy(state, player_idx),
         CardEffect::Meditation { powered } => apply_meditation(state, player_idx, *powered, undo),
         CardEffect::ReadyUnitsBudget { total_levels } => {
             apply_ready_units_budget(state, player_idx, *total_levels)
         }
+        CardEffect::ReadyUnitsForInfluence {
+            max_level,
+            cost_per_level,
+        } => apply_ready_units_for_influence(state, player_idx, *max_level, *cost_per_level),
         CardEffect::GrantWoundImmunity => {
             state.players[player_idx].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
             ResolveResult::Applied
@@ -262,23 +294,6 @@ pub(super) fn resolve_one(
         CardEffect::RollDieForWound { die_count } => {
             apply_roll_die_for_wound(state, player_idx, *die_count, undo)
         }
-        CardEffect::ChooseBonusWithRisk {
-            bonus_per_roll,
-            combat_type,
-            element,
-            accumulated,
-            rolled,
-        } => apply_choose_bonus_with_risk(
-            state,
-            BonusWithRiskParams {
-                bonus_per_roll: *bonus_per_roll,
-                combat_type: *combat_type,
-                element: *element,
-                accumulated: *accumulated,
-                rolled: *rolled,
-            },
-            undo,
-        ),
         CardEffect::RollForCrystals { die_count } => {
             apply_roll_for_crystals(state, player_idx, *die_count, undo)
         }
@@ -305,6 +320,9 @@ pub(super) fn resolve_one(
         CardEffect::CircletOfProficiencyPowered => apply_circlet_of_proficiency(state, player_idx, EffectMode::Powered),
         CardEffect::MysteriousBox => apply_mysterious_box(state, player_idx, undo),
         CardEffect::DruidicStaffBasic => apply_druidic_staff_basic(state, player_idx),
+        CardEffect::DruidicStaffMove => {
+            apply_druidic_staff_move(state, player_idx, undo.as_deref_mut())
+        }
         CardEffect::DruidicStaffPowered => apply_druidic_staff_powered(state, player_idx),
         CardEffect::GainAttackBowResolved {
             amount,
@@ -320,8 +338,8 @@ pub(super) fn resolve_one(
         ),
 
         // === Terrain-based block (Braevalar One With The Land) ===
-        CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
-            apply_terrain_based_block(state, player_idx)
+        CardEffect::TerrainBasedBlock { bonus } => {
+            apply_terrain_based_block(state, player_idx, *bonus, source_card_id)
         }
 
         // === Terrain cost reduction (Druidic Paths) ===
@@ -357,13 +375,16 @@ fn resolve_choice(
     options: &[CardEffect],
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
-    let source_card_color = source_card_id
-        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-        .map(|def| def.color);
     let resolvable: Vec<CardEffect> = options
         .iter()
         .filter(|opt| {
-            is_resolvable_with_context(state, player_idx, opt, None, source_card_color)
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                opt,
+                None,
+                source_card_id.map(CardId::as_str),
+            )
         })
         .filter(|opt| is_useful_in_current_combat_phase(state, player_idx, opt))
         .cloned()

@@ -1,0 +1,80 @@
+/* ============================================================
+   Shared War-Table Transition Primitives (Pass 7 W3)
+   Single GPU-only stylesheet for modal, scrim, banner, tab,
+   and non-blocking exit transitions. Zero backdrop-filter,
+   zero transition: all.
+   ============================================================ */
+
+:root {
+  --dur-micro: 160ms;
+  --dur-context: 280ms;
+  --dur-ceremonial: 420ms;
+}
+
+.wt-scrim-in {
+  animation: wt-scrim-in 220ms var(--ease-standard, cubic-bezier(0.4, 0, 0.2, 1)) both;
+}
+
+.wt-modal-in {
+  animation: wt-modal-in var(--dur-context, 280ms) var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.wt-banner-in {
+  animation: wt-banner-in 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) both;
+}
+
+.wt-tab-fade {
+  animation: wt-tab-fade 220ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+.wt-exit-fade {
+  pointer-events: none !important;
+  animation: wt-exit-fade 220ms var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)) both;
+}
+
+@keyframes wt-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes wt-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wt-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wt-tab-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes wt-exit-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-scrim-in,
+  .wt-modal-in,
+  .wt-banner-in,
+  .wt-tab-fade,
+  .wt-exit-fade {
+    animation: none;
+  }
+}

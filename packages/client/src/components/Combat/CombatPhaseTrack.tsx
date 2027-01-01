@@ -1,4 +1,4 @@
-import { memo, type CSSProperties, type Ref } from "react";
+import { memo, useEffect, useRef, type CSSProperties, type Ref } from "react";
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_ATTACK,
@@ -7,7 +7,9 @@ import {
   formatCombatPhase,
   type CombatPhase,
 } from "@mage-knight/shared";
+import { playSound } from "../../utils/audioManager";
 import { useTopHudGap } from "../../hooks/useTopHudGap";
+import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { GameIcon } from "../Icons";
 import {
   TableGlyph,
@@ -79,6 +81,8 @@ interface CombatPhaseTrackProps {
   readonly isOfferViewVisible?: boolean;
   /** Optional ref for measuring the rendered bottom edge so enemy rows always clear it. */
   readonly trackRef?: Ref<HTMLElement>;
+  /** Optional entrance delay in ms so the track glides in after the Clash Herald clears. */
+  readonly entryDelayMs?: number;
 }
 
 export function getFortificationBadgeLabel(
@@ -141,8 +145,17 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   incomingDamage = null,
   isOfferViewVisible = false,
   trackRef,
+  entryDelayMs = 0,
 }: CombatPhaseTrackProps) {
   const { gap } = useTopHudGap(true);
+  const prevPhaseRef = useRef<CombatPhase>(phase);
+  useEffect(() => {
+    if (prevPhaseRef.current === phase) return;
+    prevPhaseRef.current = phase;
+    if (!isWon) {
+      playSound("combatPhaseShift");
+    }
+  }, [phase, isWon]);
   const steps = isGhostlyAttack
     ? PHASE_STEPS.filter((step) => step.phase !== COMBAT_PHASE_ATTACK)
     : PHASE_STEPS;
@@ -166,10 +179,12 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   ]
     .filter(Boolean)
     .join(" ");
-  const trackStyle: CSSProperties = {
+  const safeEntryDelayMs = entryDelayMs > 0 && !prefersReducedMotion() ? Math.round(entryDelayMs) : 0;
+  const trackStyle = {
     left: `${gap.center}px`,
     maxWidth: `${gap.width}px`,
-  };
+    ...(safeEntryDelayMs > 0 ? { "--phase-track-delay": `${safeEntryDelayMs}ms` } : {}),
+  } as CSSProperties;
 
   return (
     <section
@@ -208,7 +223,11 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
         })}
       </ol>
       <div className="phase-track__sub">
-        <p className="phase-track__instruction" aria-live="polite">
+        <p
+          key={isWon ? "won" : phase}
+          className="phase-track__instruction phase-track__instruction--fade"
+          aria-live="polite"
+        >
           {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
           {isWon ? FIGHT_WON : instructionText}
         </p>

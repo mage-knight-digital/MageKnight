@@ -409,10 +409,12 @@ fn move_revealing_garrison_or_ruins_clears_undo_stack() {
 
 #[test]
 fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
-    // 1. Mysterious Box reveals top artifact from offers.artifacts
+    // 1. Mysterious Box reveals top artifact from decks.artifact_deck
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck_initialized = true;
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -936,7 +938,79 @@ fn rng_die_rolls_and_basic_meditation_clear_undo_stack() {
     .unwrap();
     assert_undo_blocked(&state, &undo, "Endless Gem Pouch RollForCrystals");
 
-    // 5. Horn of Wrath (RollDieForWound & ChooseBonusWithRisk) in combat rolls mana dice
+    // 4b. Endless Gem Pouch rolling Gold pauses on 4-color crystal choice and stays non-undoable.
+    let gold_black_seed = (1u32..10_000)
+        .find(|&seed| {
+            let mut rng = mk_types::rng::RngState::new(seed);
+            let first = ManaColor::roll(&mut rng);
+            let second = ManaColor::roll(&mut rng);
+            first == ManaColor::Gold && second == ManaColor::Black
+        })
+        .expect("must find seed rolling (Gold, Black)");
+    let mut state = base_playing_state(Hero::Arythea);
+    state.rng = mk_types::rng::RngState::new(gold_black_seed);
+    let initial_fame = state.players[0].fame;
+    state.players[0].hand = vec![CardId::from(CARD_ENDLESS_GEM_POUCH)];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_ENDLESS_GEM_POUCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(mk_types::pending::ActivePending::Choice(pc))
+            if pc.options.len() == 4
+                && matches!(pc.resolution, mk_types::pending::ChoiceResolution::Standard)
+    ));
+    assert_undo_blocked(&state, &undo, "Endless Gem Pouch paused on Gold choice");
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let choice_indices: Vec<usize> = legal
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            LegalAction::ResolveChoice { choice_index } => Some(*choice_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choice_indices, vec![0, 1, 2, 3]);
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        legal.epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].pending.active.is_none());
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert_eq!(state.players[0].fame, initial_fame + 1);
+    // Undoing the deterministic color choice restores the post-roll prompt, never the die roll.
+    assert_undo_allowed(&state, &undo, "Endless Gem Pouch crystal color choice");
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::Undo, legal.epoch).unwrap();
+    assert!(matches!(
+        &state.players[0].pending.active,
+        Some(mk_types::pending::ActivePending::Choice(pc))
+            if pc.options.len() == 4
+                && matches!(pc.resolution, mk_types::pending::ChoiceResolution::Standard)
+    ));
+    assert_eq!(state.players[0].crystals.red, 0);
+    assert_eq!(state.players[0].fame, initial_fame);
+    assert_undo_blocked(
+        &state,
+        &undo,
+        "Endless Gem Pouch after undoing Gold color choice back to post-roll prompt",
+    );
+
+    // 5. Horn of Wrath (RollDieForWound) in combat rolls mana dice
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
     execute_enter_combat(
@@ -1286,20 +1360,25 @@ fn mana_search_autoconfirm_blocks_undo_and_rest_wound_confirm_allows_undo() {
 
 #[test]
 fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries() {
-    // 1. Horn of Wrath powered (ChooseBonusWithRisk) initial roll blocks undo;
-    //    if roll succeeded (choice offered), choosing "stop" is reversible while "roll again" blocks undo
-    let mut state = base_playing_state(Hero::Arythea);
-    state.rng = mk_types::rng::RngState::new(1);
-    state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
-    execute_enter_combat(
-        &mut state,
-        0,
-        &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
-        false,
-        None,
-        Default::default(),
-    )
-    .unwrap();
+    // 1. Horn of Wrath powered opens a 6-option choice without rolling RNG (undo allowed);
+    //    option 0 (+0) rolls 0 dice (undo allowed); option 3 (+3) rolls 3 dice (undo blocked).
+    let make_horn_combat_state = || {
+        let mut state = base_playing_state(Hero::Arythea);
+        state.rng = mk_types::rng::RngState::new(1);
+        state.players[0].hand = vec![CardId::from(CARD_HORN_OF_WRATH)];
+        execute_enter_combat(
+            &mut state,
+            0,
+            &[EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state
+    };
+
+    let mut state = make_horn_combat_state();
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -1314,7 +1393,46 @@ fn horn_of_wrath_powered_and_remaining_edge_cases_enforce_exact_undo_boundaries(
         epoch,
     )
     .unwrap();
-    assert_undo_blocked(&state, &undo, "Horn of Wrath powered ChooseBonusWithRisk initial roll");
+    assert_undo_allowed(&state, &undo, "Horn of Wrath powered PlayCardPowered choice");
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 5);
+    assert_undo_allowed(&state, &undo, "Horn of Wrath powered ResolveChoice(0) no roll");
+
+    let mut state = make_horn_combat_state();
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 3 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.siege, 8);
+    assert_undo_blocked(&state, &undo, "Horn of Wrath powered ResolveChoice(3) rolls 3 dice");
 
     // 2. Cure with empty deck heals wound without drawing -> remains reversible
     let mut state = base_playing_state(Hero::Arythea);
@@ -2772,6 +2890,7 @@ fn rush_deferred_undo_boundaries_nonempty_blocks_and_empty_allows() {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
         let mut undo = UndoStack::new();
         let epoch = state.action_epoch;
@@ -2889,6 +3008,37 @@ fn rush_deferred_undo_boundaries_nonempty_blocks_and_empty_allows() {
                 mana_color: Some(BasicManaColor::Red),
             },
             epoch,
+        )
+        .unwrap();
+        // Resolve ManaSourceSelect (pay Red token + Black token, keeping Red crystal),
+        // then ManaMeltdownColorSelect (Red, index 0) to take 1 wound and trigger Rush draw.
+        if matches!(
+            state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::Choice(ref c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaSourceSelect { .. })
+        ) {
+            let pay_epoch = state.action_epoch;
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveChoice { choice_index: 0 },
+                pay_epoch,
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(mk_types::pending::ActivePending::Choice(ref c))
+                if matches!(c.resolution, mk_types::pending::ChoiceResolution::ManaMeltdownColorSelect { .. })
+        ));
+        let choice_epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+            choice_epoch,
         )
         .unwrap();
         assert_eq!(remaining_rush_draws(&state), 2);

@@ -41,7 +41,8 @@ higherLevelDraftData?: ClientHigherLevelDraftData,
 actionUpgradesData?: ClientActionUpgradesData, 
 /**
  * Card IDs for pendings that need to display cards (meditation, crystal joy reclaim, preparation).
- * For meditation/crystal joy: discard pile card IDs. For preparation: deck card IDs.
+ * For meditation: discard pile card IDs. For crystal joy reclaim: owner-only hand card IDs.
+ * For preparation: deck card IDs.
  */
 cardIds?: Array<CardId>, 
 /**
@@ -55,4 +56,8 @@ phase?: string,
 /**
  * Owner-only structured metadata for PvP combat target pickers (#1578).
  */
-pvpTargetPicker?: ClientPvpTargetPickerData, };
+pvpTargetPicker?: ClientPvpTargetPickerData, 
+/**
+ * Number of cards remaining to keep for multi-pick selections (e.g. Artifact draft).
+ */
+keepCount?: number, };

@@ -1,7 +1,7 @@
 //! Choice resolution handlers (circlet, maximal effect, level-up, end-turn effects, etc.).
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_BANNER_OF_PROTECTION, CARD_WOUND};
+use mk_data::cards::CARD_WOUND;
 use mk_types::ids::{CardId, SkillId};
 use mk_types::pending::ActivePending;
 use mk_types::state::*;
@@ -36,12 +36,8 @@ pub(super) fn apply_resolve_choice(
         let color = colors[choice_index];
         state.players[player_idx].pending.active = None;
         mana::gain_crystal(&mut state.players[player_idx], color);
-        if state.players[player_idx].end_turn_step != EndTurnStage::Start {
-            undo_stack.set_checkpoint();
-            return turn_flow::end_turn_result_to_apply(
-                end_turn::end_turn(state, player_idx),
-                state,
-            );
+        if let Some(res) = super::sites::resume_end_turn_if_active(state, player_idx, undo_stack) {
+            return res;
         }
         return Ok(ApplyResult {
             needs_reenumeration: true,
@@ -331,6 +327,16 @@ fn maybe_add_volkare_solo_common_skill(state: &mut GameState) {
     }
 }
 
+/// Whether `skill_id` may be selected from `offers.common_skills` on level-up.
+///
+/// Only another hero's skill token may be taken (*Circlet of Proficiency* bypasses this).
+pub(crate) fn is_common_pool_skill_selectable_for_level_up(
+    hero: mk_types::enums::Hero,
+    skill_id: &SkillId,
+) -> bool {
+    !mk_data::skills::get_hero_skill_ids(hero).contains(&skill_id.as_str())
+}
+
 /// Step 1: Choose a skill from drawn pair or common pool.
 /// If from common pool, the AA is auto-resolved (forced lowest position).
 /// If from drawn pair, transitions to SelectAdvancedAction phase.
@@ -360,6 +366,17 @@ pub(super) fn apply_choose_level_up_skill(
                 "ChooseLevelUpSkill: common pool index {} out of range (len {})",
                 skill_index,
                 state.offers.common_skills.len()
+            )));
+        }
+        if !is_common_pool_skill_selectable_for_level_up(
+            state.players[player_idx].hero,
+            &state.offers.common_skills[skill_index],
+        ) {
+            state.players[player_idx].pending.active =
+                Some(mk_types::pending::ActivePending::LevelUpReward(reward));
+            return Err(ApplyError::InternalError(format!(
+                "ChooseLevelUpSkill: cannot take own hero skill '{}' from common pool",
+                state.offers.common_skills[skill_index]
             )));
         }
         let chosen_skill = state.offers.common_skills.remove(skill_index);
@@ -536,20 +553,38 @@ pub(super) fn apply_resolve_card_end_turn_effect(
             CardEndTurnEffect::OfferDiscardReclaim { allow_wounds },
             CardEndTurnDecision::SelectDiscard { discard_index },
         ) => {
-            if let Some(idx) = discard_index {
-                let player = &mut state.players[player_idx];
-                let eligible = player.discard.get(idx).is_some_and(|card| {
-                    allow_wounds || card.as_str() != CARD_WOUND
-                });
-                if !eligible {
-                    player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
-                    return Err(ApplyError::InternalError(
-                        "ResolveCardEndTurnEffect: selected discard card is not eligible".into(),
-                    ));
-                }
-                let card = player.discard.remove(idx);
-                player.hand.push(card);
+            let Some(idx) = discard_index else {
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: discard_index is required for SelectDiscard".into(),
+                ));
+            };
+            let player = &mut state.players[player_idx];
+            let eligible = player
+                .hand
+                .get(idx)
+                .is_some_and(|card| allow_wounds || card.as_str() != CARD_WOUND);
+            if !eligible {
+                player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: selected hand card is not eligible".into(),
+                ));
             }
+            let Some(play_idx) = player
+                .play_area
+                .iter()
+                .position(|card| card == &version.source_card_id)
+            else {
+                player.pending.active = Some(ActivePending::CardEndTurnEffect(version));
+                return Err(ApplyError::InternalError(
+                    "ResolveCardEndTurnEffect: source card is not in the play area".into(),
+                ));
+            };
+            let discarded = player.hand.remove(idx);
+            player.discard.push(discarded);
+            let reclaimed = player.play_area.remove(play_idx);
+            player.hand.push(reclaimed);
             Ok(())
         }
         (CardEndTurnEffect::OfferDiscardReclaim { .. }, CardEndTurnDecision::Skip) => Ok(()),
@@ -639,17 +674,6 @@ pub(super) fn apply_resolve_banner_protection(
             {
                 state.players[player_idx].discard.remove(idx);
             }
-        }
-
-        // Banner is destroyed after use — remove from play area
-        // (Banner of Protection artifact card goes to removed_cards)
-        if let Some(idx) = state.players[player_idx]
-            .play_area
-            .iter()
-            .position(|c| c.as_str() == CARD_BANNER_OF_PROTECTION)
-        {
-            let card = state.players[player_idx].play_area.remove(idx);
-            state.players[player_idx].removed_cards.push(card);
         }
     }
 

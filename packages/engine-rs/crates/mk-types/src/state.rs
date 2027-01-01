@@ -96,6 +96,10 @@ bitflags! {
         const SPARING_POWER_USED_THIS_TURN      = 1 << 27;
         /// Set once the player executes a turn-committing action after start-of-turn (§1e) effects.
         const HAS_LEFT_TURN_START               = 1 << 28;
+        /// Set while a `CardBoost` (*Concentration* / *Will Focus*) target card is resolving so
+        /// *Fire Gem*, *Ice Shard*, and *Ghostly Elixir* reject combo effects even after
+        /// `source_card_id` is attributed to the boosted card.
+        const CARD_BOOST_COMBO_ACTIVE           = 1 << 29;
     }
 }
 
@@ -358,6 +362,8 @@ pub enum EndTurnStage {
     /// Druid Nights: resolve queued end-of-turn crystal rolls from Incantation before level-ups.
     IncantationCrystalRolls,
     PrepareLevelUps,
+    /// Resolve deferred combat rewards after level-ups grant new Command tokens and before card draw-up.
+    CombatRewards,
     LevelUpRewards,
     AfterLongNight,
 }
@@ -374,6 +380,7 @@ enum SerializedEndTurnStage {
 #[serde(rename_all = "snake_case")]
 enum EndTurnContinuation {
     IncantationCrystalRolls,
+    CombatRewards,
     LevelUpRewards,
     AfterLongNight,
 }
@@ -389,6 +396,7 @@ impl From<EndTurnStage> for SerializedEndTurnStage {
                 Self::Continuation(EndTurnContinuation::IncantationCrystalRolls)
             }
             EndTurnStage::PrepareLevelUps => Self::LegacyStep(4),
+            EndTurnStage::CombatRewards => Self::Continuation(EndTurnContinuation::CombatRewards),
             EndTurnStage::LevelUpRewards => Self::Continuation(EndTurnContinuation::LevelUpRewards),
             EndTurnStage::AfterLongNight => Self::Continuation(EndTurnContinuation::AfterLongNight),
         }
@@ -408,6 +416,9 @@ impl TryFrom<SerializedEndTurnStage> for EndTurnStage {
             SerializedEndTurnStage::LegacyStep(_) => Err("invalid end-turn stage"),
             SerializedEndTurnStage::Continuation(EndTurnContinuation::IncantationCrystalRolls) => {
                 Ok(Self::IncantationCrystalRolls)
+            }
+            SerializedEndTurnStage::Continuation(EndTurnContinuation::CombatRewards) => {
+                Ok(Self::CombatRewards)
             }
             SerializedEndTurnStage::Continuation(EndTurnContinuation::LevelUpRewards) => {
                 Ok(Self::LevelUpRewards)
@@ -434,7 +445,7 @@ fn default_fame_multiplier() -> u32 {
     1
 }
 
-fn is_zero_u32(v: &u32) -> bool {
+pub(crate) fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
@@ -531,6 +542,10 @@ pub struct PlayerState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units_attacked_or_blocked_this_turn: Vec<UnitInstanceId>,
     pub units_recruited_this_interaction: Vec<UnitId>,
+    /// Instance IDs of units recruited during the current turn (via RecruitUnit or FreeRecruit).
+    /// Cleared at turn end alongside `HAS_RECRUITED_UNIT_THIS_TURN`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units_recruited_this_turn: Vec<UnitInstanceId>,
     pub spell_colors_cast_this_turn: Vec<ManaColor>,
     pub spells_cast_by_color_this_turn: BTreeMap<ManaColor, u32>,
     pub meditation_hand_limit_bonus: u32,
@@ -869,9 +884,16 @@ pub struct CombatState {
     /// Poison discard wounds are excluded per Mage Knight rules.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
+    /// Players who added a non-enemy wound to their hand during pre-Attack combat phases
+    /// (`RangedSiege`, `Block`, `AssignDamage`). Tracked separately from
+    /// `wounds_to_hand_by_player` so self-inflicted card wounds suppress *Dodge and Weave*
+    /// without counting toward enemy-attack Knockout.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub non_enemy_wounds_to_hand_pre_attack: BTreeSet<PlayerId>,
 
-    // Phase tracking for BowPhaseFameTracking
-    pub ranged_siege_defeats: u32,
+    /// Per-phase non-summoned enemy defeat count for `BowPhaseFameTracking`.
+    /// Cleared at every combat phase transition.
+    pub phase_defeats: u32,
 
     // City defender bonuses (based on city color; secondary set for Megapolis)
     pub city_color: Option<BasicManaColor>,
@@ -970,7 +992,8 @@ impl Default for CombatState {
             declared_attack_type: None,
             has_paralyze_damage_to_hero: false,
             wounds_to_hand_by_player: BTreeMap::new(),
-            ranged_siege_defeats: 0,
+            non_enemy_wounds_to_hand_pre_attack: BTreeSet::new(),
+            phase_defeats: 0,
             city_color: None,
             secondary_city_color: None,
             defeat_order: Vec::new(),
@@ -1062,6 +1085,12 @@ impl CombatState {
             .get(player_id)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Whether `player_id` added any wound (enemy or non-enemy) to hand before Attack phase.
+    pub fn took_hand_wound_before_attack(&self, player_id: &PlayerId) -> bool {
+        self.wounds_to_hand_for_player(player_id) > 0
+            || self.non_enemy_wounds_to_hand_pre_attack.contains(player_id)
     }
 
     /// Returns true if `player_id` has paid the damage absorption influence cost
@@ -2565,6 +2594,23 @@ pub struct PvpCombatState {
     /// Cumulative Hero wounds added to hand per player during this PvP combat (for knockout).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wounds_to_hand_by_player: BTreeMap<PlayerId, u32>,
+    /// Players who added a non-enemy wound to their hand during pre-Melee-Attack PvP phases.
+    /// Tracked separately from `wounds_to_hand_by_player` so self-inflicted card wounds
+    /// suppress *Dodge and Weave* without counting toward enemy-attack Knockout.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub non_enemy_wounds_to_hand_pre_attack: BTreeSet<PlayerId>,
+}
+
+impl PvpCombatState {
+    /// Whether `player_id` added any wound (enemy or non-enemy) to hand before Attack phase.
+    pub fn took_hand_wound_before_attack(&self, player_id: &PlayerId) -> bool {
+        self.wounds_to_hand_by_player
+            .get(player_id)
+            .copied()
+            .unwrap_or(0)
+            > 0
+            || self.non_enemy_wounds_to_hand_pre_attack.contains(player_id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2789,6 +2835,17 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EndTurnStage>(serialized).unwrap(),
             EndTurnStage::LevelUpRewards,
+        );
+    }
+
+    #[test]
+    fn paused_combat_rewards_uses_continuation_serde_encoding() {
+        let serialized = serde_json::to_value(EndTurnStage::CombatRewards).unwrap();
+        assert!(serde_json::from_value::<u8>(serialized.clone()).is_err());
+        assert_eq!(serialized, serde_json::json!("combat_rewards"));
+        assert_eq!(
+            serde_json::from_value::<EndTurnStage>(serialized).unwrap(),
+            EndTurnStage::CombatRewards,
         );
     }
 

@@ -108,6 +108,7 @@
 .offer-view--reward .offer-view__tabs { margin-bottom: 1rem; }
 
 .offer-view__tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
@@ -126,6 +127,22 @@
     color var(--dur-fast),
     border-color var(--dur-fast),
     transform 65ms cubic-bezier(0.2, 0, 0, 1);
+}
+.offer-view__tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  background: var(--brass-trim);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 180ms var(--ease-out-expo);
+  pointer-events: none;
+}
+.offer-view__tab[aria-pressed="true"]::after {
+  transform: scaleX(1);
 }
 .offer-view__tab-count {
   display: inline-flex;
@@ -162,23 +179,65 @@
 }
 .offer-view__tab:hover:not([aria-pressed="true"]) { color: var(--text-secondary); border-bottom-color: var(--border-default); }
 .offer-view__tab:active { transform: translateY(1px) scale(0.98); }
-.offer-view__tab[aria-pressed="true"] { color: var(--text-primary); border-bottom-color: var(--brass-trim); }
+.offer-view__tab[aria-pressed="true"] { color: var(--text-primary); }
 .offer-view__tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
-/* Guardrail S2-1: keep OfferView header tabs + Close Esc within <= 2 rows at 960x640 / 1024x768. */
+/* Guardrail S2-1 & P1 (960x640): keep OfferView header tabs + Close Esc on a single row (<= 76px). */
 @media (max-width: 1080px) {
+  .offer-view__header-row {
+    flex-wrap: nowrap;
+    gap: 0.35rem 0.45rem;
+  }
   .offer-view__tabs {
-    gap: 0.18rem 0.55rem;
-    padding: 0 0.65rem 0.35rem;
+    flex-wrap: nowrap;
+    gap: 0.14rem 0.4rem;
+    padding: 0 0.4rem 0.3rem;
   }
   .offer-view__tab {
-    gap: 0.3rem;
-    padding: 0.08rem 0.24rem 0.22rem;
-    font-size: clamp(1rem, 1.8vw, 1.32rem);
+    gap: 0.24rem;
+    padding: 0.08rem 0.18rem 0.2rem;
+    font-size: clamp(0.95rem, 1.55vw, 1.25rem);
+  }
+  .offer-view__tab-badge {
+    padding: 0.08rem 0.34rem 0.12rem;
+    font-size: max(12px, 0.72rem);
   }
   .offer-view__close {
-    padding: 0.18rem 0.52rem 0.22rem;
-    font-size: max(12px, 0.8rem);
+    flex: none;
+    padding: 0.16rem 0.45rem 0.2rem;
+    font-size: max(12px, 0.78rem);
+  }
+}
+@media (max-width: 1020px) {
+  .offer-view__header-row {
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+  }
+  .offer-view__tabs {
+    gap: 0.12rem 0.3rem;
+    padding: 0 0.2rem 0.26rem;
+  }
+  .offer-view__tab {
+    gap: 0.2rem;
+    padding: 0.06rem 0.14rem 0.18rem;
+    font-size: max(14px, 0.96rem);
+  }
+  .offer-view__tab-count {
+    min-width: 1.25rem;
+    padding: 0.06rem 0.28rem 0.08rem;
+  }
+  .offer-view__close {
+    gap: 0.28rem;
+    padding: 0.14rem 0.38rem 0.18rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .offer-view__tab::after {
+    transition: none;
+  }
+  .offer-view__row,
+  .offer-view__row > li .piece {
+    animation: none;
   }
 }
 
@@ -269,20 +328,44 @@
 }
 
 /* Clicks between the cards go back to the map (normal mode).
-   Crisp 160ms opacity-only crossfade on tab switch (zero vertical bounce that could shift callouts). */
+   Card-deal cascade inside locked sockets (0.00px socket rect or RECRUIT AT callout shift). */
 .offer-view__row {
   pointer-events: none;
   align-items: stretch;
-  animation: offer-row-fade 160ms ease-out;
+  animation: offer-row-fade 220ms var(--ease-out-expo) both;
 }
-.offer-view__row > li {
-  animation: none;
+/* Disable pointer-events on every descendant while OfferView fades out so clicks pass straight through. */
+.offer-view[data-exiting="true"] * {
+  pointer-events: none !important;
+}
+
+.offer-view__row > li:nth-child(1) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 0ms backwards;
+}
+.offer-view__row > li:nth-child(2) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 55ms backwards;
+}
+.offer-view__row > li:nth-child(3) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 110ms backwards;
+}
+.offer-view__row > li:nth-child(n+4) .piece {
+  animation: offer-card-deal 300ms var(--ease-stamp, cubic-bezier(0.22, 1.18, 0.36, 1)) 160ms backwards;
 }
 .offer-view__row .piece { pointer-events: auto; }
 
 @keyframes offer-row-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes offer-card-deal {
+  from {
+    opacity: 0;
+    transform: scale(0.88) rotate(-2deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
 }
 
 /* Recessed oiled-leather and mitered-brass card sockets (offer-card-socket.webp, 44px corner clasp safe 9-slice). */

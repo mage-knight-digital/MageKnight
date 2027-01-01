@@ -4935,6 +4935,134 @@ fn issue_1209_unit_heal_golden_grail_empty_deck_and_player_scoping() {
 }
 
 #[test]
+fn unit_heal_auto_path_triggers_golden_grail_fame() {
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    let make_herbalist_state = |wounds: usize, owner: mk_types::ids::PlayerId, remaining: u32| {
+        let mut state = setup_playing_game(vec![mk_data::cards::CARD_WOUND; wounds]);
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        state.players[0].units.push(PlayerUnit {
+            unit_id: UnitId::from(UNIT_HERBALIST),
+            instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            level: 1,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: vec![],
+            mana_token: None,
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("gg_fame_unit_heal"),
+            source: ModifierSource::Card {
+                card_id: CardId::from(CARD_GOLDEN_GRAIL),
+                player_id: owner.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::GoldenGrailFameTracking {
+                remaining_healing_points: remaining,
+            },
+            created_at_round: 1,
+            created_by_player_id: owner,
+        });
+        state
+    };
+
+    // 1) Full consumption: 2 wounds healed by Herbalist -> +2 Fame, tracker removed.
+    let p0_id = setup_playing_game(vec![]).players[0].id.clone();
+    let mut state = make_herbalist_state(2, p0_id.clone(), 2);
+    let initial_fame = state.players[0].fame;
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state.players[0].hand.is_empty());
+    assert_eq!(state.players[0].fame, initial_fame + 2);
+    assert!(
+        !state
+            .active_modifiers
+            .iter()
+            .any(|m| matches!(&m.effect, ModifierEffect::GoldenGrailFameTracking { .. })),
+        "GoldenGrailFameTracking should be removed once exhausted"
+    );
+
+    // 2) Partial consumption: 1 wound healed -> +1 Fame, 1 remaining.
+    let mut partial = make_herbalist_state(1, p0_id, 2);
+    let partial_initial_fame = partial.players[0].fame;
+    let mut undo_partial = UndoStack::new();
+    let epoch_partial = partial.action_epoch;
+    apply_legal_action(
+        &mut partial,
+        &mut undo_partial,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch_partial,
+    )
+    .unwrap();
+    assert_eq!(partial.players[0].fame, partial_initial_fame + 1);
+    let remaining = partial.active_modifiers.iter().find_map(|m| {
+        if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+            Some(*remaining_healing_points)
+        } else {
+            None
+        }
+    });
+    assert_eq!(remaining, Some(1));
+
+    // 3) Scoping: another player's GoldenGrailFameTracking must not trigger for player 0.
+    let mut other = make_herbalist_state(1, mk_types::ids::PlayerId::from("other_player"), 2);
+    let other_initial_fame = other.players[0].fame;
+    let mut undo_other = UndoStack::new();
+    let epoch_other = other.action_epoch;
+    apply_legal_action(
+        &mut other,
+        &mut undo_other,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("unit_0"),
+            ability_index: 0,
+        },
+        epoch_other,
+    )
+    .unwrap();
+    assert!(
+        !other.players[0]
+            .hand
+            .iter()
+            .any(|c| c.as_str() == mk_data::cards::CARD_WOUND)
+    );
+    assert_eq!(other.players[0].wounds_healed_from_hand_this_turn, 1);
+    assert_eq!(other.players[0].fame, other_initial_fame);
+    let other_remaining = other.active_modifiers.iter().find_map(|m| {
+        if let ModifierEffect::GoldenGrailFameTracking { remaining_healing_points } = &m.effect {
+            Some(*remaining_healing_points)
+        } else {
+            None
+        }
+    });
+    assert_eq!(other_remaining, Some(2));
+}
+
+#[test]
 fn issue_1209_enemy_stat_exclude_resistance_still_applies_to_non_resistant_enemy() {
     // Prowlers (armor 3, no Fire resistance) vs Fire Elemental (armor 6, Fire resistant).
     // Demolish-style AllEnemies Armor -1 (min 1, exclude_resistance: Fire) should reduce Prowlers
@@ -6955,6 +7083,11 @@ fn summoned_enemy_defeat_awards_zero_fame_rep_and_count_across_all_paths() {
                 if card_id.as_str() == CARD_SWORD_OF_JUSTICE
             )
         });
+        // Confirm optional DiscardCardsForAttack subset (discard March for +3 melee attack),
+        // then target the enemy.
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::SubsetSelect { index: 0 })
+        });
         apply_enumerated(&mut state, &mut undo, |action| {
             matches!(action, LegalAction::SubsetSelect { index: 0 })
         });
@@ -7270,10 +7403,10 @@ fn sideways_and_unit_attacks_apply_coldfire_and_siege_modifiers_via_combat_helpe
         )
     });
 
-    // Sideways Attack (1) + Peasants Attack (2) = 3 normal ColdFire + 3 siege ColdFire.
+    // Sideways Attack (1) + Peasants Attack (2) = 3 siege ColdFire (direct-to-siege routing).
     let atk = &state.players[0].combat_accumulator.attack;
-    assert_eq!(atk.normal, 3);
-    assert_eq!(atk.normal_elements.cold_fire, 3);
+    assert_eq!(atk.normal, 0);
+    assert_eq!(atk.normal_elements.cold_fire, 0);
     assert_eq!(atk.normal_elements.physical, 0);
     assert_eq!(atk.siege, 3);
     assert_eq!(atk.siege_elements.cold_fire, 3);
@@ -8575,4 +8708,483 @@ fn rush_forced_withdrawal_triggers_during_end_turn() {
             || state.players[0].hand.contains(&CardId::from(CARD_SWIFTNESS)),
         "Swiftness drawn by Forced Withdrawal Rush trigger must be drawn out of deck"
     );
+}
+
+#[test]
+fn attack_phase_swiftness_powered_ranged_defeats_prowlers() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::White,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardPowered {
+                card_id,
+                mana_color: Some(BasicManaColor::White),
+                ..
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )
+    });
+    assert_eq!(state.players[0].combat_accumulator.attack.ranged, 3);
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 0);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SubsetSelect { index: 0 })
+    });
+    if state.players[0].pending.has_active() {
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::SubsetConfirm)
+        });
+    }
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(a, LegalAction::ResolveAttack)),
+        "ResolveAttack must be legal in Attack phase when Ranged 3 covers Armor 3 Prowlers"
+    );
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, legal.epoch).unwrap();
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    let unspent = crate::combat_resolution::unspent_attack(&state.players[0].combat_accumulator);
+    assert_eq!(unspent.normal, 0);
+    assert_eq!(unspent.ranged, 0);
+    assert_eq!(unspent.siege, 0);
+}
+
+#[test]
+fn attack_phase_physical_partition_invariance() {
+    for total in 0u32..=4 {
+        for normal in 0..=total {
+            for ranged in 0..=(total - normal) {
+                let siege = total - normal - ranged;
+                let mut state = setup_combat_game(&[ENEMY_PROWLERS]); // armor 3
+                state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+                let atk = &mut state.players[0].combat_accumulator.attack;
+                atk.normal = normal;
+                atk.normal_elements.physical = normal;
+                atk.ranged = ranged;
+                atk.ranged_elements.physical = ranged;
+                atk.siege = siege;
+                atk.siege_elements.physical = siege;
+
+                let mut undo = UndoStack::new();
+                apply_enumerated(&mut state, &mut undo, |a| {
+                    matches!(a, LegalAction::SubsetSelect { index: 0 })
+                });
+                if state.players[0].pending.has_active() {
+                    apply_enumerated(&mut state, &mut undo, |a| {
+                        matches!(a, LegalAction::SubsetConfirm)
+                    });
+                }
+
+                let target_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+                let eval = crate::combat_resolution::evaluate_attack(
+                    &state,
+                    &state.players[0],
+                    &[target_id],
+                    CombatType::Melee,
+                )
+                .unwrap();
+                assert_eq!(
+                    eval.result.effective_attack, total,
+                    "partition ({normal}, {ranged}, {siege}) must equal total {total}"
+                );
+                assert_eq!(
+                    eval.result.success,
+                    total >= 3,
+                    "partition ({normal}, {ranged}, {siege}) kill decision must match total {total}"
+                );
+                let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+                assert_eq!(
+                    legal.actions.iter().any(|a| matches!(a, LegalAction::ResolveAttack)),
+                    total >= 3,
+                    "ResolveAttack legality for ({normal}, {ranged}, {siege}) must match total {total}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn attack_phase_mixed_pools_respect_resistances_and_consume_per_pool() {
+    use mk_data::enemies::ENEMY_FIRE_MAGES;
+    // Fire Mages: unfortified, Fire-resistant, armor 5.
+    // normal Physical 2 + ranged Fire 5 (halved to 2) + siege Ice 1 = 5 effective attack.
+    let mut state = setup_combat_game(&[ENEMY_FIRE_MAGES]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let atk = &mut state.players[0].combat_accumulator.attack;
+    atk.normal = 2;
+    atk.normal_elements = ElementalValues {
+        physical: 2,
+        ..ElementalValues::default()
+    };
+    atk.ranged = 5;
+    atk.ranged_elements = ElementalValues {
+        fire: 5,
+        ..ElementalValues::default()
+    };
+    atk.siege = 1;
+    atk.siege_elements = ElementalValues {
+        ice: 1,
+        ..ElementalValues::default()
+    };
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::SubsetSelect { index: 0 })
+    });
+    if state.players[0].pending.has_active() {
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::SubsetConfirm)
+        });
+    }
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ResolveAttack)
+    });
+
+    assert!(state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    let acc = &state.players[0].combat_accumulator;
+    let unspent = crate::combat_resolution::unspent_attack(acc);
+    assert_eq!(unspent.normal, 0);
+    assert_eq!(unspent.ranged, 0);
+    assert_eq!(unspent.siege, 0);
+    assert_eq!(
+        acc.assigned_attack.normal_elements,
+        ElementalValues {
+            physical: 2,
+            ..ElementalValues::default()
+        },
+        "assigned_attack.normal_elements must hold only the spent normal share"
+    );
+    assert_eq!(
+        acc.assigned_attack.ranged_elements,
+        ElementalValues {
+            fire: 5,
+            ..ElementalValues::default()
+        }
+    );
+    assert_eq!(
+        acc.assigned_attack.siege_elements,
+        ElementalValues {
+            ice: 1,
+            ..ElementalValues::default()
+        }
+    );
+}
+
+#[test]
+fn attack_phase_per_enemy_ranged_siege_bonus_targets_only_declared_enemy() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_CURSED_HAGS]); // armor 3, 5
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let e0 = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let e1 = state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+    state.combat.as_mut().unwrap().per_enemy_attack.insert(
+        e0.to_string(),
+        AccumulatedAttack {
+            ranged: 2,
+            ranged_elements: ElementalValues {
+                physical: 2,
+                ..ElementalValues::default()
+            },
+            siege: 1,
+            siege_elements: ElementalValues {
+                fire: 1,
+                ..ElementalValues::default()
+            },
+            ..AccumulatedAttack::default()
+        },
+    );
+
+    let eval_e0 = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[e0],
+        CombatType::Melee,
+    )
+    .unwrap();
+    let eval_e1 = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[e1],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert_eq!(eval_e0.result.effective_attack, 3);
+    assert!(eval_e0.result.success);
+    assert_eq!(eval_e1.result.effective_attack, 0);
+    assert!(!eval_e1.result.success);
+}
+
+#[test]
+fn attack_phase_double_physical_attacks_doubles_combined_pools_once() {
+    const MOD_DOUBLE_PHYS: &str = "double_phys_test";
+    let mut state = setup_combat_game(&[ENEMY_MINOTAUR]); // armor 5
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let pid = state.players[0].id.clone();
+    state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+        id: mk_types::ids::ModifierId::from(MOD_DOUBLE_PHYS),
+        source: mk_types::modifier::ModifierSource::Card {
+            card_id: CardId::from(CARD_RAGE),
+            player_id: pid.clone(),
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+        scope: mk_types::modifier::ModifierScope::SelfScope,
+        effect: mk_types::modifier::ModifierEffect::DoublePhysicalAttacks,
+        created_at_round: 1,
+        created_by_player_id: pid,
+    });
+    let atk = &mut state.players[0].combat_accumulator.attack;
+    atk.normal = 1;
+    atk.normal_elements.physical = 1;
+    atk.ranged = 1;
+    atk.ranged_elements.physical = 1;
+    atk.siege = 1;
+    atk.siege_elements.physical = 1;
+
+    let e0 = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let eval = crate::combat_resolution::evaluate_attack(
+        &state,
+        &state.players[0],
+        &[e0],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert_eq!(eval.result.effective_attack, 6);
+    assert!(eval.result.success);
+}
+
+#[test]
+fn altem_mages_owned_and_call_to_arms_add_siege_does_not_double_count() {
+    use mk_data::cards::CARD_CALL_TO_ARMS;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+
+    const AM_ID: &str = "altem_owned";
+
+    // Helper: activate Altem Mages AddSiegeToAttacks (ability 2, choice 1), play Swiftness powered (Ranged 3),
+    // and assert 3 (not 6) vs unfortified Armor 5 Cursed Hags and 3 vs fortified Armor 3 Diggers.
+    for use_call_to_arms in [false, true] {
+        for phase in [CombatPhase::RangedSiege, CombatPhase::Attack] {
+            let mut state = setup_combat_game(&[ENEMY_CURSED_HAGS, ENEMY_DIGGERS]);
+            state.time_of_day = TimeOfDay::Night;
+            state.source.dice.clear();
+            state.combat.as_mut().unwrap().phase = phase;
+            state.players[0].pure_mana = vec![
+                ManaToken {
+                    color: ManaColor::Black,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                },
+                ManaToken {
+                    color: ManaColor::White,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                },
+            ];
+            if use_call_to_arms {
+                // Basic Call to Arms (a White spell) spends one White mana token.
+                state.players[0].pure_mana.push(ManaToken {
+                    color: ManaColor::White,
+                    source: ManaTokenSource::Effect,
+                    cannot_power_spells: false,
+                });
+            }
+            let mut undo = UndoStack::new();
+            if use_call_to_arms {
+                state.offers.units = vec![UnitId::from(UNIT_ALTEM_MAGES)];
+                state.players[0].hand = vec![
+                    CardId::from(CARD_CALL_TO_ARMS),
+                    CardId::from(CARD_SWIFTNESS),
+                ];
+                apply_enumerated(&mut state, &mut undo, |a| {
+                    matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CALL_TO_ARMS)
+                });
+                loop {
+                    match state.players[0].pending.active.as_ref() {
+                        Some(mk_types::pending::ActivePending::Choice(choice)) => match &choice.resolution {
+                            mk_types::pending::ChoiceResolution::CallToArmsUnitSelect { .. } => {
+                                apply_enumerated(&mut state, &mut undo, |a| {
+                                    matches!(a, LegalAction::ResolveChoice { choice_index: 0 })
+                                });
+                            }
+                            mk_types::pending::ChoiceResolution::CallToArmsAbilitySelect {
+                                ability_indices,
+                                ..
+                            } => {
+                                let ability_choice = ability_indices
+                                    .iter()
+                                    .position(|&idx| idx == 2)
+                                    .expect("Altem Mages AttackModifier ability 2 must be offered");
+                                apply_enumerated(&mut state, &mut undo, |a| {
+                                    matches!(a, LegalAction::ResolveChoice { choice_index } if *choice_index == ability_choice)
+                                });
+                            }
+                            other => panic!("unexpected Call to Arms choice resolution: {other:?}"),
+                        },
+                        Some(mk_types::pending::ActivePending::UnitAbilityChoice { .. }) => {
+                            apply_enumerated(&mut state, &mut undo, |a| {
+                                matches!(a, LegalAction::ResolveChoice { choice_index: 1 })
+                            });
+                            break;
+                        }
+                        other => panic!("expected Call to Arms pending, got {other:?}"),
+                    }
+                }
+            } else {
+                state.players[0]
+                    .units
+                    .push(crate::make_unit(AM_ID, UNIT_ALTEM_MAGES, 4, false));
+                state.players[0].hand = vec![CardId::from(CARD_SWIFTNESS)];
+                apply_enumerated(&mut state, &mut undo, |a| {
+                    matches!(
+                        a,
+                        LegalAction::ActivateUnit {
+                            unit_instance_id,
+                            ability_index: 2,
+                        } if *unit_instance_id == UnitInstanceId::from(AM_ID)
+                    )
+                });
+                apply_enumerated(&mut state, &mut undo, |a| {
+                    matches!(a, LegalAction::ResolveChoice { choice_index: 1 })
+                });
+            }
+            apply_enumerated(&mut state, &mut undo, |a| {
+                matches!(
+                    a,
+                    LegalAction::PlayCardPowered {
+                        card_id,
+                        mana_color: Some(BasicManaColor::White),
+                        ..
+                    } if card_id.as_str() == CARD_SWIFTNESS
+                )
+            });
+
+            let atk = &state.players[0].combat_accumulator.attack;
+            assert_eq!(atk.normal, 0, "cta={use_call_to_arms} phase={phase:?}: normal must stay 0");
+            assert_eq!(atk.ranged, 0, "cta={use_call_to_arms} phase={phase:?}: ranged must stay 0");
+            assert_eq!(atk.siege, 3, "cta={use_call_to_arms} phase={phase:?}: siege must be 3");
+
+            let hags_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+            let diggers_id = state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+            let atk_type = if phase == CombatPhase::RangedSiege {
+                CombatType::Siege
+            } else {
+                CombatType::Melee
+            };
+
+            let eval_hags = crate::combat_resolution::evaluate_attack(
+                &state,
+                &state.players[0],
+                &[hags_id],
+                atk_type,
+            )
+            .unwrap();
+            assert_eq!(
+                eval_hags.result.effective_attack, 3,
+                "cta={use_call_to_arms} phase={phase:?}: Ranged 3 with AddSiegeToAttacks must count as 3, not 6"
+            );
+            assert!(!eval_hags.result.success);
+
+            let eval_diggers = crate::combat_resolution::evaluate_attack(
+                &state,
+                &state.players[0],
+                &[diggers_id],
+                atk_type,
+            )
+            .unwrap();
+            assert_eq!(
+                eval_diggers.result.effective_attack, 3,
+                "cta={use_call_to_arms} phase={phase:?}: must still count as 3 Siege against fortified Diggers"
+            );
+            assert!(eval_diggers.result.success);
+        }
+    }
+}
+
+#[test]
+fn successive_fortified_and_unfortified_groups_never_double_spend() {
+    // RangedSiege: fortified Diggers (armor 3) + unfortified Prowlers (armor 3).
+    // Siege 3 defeats Diggers, leaving zero unspent attack for Prowlers.
+    let mut rs_state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    rs_state.combat.as_mut().unwrap().phase = CombatPhase::RangedSiege;
+    rs_state.players[0].combat_accumulator.attack = AccumulatedAttack {
+        siege: 3,
+        siege_elements: ElementalValues {
+            physical: 3,
+            ..ElementalValues::default()
+        },
+        ..AccumulatedAttack::default()
+    };
+    let mut rs_undo = UndoStack::new();
+    apply_enumerated(&mut rs_state, &mut rs_undo, |a| {
+        matches!(a, LegalAction::SubsetSelect { index: 0 })
+    });
+    apply_enumerated(&mut rs_state, &mut rs_undo, |a| {
+        matches!(a, LegalAction::SubsetConfirm)
+    });
+    apply_enumerated(&mut rs_state, &mut rs_undo, |a| {
+        matches!(a, LegalAction::ResolveAttack)
+    });
+    assert!(rs_state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert!(!rs_state.combat.as_ref().unwrap().enemies[1].is_defeated);
+    let prowlers_id = rs_state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+    let eval_rs = crate::combat_resolution::evaluate_attack(
+        &rs_state,
+        &rs_state.players[0],
+        &[prowlers_id],
+        CombatType::Siege,
+    )
+    .unwrap();
+    assert_eq!(eval_rs.result.effective_attack, 0);
+    assert!(!eval_rs.result.success);
+
+    // Attack phase: defeat Diggers with mixed normal 1 + ranged 1 + siege 1, then verify
+    // unfortified Prowlers cannot re-spend any of those three pools.
+    let mut atk_state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    atk_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    atk_state.players[0].combat_accumulator.attack = AccumulatedAttack {
+        normal: 1,
+        normal_elements: ElementalValues {
+            physical: 1,
+            ..ElementalValues::default()
+        },
+        ranged: 1,
+        ranged_elements: ElementalValues {
+            physical: 1,
+            ..ElementalValues::default()
+        },
+        siege: 1,
+        siege_elements: ElementalValues {
+            physical: 1,
+            ..ElementalValues::default()
+        },
+    };
+    let mut atk_undo = UndoStack::new();
+    apply_enumerated(&mut atk_state, &mut atk_undo, |a| {
+        matches!(a, LegalAction::SubsetSelect { index: 0 })
+    });
+    apply_enumerated(&mut atk_state, &mut atk_undo, |a| {
+        matches!(a, LegalAction::SubsetConfirm)
+    });
+    apply_enumerated(&mut atk_state, &mut atk_undo, |a| {
+        matches!(a, LegalAction::ResolveAttack)
+    });
+    assert!(atk_state.combat.as_ref().unwrap().enemies[0].is_defeated);
+    assert!(!atk_state.combat.as_ref().unwrap().enemies[1].is_defeated);
+    let prowlers_id = atk_state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+    let eval_atk = crate::combat_resolution::evaluate_attack(
+        &atk_state,
+        &atk_state.players[0],
+        &[prowlers_id],
+        CombatType::Melee,
+    )
+    .unwrap();
+    assert_eq!(eval_atk.result.effective_attack, 0);
+    assert!(!eval_atk.result.success);
 }

@@ -1,7 +1,8 @@
 use super::*;
 use mk_data::cards::{
     CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CHARM, CARD_CIRCLET_OF_PROFICIENCY,
-    CARD_DODGE_AND_WEAVE, CARD_FIREBALL, CARD_FLAME_WALL, CARD_MANA_BOLT, CARD_MARCH,
+    CARD_FIREBALL, CARD_FLAME_WALL, CARD_HORN_OF_WRATH, CARD_MANA_BOLT,
+    CARD_MARCH,
     CARD_MIND_READ, CARD_OFFERING,
     CARD_PEACEFUL_MOMENT, CARD_PURE_MAGIC, CARD_RITUAL_ATTACK, CARD_SONG_OF_WIND,
     CARD_STOUT_RESOLVE, CARD_TRANQUILITY, CARD_WOUND,
@@ -579,20 +580,20 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     // Powered effect with only Heal/Draw (no Move/Influence/Attack/Block) → no trigger
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     activate_skill(&mut state, &mut undo, SKILL_TOVAK_MANA_OVERLOAD);
-    // Choose White (index 3)
+    // Choose Green (index 2)
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0,
-        &LegalAction::ResolveChoice { choice_index: 3 }, epoch).unwrap();
+        &LegalAction::ResolveChoice { choice_index: 2 }, epoch).unwrap();
     assert!(state
         .interactive_skill_center
         .iter()
         .any(|p| matches!(p.payload, InteractiveSkillPayload::ManaOverload { .. })));
 
-    // Player 1 powers "tranquility" (White card: powered = Heal 2 → no Move/Influence/Attack/Block)
+    // Player 1 powers "tranquility" (Green card: powered = Heal 2 → no Move/Influence/Attack/Block)
     switch_to_player_1(&mut state);
     state.players[1].hand = vec![CardId::from(CARD_TRANQUILITY)];
     state.players[1].pure_mana.push(mk_types::state::ManaToken {
-        color: ManaColor::White,
+        color: ManaColor::Green,
         source: mk_types::state::ManaTokenSource::Effect,
         cannot_power_spells: false,
     });
@@ -600,7 +601,7 @@ fn mana_overload_no_trigger_on_effect_without_applicable_type() {
     apply_legal_action(&mut state, &mut undo, 1,
         &LegalAction::PlayCardPowered {
             hand_index: 0, card_id: CardId::from(CARD_TRANQUILITY),
-            mana_color: Some(mk_types::enums::BasicManaColor::White),
+            mana_color: Some(mk_types::enums::BasicManaColor::Green),
         }, epoch).unwrap();
     // Center should still be set (no applicable bonus type)
     assert!(state
@@ -1161,7 +1162,7 @@ fn mana_overload_covers_all_special_effect_variants() {
     assert_eq!(state.players[1].combat_accumulator.block, 7, "Stout Resolve (3) + Overload (4) = 7");
     assert!(state.interactive_skill_center.is_empty());
 
-    // 3. DiscardForAttack (Ritual Attack powered, Red; discards White card -> Ranged Fire 4).
+    // 3. DiscardForAttack (Ritual Attack powered, Red; throws away White card -> Ranged Fire 4).
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut state, 0, ManaColor::Red);
     switch_to_player_1(&mut state);
@@ -1186,6 +1187,14 @@ fn mana_overload_covers_all_special_effect_variants() {
     let atk = &state.players[1].combat_accumulator.attack;
     assert_eq!(atk.ranged, 8, "Ritual Attack powered White (4) + Overload (4) = 8 Ranged Fire");
     assert_eq!(atk.ranged_elements.fire, 8);
+    assert_eq!(
+        state.players[1].removed_cards,
+        vec![CardId::from(CARD_SONG_OF_WIND)]
+    );
+    assert!(state.players[1].discard.is_empty());
+    assert!(!state.players[1]
+        .flags
+        .contains(PlayerFlags::DISCARDED_CARD_THIS_TURN));
     assert!(state.interactive_skill_center.is_empty());
 
     // 4. Sacrifice (Offering powered, Red + Black with Black Overload, Green+Red crystal pair -> Siege Fire 4).
@@ -1330,7 +1339,8 @@ fn mana_overload_covers_all_special_effect_variants() {
     .unwrap();
     assert_eq!(state.players[1].units[0].state, UnitState::Ready);
 
-    // 7. ChooseBonusWithRisk (Stop branch grants GainAttack -> +4 Ranged Fire).
+    // 7. Horn of Wrath powered Choice + Compound([GainAttack, RollDieForWound]) -> Mana Overload
+    //    applies +4 once to the chosen Siege Physical attack.
     let (mut state, mut undo) = setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut state, 0, ManaColor::Red);
     switch_to_player_1(&mut state);
@@ -1344,38 +1354,35 @@ fn mana_overload_covers_all_special_effect_variants() {
             die_id: None,
         },
     ));
+    let horn_powered = mk_data::cards::get_card(CARD_HORN_OF_WRATH)
+        .unwrap()
+        .powered_effect;
     crate::card_play::resolve_paid_card_with_continuation(
         &mut state,
         1,
         crate::card_play::PaidCardCast {
-            card_id: CardId::from(CARD_FIREBALL),
-            mode: mk_types::pending::EffectMode::Basic,
-            effect: mk_types::effect::CardEffect::ChooseBonusWithRisk {
-                bonus_per_roll: 2,
-                combat_type: CombatType::Ranged,
-                element: Element::Fire,
-                accumulated: 4,
-                rolled: false,
-            },
+            card_id: CardId::from(CARD_HORN_OF_WRATH),
+            mode: mk_types::pending::EffectMode::Powered,
+            effect: horn_powered,
             payment: Some(&payment),
             target_color: None,
         },
         Vec::new(),
         Some(&mut undo),
     );
-    // Option 1 = Stop (take accumulated 4 Ranged Fire)
+    // Option 3 = +3 (Siege Physical 8 + RollDieForWound(3))
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
         &mut undo,
         1,
-        &LegalAction::ResolveChoice { choice_index: 1 },
+        &LegalAction::ResolveChoice { choice_index: 3 },
         epoch,
     )
     .unwrap();
     let atk = &state.players[1].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 8);
-    assert_eq!(atk.ranged_elements.fire, 8);
+    assert_eq!(atk.siege, 12);
+    assert_eq!(atk.siege_elements.physical, 12);
     assert!(state.interactive_skill_center.is_empty());
 
     // 8. TerrainBasedBlock (One With The Land powered, Green, Day = Fire Block on Plains cost 2).
@@ -1498,63 +1505,64 @@ fn mana_overload_respects_attack_modifiers_and_compound_target_choice() {
     )
     .unwrap();
     let atk = &state.players[1].combat_accumulator.attack;
-    assert_eq!(atk.ranged, 9);
-    assert_eq!(atk.ranged_elements.cold_fire, 9);
+    assert_eq!(atk.ranged, 0);
+    assert_eq!(atk.ranged_elements.cold_fire, 0);
     assert_eq!(atk.ranged_elements.fire, 0);
     assert_eq!(atk.siege, 9);
     assert_eq!(atk.siege_elements.cold_fire, 9);
     assert!(state.interactive_skill_center.is_empty());
 
-    // 2. Dodge and Weave powered OUTSIDE combat: Block is skipped, auto-applies +4 Move (8 total).
+    // 2. Compound Move 4 + Block 4 OUTSIDE combat: Block is skipped, auto-applies +4 Move (8 total).
+    let drain_move_block_with_overload = |state: &mut GameState, undo: &mut UndoStack| {
+        undo.save(state);
+        state.action_epoch += 1;
+        state.players[1].pending.mana_overload = Some(mk_types::pending::PendingManaOverload {
+            marked_color: ManaColor::White,
+            source_card_id: Some(CardId::from(CARD_MARCH)),
+            targets: Vec::new(),
+            outer_continuation: Vec::new(),
+        });
+        crate::effect_queue::continuation::run_continuation(
+            state,
+            1,
+            vec![mk_types::pending::ContinuationEntry {
+                effect: mk_types::effect::CardEffect::Compound {
+                    effects: vec![
+                        mk_types::effect::CardEffect::GainMove { amount: 4 },
+                        mk_types::effect::CardEffect::GainBlock {
+                            amount: 4,
+                            element: Element::Physical,
+                        },
+                    ],
+                },
+                source_card_id: Some(CardId::from(CARD_MARCH)),
+            }],
+            crate::effect_queue::continuation::PendingChoiceAttribution::card(CardId::from(
+                CARD_MARCH,
+            )),
+            Some(undo),
+        );
+    };
+
     let (mut outside, mut outside_undo) =
         setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut outside, 0, ManaColor::White);
     switch_to_player_1(&mut outside);
     outside.source.dice.clear();
-    outside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
-    push_mana_token(&mut outside, 1, ManaColor::White);
-
-    let epoch = outside.action_epoch;
-    apply_legal_action(
-        &mut outside,
-        &mut outside_undo,
-        1,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
+    drain_move_block_with_overload(&mut outside, &mut outside_undo);
     assert!(outside.players[1].pending.active.is_none());
     assert_eq!(outside.players[1].move_points, 8);
     assert_eq!(outside.players[1].combat_accumulator.block, 0);
     assert!(outside.interactive_skill_center.is_empty());
 
-    // 3. Dodge and Weave powered INSIDE combat: presents ManaOverloadBonusSelect (Move vs Block).
+    // 3. Compound Move 4 + Block 4 INSIDE combat: presents ManaOverloadBonusSelect (Move vs Block).
     let (mut inside, mut inside_undo) =
         setup_two_player_with_skill(Hero::Tovak, SKILL_TOVAK_MANA_OVERLOAD);
     place_overload_in_center(&mut inside, 0, ManaColor::White);
     switch_to_player_1(&mut inside);
     inside.source.dice.clear();
-    inside.players[1].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
-    push_mana_token(&mut inside, 1, ManaColor::White);
     enter_prowlers_combat(&mut inside, 1);
-
-    let epoch = inside.action_epoch;
-    apply_legal_action(
-        &mut inside,
-        &mut inside_undo,
-        1,
-        &LegalAction::PlayCardPowered {
-            hand_index: 0,
-            card_id: CardId::from(CARD_DODGE_AND_WEAVE),
-            mana_color: Some(BasicManaColor::White),
-        },
-        epoch,
-    )
-    .unwrap();
+    drain_move_block_with_overload(&mut inside, &mut inside_undo);
     assert_eq!(inside.players[1].move_points, 4);
     assert_eq!(inside.players[1].combat_accumulator.block, 4);
     assert_eq!(inside.interactive_skill_center.len(), 1);

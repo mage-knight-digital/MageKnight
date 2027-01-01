@@ -160,6 +160,13 @@ export function computeRecruitCalloutPosition(
   };
 }
 
+export interface OfferAcquireOption {
+  readonly id: string;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly action: LegalAction;
+}
+
 export interface OfferCardData {
   readonly id: string;
   readonly canAcquire: boolean;
@@ -175,6 +182,8 @@ export interface OfferCardData {
   readonly onAcquire?: () => void;
   /** Present when both Normal and Bonds of Loyalty recruitment slots are legal for this card. */
   readonly recruitSlotOptions?: readonly RecruitActionInfo[];
+  /** Present when multiple AA acquire paths (e.g. Green City, Learning Discard, Learning Hand) are legal. */
+  readonly acquireOptions?: readonly OfferAcquireOption[];
   /** An Advanced Action a monastery put in the unit offer. */
   readonly isAction?: boolean;
   /** Indecisive Unit crystal color marking this unit offer slot (Volkare's Return / Blitz). */
@@ -515,22 +524,40 @@ export function buildOfferPaneCards(
         }
       }
 
-      const normalRecruit = matchingRecruits.find((r) => !r.useBondsOfLoyalty);
-      const bondsRecruit = matchingRecruits.find((r) => r.useBondsOfLoyalty);
-
-      if (normalRecruit && bondsRecruit) {
+      if (matchingRecruits.length > 1) {
+        const normalRecruit = matchingRecruits.find(
+          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const bondsRecruit = matchingRecruits.find(
+          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const acquireLabel =
+          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
+            ? `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`
+            : `Recruit: ${matchingRecruits
+                .map((r) => {
+                  const tags: string[] = [];
+                  if (r.useBondsOfLoyalty) tags.push("Bonds");
+                  if (r.discountReputationPenalty !== 0) {
+                    tags.push(`${r.discountReputationPenalty} Rep`);
+                  }
+                  return tags.length > 0
+                    ? `${r.influenceCost} (${tags.join(", ")})`
+                    : `${r.influenceCost} Inf`;
+                })
+                .join(" / ")}`;
         return {
           id: unitId,
           canAcquire: true,
-          acquireLabel: `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`,
+          acquireLabel,
           isElite,
           ...recruitSitesField,
           ...markField,
-          recruitSlotOptions: [normalRecruit, bondsRecruit],
+          recruitSlotOptions: matchingRecruits,
         };
       }
 
-      const singleRecruit = normalRecruit ?? bondsRecruit;
+      const singleRecruit = matchingRecruits[0];
       const viewerPlayer =
         state.players.find((p) => p.id === (state.viewerPlayerId ?? state.currentPlayerId)) ??
         state.players[0];
@@ -538,13 +565,17 @@ export function buildOfferPaneCards(
         !singleRecruit && viewerPlayer
           ? computeEffectiveUnitRecruitCost(unitId, viewerPlayer.reputation)
           : null;
+      const singleTags: string[] = [];
+      if (singleRecruit?.useBondsOfLoyalty) singleTags.push("Bonds");
+      if (singleRecruit && singleRecruit.discountReputationPenalty !== 0) {
+        singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
+      }
+      const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
       return {
         id: unitId,
         canAcquire: Boolean(singleRecruit),
         acquireLabel: singleRecruit
-          ? singleRecruit.useBondsOfLoyalty
-            ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
-            : `Recruit for ${singleRecruit.influenceCost} Influence`
+          ? `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`
           : "",
         ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,
@@ -641,17 +672,56 @@ export function buildOfferPaneCards(
         };
       }
 
+      const aaOptions: OfferAcquireOption[] = [];
       const buyCityOpt =
         siteInfo.buyCityAAActions.find(
           (b) => b.offerIndex === offerIndex && b.cardId === aaId,
         ) ?? siteInfo.buyCityAAActions.find((b) => b.cardId === aaId);
 
       if (buyCityOpt) {
+        aaOptions.push({
+          id: "city",
+          label: `Learn for ${CITY_AA_COST} Influence`,
+          shortLabel: `${CITY_AA_COST} (City)`,
+          action: buyCityOpt.action,
+        });
+      }
+
+      const matchingLearning = siteInfo.learningAAActions.filter(
+        (l) => l.offerIndex === offerIndex && l.cardId === aaId,
+      );
+      const learningOpts =
+        matchingLearning.length > 0
+          ? matchingLearning
+          : siteInfo.learningAAActions.filter((l) => l.cardId === aaId);
+      for (const opt of learningOpts) {
+        const isHand = opt.destination === "hand";
+        const cost = isHand ? 9 : CITY_AA_COST;
+        const destLabel = isHand ? "Hand" : "Discard";
+        aaOptions.push({
+          id: `learning-${opt.destination}`,
+          label: `Learn for ${cost} Influence (${destLabel})`,
+          shortLabel: `${cost} (${destLabel})`,
+          action: opt.action,
+        });
+      }
+
+      if (aaOptions.length === 1) {
+        const only = aaOptions[0]!;
         return {
           id: aaId,
           canAcquire: true,
-          acquireLabel: `Learn for ${CITY_AA_COST} Influence`,
-          onAcquire: () => sendAction(buyCityOpt.action),
+          acquireLabel: only.label,
+          onAcquire: () => sendAction(only.action),
+        };
+      }
+
+      if (aaOptions.length > 1) {
+        return {
+          id: aaId,
+          canAcquire: true,
+          acquireLabel: `Learn: ${aaOptions.map((o) => o.shortLabel).join(" / ")}`,
+          acquireOptions: aaOptions,
         };
       }
 

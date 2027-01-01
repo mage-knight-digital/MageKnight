@@ -318,6 +318,10 @@ fn terrain_cost_matches(
     terrain: Option<Terrain>,
     coord: Option<HexCoord>,
 ) -> bool {
+    // Ocean coastline hexes are permanently impassable to all terrain-cost modifiers.
+    if terrain == Some(Terrain::Ocean) {
+        return false;
+    }
     if let Some(target) = filter_coord {
         if coord != Some(target) {
             return false;
@@ -337,6 +341,11 @@ fn apply_terrain_cost_modifiers(
     player_id: &mk_types::ids::PlayerId,
 ) -> Option<u32> {
     use mk_types::modifier::ModifierEffect;
+
+    // Ocean coastline hexes can never be entered even via replace_cost modifiers.
+    if terrain == Some(Terrain::Ocean) {
+        return None;
+    }
 
     let mut best_replace: Option<(TerrainModifierSpecificity, u32)> = None;
     let mut reductions: Vec<(i32, u32)> = Vec::new();
@@ -1858,6 +1867,9 @@ pub fn is_safe_space(state: &GameState, player_idx: usize, coord: HexCoord) -> b
     let Some(hex) = state.map.hexes.get(&coord.key()) else {
         return false;
     };
+    if hex.terrain == Terrain::Ocean {
+        return false;
+    }
     let player_id = &state.players[player_idx].id;
     if !has_fixed_cost_site(state, coord, hex) {
         let terrain_safe = state.active_modifiers.iter().any(|m| {
@@ -1993,10 +2005,15 @@ pub(crate) fn reveal_garrison_at_adjacent_sites(
 // execute_move
 // =============================================================================
 
+/// Whether `to` is within *Space Bending* movement range (hex distance 1 or 2) of `from`.
+pub(crate) fn is_space_bending_move_distance(from: HexCoord, to: HexCoord) -> bool {
+    (1..=2).contains(&from.distance(to))
+}
+
 /// Execute a MOVE action — move the player to an adjacent hex.
 ///
 /// Steps:
-/// 1. Validate player has a position and target is adjacent (distance 1)
+/// 1. Validate player has a position and target is adjacent (distance 1, or 1..=2 with Space Bending)
 /// 2. Evaluate hex entry (terrain cost, rampaging, etc.)
 /// 3. Check sufficient move points
 /// 4. Detect provocation from rampaging enemies
@@ -2010,10 +2027,17 @@ pub fn execute_move(
         .position
         .ok_or(MoveError::NoPosition)?;
 
-    // Must be adjacent (distance 1), unless SpaceBendingAdjacency is active.
-    if !is_rule_active(state, player_idx, mk_types::modifier::RuleOverride::SpaceBendingAdjacency)
-        && from.distance(target) != 1
-    {
+    // Must be adjacent (distance 1), or distance 1..=2 while SpaceBendingAdjacency is active.
+    let in_range = if is_rule_active(
+        state,
+        player_idx,
+        mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+    ) {
+        is_space_bending_move_distance(from, target)
+    } else {
+        from.distance(target) == 1
+    };
+    if !in_range {
         return Err(MoveError::NotAdjacent);
     }
 
@@ -3030,7 +3054,6 @@ fn execute_explore_inner(
     }
     if fame > 0 {
         crate::fame::award_fame(state, player_idx, fame);
-        crate::end_turn::process_level_ups_pub(state, player_idx);
     }
 
     // Secret Dungeon / Secret Tomb triggers (Dungeon Lords)
@@ -4139,13 +4162,60 @@ pub(crate) mod tests {
                 state.time_of_day = time;
                 state.players[0].fame = 13;
                 let mut undo = UndoStack::new();
-                apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
-                assert_eq!(state.players[0].fame, 16);
-                assert_eq!(state.players[0].level, 4);
+                let explore_epoch = state.action_epoch;
+                let explore_res = apply_checked_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &LegalAction::Explore { target_center: CENTER },
+                    explore_epoch,
+                )
+                .unwrap();
+                assert_eq!(state.players[0].fame, 15);
+                assert_eq!(state.players[0].level, 3);
+                assert_eq!(state.players[0].armor, 3);
+                assert_eq!(state.players[0].command_tokens, 2);
+                assert!(state.players[0].pending.deferred.is_empty());
+                assert!(!explore_res
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, mk_types::events::GameEvent::LevelUp { .. })));
+
+                let mut eot_state = state.clone();
+                let mut eot_undo = UndoStack::new();
+                let play_epoch = eot_state.action_epoch;
+                let card_id = eot_state.players[0].hand[0].clone();
+                apply_checked_action(
+                    &mut eot_state,
+                    &mut eot_undo,
+                    0,
+                    &LegalAction::PlayCardBasic {
+                        hand_index: 0,
+                        card_id,
+                    },
+                    play_epoch,
+                )
+                .unwrap();
+                let eot_epoch = eot_state.action_epoch;
+                let eot_res = apply_checked_action(
+                    &mut eot_state,
+                    &mut eot_undo,
+                    0,
+                    &LegalAction::EndTurn,
+                    eot_epoch,
+                )
+                .unwrap();
+                assert_eq!(eot_state.players[0].fame, 16);
+                assert_eq!(eot_state.players[0].level, 4);
                 assert!(matches!(
-                    state.players[0].pending.deferred.as_slice(),
-                    [mk_types::pending::DeferredPending::LevelUpRewards(rewards)] if rewards.len() == 1
+                    eot_state.players[0].pending.active,
+                    Some(mk_types::pending::ActivePending::LevelUpReward(ref reward))
+                        if reward.level == 4
                 ));
+                assert!(eot_res
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, mk_types::events::GameEvent::LevelUp { .. })));
                 let guard = &state.map.hexes[&CENTER.key()];
                 assert!(state.cities.is_empty());
                 assert!(guard.site.as_ref().unwrap().city_color.is_none());
@@ -4190,7 +4260,8 @@ pub(crate) mod tests {
             let mut state = at_frontier(TileId::Core8RedCity);
             let mut undo = UndoStack::new();
             apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
-            let origin = HexCoord::new(0, 0);
+            let origin = HexCoord::new(2, -3);
+            assert_eq!(origin.distance(CENTER), 2);
             state.players[0].position = Some(origin);
             add_rule_override(&mut state, mk_types::modifier::RuleOverride::SpaceBendingAdjacency);
             undo.save(&state);
@@ -4589,9 +4660,9 @@ pub(crate) mod tests {
     // ===========================================================================
 
     #[test]
-    fn space_bending_allows_distant_move() {
+    fn space_bending_allows_distance_2_and_rejects_distance_3() {
         let mut state = setup_game_with_move_points(10);
-        // Explore a tile to have distant hexes
+        // Explore a tile to have distance-2 and distance-3 hexes from (0,0)
         state.players[0].position = Some(HexCoord::new(1, -1));
         state.map.tile_deck.countryside.push(TileId::Countryside1);
         test_explore(&mut state, 0, HexDirection::E).unwrap();
@@ -4603,10 +4674,346 @@ pub(crate) mod tests {
             mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
         );
 
-        // Move to a distant hex on the new tile (e.g., center at (3,-2))
-        let result = execute_move(&mut state, 0, HexCoord::new(3, -2));
-        assert!(result.is_ok(), "SpaceBending should allow distant moves");
-        assert_eq!(state.players[0].position, Some(HexCoord::new(3, -2)));
+        let dist2 = HexCoord::new(2, -1); // SW of (3,-2), plains
+        let dist3 = HexCoord::new(3, -2); // center of explored tile
+        assert_eq!(HexCoord::new(0, 0).distance(dist2), 2);
+        assert_eq!(HexCoord::new(0, 0).distance(dist3), 3);
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::Move { target, .. } if *target == dist2)),
+            "SpaceBending must enumerate distance-2 move"
+        );
+        assert!(
+            !legal
+                .iter()
+                .any(|a| matches!(a, mk_types::legal_action::LegalAction::Move { target, .. } if *target == dist3)),
+            "SpaceBending must not enumerate distance-3 move"
+        );
+
+        // Distance 3 must be rejected
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(state.players[0].position, Some(HexCoord::new(0, 0)));
+
+        // Distance 2 must succeed
+        let result = execute_move(&mut state, 0, dist2);
+        assert!(result.is_ok(), "SpaceBending should allow distance-2 moves");
+        assert_eq!(state.players[0].position, Some(dist2));
+    }
+
+    fn plains_hex(coord: HexCoord) -> HexState {
+        HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Countryside1,
+            site: None,
+            rampaging_enemies: ArrayVec::new(),
+            enemies: ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        }
+    }
+
+    fn play_space_bending_basic(state: &mut GameState, undo: &mut crate::undo::UndoStack) {
+        use mk_data::cards::CARD_SPACE_BENDING;
+        use mk_types::legal_action::LegalAction;
+        let hand_index = state.players[0]
+            .hand
+            .iter()
+            .position(|id| id.as_str() == CARD_SPACE_BENDING)
+            .expect("Space Bending must be in hand");
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            state,
+            undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index,
+                card_id: CardId::from(CARD_SPACE_BENDING),
+            },
+            epoch,
+        )
+        .expect("playing Space Bending basic must succeed");
+    }
+
+    #[test]
+    fn space_bending_leaps_gaps_and_enforces_exact_distance_bounds() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = setup_game_with_move_points(10);
+        state.time_of_day = TimeOfDay::Day;
+        state.map.hexes.clear();
+
+        let origin = HexCoord::new(0, 0);
+        let dist1 = HexCoord::new(-1, 0);
+        let lake_gap = HexCoord::new(1, 0);
+        let over_lake = HexCoord::new(2, 0);
+        let dist3 = HexCoord::new(3, 0);
+        let dist4 = HexCoord::new(4, 0);
+        // (1,-1) intentionally left missing/unrevealed.
+        let over_unrevealed = HexCoord::new(2, -2);
+        let enemy_gap = HexCoord::new(0, 1);
+        let over_enemy = HexCoord::new(0, 2);
+
+        for coord in [origin, dist1, over_lake, dist3, dist4, over_unrevealed, over_enemy] {
+            state.map.hexes.insert(coord.key(), plains_hex(coord));
+        }
+        let mut lake = plains_hex(lake_gap);
+        lake.terrain = Terrain::Lake;
+        state.map.hexes.insert(lake_gap.key(), lake);
+
+        let mut occupied = plains_hex(enemy_gap);
+        occupied.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+        occupied.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            color: EnemyColor::Green,
+            is_revealed: true,
+        });
+        state.map.hexes.insert(enemy_gap.key(), occupied);
+
+        state.players[0].position = Some(origin);
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        );
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::IgnoreRampagingProvoke,
+        );
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        let has_move = |target: HexCoord| {
+            legal
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target))
+        };
+
+        assert!(!has_move(origin), "distance-0 must not be enumerated");
+        assert!(has_move(dist1), "distance-1 must be enumerated");
+        assert!(has_move(over_lake), "distance-2 across lake must be enumerated");
+        assert!(has_move(over_unrevealed), "distance-2 across unrevealed gap must be enumerated");
+        assert!(has_move(over_enemy), "distance-2 across rampaging enemy must be enumerated");
+        assert!(!has_move(dist3), "distance-3 must not be enumerated");
+        assert!(!has_move(dist4), "distance-4 must not be enumerated");
+
+        assert_eq!(
+            execute_move(&mut state, 0, origin).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist4).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+
+        for target in [dist1, over_lake, over_unrevealed, over_enemy] {
+            state.players[0].position = Some(origin);
+            state.players[0].move_points = 10;
+            execute_move(&mut state, 0, target).unwrap();
+            assert_eq!(state.players[0].position, Some(target));
+            assert_eq!(state.players[0].move_points, 8);
+            assert!(state.combat.is_none());
+        }
+    }
+
+    #[test]
+    fn space_bending_rejects_pvp_target_at_distance_3_but_allows_distance_2() {
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config.pvp_enabled = true;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+        for p in &mut state.players {
+            p.pending = Default::default();
+        }
+        let origin = HexCoord::new(0, 0);
+        let dist2 = HexCoord::new(2, 0);
+        let dist3 = HexCoord::new(3, 0);
+        state.map.hexes.clear();
+        for coord in [origin, dist2, dist3] {
+            state.map.hexes.insert(coord.key(), plains_hex(coord));
+        }
+
+        state.players[0].position = Some(origin);
+        state.players[0].move_points = 10;
+        add_rule_override(
+            &mut state,
+            mk_types::modifier::RuleOverride::SpaceBendingAdjacency,
+        );
+
+        // PvP target at distance 3 must be rejected.
+        state.players[1].position = Some(dist3);
+        let legal_d3 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal_d3
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == dist3)),
+            "PvP target at distance 3 must not be enumerated"
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, dist3).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+        assert!(state.pvp_combat.is_none());
+
+        // Same PvP target at distance 2 must be enumerated and accepted.
+        state.players[1].position = Some(dist2);
+        let legal_d2 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_d2
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == dist2)),
+            "PvP target at distance 2 must be enumerated"
+        );
+        execute_move(&mut state, 0, dist2).unwrap();
+        assert_eq!(state.players[0].position, Some(dist2));
+        let legal_after = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_after.iter().any(|a| {
+                matches!(a, LegalAction::InitiatePvp { target_player_id } if *target_player_id == state.players[1].id)
+            }),
+            "distance-2 move onto rival should unlock InitiatePvp"
+        );
+    }
+
+    #[test]
+    fn space_bending_solo_conquest_seed_3_tovak_rejects_distance_3() {
+        use mk_data::cards::{CARD_MARCH, CARD_SPACE_BENDING};
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            3,
+            Hero::Tovak,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending = Default::default();
+        state.players[0].position = Some(HexCoord::new(0, 0));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)];
+
+        let mut undo = crate::undo::UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            epoch,
+        )
+        .expect("playing March basic must succeed");
+        play_space_bending_basic(&mut state, &mut undo);
+
+        let target = HexCoord::new(2, -3);
+        assert!(
+            state.map.hexes.contains_key(&target.key()),
+            "(2,-3) must be revealed on the Solo Conquest starting map"
+        );
+        assert_eq!(HexCoord::new(0, 0).distance(target), 3);
+        let cost = evaluate_move_step(&state, 0, HexCoord::new(0, 0), target)
+            .cost
+            .expect("(2,-3) must be passable so rejection is strictly the distance bound");
+        assert!(
+            state.players[0].move_points >= cost,
+            "move points must cover terrain cost so rejection is strictly the distance bound"
+        );
+
+        let legal = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal
+                .iter()
+                .any(|a| matches!(a, LegalAction::Move { target: t, .. } if *t == target)),
+            "Solo Conquest (seed 3, Tovak) must not enumerate move from (0,0) to (2,-3)"
+        );
+        assert_eq!(
+            execute_move(&mut state, 0, target).unwrap_err(),
+            MoveError::NotAdjacent
+        );
+    }
+
+    #[test]
+    fn space_bending_basic_enables_distance_2_explore_and_rejects_distance_3() {
+        use mk_data::cards::CARD_SPACE_BENDING;
+        use mk_data::scenarios::{solo_conquest, SCENARIO_SOLO_CONQUEST};
+        use mk_types::legal_action::LegalAction;
+        use mk_types::modifier::RuleOverride;
+
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            3,
+            Hero::Tovak,
+            solo_conquest(),
+            SCENARIO_SOLO_CONQUEST,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].pending = Default::default();
+        state.players[0].hand = vec![CardId::from(CARD_SPACE_BENDING)];
+        state.players[0].move_points = 4;
+
+        let mut undo = crate::undo::UndoStack::new();
+        play_space_bending_basic(&mut state, &mut undo);
+
+        assert!(is_rule_active(&state, 0, RuleOverride::SpaceBendingAdjacency));
+        assert!(is_rule_active(&state, 0, RuleOverride::ExtendedExplore));
+        assert!(is_rule_active(&state, 0, RuleOverride::IgnoreRampagingProvoke));
+
+        let target_center = HexCoord::new(4, -5);
+        let min_dist = |from: HexCoord| {
+            TILE_HEX_OFFSETS
+                .iter()
+                .map(|o| from.distance(HexCoord::new(target_center.q + o.q, target_center.r + o.r)))
+                .min()
+                .unwrap()
+        };
+
+        // Distance 3 explore from (0,-1) must be neither enumerated nor accepted.
+        let dist3_pos = HexCoord::new(0, -1);
+        assert_eq!(min_dist(dist3_pos), 3);
+        state.players[0].position = Some(dist3_pos);
+        let legal_d3 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            !legal_d3
+                .iter()
+                .any(|a| matches!(a, LegalAction::Explore { target_center: c } if *c == target_center)),
+            "Space Bending must not enumerate distance-3 explore"
+        );
+        assert_eq!(
+            execute_explore(&mut state, 0, target_center).unwrap_err(),
+            ExploreError::NotOnTileEdge
+        );
+
+        // Distance 2 explore from (1,-2) must be enumerated and succeed.
+        let dist2_pos = HexCoord::new(1, -2);
+        assert_eq!(min_dist(dist2_pos), 2);
+        state.players[0].position = Some(dist2_pos);
+        let legal_d2 = crate::legal_actions::enumerate_legal_actions(&state, 0).actions;
+        assert!(
+            legal_d2
+                .iter()
+                .any(|a| matches!(a, LegalAction::Explore { target_center: c } if *c == target_center)),
+            "Space Bending must enumerate distance-2 explore"
+        );
+        assert!(execute_explore(&mut state, 0, target_center).is_ok());
     }
 
     #[test]
@@ -7649,6 +8056,459 @@ pub(crate) mod tests {
             ));
         }
     }
+
+    #[test]
+    fn explore_level_up_deferred_until_end_turn_keeps_armor_against_wolf_riders() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::undo::UndoStack;
+        use mk_data::cards::{CARD_MARCH, CARD_WOUND};
+        use mk_data::enemies::ENEMY_WOLF_RIDERS;
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::state::CompetitiveVariantsConfig;
+
+        const CENTER: HexCoord = HexCoord::new(4, -5);
+        let mut cfg = lost_relic_competitive_2p();
+        cfg.fame_per_level_crossed = 0;
+        cfg.variants = CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            ..Default::default()
+        };
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        state.map.tile_deck.countryside =
+            vec![TileId::Countryside1, TileId::Countryside3, TileId::Countryside4];
+        state.map.tile_deck.core = vec![TileId::Core4];
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        for player in &mut state.players {
+            player.pending = Default::default();
+            player.deck = vec![CardId::from(CARD_MARCH); 5];
+        }
+        let l1_stats = mk_data::levels::get_level_stats(1);
+        state.players[1].level = 1;
+        state.players[1].armor = l1_stats.armor;
+        state.players[1].hand_limit = l1_stats.hand_limit;
+        state.players[1].command_tokens = l1_stats.command_slots;
+        state.players[1].fame = 0;
+
+        let l2_stats = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].armor = l2_stats.armor;
+        state.players[0].hand_limit = l2_stats.hand_limit;
+        state.players[0].command_tokens = l2_stats.command_slots;
+        state.players[0].fame = 7;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].position = Some(HexCoord::new(3, -3));
+        state.players[0].move_points = 12;
+
+        let initial_brown = state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .brown_token
+            .clone()
+            .expect("brown token initialized");
+        let mut undo = UndoStack::new();
+        let hand_before = state.players[0].hand.len();
+
+        let epoch = state.action_epoch;
+        let explore_res = apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: CENTER,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .queued_attacks
+            .is_empty());
+        assert!(!explore_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+        // Enter combat with Wolf Riders (Attack 3 Physical, Swift) and take unblocked damage.
+        let wolf_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[wolf_token],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let wounds = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+        assert_eq!(state.players[0].hand.len(), hand_before + 2);
+        assert_eq!(wounds, 2);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+
+        // End combat (AssignDamage -> Attack -> end combat) and end the turn.
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+            .unwrap();
+        assert!(state.combat.is_none());
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        let epoch = state.action_epoch;
+        let eot_res =
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].armor, 3);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 2);
+        assert!(eot_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+        // Odd L2 -> L3 (vs P1 L1, d_all = 2) triggers one Brown Ghostly Attack revealed at turn end.
+        let ga = state.ghostly_attacks.as_ref().unwrap();
+        assert!(ga.pending_turn_triggers.is_empty());
+        assert_eq!(
+            ga.queued_attacks.get(&0).map(Vec::as_slice),
+            Some([initial_brown].as_slice())
+        );
+    }
+
+    #[test]
+    fn explore_and_combat_multi_level_blitz_and_ghostly_trigger_defer_to_end_turn() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::undo::UndoStack;
+        use mk_data::cards::CARD_MARCH;
+        use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_WOLF_RIDERS};
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::pending::ActivePending;
+        use mk_types::state::{CompetitiveVariantsConfig, GhostlyAttackTrigger};
+
+        const CENTER: HexCoord = HexCoord::new(4, -5);
+        let mut cfg = lost_relic_competitive_2p();
+        cfg.fame_per_level_crossed = 1;
+        cfg.variants = CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            ..Default::default()
+        };
+        let mut state = crate::setup::create_multiplayer_game(
+            99,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        state.map.tile_deck.countryside =
+            vec![TileId::Countryside1, TileId::Countryside3, TileId::Countryside4];
+        state.map.tile_deck.core = vec![TileId::Core4];
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        for player in &mut state.players {
+            player.pending = Default::default();
+            player.deck = vec![CardId::from(CARD_MARCH); 5];
+        }
+        let l1_stats = mk_data::levels::get_level_stats(1);
+        state.players[1].level = 1;
+        state.players[1].armor = l1_stats.armor;
+        state.players[1].hand_limit = l1_stats.hand_limit;
+        state.players[1].command_tokens = l1_stats.command_slots;
+        state.players[1].fame = 0;
+
+        let l2_stats = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].armor = l2_stats.armor;
+        state.players[0].hand_limit = l2_stats.hand_limit;
+        state.players[0].command_tokens = l2_stats.command_slots;
+        state.players[0].fame = 7;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].position = Some(HexCoord::new(3, -3));
+        state.players[0].move_points = 12;
+
+        let initial_red = state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .red_token
+            .clone()
+            .expect("red token initialized");
+        let mut undo = UndoStack::new();
+
+        // 1. Play March, then explore non-city Core4 (+1 -> 8 Fame, crossing L3 threshold 8).
+        let play_epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            play_epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        let explore_res = apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: CENTER,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+        assert!(!explore_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+        // 2. Combat defeating Prowlers (+2) and Wolf Riders (+3) -> 13 Fame (still mid-turn L2).
+        let tokens = [
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1)),
+        ];
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &tokens,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let attack = &mut state.players[0].combat_accumulator.attack;
+        attack.normal = 20;
+        attack.normal_elements.physical = 20;
+
+        for index in 0..2 {
+            let epoch = state.action_epoch;
+            apply_checked_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::SubsetSelect { index },
+                epoch,
+            )
+            .unwrap();
+        }
+        if state.players[0].pending.has_active() {
+            let epoch = state.action_epoch;
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch)
+                .unwrap();
+        }
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+            .unwrap();
+        if state.combat.is_some() {
+            let epoch = state.action_epoch;
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
+        }
+
+        assert_eq!(state.players[0].fame, 13);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+
+        // 3. EndTurn cascades Blitz bonuses: L3 (+1 -> 14) -> L4 (+1 -> 15), pauses on L4 reward.
+        let epoch = state.action_epoch;
+        let eot_res =
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].fame, 15);
+        assert_eq!(state.players[0].level, 4);
+        assert_eq!(state.players[0].armor, 3);
+        assert_eq!(state.players[0].command_tokens, 2);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(ref reward)) if reward.level == 4
+        ));
+        assert!(eot_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+        // Ghostly trigger recorded once (highest: Red for L4 vs L1) and not revealed until reward resolves.
+        let ga = state.ghostly_attacks.as_ref().unwrap();
+        assert_eq!(
+            ga.pending_turn_triggers.get(&0).copied(),
+            Some(GhostlyAttackTrigger::Red)
+        );
+        assert!(ga.queued_attacks.is_empty());
+
+        // 4. Resolve Level 4 reward -> reveal exactly the one Red token.
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: false,
+            },
+            epoch,
+        )
+        .unwrap();
+        let aa_id = state.offers.advanced_actions[0].clone();
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpAdvancedAction {
+                advanced_action_id: aa_id,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let ga_after = state.ghostly_attacks.as_ref().unwrap();
+        assert!(ga_after.pending_turn_triggers.is_empty());
+        assert_eq!(
+            ga_after.queued_attacks.get(&0).map(Vec::as_slice),
+            Some([initial_red].as_slice())
+        );
+    }
+
+    #[test]
+    fn ocean_remains_impassable_and_unsafe_under_all_terrain_modifiers() {
+        use mk_types::modifier::{
+            ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+            TerrainOrAll,
+        };
+
+        let mut state = create_test_state();
+        let p0_id = state.players[0].id.clone();
+        let ocean = HexCoord::new(10, 0);
+        let lake = HexCoord::new(11, 0);
+        insert_test_hex(&mut state, ocean, Terrain::Ocean);
+        insert_test_hex(&mut state, lake, Terrain::Lake);
+
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_all_terrain_cost_1"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MIST_FORM),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainCost {
+                terrain: TerrainOrAll::All,
+                amount: 0,
+                minimum: 0,
+                replace_cost: Some(1),
+                coordinate: None,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+        state.active_modifiers.push(ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_all_terrain_safe"),
+            source: ModifierSource::Card {
+                card_id: mk_types::ids::CardId::from(mk_data::cards::CARD_MIST_FORM),
+                player_id: p0_id.clone(),
+            },
+            duration: ModifierDuration::Turn,
+            scope: ModifierScope::SelfScope,
+            effect: ModifierEffect::TerrainSafe {
+                terrain: TerrainOrAll::All,
+            },
+            created_at_round: 1,
+            created_by_player_id: p0_id.clone(),
+        });
+
+        assert_eq!(
+            get_effective_terrain_cost(
+                Terrain::Ocean,
+                TimeOfDay::Day,
+                Some(ocean),
+                &state.active_modifiers,
+                &p0_id,
+            ),
+            None
+        );
+        assert!(!is_safe_space(&state, 0, ocean));
+
+        assert_eq!(
+            get_effective_terrain_cost(
+                Terrain::Lake,
+                TimeOfDay::Day,
+                Some(lake),
+                &state.active_modifiers,
+                &p0_id,
+            ),
+            Some(1)
+        );
+        assert!(is_safe_space(&state, 0, lake));
+    }
 }
-
-

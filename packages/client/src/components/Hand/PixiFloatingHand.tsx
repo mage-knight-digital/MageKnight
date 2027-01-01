@@ -30,7 +30,7 @@ import { playSound } from "../../utils/audioManager";
 import { shouldUseHoverTilt } from "../../utils/juiceCapabilities";
 import { prefersReducedMotion } from "../../utils/reducedMotion";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
-import { useOverlayFlags } from "../../contexts/OverlayContext";
+import { useOptionalBoardHoverSuppression, useOverlayFlags } from "../../contexts/OverlayContext";
 import { useViewport } from "../../hooks/useViewport";
 import { useCardInteraction } from "../CardInteraction";
 import {
@@ -347,6 +347,7 @@ function setCardFrameMode(
 }
 
 const INTERACTIVE_SELECTOR = 'button, [role="button"], input, select, a, [data-interactive="true"]';
+const HAND_CARD_HOVER_SUPPRESSION_SOURCE = "hand-card-hover";
 
 export type HandViewMode = CardFanViewMode;
 
@@ -430,6 +431,7 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     [isSpectatorCardBacks, cardBackCount, hand],
   );
   const { isOverlayActive, hasDismissiblePanel } = useOverlayFlags();
+  const boardHoverSuppression = useOptionalBoardHoverSuppression();
   const { state: cardInteractionState } = useCardInteraction();
 
   const cardContainersRef = useRef<Map<number, Container>>(new Map());
@@ -813,16 +815,18 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
         }
       }
       applyHoverAnimations(index);
+      boardHoverSuppression?.setSuppressed(HAND_CARD_HOVER_SUPPRESSION_SOURCE, index !== null);
       onHoverChange?.(index);
     },
-    [applyHoverAnimations, cancelCardSheen, triggerCardSheen, onHoverChange],
+    [applyHoverAnimations, boardHoverSuppression, cancelCardSheen, triggerCardSheen, onHoverChange],
   );
 
   useEffect(() => {
     return () => {
+      boardHoverSuppression?.setSuppressed(HAND_CARD_HOVER_SUPPRESSION_SOURCE, false);
       onHoverChange?.(null);
     };
-  }, [onHoverChange]);
+  }, [boardHoverSuppression, onHoverChange]);
 
   // Place the hand for the current view, sliding there when the view changes.
   useEffect(() => {
@@ -1374,9 +1378,10 @@ export const PixiFloatingHand = memo(function PixiFloatingHand({
     if (!ignoresPointer) return;
     if (hoveredIndexRef.current !== null) {
       hoveredIndexRef.current = null;
+      boardHoverSuppression?.setSuppressed(HAND_CARD_HOVER_SUPPRESSION_SOURCE, false);
       onHoverChange?.(null);
     }
-  }, [ignoresPointer, onHoverChange]);
+  }, [ignoresPointer, boardHoverSuppression, onHoverChange]);
 
   useEffect(() => {
     if (!isAppReady || ignoresPointer) return;

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use mk_data::cards::{CARD_BURNING_SHIELD, CARD_MYSTERIOUS_BOX, CARD_SHIELD_BASH, CARD_WOUND};
 use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    BasicManaColor, CardColor, CombatPhase, CombatType, DeedCardType, Element, EnemyAbilityType,
+    BasicManaColor, CombatPhase, CombatType, DeedCardType, Element, EnemyAbilityType,
     PvpArtifactLocation, PvpBlockReason, PvpCombatOutcome, PvpCombatPhase, PvpDefenderAttendance,
     PvpSubPhase, ResistanceElement, SidewaysAs, SiteType, UnitState,
 };
@@ -316,6 +316,7 @@ pub fn enter_pvp_combat(
         possessed_attacks: Default::default(),
         deferred_melee_attacks: Default::default(),
         wounds_to_hand_by_player: Default::default(),
+        non_enemy_wounds_to_hand_pre_attack: Default::default(),
     }));
 
     prepare_defender_pre_attendance(state);
@@ -712,7 +713,7 @@ pub fn is_pvp_ranged_blocked(state: &GameState, player_idx: usize) -> bool {
         pvp.phase == PvpCombatPhase::RangedSiege
             && pvp.sub_phase == PvpSubPhase::Attack
             && is_pvp_fortified_for_player(state, pvp, player_idx)
-            && !crate::combat::has_add_siege_to_attacks(state, player_idx)
+            && !crate::combat::has_ranged_to_siege_modifier(state, player_idx)
     })
 }
 
@@ -813,7 +814,11 @@ fn eligible_attack_elements_from_pool(
     };
 
     let player_id = &state.players[player_idx].id;
-    if modifiers::modifiers_for(&state.active_modifiers, modifiers::ModifierTarget::Player(player_id))
+    if pvp.phase == PvpCombatPhase::Melee
+        && modifiers::modifiers_for(
+            &state.active_modifiers,
+            modifiers::ModifierTarget::Player(player_id),
+        )
         .any(|m| matches!(m.effect, ModifierEffect::DoublePhysicalAttacks))
     {
         elements.physical = elements.physical.saturating_mul(2);
@@ -912,6 +917,7 @@ pub(crate) fn grant_pending_melee_attack_bonuses(state: &mut GameState, attacker
         }
     }
     crate::skills::skills_complex::apply_dueling_attack_bonus(state, attacker_idx);
+    crate::effect_queue::apply_dodge_and_weave_attack_bonus(state, attacker_idx);
 }
 
 /// Transition PvP combat from `RangedSiege` to `Melee` (Aggressor attacks first).
@@ -1386,6 +1392,64 @@ pub(crate) fn deduct_pvp_unit_contribution(
     Some(deducted)
 }
 
+/// Sentinel target ID for the opponent hero's unprevented portion of `pending_attack`
+/// in PvP target pickers such as *Dodge and Weave*.
+pub(crate) const PVP_HERO_ATTACK_TARGET: &str = "pvp_hero_attack";
+
+/// Adjust the opponent hero's portion of `pending_attack` during PvP `Block`
+/// (never deducting from unprevented unit contributions).
+pub(crate) fn adjust_pvp_hero_pending_attack(
+    state: &mut GameState,
+    attack_change: i32,
+    attack_minimum: u32,
+) {
+    let Some(pvp) = state.pvp_combat.as_deref_mut() else {
+        return;
+    };
+    if pvp.sub_phase != PvpSubPhase::Block {
+        return;
+    }
+    let Some(pending) = pvp.pending_attack.as_mut() else {
+        return;
+    };
+    let mut unit_elements = ElementalValues::default();
+    for contrib in &pending.contributions {
+        if !contrib.prevented {
+            unit_elements = combat_resolution::add_elements(&unit_elements, &contrib.elements);
+        }
+    }
+    let mut hero_elements = combat_resolution::subtract_elements(&pending.elements, &unit_elements);
+    let current_total = hero_elements.total();
+    if current_total == 0 && attack_change < 0 {
+        return;
+    }
+    if attack_change < 0 {
+        let target_total = (current_total as i32 + attack_change).max(attack_minimum as i32) as u32;
+        let mut to_remove = current_total.saturating_sub(target_total);
+        let mut removed = ElementalValues::default();
+        for (src, dst) in [
+            (&mut hero_elements.physical, &mut removed.physical),
+            (&mut hero_elements.fire, &mut removed.fire),
+            (&mut hero_elements.ice, &mut removed.ice),
+            (&mut hero_elements.cold_fire, &mut removed.cold_fire),
+        ] {
+            let take = (*src).min(to_remove);
+            *src -= take;
+            *dst += take;
+            to_remove -= take;
+        }
+        pending.elements = combat_resolution::subtract_elements(&pending.elements, &removed);
+    } else if attack_change > 0 {
+        pending.elements.physical = pending
+            .elements
+            .physical
+            .saturating_add(attack_change as u32);
+    }
+    let new_total = pending.elements.total();
+    pending.total_attack = new_total;
+    pending.remaining_damage = new_total;
+}
+
 /// Adjust a contributing unit's elemental contribution in `pending_attack` during `Block`.
 pub(crate) fn adjust_pvp_unit_pending_attack(
     state: &mut GameState,
@@ -1656,16 +1720,25 @@ pub(crate) fn pvp_know_your_prey_targets(
 
 /// Resolve the effective resistance exclusion for a PvP `SelectCombatEnemy` source
 /// (Red card / Red mana → Fire; Blue card / Blue mana → Ice).
+/// Checks both printed colors for Ultimate Edition dual-color Advanced Actions.
 pub(crate) fn pvp_effective_exclude_resistance(
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
     explicit: Option<ResistanceElement>,
 ) -> Option<ResistanceElement> {
-    match (source_card_color, source_unit_mana_cost) {
-        (Some(CardColor::Red), _) | (_, Some(BasicManaColor::Red)) => Some(ResistanceElement::Fire),
-        (Some(CardColor::Blue), _) | (_, Some(BasicManaColor::Blue)) => Some(ResistanceElement::Ice),
-        _ => explicit,
+    if source_unit_mana_cost == Some(BasicManaColor::Red)
+        || source_card_id
+            .is_some_and(|id| mk_data::cards::card_has_color(id, BasicManaColor::Red))
+    {
+        return Some(ResistanceElement::Fire);
     }
+    if source_unit_mana_cost == Some(BasicManaColor::Blue)
+        || source_card_id
+            .is_some_and(|id| mk_data::cards::card_has_color(id, BasicManaColor::Blue))
+    {
+        return Some(ResistanceElement::Ice);
+    }
+    explicit
 }
 
 /// Instance IDs of PvP targets eligible for `SelectEnemyTemplate`.
@@ -1673,7 +1746,7 @@ pub(crate) fn pvp_select_enemy_eligible_ids(
     state: &GameState,
     player_idx: usize,
     template: &SelectEnemyTemplate,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
 ) -> Vec<String> {
     let Some(pvp) = state.pvp_combat.as_deref() else {
@@ -1687,7 +1760,7 @@ pub(crate) fn pvp_select_enemy_eligible_ids(
     };
     let (_, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
     let effective_exclude = pvp_effective_exclude_resistance(
-        source_card_color,
+        source_card_id,
         source_unit_mana_cost,
         template.exclude_resistance,
     );
@@ -1792,14 +1865,14 @@ pub(crate) fn pvp_select_enemy_has_target(
     state: &GameState,
     player_idx: usize,
     template: &SelectEnemyTemplate,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
 ) -> bool {
     !pvp_select_enemy_eligible_ids(
         state,
         player_idx,
         template,
-        source_card_color,
+        source_card_id,
         source_unit_mana_cost,
     )
     .is_empty()
@@ -1827,11 +1900,11 @@ pub(crate) fn apply_pvp_select_enemy_effects(
     };
 
     let player_id = state.players[player_idx].id.clone();
-    let source_card_color = card_id
-        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-        .map(|def| def.color);
-    let effective_exclude =
-        pvp_effective_exclude_resistance(source_card_color, unit_mana_cost, template.exclude_resistance);
+    let effective_exclude = pvp_effective_exclude_resistance(
+        card_id.map(CardId::as_str),
+        unit_mana_cost,
+        template.exclude_resistance,
+    );
 
     let source = if let Some(uid) = unit_instance_id {
         let unit_idx = state.players[player_idx]
@@ -2024,35 +2097,42 @@ pub(crate) fn apply_pvp_select_enemy_effects(
         }
         let boosted = boosted as u32;
         if boosted > 0 {
-            let pre_acc = state.players[player_idx].combat_accumulator.attack;
-            crate::combat::apply_attack_with_modifiers(
+            if let Some(options) = crate::effect_queue::bow_transformation_options(
                 state,
                 player_idx,
                 boosted,
                 CombatType::Ranged,
                 Element::Physical,
-            );
-            let post_acc = state.players[player_idx].combat_accumulator.attack;
-            if let Some(uid) = unit_instance_id {
-                let delta = AccumulatedAttack {
-                    normal: post_acc.normal.saturating_sub(pre_acc.normal),
-                    normal_elements: combat_resolution::subtract_elements(
-                        &post_acc.normal_elements,
-                        &pre_acc.normal_elements,
-                    ),
-                    ranged: post_acc.ranged.saturating_sub(pre_acc.ranged),
-                    ranged_elements: combat_resolution::subtract_elements(
-                        &post_acc.ranged_elements,
-                        &pre_acc.ranged_elements,
-                    ),
-                    siege: post_acc.siege.saturating_sub(pre_acc.siege),
-                    siege_elements: combat_resolution::subtract_elements(
-                        &post_acc.siege_elements,
-                        &pre_acc.siege_elements,
-                    ),
-                };
-                record_pvp_unit_attack_delta(state, uid, delta);
-                crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+            ) {
+                if let Some(uid) = unit_instance_id {
+                    crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+                }
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(
+                    mk_types::pending::PendingChoice {
+                        card_id: None,
+                        skill_id: None,
+                        unit_instance_id: unit_instance_id.clone(),
+                        options,
+                        continuation: Vec::new(),
+                        movement_bonus_applied: false,
+                        resolution: mk_types::pending::ChoiceResolution::Standard,
+                    },
+                ));
+            } else {
+                let pre_acc = state.players[player_idx].combat_accumulator.attack;
+                crate::combat::apply_attack_with_modifiers(
+                    state,
+                    player_idx,
+                    boosted,
+                    CombatType::Ranged,
+                    Element::Physical,
+                );
+                let post_acc = state.players[player_idx].combat_accumulator.attack;
+                if let Some(uid) = unit_instance_id {
+                    let delta = combat_resolution::attack_accumulator_delta(&pre_acc, &post_acc);
+                    record_pvp_unit_attack_delta(state, uid, delta);
+                    crate::select_enemy::record_unit_attack_or_block(state, player_idx, uid);
+                }
             }
         }
     }

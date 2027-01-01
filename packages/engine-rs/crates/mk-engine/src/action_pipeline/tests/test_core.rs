@@ -1,10 +1,13 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE,
-    CARD_OFFERING, CARD_RAGE, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_TRANQUILITY,
-    CARD_WOUND,
+    CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CONCENTRATION,
+    CARD_IMPROVISATION, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE, CARD_OFFERING,
+    CARD_POWER_OF_CRYSTALS, CARD_RAGE, CARD_SONG_OF_WIND, CARD_SPACE_BENDING, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_TEMPORAL_PORTAL, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY,
+    CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
-use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MASTER_OF_CHAOS};
+use mk_data::skills::{SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_DOUBLE_TIME};
+use mk_data::units::UNIT_FORESTERS;
 
 #[test]
 fn stale_epoch_rejected() {
@@ -814,7 +817,7 @@ fn final_level_up_reward_precedes_round_transition_events() {
     let player_id = state.players[0].id.clone();
     let round = state.round;
     state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3] as i32;
-    state.offers.common_skills.push(SkillId::from(SKILL_ARYTHEA_DARK_PATHS));
+    state.offers.common_skills.push(SkillId::from(SKILL_TOVAK_DOUBLE_TIME));
     let mut undo = UndoStack::new();
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::PlayCardBasic { .. })
@@ -1517,6 +1520,149 @@ fn mountain_lore_bonus_does_not_persist_across_time_bending_or_zero_draw_turns()
 }
 
 #[test]
+fn temporal_portal_basic_hand_limit_bonus_applies_once_on_next_draw() {
+    let mut state = setup_playing_game(vec![CARD_TEMPORAL_PORTAL]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 16];
+    let base_hand_limit = state.players[0].hand_limit;
+    assert_eq!(base_hand_limit, 5);
+
+    let mut undo = UndoStack::new();
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+    });
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 1);
+
+    // Turn 1 draw-up consumes the +1 bonus (draws 6) and clears it to 0.
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 6);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+    // Turn 2: play two cards so hand drops to 4, then draw-up stops at base hand limit (5).
+    for _ in 0..2 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+    }
+    assert_eq!(state.players[0].hand.len(), 4);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 5);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+}
+
+#[test]
+fn temporal_portal_powered_choices_apply_once_on_next_draw() {
+    for (choice_index, expected_bonus) in [(0usize, 1u32), (1usize, 2u32)] {
+        let mut state = setup_playing_game(vec![CARD_TEMPORAL_PORTAL]);
+        state.players[0].deck = vec![CardId::from(CARD_MARCH); 20];
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Blue,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let base_hand_limit = state.players[0].hand_limit;
+        assert_eq!(base_hand_limit, 5);
+
+        let mut undo = UndoStack::new();
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+        });
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::ResolveChoice { choice_index: idx } if *idx == choice_index)
+        });
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, expected_bonus);
+
+        // Turn 1 draw-up consumes the bonus and resets it to 0.
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+        assert_eq!(
+            state.players[0].hand.len(),
+            (base_hand_limit + expected_bonus) as usize
+        );
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+        // Turn 2: drop hand below base (to 4), then draw-up stops at base 5.
+        let cards_to_play = state.players[0].hand.len() - 4;
+        for _ in 0..cards_to_play {
+            apply_enumerated(&mut state, &mut undo, |action| {
+                matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+            });
+        }
+        apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+        assert_eq!(state.players[0].hand.len(), base_hand_limit as usize);
+        assert_eq!(state.players[0].hand_limit, base_hand_limit);
+        assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+    }
+}
+
+#[test]
+fn temporal_portal_stacks_with_meditation_and_keep_bonus_then_returns_to_keep_bonus() {
+    let mut state = setup_playing_game(vec![CARD_MEDITATION, CARD_TEMPORAL_PORTAL]);
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 25];
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Blue,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let coord = state.players[0].position.unwrap();
+    let player_id = state.players[0].id.clone();
+    state.map.hexes.get_mut(&coord.key()).unwrap().site = Some(Site {
+        site_type: SiteType::Keep,
+        owner: Some(player_id),
+        is_conquered: true,
+        is_burned: false,
+        is_secret: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    let base_hand_limit = state.players[0].hand_limit;
+    assert_eq!(base_hand_limit, 5);
+
+    let mut undo = UndoStack::new();
+    // Play Meditation Basic (+2) and Temporal Portal Powered choice 1 (+2).
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MEDITATION)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_TEMPORAL_PORTAL)
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 1 })
+    });
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 4);
+
+    // Turn 1 draw-up: 5 base + 2 Meditation + 2 Temporal Portal + 1 Keep = 10.
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 10);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+
+    // Turn 2: play 5 cards (hand drops to 5), then draw-up stops at 5 base + 1 Keep = 6.
+    for _ in 0..5 {
+        apply_enumerated(&mut state, &mut undo, |action| {
+            matches!(action, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH)
+        });
+    }
+    assert_eq!(state.players[0].hand.len(), 5);
+    apply_enumerated(&mut state, &mut undo, |action| matches!(action, LegalAction::EndTurn));
+    assert_eq!(state.players[0].hand.len(), 6);
+    assert_eq!(state.players[0].hand_limit, base_hand_limit);
+    assert_eq!(state.players[0].meditation_hand_limit_bonus, 0);
+}
+
+#[test]
 fn undo_reversible_move_and_heal_emit_only_undone_event() {
 
     // 1. Undoing a reversible Move must not synthesize a spurious PlayerMoved event.
@@ -1740,4 +1886,577 @@ fn apply_checked_action_rejects_out_of_turn_actions_and_undo_without_mutation() 
     assert_eq!(state.action_epoch, epoch1 + 1);
     assert_eq!(undo_res.events, vec![GameEvent::Undone { player_id: p0_id }]);
     assert!(!undo.can_undo());
+}
+
+#[test]
+fn tirelessness_powered_buffs_normal_song_of_wind_sideways_and_improvisation_move() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_MARCH,
+        CARD_SONG_OF_WIND,
+        CARD_STAMINA,
+        CARD_IMPROVISATION,
+        CARD_SWIFTNESS,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    state.players[0].crystals.blue = 1;
+    state.players[0].crystals.white = 1;
+
+    // 1. Tirelessness Powered: Move 4 (does NOT buff itself) + MovementCardBonus { 1, None }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // 2. March Basic: 2 + 1 = 3 (total 7).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 7);
+
+    // 3. Song of Wind Powered: 2 + 1 = 3 (total 10).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_SONG_OF_WIND),
+            mana_color: Some(BasicManaColor::White),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 10);
+
+    // 4. Sideways Move (Stamina): 1 + 1 = 2 (total 12).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_STAMINA),
+            sideways_as: SidewaysAs::Move,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 12);
+
+    // 5. Improvisation Basic (discard non-wound Swiftness, choose Move 3): 3 + 1 = 4 (total 16).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_IMPROVISATION),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 16);
+
+    // Unlimited Turn modifier still active.
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: None,
+        }
+    )));
+}
+
+#[test]
+fn tirelessness_basic_not_consumed_by_non_move_choices_sideways_or_unit_move() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_BRAEVALAR_ONE_WITH_THE_LAND,
+        CARD_TOVAK_INSTINCT,
+        CARD_STAMINA,
+        CARD_MARCH,
+    ]);
+    let mut undo = UndoStack::new();
+    // Give 1 wound so Healing option in One With The Land is resolvable outside combat.
+    state.players[0].hand.push(CardId::from(CARD_WOUND));
+    state.players[0].units.push(make_unit("foresters_1", UNIT_FORESTERS, 1, false));
+
+    // Play Tirelessness Basic -> Move 2 + MovementCardBonus { amount: 1, remaining: Some(1) }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 2);
+
+    // Unit Move (Foresters ability index 1): +2 only (total 4), bonus NOT consumed.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: mk_types::ids::UnitInstanceId::from("foresters_1"),
+            ability_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Sideways Influence: +1 only, bonus NOT consumed.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 2,
+            card_id: CardId::from(CARD_STAMINA),
+            sideways_as: SidewaysAs::Influence,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 1);
+
+    // One With The Land Basic choosing Heal (non-Move): bonus NOT consumed.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
+        },
+        epoch,
+    )
+    .unwrap();
+    let heal_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => choice
+            .options
+            .iter()
+            .position(|o| matches!(o, CardEffect::GainHealing { .. }))
+            .expect("Healing option should be present"),
+        other => panic!("Expected Choice pending, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: heal_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Instinct Basic choosing Influence (non-Move): bonus NOT consumed.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_TOVAK_INSTINCT),
+        },
+        epoch,
+    )
+    .unwrap();
+    let influence_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => choice
+            .options
+            .iter()
+            .position(|o| matches!(o, CardEffect::GainInfluence { .. }))
+            .expect("Influence option should be present"),
+        other => panic!("Expected Choice pending, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: influence_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: Some(1),
+        }
+    )));
+
+    // Finally, March Basic consumes the preserved +1 bonus: 2 + 1 = 3 (total 7).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 7);
+    assert!(!state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus { .. }
+    )));
+}
+
+#[test]
+fn tirelessness_basic_not_consumed_by_sideways_attack_or_block() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_MARCH,
+        CARD_STAMINA,
+    ]);
+    let mut undo = UndoStack::new();
+    // Apply Tirelessness Basic outside combat to grant MovementCardBonus { amount: 1, remaining: Some(1) }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 2);
+
+    // Enter combat Block phase: sideways Block must neither receive nor consume the Move bonus.
+    state.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+            sideways_as: SidewaysAs::Block,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.block, 1);
+
+    // Attack phase: sideways Attack must neither receive nor consume the Move bonus.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardSideways {
+            hand_index: 0,
+            card_id: CardId::from(CARD_STAMINA),
+            sideways_as: SidewaysAs::Attack,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].combat_accumulator.attack.normal, 1);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: Some(1),
+        }
+    )));
+}
+
+#[test]
+fn concentration_boosts_tirelessness_powered_and_preserves_move_card_bonus() {
+    let mut state = setup_playing_game(vec![
+        CARD_CONCENTRATION,
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_MARCH,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    state.players[0].crystals.green = 1;
+
+    // Concentration Powered (+2 to chosen Action card's powered effect, no blue mana needed).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Pick Tirelessness from the CardBoost choice.
+    let tirelessness_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            mk_types::pending::ChoiceResolution::BoostTarget {
+                eligible_hand_indices,
+            } => eligible_hand_indices
+                .iter()
+                .position(|&hi| state.players[0].hand[hi].as_str() == CARD_WOLFHAWK_TIRELESSNESS)
+                .expect("Tirelessness should be eligible for CardBoost"),
+            other => panic!("Expected CardBoostSelect, got {other:?}"),
+        },
+        other => panic!("Expected Choice pending, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: tirelessness_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Tirelessness Powered with Concentration boost: Move 6 (4 + 2), plus MovementCardBonus { 1, None }.
+    assert_eq!(state.players[0].move_points, 6);
+    assert!(state.active_modifiers.iter().any(|m| matches!(
+        &m.effect,
+        mk_types::modifier::ModifierEffect::MovementCardBonus {
+            amount: 1,
+            remaining: None,
+        }
+    )));
+
+    // Next March Basic: 2 + 1 = 3 (total 9).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 9);
+}
+
+#[test]
+fn power_of_crystals_powered_applies_movement_bonus_once_across_choices() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_POWER_OF_CRYSTALS,
+        CARD_MARCH,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    // Blue powers Tirelessness; Green powers Power of Crystals; 1 complete R/G/B/W set remains.
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.green = 2;
+    state.players[0].crystals.blue = 2;
+    state.players[0].crystals.white = 1;
+
+    // 1. Tirelessness Powered: Move 4 + MovementCardBonus { amount: 1, remaining: None }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // 2. Power of Crystals Powered: choose Move for both choices (4 and 2).
+    //    Bonus applies ONCE per card play: 4 + 1 + 2 = 7 (total 11), NOT 8 (total 12).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 9);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 11);
+
+    // 3. A later Move card play (March Basic) still receives its own +1 bonus (2 + 1 = 3 -> 14).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 14);
+}
+
+#[test]
+fn power_of_crystals_powered_applies_bonus_to_later_move_choice_when_earlier_is_non_move() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_POWER_OF_CRYSTALS,
+        CARD_WOUND,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.green = 2;
+    state.players[0].crystals.blue = 2;
+    state.players[0].crystals.white = 1;
+
+    // Tirelessness Powered: Move 4 + MovementCardBonus { amount: 1, remaining: None }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Power of Crystals Powered: choose Healing on step 1 (non-Move), Move 2 on step 2.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    let heal_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => choice
+            .options
+            .iter()
+            .position(|o| matches!(o, CardEffect::GainHealing { .. }))
+            .expect("Healing option should be present"),
+        other => panic!("Expected Choice pending, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: heal_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Step 2 chooses Move 2 -> receives the +1 bonus (2 + 1 = 3 -> total 7).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 7);
 }

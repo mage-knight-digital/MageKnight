@@ -109,6 +109,7 @@ fn discard_for_crystal_keeps_card_identity_private() {
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(PRIVATE_CARD)],
             optional: true,
+            consume_savage_harvesting: false,
         },
         2,
     );
@@ -149,6 +150,7 @@ fn discard_for_crystal_optional_skip_does_not_discard() {
         ChoiceResolution::DiscardForCrystalSelect {
             eligible_card_ids: vec![CardId::from(PRIVATE_CARD)],
             optional: true,
+            consume_savage_harvesting: false,
         },
         2,
     );

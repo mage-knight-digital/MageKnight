@@ -1,4 +1,6 @@
-use mk_data::cards::{BANNER_CARD_IDS, CARD_BANNER_OF_COURAGE, CARD_WOUND};
+use mk_data::cards::{
+    BANNER_CARD_IDS, CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_WOUND,
+};
 use mk_data::tactics::TACTIC_MANA_SEARCH;
 use mk_types::enums::{GamePhase, RoundPhase, UnitState};
 use mk_types::legal_action::LegalAction;
@@ -333,6 +335,14 @@ pub(super) fn enumerate_banner_assignments(
             ) {
                 continue;
             }
+            if card_id.as_str() == CARD_BANNER_OF_COMMAND
+                && !crate::commerce::can_assign_banner_of_command_to_unit(
+                    player,
+                    &unit.instance_id,
+                )
+            {
+                continue;
+            }
             let already_attached = player
                 .attached_banners
                 .iter()
@@ -341,6 +351,14 @@ pub(super) fn enumerate_banner_assignments(
                 .attached_banners
                 .iter()
                 .any(|b| b.unit_instance_id == unit.instance_id);
+            if replaces_existing
+                && !crate::commerce::banner_replacement_keeps_command_limit(
+                    player,
+                    &unit.instance_id,
+                )
+            {
+                continue;
+            }
             if !already_attached && (replaces_existing || !banners_full) {
                 actions.push(LegalAction::AssignBanner {
                     hand_index,

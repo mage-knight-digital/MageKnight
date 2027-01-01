@@ -1236,6 +1236,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
     let mut rush_of_adrenaline_count = 0usize;
     let mut influence_to_block_count = 0usize;
     let mut sideways_value_count = 0usize;
+    let mut savage_harvesting_count = 0usize;
     let mut encoded = Vec::with_capacity(modifiers.len());
 
     for modifier in modifiers {
@@ -1264,6 +1265,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
             ModifierEffect::RushOfAdrenalineActive { .. } => rush_of_adrenaline_count += 1,
             ModifierEffect::InfluenceToBlockConversion { .. } => influence_to_block_count += 1,
             ModifierEffect::SidewaysValue { .. } => sideways_value_count += 1,
+            ModifierEffect::SavageHarvesting { .. } => savage_harvesting_count += 1,
             ModifierEffect::SingleCardElement { .. }
             | ModifierEffect::SingleCardRanged
             | ModifierEffect::PhysicalAttackSourceBonus { .. }
@@ -1301,6 +1303,7 @@ fn encode_modifiers(enc: &mut KeyEncoder, modifiers: &[ActiveModifier]) {
         && rush_of_adrenaline_count <= 1
         && influence_to_block_count <= 1
         && sideways_value_count <= 1
+        && savage_harvesting_count <= 1
     {
         encoded.sort_unstable();
     }
@@ -1603,6 +1606,7 @@ fn encode_player_state(
         units_healed_this_turn,
         units_attacked_or_blocked_this_turn,
         units_recruited_this_interaction,
+        units_recruited_this_turn,
         spell_colors_cast_this_turn,
         spells_cast_by_color_this_turn,
         meditation_hand_limit_bonus,
@@ -1915,6 +1919,8 @@ fn encode_player_state(
     });
     let sorted_units_recruited = sorted_clone(units_recruited_this_interaction);
     enc.write_slice(&sorted_units_recruited, |e, id| e.write_str(id.as_str()));
+    let sorted_units_recruited_turn = sorted_clone(units_recruited_this_turn);
+    enc.write_slice(&sorted_units_recruited_turn, |e, id| e.write_str(id.as_str()));
     let sorted_spell_colors = sorted_unstable_copy(spell_colors_cast_this_turn);
     enc.write_slice(&sorted_spell_colors, |e, c| e.write_mana_color(*c));
     enc.write_usize(spells_cast_by_color_this_turn.len());
@@ -1967,6 +1973,7 @@ fn encode_player_state(
         EndTurnStage::LevelUpRewards => 5,
         EndTurnStage::AfterLongNight => 6,
         EndTurnStage::IncantationCrystalRolls => 7,
+        EndTurnStage::CombatRewards => 8,
     });
 
     if scheduled_card_effects.is_empty() {
@@ -2054,7 +2061,8 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
         declared_attack_type,
         has_paralyze_damage_to_hero,
         wounds_to_hand_by_player,
-        ranged_siege_defeats,
+        non_enemy_wounds_to_hand_pre_attack,
+        phase_defeats,
         city_color,
         secondary_city_color,
         defeat_order: _,
@@ -2179,7 +2187,11 @@ fn encode_combat_state(enc: &mut KeyEncoder, combat_state: &CombatState, mode: K
         enc.write_str(player_id.as_str());
         enc.write_u32(*count);
     }
-    enc.write_u32(*ranged_siege_defeats);
+    enc.write_usize(non_enemy_wounds_to_hand_pre_attack.len());
+    for player_id in non_enemy_wounds_to_hand_pre_attack {
+        enc.write_str(player_id.as_str());
+    }
+    enc.write_u32(*phase_defeats);
     enc.write_usize(faction_leader_attacked_in_phase.len());
     for (instance_id, player_id) in faction_leader_attacked_in_phase {
         enc.write_str(instance_id.as_str());
@@ -4007,5 +4019,21 @@ mod tests {
             turn_transposition_key(&triple_cfg),
             "standalone TurnTranspositionKey must distinguish different ScenarioConfig values"
         );
+    }
+
+    #[test]
+    fn state_key_distinguishes_combat_rewards_stage() {
+        let mut prepare = setup_turn_state(98);
+        prepare.players[0].end_turn_step = EndTurnStage::PrepareLevelUps;
+        let mut combat_rewards = prepare.clone();
+        combat_rewards.players[0].end_turn_step = EndTurnStage::CombatRewards;
+        let mut level_up = prepare.clone();
+        level_up.players[0].end_turn_step = EndTurnStage::LevelUpRewards;
+
+        let k_prepare = turn_transposition_key(&prepare);
+        let k_combat_rewards = turn_transposition_key(&combat_rewards);
+        let k_level_up = turn_transposition_key(&level_up);
+        assert_ne!(k_prepare, k_combat_rewards);
+        assert_ne!(k_combat_rewards, k_level_up);
     }
 }

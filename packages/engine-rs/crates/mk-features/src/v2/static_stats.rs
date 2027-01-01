@@ -72,8 +72,14 @@ fn write_card_type(dst: &mut [f32], card_type: DeedCardType) {
     }
 }
 
-fn write_card_color(dst: &mut [f32], color: CardColor) {
+fn write_card_color(dst: &mut [f32], color: CardColor, powered_by: PoweredBy) {
     debug_assert!(dst.len() >= 6);
+    let set_basic = |dst: &mut [f32], c: BasicManaColor| match c {
+        BasicManaColor::Red => dst[0] = 1.0,
+        BasicManaColor::Blue => dst[1] = 1.0,
+        BasicManaColor::Green => dst[2] = 1.0,
+        BasicManaColor::White => dst[3] = 1.0,
+    };
     match color {
         CardColor::Red => dst[0] = 1.0,
         CardColor::Blue => dst[1] = 1.0,
@@ -81,6 +87,11 @@ fn write_card_color(dst: &mut [f32], color: CardColor) {
         CardColor::White => dst[3] = 1.0,
         CardColor::Wound => dst[4] = 1.0,
         CardColor::Colorless => dst[5] = 1.0,
+    }
+    // Multi-hot encoding for UE dual-color AAs preserves the 6-float slice and RL checkpoint compatibility.
+    if let PoweredBy::Either(c1, c2) = powered_by {
+        set_basic(dst, c1);
+        set_basic(dst, c2);
     }
 }
 
@@ -126,7 +137,7 @@ pub(crate) fn write_card_zone_stats(dst: &mut [f32], card_id: &str) {
         return;
     };
     write_card_type(&mut dst[0..5], def.card_type);
-    write_card_color(&mut dst[5..11], def.color);
+    write_card_color(&mut dst[5..11], def.color, def.powered_by);
     write_powered_by(&mut dst[11..17], def.powered_by);
     dst[17] = scale(def.sideways_value as f32, 5.0);
     dst[18] = f32::from(def.destroy_on_powered);
@@ -143,7 +154,7 @@ pub(crate) fn write_card_compact_stats(dst: &mut [f32], card_id: &str) {
         return;
     };
     write_card_type(&mut dst[0..5], def.card_type);
-    write_card_color(&mut dst[5..11], def.color);
+    write_card_color(&mut dst[5..11], def.color, def.powered_by);
     write_powered_by(&mut dst[11..17], def.powered_by);
     dst[17] = scale(def.sideways_value as f32, 5.0);
     dst[18] = f32::from(def.destroy_on_powered);
@@ -159,7 +170,7 @@ pub(crate) fn write_offer_card_static_stats(dst: &mut [f32], card_id: &str) {
     let Some(def) = get_card(card_id) else {
         return;
     };
-    write_card_color(&mut dst[0..6], def.color);
+    write_card_color(&mut dst[0..6], def.color, def.powered_by);
     write_powered_by(&mut dst[6..12], def.powered_by);
     dst[12] = f32::from(def.destroy_on_powered);
     write_card_categories(&mut dst[13..19], def.basic_categories);
@@ -283,5 +294,25 @@ pub(crate) fn write_skill_static_stats(dst: &mut [f32], skill_id: &str) {
     dst[12] = f32::from(def.effect.is_some());
     if let Some(ref eff) = def.effect {
         write_headline(&mut dst[13..27], &extract_headline_values(eff));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mk_data::cards::ARTIFACT_IDS;
+
+    #[test]
+    fn artifact_sideways_slot_matches_rulebook_value_1() {
+        let expected = scale(1.0, 5.0);
+        for &id in ARTIFACT_IDS {
+            let mut full = [0.0f32; CARD_FULL_STATIC_DIM];
+            write_card_zone_stats(&mut full, id);
+            assert_eq!(full[17], expected, "zone static sideways slot != 1/5 for {id}");
+
+            let mut compact = [0.0f32; CARD_COMPACT_STATIC_DIM];
+            write_card_compact_stats(&mut compact, id);
+            assert_eq!(compact[17], expected, "compact static sideways slot != 1/5 for {id}");
+        }
     }
 }

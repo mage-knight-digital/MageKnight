@@ -3,10 +3,11 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{
-    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BURNING_SHIELD, CARD_CHARM, CARD_CHILL,
-    CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_CURE, CARD_DEMOLISH,
-    CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_MAGIC_TALENT, CARD_MANA_BOLT,
-    CARD_MARCH, CARD_MIST_FORM, CARD_RAGE, CARD_RUBY_RING, CARD_SHIELD_BASH,
+    CARD_BANNER_OF_FEAR, CARD_BANNER_OF_FORTITUDE, CARD_BANNER_OF_PROTECTION, CARD_BURNING_SHIELD,
+    CARD_CHARM, CARD_CHILL, CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_COUNTERATTACK, CARD_CURE,
+    CARD_DEMOLISH, CARD_DETERMINATION, CARD_EXPOSE, CARD_FIREBALL, CARD_FLAME_WALL,
+    CARD_MAGIC_TALENT,
+    CARD_MANA_BOLT, CARD_MARCH, CARD_MIST_FORM, CARD_RAGE, CARD_RUBY_RING, CARD_SHIELD_BASH,
     CARD_TOME_OF_ALL_SPELLS, CARD_TOVAK_COLD_TOUGHNESS, CARD_TREMOR, CARD_WHIRLWIND,
     CARD_WINGS_OF_WIND,
 };
@@ -627,6 +628,96 @@ fn prevent_attack_illusionists_wings_banner_fear_and_possess_enemy() {
 }
 
 #[test]
+fn banner_of_fear_powered_and_basic_reuse_in_pvp() {
+    // 1. Powered: NOT enumerated in PvP Attack sub-phase; IS enumerated in PvP Block.
+    //    With 2 contributing opponent units: skip 1 then Done leaves the 2nd attacking;
+    //    skipping both costs 0 move and ends cleanly with no stray choice.
+    let setup_two_units = || {
+        let (mut s, mut u) = setup_pvp(12, (Hero::Goldyx, Hero::Tovak), PvpDefenderAttendance::Full, false);
+        pass_to_melee(&mut s, &mut u);
+        give_unit(&mut s, 0, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+        give_unit(&mut s, 0, U_B, UNIT_PEASANTS, UnitState::Ready, false);
+        s.players[1].hand.push(CardId::from(CARD_BANNER_OF_FEAR));
+        s.players[1].move_points = 0;
+        (s, u)
+    };
+
+    let (mut s_attack, u_attack) = setup_two_units();
+    // Attacker (P0) is in Attack sub-phase — give P0 Banner of Fear and assert pruned.
+    s_attack.players[0].hand.push(CardId::from(CARD_BANNER_OF_FEAR));
+    assert!(
+        !legal_actions(&s_attack, 0, &u_attack).iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_BANNER_OF_FEAR
+        )),
+        "Banner of Fear powered must not be enumerated in PvP Attack sub-phase"
+    );
+
+    // Branch A: skip 1 then Done.
+    let (mut s_done, mut u_done) = setup_two_units();
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_done, &mut u_done, 0, LegalAction::ResolveAttack);
+    play_card_powered(&mut s_done, &mut u_done, 1, CARD_BANNER_OF_FEAR);
+    apply(&mut s_done, &mut u_done, 1, LegalAction::ResolveChoice { choice_index: 0 }); // skip U_A (0 move)
+    apply(&mut s_done, &mut u_done, 1, LegalAction::ResolveChoice { choice_index: 0 }); // Done
+    assert!(s_done.players[1].pending.active.is_none());
+    assert_eq!(s_done.players[1].move_points, 0);
+    assert_eq!(s_done.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 2);
+
+    // Branch B: skip both (0 move cost, ends cleanly with no stray choice).
+    let (mut s_both, mut u_both) = setup_two_units();
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_both, &mut u_both, 0, LegalAction::ResolveAttack);
+    play_card_powered(&mut s_both, &mut u_both, 1, CARD_BANNER_OF_FEAR);
+    apply(&mut s_both, &mut u_both, 1, LegalAction::ResolveChoice { choice_index: 0 }); // skip U_A
+    apply(&mut s_both, &mut u_both, 1, LegalAction::ResolveChoice { choice_index: 1 }); // skip U_B (index 0 is Done)
+    assert!(s_both.players[1].pending.active.is_none());
+    assert_eq!(s_both.players[1].move_points, 0);
+    assert_eq!(s_both.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
+
+    // 2. Basic in PvP Block: leaves is_used_this_round == false and is reusable in the same round after readying.
+    let (mut s_basic, mut u_basic) = setup_two_units();
+    give_unit(&mut s_basic, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    s_basic.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: UnitInstanceId::from(U_A),
+        is_used_this_round: false,
+    });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_A), ability_index: 0 });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ActivateUnit { unit_instance_id: UnitInstanceId::from(U_B), ability_index: 0 });
+    apply(&mut s_basic, &mut u_basic, 0, LegalAction::ResolveAttack);
+    let fame_before = s_basic.players[1].fame;
+    apply(
+        &mut s_basic,
+        &mut u_basic,
+        1,
+        LegalAction::UseBannerFear {
+            unit_instance_id: UnitInstanceId::from(U_A),
+            enemy_instance_id: CombatInstanceId::from(U_A),
+            attack_index: 0,
+        },
+    );
+    assert!(!s_basic.players[1].attached_banners[0].is_used_this_round);
+    assert_eq!(s_basic.players[1].units[0].state, UnitState::Spent);
+    assert_eq!(s_basic.players[1].fame, fame_before + 1);
+
+    // Ready unit again in same round and cancel second contributing opponent unit.
+    s_basic.players[1].units[0].state = UnitState::Ready;
+    let second_fear = LegalAction::UseBannerFear {
+        unit_instance_id: UnitInstanceId::from(U_A),
+        enemy_instance_id: CombatInstanceId::from(U_B),
+        attack_index: 0,
+    };
+    assert!(legal_actions(&s_basic, 1, &u_basic).contains(&second_fear));
+    apply(&mut s_basic, &mut u_basic, 1, second_fear);
+    assert!(!s_basic.players[1].attached_banners[0].is_used_this_round);
+    assert_eq!(s_basic.players[1].fame, fame_before + 2);
+    assert_eq!(s_basic.pvp_combat.as_ref().unwrap().pending_attack.as_ref().unwrap().total_attack, 0);
+}
+
+#[test]
 fn mixed_element_attack_reduction_deducts_targeted_unit_element_only() {
     let (mut state, mut undo) = setup_pvp(11, (Hero::Tovak, Hero::Krang), PvpDefenderAttendance::Full, false);
     pass_to_melee(&mut state, &mut undo);
@@ -1121,6 +1212,65 @@ fn per_enemy_union_count_modifier_persistence_and_phase_skip() {
     assert!(state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_TEST_COMBAT), "Combat mod persists into Melee");
     finish_pvp_combat(&mut state);
     assert!(!state.active_modifiers.iter().any(|m| m.id.as_str() == MOD_TEST_COMBAT), "Combat mod expires after PvP");
+}
+
+#[test]
+fn flame_wave_scales_per_enemy_in_pvp() {
+    let (mut state, mut undo) =
+        setup_pvp(41, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    // Opponent Hero + 2 ready unwounded units -> N = 3 -> 11 Fire Attack / 13 Fire Block.
+    give_unit(&mut state, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    give_unit(&mut state, 1, U_B, UNIT_FIRE_MAGES, UnitState::Ready, false);
+    state.players[0].position = state.players[1].position;
+    state.time_of_day = TimeOfDay::Night;
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_FLAME_WALL)];
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].pure_mana.push(mk_types::state::ManaToken {
+        color: ManaColor::Black,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.pvp_combat.as_mut().unwrap().phase = PvpCombatPhase::Melee;
+    state.pvp_combat.as_mut().unwrap().sub_phase = PvpSubPhase::Attack;
+    state.pvp_combat.as_mut().unwrap().current_attacker_id = Some(PlayerId::from(P0));
+    assert_eq!(pvp_enemy_count(&state, 0), 3);
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FLAME_WALL),
+            mana_color: Some(BasicManaColor::Red),
+        },
+    );
+    match state.players[0].pending.active.as_ref() {
+        Some(mk_types::pending::ActivePending::Choice(choice)) => {
+            assert!(matches!(
+                choice.options.as_slice(),
+                [
+                    CardEffect::GainAttack {
+                        amount: 11,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    },
+                    CardEffect::GainBlock {
+                        amount: 13,
+                        element: Element::Fire,
+                    },
+                ]
+            ));
+        }
+        other => panic!("Expected scaled Flame Wave choice in PvP, got {other:?}"),
+    }
+    apply(&mut state, &mut undo, 0, LegalAction::ResolveChoice { choice_index: 0 });
+    assert_eq!(state.players[0].combat_accumulator.attack.normal_elements.fire, 11);
 }
 
 // =============================================================================
@@ -1803,6 +1953,98 @@ fn banner_fear_wounded_ready_unit_rejected_in_pvp() {
             .unwrap()
             .total_attack,
         attack_before
+    );
+}
+
+#[test]
+fn banner_of_protection_pvp_parity() {
+    use mk_engine::client_state::to_client_state;
+    use mk_types::enums::ResistanceElement;
+
+    let (mut state, mut undo) =
+        setup_pvp(7, (Hero::Tovak, Hero::Arythea), PvpDefenderAttendance::Full, false);
+    pass_to_melee(&mut state, &mut undo);
+    give_unit(&mut state, 1, U_A, UNIT_PEASANTS, UnitState::Ready, false);
+    state.players[1].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_PROTECTION),
+        unit_instance_id: UnitInstanceId::from(U_A),
+        is_used_this_round: false,
+    });
+
+    // Client PvP projection reflects Armor 3 + 1 = 4 and [Fire, Ice] resistances.
+    let view = to_client_state(&state, &PlayerId::from(P0));
+    let stats = view
+        .pvp_combat
+        .as_ref()
+        .unwrap()
+        .unit_stats
+        .get(&UnitInstanceId::from(U_A))
+        .unwrap();
+    assert_eq!(stats.effective_armor, 4);
+    assert_eq!(
+        stats.effective_resistances,
+        vec![ResistanceElement::Fire, ResistanceElement::Ice]
+    );
+
+    // Damage cost doubles for Fire, Ice, and ColdFire (4 * 2 = 8), not Physical (4).
+    let fire = ElementalValues { fire: 1, ..Default::default() };
+    let ice = ElementalValues { ice: 1, ..Default::default() };
+    let cold_fire = ElementalValues { cold_fire: 1, ..Default::default() };
+    let physical = ElementalValues { physical: 1, ..Default::default() };
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &fire), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &ice), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &cold_fire), Some(8));
+    assert_eq!(pvp_unit_effective_damage_cost(&state, 1, 0, &physical), Some(4));
+
+    // Red Demolish (blocked by Fire resistance) must not reduce armor.
+    give_mana(&mut state, 0, ManaColor::Red);
+    play_card_basic(&mut state, &mut undo, 0, CARD_DEMOLISH);
+    assert_eq!(pvp_effective_unit_armor(&state, 1, 0), Some(4));
+
+    // Blue card armor modifier (blocked by Ice resistance) must not reduce armor.
+    let p0_id = state.players[0].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_TEST_COMBAT),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_CHILL),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Combat,
+        scope: ModifierScope::AllEnemies,
+        effect: ModifierEffect::EnemyStat {
+            stat: ModEnemyStat::Armor,
+            amount: -1,
+            minimum: 1,
+            attack_index: None,
+            per_resistance: false,
+            fortified_amount: None,
+            exclude_resistance: None,
+        },
+        created_at_round: 1,
+        created_by_player_id: p0_id,
+    });
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(4),
+        "Blue card modifier must be blocked by Banner of Protection's Ice resistance"
+    );
+
+    // White Expose strips resistances -> both Red Demolish (-1) and Blue Chill (-1) unlock (4 -> 2).
+    give_mana(&mut state, 0, ManaColor::White);
+    play_card_basic(&mut state, &mut undo, 0, CARD_EXPOSE);
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(2),
+        "Stripping resistances via Expose must unlock Red and Blue armor modifiers"
+    );
+
+    // Removing the banner attachment (as in PvP artifact theft) immediately drops armor bonus
+    // (3 base - 1 Demolish - 1 Chill = 1).
+    state.players[1].attached_banners.clear();
+    assert_eq!(
+        pvp_effective_unit_armor(&state, 1, 0),
+        Some(1),
+        "Detaching Banner of Protection must drop armor by 1 (3 base - 1 Demolish - 1 Chill = 1)"
     );
 }
 

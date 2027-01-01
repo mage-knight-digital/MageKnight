@@ -841,6 +841,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::AbandonMazeEntry => "AbandonMazeEntry".to_string(),
         LegalAction::InteractSite { .. } => "InteractSite".to_string(),
         LegalAction::HealUnitAtSite { .. } => "HealUnitAtSite".to_string(),
+        LegalAction::SpendHealingOnHero => "SpendHealingOnHero".to_string(),
         LegalAction::SpendHealingOnUnit { .. } => "SpendHealingOnUnit".to_string(),
         LegalAction::PlunderSite => "PlunderSite".to_string(),
         LegalAction::SkipFreeExplore => "SkipFreeExplore".to_string(),
@@ -875,6 +876,7 @@ fn action_type_label(action: &LegalAction) -> String {
         LegalAction::BuyArtifact => "BuyArtifact".to_string(),
         LegalAction::BuyCityAdvancedAction { .. } => "BuyCityAdvancedAction".to_string(),
         LegalAction::BuyCityAdvancedActionFromDeck => "BuyCityAdvancedActionFromDeck".to_string(),
+        LegalAction::BuyLearningAdvancedAction { .. } => "BuyLearningAdvancedAction".to_string(),
         LegalAction::AddEliteToOffer => "AddEliteToOffer".to_string(),
         LegalAction::AddRegularUnitToOffer => "AddRegularUnitToOffer".to_string(),
         LegalAction::PursueStragglers { .. } => "PursueStragglers".to_string(),
@@ -1066,7 +1068,7 @@ fn action_detail(action: &LegalAction) -> Option<String> {
             CardEndTurnDecision::Accept => "place on deck".to_string(),
             CardEndTurnDecision::Skip => "skip".to_string(),
             CardEndTurnDecision::SelectDiscard { discard_index } => {
-                format!("reclaim discard card {discard_index:?}")
+                format!("discard hand card {discard_index:?} to reclaim Crystal Joy")
             }
         }),
         LegalAction::ResolveCrystalRollColor { color } => Some(format!("{color:?}")),

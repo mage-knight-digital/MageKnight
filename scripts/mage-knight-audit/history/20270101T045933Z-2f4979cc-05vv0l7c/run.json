@@ -1,0 +1,27 @@
+{
+  "commit": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270101T045933Z",
+  "tests": {
+    "experiment::reverse_sideways_pair_preserves_move_and_hand": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "670d20fbdeebcf575da036050c6a0802e6223f8adfdba2ccef9efa69eab2d0fb",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "passing": 1
+  },
+  "exit": 0
+}

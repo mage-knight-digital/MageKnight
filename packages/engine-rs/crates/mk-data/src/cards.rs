@@ -1,15 +1,14 @@
 //! Card definitions — basic action cards and advanced action cards with their effects.
 //!
 //! Each card has a basic effect (free play) and powered effect (costs 1 mana).
-//! All basic action cards have sideways_value = 1.
-//! All advanced action cards have sideways_value = 1.
+//! All non-Wound cards (basic actions, advanced actions, spells, artifacts) have sideways_value = 1.
 
 use mk_types::effect::{
-    CardDeckPosition, CardEffect, CardEndTurnEffect, EffectCondition, EffectType, ScalingFactor,
+    CardDeckPosition, CardEffect, CardEndTurnEffect, EffectCondition, ScalingFactor,
 };
 use mk_types::enums::{
     BasicManaColor, CardColor, CombatType, DeedCardType, DiscardForBonusFilter, Element,
-    EnemyAbilityType, ManaColor, ResistanceElement, Terrain,
+    EnemyAbilityType, HandCardDestination, ManaColor, ResistanceElement, Terrain,
 };
 
 use mk_types::pending::{EffectMode, SelectEnemyTemplate};
@@ -169,13 +168,67 @@ pub fn get_card(id: &str) -> Option<CardDefinition> {
         .or_else(|| get_artifact_card(id))
 }
 
-/// Get the basic mana color of an action card (basic or advanced, NOT spells).
+/// Get the primary basic mana color of an action card (basic or advanced, NOT spells).
 /// Returns `None` for wounds, spells, or unknown cards.
+///
+/// For the 4 Ultimate Edition dual-color Advanced Actions (`PoweredBy::Either`), this returns
+/// only the primary `CardDefinition.color`. Prefer [`action_card_colors`] or [`card_has_color`]
+/// for matching logic so both printed colors are respected.
 pub fn get_card_color(id: &str) -> Option<BasicManaColor> {
     get_basic_action_card(id)
         .or_else(|| get_hero_card(id))
         .or_else(|| get_advanced_action_card(id))
         .and_then(|c| c.color.to_basic_mana_color())
+}
+
+fn push_unique_basic_color(
+    colors: &mut arrayvec::ArrayVec<BasicManaColor, 2>,
+    color: BasicManaColor,
+) {
+    if !colors.contains(&color) {
+        let _ = colors.try_push(color);
+    }
+}
+
+fn definition_colors(def: &CardDefinition) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    let mut colors = arrayvec::ArrayVec::new();
+    if matches!(
+        def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction | DeedCardType::Spell
+    ) {
+        if let Some(primary) = def.color.to_basic_mana_color() {
+            push_unique_basic_color(&mut colors, primary);
+        }
+        if let PoweredBy::Either(c1, c2) = def.powered_by {
+            push_unique_basic_color(&mut colors, c1);
+            push_unique_basic_color(&mut colors, c2);
+        }
+    }
+    colors
+}
+
+/// All basic mana colors of an action or spell card (primary color first).
+///
+/// Returns 0 colors for wounds, artifacts (including colored Rings), and unknown IDs;
+/// 1 color for single-color cards; and 2 colors for the 4 Ultimate Edition dual-color AAs.
+pub fn card_colors(id: &str) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    get_card(id).map_or_else(arrayvec::ArrayVec::new, |def| definition_colors(&def))
+}
+
+/// All basic mana colors of a Basic or Advanced Action card (including hero-specific actions).
+///
+/// Returns empty for wounds, spells, artifacts, and unknown IDs.
+pub fn action_card_colors(id: &str) -> arrayvec::ArrayVec<BasicManaColor, 2> {
+    get_basic_action_card(id)
+        .or_else(|| get_hero_card(id))
+        .or_else(|| get_advanced_action_card(id))
+        .map_or_else(arrayvec::ArrayVec::new, |def| definition_colors(&def))
+}
+
+/// Whether `id` is an action or spell card that counts as `color` (including either printed
+/// color of the 4 Ultimate Edition dual-color Advanced Actions).
+pub fn card_has_color(id: &str, color: BasicManaColor) -> bool {
+    card_colors(id).contains(&color)
 }
 
 /// Get the basic mana color of a spell card.
@@ -228,9 +281,9 @@ pub fn action_cards_match_for_upgrade(new_aa_id: &str, old_card_id: &str) -> boo
     {
         return false;
     }
-    let same_color =
-        get_card_color(new_aa_id).is_some() && get_card_color(new_aa_id) == get_card_color(old_card_id);
-    if same_color {
+    let new_colors = action_card_colors(new_aa_id);
+    let old_colors = action_card_colors(old_card_id);
+    if new_colors.iter().any(|color| old_colors.contains(color)) {
         return true;
     }
     (action_card_category_mask(new_aa_id) & action_card_category_mask(old_card_id)) != 0
@@ -704,7 +757,7 @@ fn tovak_cold_toughness() -> CardDefinition {
                 CardEffect::GainAttack {
                     amount: 2,
                     combat_type: CombatType::Melee,
-                    element: Element::Ice,
+                    element: Element::Physical,
                 },
                 CardEffect::GainBlock {
                     amount: 3,
@@ -789,11 +842,29 @@ fn norowas_noble_manners() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::GainInfluence { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainInfluence { amount: 2 },
+                CardEffect::Conditional {
+                    condition: EffectCondition::InInteraction,
+                    then_effect: Box::new(CardEffect::GainFame { amount: 1 }),
+                    else_effect: None,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainInfluence { amount: 4 },
-                CardEffect::ChangeReputation { amount: 1 },
+                CardEffect::Conditional {
+                    condition: EffectCondition::InInteraction,
+                    then_effect: Box::new(CardEffect::Compound {
+                        effects: vec![
+                            CardEffect::GainFame { amount: 1 },
+                            CardEffect::ChangeReputation { amount: 1 },
+                        ],
+                    }),
+                    else_effect: None,
+                },
             ],
         },
         sideways_value: 1,
@@ -810,17 +881,39 @@ fn wolfhawk_swift_reflexes() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::GainAttack {
+                    amount: 1,
+                    combat_type: CombatType::Ranged,
+                    element: Element::Physical,
+                },
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        attack_change: -1,
+                        attack_minimum: 0,
+                        single_attack_only: true,
+                        ..SelectEnemyTemplate::new()
+                    },
+                },
+            ],
+        },
         powered_effect: CardEffect::Choice {
             options: vec![
+                CardEffect::GainMove { amount: 4 },
                 CardEffect::GainAttack {
                     amount: 3,
                     combat_type: CombatType::Ranged,
                     element: Element::Physical,
                 },
-                CardEffect::GainBlock {
-                    amount: 3,
-                    element: Element::Physical,
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        attack_change: -2,
+                        attack_minimum: 0,
+                        single_attack_only: true,
+                        ..SelectEnemyTemplate::new()
+                    },
                 },
             ],
         },
@@ -838,11 +931,30 @@ fn wolfhawk_tirelessness() -> CardDefinition {
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Blue),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::MovementCardBonus {
+                        amount: 1,
+                        remaining: Some(1),
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 4 },
-                CardEffect::DrawCards { count: 1 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::MovementCardBonus {
+                        amount: 1,
+                        remaining: None,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
             ],
         },
         sideways_value: 1,
@@ -859,11 +971,24 @@ fn krang_savage_harvesting() -> CardDefinition {
         color: CardColor::Green,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Green),
-        basic_effect: CardEffect::GainMove { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainMove { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::SavageHarvesting { remaining: Some(1) },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::GainMove { amount: 4 },
-                CardEffect::ChangeReputation { amount: -1 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::SavageHarvesting { remaining: None },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
             ],
         },
         sideways_value: 1,
@@ -880,17 +1005,33 @@ fn krang_ruthless_coercion() -> CardDefinition {
         color: CardColor::Red,
         card_type: DeedCardType::BasicAction,
         powered_by: PoweredBy::Single(BasicManaColor::Red),
-        basic_effect: CardEffect::GainInfluence { amount: 2 },
+        basic_effect: CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainInfluence { amount: 2 },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RecruitDiscount {
+                        discount: 2,
+                        reputation_change: -1,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+            ],
+        },
         powered_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::GainInfluence { amount: 7 },
-                CardEffect::ChangeReputation { amount: -2 },
+                CardEffect::GainInfluence { amount: 6 },
+                CardEffect::ChangeReputation { amount: -1 },
+                CardEffect::ReadyUnitsForInfluence {
+                    max_level: 2,
+                    cost_per_level: 2,
+                },
             ],
         },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Influence],
-        powered_categories: &[CardCategory::Influence, CardCategory::Healing],
+        powered_categories: &[CardCategory::Influence],
     }
 }
 
@@ -949,7 +1090,7 @@ fn braevalar_one_with_the_land() -> CardDefinition {
             options: vec![
                 CardEffect::GainMove { amount: 4 },
                 CardEffect::GainHealing { amount: 2 },
-                CardEffect::Other { effect_type: EffectType::TerrainBasedBlock },
+                CardEffect::TerrainBasedBlock { bonus: 0 },
             ],
         },
         sideways_value: 1,
@@ -1041,7 +1182,7 @@ fn goldyx_crystal_joy() -> CardDefinition {
         name: "Crystal Joy",
         color: CardColor::Blue,
         card_type: DeedCardType::BasicAction,
-        powered_by: PoweredBy::AnyBasic,
+        powered_by: PoweredBy::Single(BasicManaColor::Blue),
         basic_effect: CardEffect::Compound {
             effects: vec![
                 CardEffect::ConvertManaToCrystal,
@@ -2567,7 +2708,7 @@ fn decompose() -> CardDefinition {
     }
 }
 
-/// Ritual Attack: discard action card → color-based attack.
+/// Ritual Attack: throw away another action card → color-based attack.
 /// Basic: Red→Attack 5, Blue→Ice 3, White→Ranged 3, Green→Siege 2.
 /// Powered: Red→Fire 6, Blue→ColdFire 4, White→Ranged Fire 4, Green→Siege Fire 3.
 fn ritual_attack() -> CardDefinition {
@@ -2612,6 +2753,7 @@ fn ritual_attack() -> CardDefinition {
                     },
                 ),
             ],
+            destination: HandCardDestination::Removed,
         },
         powered_effect: CardEffect::DiscardForAttack {
             attacks_by_color: vec![
@@ -2648,6 +2790,7 @@ fn ritual_attack() -> CardDefinition {
                     },
                 ),
             ],
+            destination: HandCardDestination::Removed,
         },
         sideways_value: 1,
         destroy_on_powered: false,
@@ -2827,8 +2970,8 @@ fn training() -> CardDefinition {
     }
 }
 
-/// Power of Crystals: Basic: spend crystal → gain 3 of that effect.
-/// Powered: spend crystal → gain 5 of that effect.
+/// Power of Crystals: Basic: gain a crystal of a color you do not have yet.
+/// Powered: outside combat, choose Move 4, Heal 2, or Draw 2; then for each complete set of all 4 crystal colors in Inventory, independently choose Move 2, Heal 1, or Draw 1.
 fn power_of_crystals() -> CardDefinition {
     CardDefinition {
         id: CARD_POWER_OF_CRYSTALS,
@@ -2837,7 +2980,7 @@ fn power_of_crystals() -> CardDefinition {
         card_type: DeedCardType::AdvancedAction,
         powered_by: PoweredBy::Either(BasicManaColor::Green, BasicManaColor::Blue),
         basic_effect: CardEffect::PowerOfCrystalsBasic,
-        powered_effect: CardEffect::PowerOfCrystalsPowered,
+        powered_effect: CardEffect::PowerOfCrystalsPowered { move_boost: 0 },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Movement, CardCategory::Healing, CardCategory::Special],
@@ -2896,7 +3039,8 @@ fn peaceful_moment() -> CardDefinition {
     }
 }
 
-/// Dodge and Weave: Move 2 + block 2 / Move 4 + block 4, move usable in combat.
+/// Dodge and Weave (295/377): reduce one enemy attack by 2 (powered: one by 4 or two by 2);
+/// gain Attack 1 (powered: 2) in the Attack phase if no Wounds were added to hand in previous combat phases.
 fn dodge_and_weave() -> CardDefinition {
     CardDefinition {
         id: CARD_DODGE_AND_WEAVE,
@@ -2904,37 +3048,11 @@ fn dodge_and_weave() -> CardDefinition {
         color: CardColor::White,
         card_type: DeedCardType::AdvancedAction,
         powered_by: PoweredBy::Single(BasicManaColor::White),
-        basic_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 2 },
-                CardEffect::GainBlock {
-                    amount: 2,
-                    element: Element::Physical,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::MoveCardsInCombat,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
+        basic_effect: CardEffect::DodgeAndWeave {
+            mode: EffectMode::Basic,
         },
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainMove { amount: 4 },
-                CardEffect::GainBlock {
-                    amount: 4,
-                    element: Element::Physical,
-                },
-                CardEffect::ApplyModifier {
-                    effect: ModifierEffect::RuleOverride {
-                        rule: RuleOverride::MoveCardsInCombat,
-                    },
-                    duration: ModifierDuration::Turn,
-                    scope: ModifierScope::SelfScope,
-                },
-            ],
+        powered_effect: CardEffect::DodgeAndWeave {
+            mode: EffectMode::Powered,
         },
         sideways_value: 1,
         destroy_on_powered: false,
@@ -3084,7 +3202,8 @@ fn fireball() -> CardDefinition {
     }
 }
 
-/// Flame Wall: Choice(Fire Attack 5, Fire Block 7) / Choice(Fire Attack 7, Fire Block 9)
+/// Flame Wall: Choice(Fire Attack 5, Fire Block 7) /
+/// Scaling(PerEnemy, +2 each, Choice(Fire Attack 5, Fire Block 7))
 fn flame_wall() -> CardDefinition {
     CardDefinition {
         id: CARD_FLAME_WALL,
@@ -3105,18 +3224,23 @@ fn flame_wall() -> CardDefinition {
                 },
             ],
         },
-        powered_effect: CardEffect::Choice {
-            options: vec![
-                CardEffect::GainAttack {
-                    amount: 7,
-                    combat_type: CombatType::Melee,
-                    element: Element::Fire,
-                },
-                CardEffect::GainBlock {
-                    amount: 9,
-                    element: Element::Fire,
-                },
-            ],
+        powered_effect: CardEffect::Scaling {
+            factor: ScalingFactor::PerEnemy,
+            base_effect: Box::new(CardEffect::Choice {
+                options: vec![
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    },
+                    CardEffect::GainBlock {
+                        amount: 7,
+                        element: Element::Fire,
+                    },
+                ],
+            }),
+            bonus_per_count: Some(2),
+            maximum: None,
         },
         sideways_value: 1,
         destroy_on_powered: false,
@@ -3125,7 +3249,10 @@ fn flame_wall() -> CardDefinition {
     }
 }
 
-/// Mana Meltdown: Solo basic = skip, powered = crystal sacrifice for wounds.
+/// Mana Meltdown: Each other active player loses 1 random crystal (or takes a Wound if none);
+/// caster may gain 1 crystal lost this way.
+/// Powered (Mana Radiance): Choose a basic color; every active player (including caster)
+/// takes 1 Wound per crystal of that color they own, then caster gains 2 crystals of that color.
 fn mana_meltdown() -> CardDefinition {
     CardDefinition {
         id: CARD_MANA_MELTDOWN,
@@ -3443,6 +3570,13 @@ fn space_bending() -> CardDefinition {
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::RuleOverride {
+                        rule: RuleOverride::ExtendedExplore,
+                    },
+                    duration: ModifierDuration::Turn,
+                    scope: ModifierScope::SelfScope,
+                },
+                CardEffect::ApplyModifier {
+                    effect: ModifierEffect::RuleOverride {
                         rule: RuleOverride::IgnoreRampagingProvoke,
                     },
                     duration: ModifierDuration::Turn,
@@ -3532,7 +3666,8 @@ fn restoration() -> CardDefinition {
     }
 }
 
-/// Energy Flow: Ready a unit / Ready + heal a unit
+/// Energy Flow: Ready a unit; if you do, you may spend one unit (level <= II) per other active player.
+/// Powered (Energy Steal): Also heal that unit; rival unit limit is level <= III.
 fn energy_flow() -> CardDefinition {
     CardDefinition {
         id: CARD_ENERGY_FLOW,
@@ -4056,7 +4191,7 @@ fn ruby_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4084,7 +4219,7 @@ fn sapphire_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4112,7 +4247,7 @@ fn diamond_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4140,7 +4275,7 @@ fn emerald_ring() -> CardDefinition {
             duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Special],
         powered_categories: &[CardCategory::Special],
@@ -4168,7 +4303,7 @@ fn endless_bag_of_gold() -> CardDefinition {
                 CardEffect::GainFame { amount: 3 },
             ],
         },
-        sideways_value: 2,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Influence],
         powered_categories: &[CardCategory::Influence],
@@ -4222,12 +4357,7 @@ fn banner_of_fortitude() -> CardDefinition {
         card_type: DeedCardType::Artifact,
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::ReadyAllUnits,
-                CardEffect::HealAllUnits,
-            ],
-        },
+        powered_effect: CardEffect::HealAllUnits,
         sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Healing],
@@ -4244,7 +4374,7 @@ fn banner_of_protection() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
         powered_effect: CardEffect::ActivateBannerProtection,
-        sideways_value: 0,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -4259,13 +4389,8 @@ fn banner_of_fear() -> CardDefinition {
         card_type: DeedCardType::Artifact,
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Noop, // Assign to unit (passive bonus)
-        powered_effect: CardEffect::SelectCombatEnemy {
-            template: SelectEnemyTemplate {
-                skip_attack: true,
-                ..SelectEnemyTemplate::new()
-            },
-        },
-        sideways_value: 0,
+        powered_effect: CardEffect::BannerOfFearPowered,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -4304,7 +4429,7 @@ fn banner_of_glory() -> CardDefinition {
                 },
             ],
         },
-        sideways_value: 0,
+        sideways_value: 1,
         destroy_on_powered: true,
         basic_categories: &[CardCategory::Banner, CardCategory::Combat],
         powered_categories: &[CardCategory::Banner, CardCategory::Combat],
@@ -4322,21 +4447,10 @@ fn sword_of_justice() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::DiscardForAttack {
-                    attacks_by_color: vec![
-                        (BasicManaColor::Red, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Blue, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Green, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                        (BasicManaColor::White, CardEffect::GainAttack {
-                            amount: 3, combat_type: CombatType::Melee, element: Element::Physical,
-                        }),
-                    ],
+                CardEffect::DiscardCardsForAttack {
+                    attack_per_card: 3,
+                    combat_type: CombatType::Melee,
+                    element: Element::Physical,
                 },
                 CardEffect::FamePerEnemyDefeated {
                     amount: 1,
@@ -4348,12 +4462,12 @@ fn sword_of_justice() -> CardDefinition {
             effects: vec![
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::DoublePhysicalAttacks,
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::SelfScope,
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::RemovePhysicalResistance,
-                    duration: ModifierDuration::Combat,
+                    duration: ModifierDuration::Turn,
                     scope: ModifierScope::AllEnemies,
                 },
                 CardEffect::FamePerEnemyDefeated {
@@ -4386,21 +4500,26 @@ fn horn_of_wrath() -> CardDefinition {
                 CardEffect::RollDieForWound { die_count: 1 },
             ],
         },
-        powered_effect: CardEffect::Compound {
-            effects: vec![
-                CardEffect::GainAttack {
-                    amount: 5,
-                    combat_type: CombatType::Siege,
-                    element: Element::Physical,
-                },
-                CardEffect::ChooseBonusWithRisk {
-                    bonus_per_roll: 5,
-                    combat_type: CombatType::Siege,
-                    element: Element::Physical,
-                    accumulated: 0,
-                    rolled: false,
-                },
-            ],
+        powered_effect: CardEffect::Choice {
+            options: (0u32..=5)
+                .map(|extra| {
+                    let attack = CardEffect::GainAttack {
+                        amount: 5 + extra,
+                        combat_type: CombatType::Siege,
+                        element: Element::Physical,
+                    };
+                    if extra == 0 {
+                        attack
+                    } else {
+                        CardEffect::Compound {
+                            effects: vec![
+                                attack,
+                                CardEffect::RollDieForWound { die_count: extra },
+                            ],
+                        }
+                    }
+                })
+                .collect(),
         },
         sideways_value: 1,
         destroy_on_powered: true,
@@ -4418,21 +4537,10 @@ fn bow_of_starsdawn() -> CardDefinition {
         powered_by: PoweredBy::Free,
         basic_effect: CardEffect::Compound {
             effects: vec![
-                CardEffect::DiscardForAttack {
-                    attacks_by_color: vec![
-                        (BasicManaColor::Red, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Blue, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::Green, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                        (BasicManaColor::White, CardEffect::GainAttack {
-                            amount: 2, combat_type: CombatType::Ranged, element: Element::Physical,
-                        }),
-                    ],
+                CardEffect::DiscardCardsForAttack {
+                    attack_per_card: 2,
+                    combat_type: CombatType::Ranged,
+                    element: Element::Physical,
                 },
                 CardEffect::ApplyModifier {
                     effect: ModifierEffect::BowPhaseFameTracking {
@@ -4445,7 +4553,7 @@ fn bow_of_starsdawn() -> CardDefinition {
         },
         powered_effect: CardEffect::ApplyModifier {
             effect: ModifierEffect::BowAttackTransformation,
-            duration: ModifierDuration::Combat,
+            duration: ModifierDuration::Turn,
             scope: ModifierScope::SelfScope,
         },
         sideways_value: 1,
@@ -5102,6 +5210,66 @@ mod tests {
                 assert_eq!(*bonus_per_count, Some(3));
             }
             _ => panic!("Expected Scaling"),
+        }
+    }
+
+    #[test]
+    fn flame_wave_is_scaling_per_enemy_wrapping_choice() {
+        let card = get_card(CARD_FLAME_WALL).unwrap();
+        match &card.basic_effect {
+            CardEffect::Choice { options } => {
+                assert_eq!(options.len(), 2);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Melee,
+                        element: Element::Fire,
+                    }
+                ));
+                assert!(matches!(
+                    options[1],
+                    CardEffect::GainBlock {
+                        amount: 7,
+                        element: Element::Fire,
+                    }
+                ));
+            }
+            _ => panic!("Expected basic Flame Wall Choice"),
+        }
+        match &card.powered_effect {
+            CardEffect::Scaling {
+                factor,
+                base_effect,
+                bonus_per_count,
+                maximum,
+            } => {
+                assert!(matches!(factor, ScalingFactor::PerEnemy));
+                assert_eq!(*bonus_per_count, Some(2));
+                assert_eq!(*maximum, None);
+                match base_effect.as_ref() {
+                    CardEffect::Choice { options } => {
+                        assert_eq!(options.len(), 2);
+                        assert!(matches!(
+                            options[0],
+                            CardEffect::GainAttack {
+                                amount: 5,
+                                combat_type: CombatType::Melee,
+                                element: Element::Fire,
+                            }
+                        ));
+                        assert!(matches!(
+                            options[1],
+                            CardEffect::GainBlock {
+                                amount: 7,
+                                element: Element::Fire,
+                            }
+                        ));
+                    }
+                    _ => panic!("Expected Choice inside Scaling for Flame Wave"),
+                }
+            }
+            _ => panic!("Expected Scaling for powered Flame Wave"),
         }
     }
 
@@ -6023,7 +6191,11 @@ mod tests {
         let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         assert_eq!(card.color, CardColor::Red);
         match &card.basic_effect {
-            CardEffect::DiscardForAttack { attacks_by_color } => {
+            CardEffect::DiscardForAttack {
+                attacks_by_color,
+                destination,
+            } => {
+                assert_eq!(*destination, HandCardDestination::Removed);
                 assert_eq!(attacks_by_color.len(), 4);
                 // Red → Attack 5 Melee Physical
                 let (c, eff) = &attacks_by_color[0];
@@ -6042,7 +6214,11 @@ mod tests {
     fn ritual_attack_powered_has_fire_attacks() {
         let card = get_card(CARD_RITUAL_ATTACK).unwrap();
         match &card.powered_effect {
-            CardEffect::DiscardForAttack { attacks_by_color } => {
+            CardEffect::DiscardForAttack {
+                attacks_by_color,
+                destination,
+            } => {
+                assert_eq!(*destination, HandCardDestination::Removed);
                 assert_eq!(attacks_by_color.len(), 4);
                 // Red → Fire Attack 6
                 let (_, eff) = &attacks_by_color[0];
@@ -6110,7 +6286,7 @@ mod tests {
         assert_eq!(card.id, CARD_GOLDYX_CRYSTAL_JOY);
         assert_eq!(card.color, CardColor::Blue);
         assert_eq!(card.card_type, DeedCardType::BasicAction);
-        assert_eq!(card.powered_by, PoweredBy::AnyBasic);
+        assert_eq!(card.powered_by, PoweredBy::Single(BasicManaColor::Blue));
         assert_eq!(card.sideways_value, 1);
         assert!(matches!(
             card.basic_effect,
@@ -6247,6 +6423,18 @@ mod tests {
     }
 
     #[test]
+    fn all_artifacts_have_sideways_value_1() {
+        for id in ARTIFACT_IDS {
+            let card = get_card(id).unwrap();
+            assert_eq!(
+                card.sideways_value, 1,
+                "Artifact '{}' sideways_value != 1",
+                id
+            );
+        }
+    }
+
+    #[test]
     fn all_artifacts_have_correct_card_type() {
         for id in ARTIFACT_IDS {
             let card = get_artifact_card(id).unwrap();
@@ -6283,7 +6471,7 @@ mod tests {
         let card = get_artifact_card(CARD_RUBY_RING).unwrap();
         assert_eq!(card.color, CardColor::Red);
         assert_eq!(card.powered_by, PoweredBy::Free);
-        assert_eq!(card.sideways_value, 2);
+        assert_eq!(card.sideways_value, 1);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 3);
@@ -6326,10 +6514,10 @@ mod tests {
     }
 
     #[test]
-    fn rings_have_sideways_value_2() {
+    fn rings_have_sideways_value_1() {
         for id in &[CARD_RUBY_RING, CARD_SAPPHIRE_RING, CARD_DIAMOND_RING, CARD_EMERALD_RING] {
             let card = get_artifact_card(id).unwrap();
-            assert_eq!(card.sideways_value, 2, "Ring {} should have sideways_value 2", id);
+            assert_eq!(card.sideways_value, 1, "Ring {} should have sideways_value 1", id);
         }
     }
 
@@ -6337,7 +6525,7 @@ mod tests {
     fn endless_bag_of_gold_basic_influence_and_fame() {
         let card = get_artifact_card(CARD_ENDLESS_BAG_OF_GOLD).unwrap();
         assert_eq!(card.color, CardColor::Colorless);
-        assert_eq!(card.sideways_value, 2);
+        assert_eq!(card.sideways_value, 1);
         match &card.basic_effect {
             CardEffect::Compound { effects } => {
                 assert_eq!(effects.len(), 2);
@@ -6368,34 +6556,22 @@ mod tests {
     }
 
     #[test]
-    fn banner_of_fortitude_powered_readies_and_heals() {
+    fn banner_of_fortitude_powered_heals_all_units() {
         let card = get_artifact_card(CARD_BANNER_OF_FORTITUDE).unwrap();
-        match &card.powered_effect {
-            CardEffect::Compound { effects } => {
-                assert_eq!(effects.len(), 2);
-                assert!(matches!(effects[0], CardEffect::ReadyAllUnits));
-                assert!(matches!(effects[1], CardEffect::HealAllUnits));
-            }
-            _ => panic!("Expected Compound"),
-        }
+        assert!(matches!(card.powered_effect, CardEffect::HealAllUnits));
     }
 
     #[test]
     fn banner_of_protection_powered_activates() {
         let card = get_artifact_card(CARD_BANNER_OF_PROTECTION).unwrap();
         assert!(matches!(card.powered_effect, CardEffect::ActivateBannerProtection));
-        assert_eq!(card.sideways_value, 0);
+        assert_eq!(card.sideways_value, 1);
     }
 
     #[test]
     fn banner_of_fear_powered_skip_attack() {
         let card = get_artifact_card(CARD_BANNER_OF_FEAR).unwrap();
-        match &card.powered_effect {
-            CardEffect::SelectCombatEnemy { template } => {
-                assert!(template.skip_attack);
-            }
-            _ => panic!("Expected SelectCombatEnemy"),
-        }
+        assert!(matches!(card.powered_effect, CardEffect::BannerOfFearPowered));
     }
 
     #[test]
@@ -6414,6 +6590,45 @@ mod tests {
                 assert!(matches!(effects[1], CardEffect::RollDieForWound { die_count: 1 }));
             }
             _ => panic!("Expected Compound"),
+        }
+    }
+
+    #[test]
+    fn horn_of_wrath_powered_six_option_siege_choice() {
+        let card = get_artifact_card(CARD_HORN_OF_WRATH).unwrap();
+        match &card.powered_effect {
+            CardEffect::Choice { options } => {
+                assert_eq!(options.len(), 6);
+                assert!(matches!(
+                    options[0],
+                    CardEffect::GainAttack {
+                        amount: 5,
+                        combat_type: CombatType::Siege,
+                        element: Element::Physical,
+                    }
+                ));
+                for extra in 1u32..=5 {
+                    match &options[extra as usize] {
+                        CardEffect::Compound { effects } => {
+                            assert_eq!(effects.len(), 2);
+                            assert!(matches!(
+                                effects[0],
+                                CardEffect::GainAttack {
+                                    amount,
+                                    combat_type: CombatType::Siege,
+                                    element: Element::Physical,
+                                } if amount == 5 + extra
+                            ));
+                            assert!(matches!(
+                                effects[1],
+                                CardEffect::RollDieForWound { die_count } if die_count == extra
+                            ));
+                        }
+                        other => panic!("Expected Compound for +{extra}, got {other:?}"),
+                    }
+                }
+            }
+            other => panic!("Expected 6-option Choice, got {other:?}"),
         }
     }
 

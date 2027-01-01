@@ -572,12 +572,14 @@ fn action_priority(action: &LegalAction) -> u32 {
         // Commerce purchases
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. } => 4,
         LegalAction::BuySpell { .. } => 5,
         LegalAction::LearnAdvancedAction { .. } => 5,
         LegalAction::RecruitUnit { .. } => 5,
         LegalAction::BuyCityAdvancedAction { .. } => 5,
         LegalAction::BuyCityAdvancedActionFromDeck => 5,
+        LegalAction::BuyLearningAdvancedAction { .. } => 5,
         LegalAction::BuyArtifact => 5,
         LegalAction::AddEliteToOffer | LegalAction::AddRegularUnitToOffer => 6,
         // Choices/selections
@@ -604,12 +606,14 @@ fn action_weight(action: &LegalAction) -> u32 {
         // Heavily favor commerce purchases
         LegalAction::InteractSite { .. }
         | LegalAction::HealUnitAtSite { .. }
+        | LegalAction::SpendHealingOnHero
         | LegalAction::SpendHealingOnUnit { .. } => 20,
         LegalAction::BuySpell { .. } => 15,
         LegalAction::LearnAdvancedAction { .. } => 15,
         LegalAction::RecruitUnit { .. } => 15,
         LegalAction::BuyCityAdvancedAction { .. } => 15,
         LegalAction::BuyCityAdvancedActionFromDeck => 15,
+        LegalAction::BuyLearningAdvancedAction { .. } => 15,
         LegalAction::BuyArtifact => 15,
         LegalAction::AddEliteToOffer | LegalAction::AddRegularUnitToOffer => 10,
         // Card plays for influence
@@ -1631,6 +1635,7 @@ mod tests {
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             })
         })
         .unwrap();
@@ -1639,6 +1644,7 @@ mod tests {
             offer_index: 0,
             influence_cost: 5,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         })
         .and_then(|(s, _)| {
             step(&s, &LegalAction::PlayCardBasic {

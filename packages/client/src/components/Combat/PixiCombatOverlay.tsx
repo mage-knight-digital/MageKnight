@@ -5,7 +5,7 @@
  * enemies, the hand and the played cards stay crisp and un-tinted above it.
  */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Assets, Sprite, Texture } from "pixi.js";
 import { TIME_OF_DAY_DAY, TIME_OF_DAY_NIGHT, type TimeOfDay } from "@mage-knight/shared";
 import { UI_ART } from "../../assets/ui";
@@ -18,6 +18,7 @@ import { getDrawableImageSize } from "../../utils/warmedSpriteCanvas";
 import { isSoftwareWebGLRenderer } from "../../utils/webglCapabilities";
 import type { Viewport } from "../CardInteraction/cardStageGeometry";
 import { Easing } from "../GameBoard/pixi/animations";
+import { COMBAT_BG_FADE_DELAY_MS, COMBAT_BG_FADE_MS } from "./combatTransitions";
 
 const TIME_OF_DAY_ATTR = "data-time-of-day";
 
@@ -46,7 +47,10 @@ const SHADE_STOPS: readonly (readonly [at: number, alpha: number])[] = [
   [1, 0.92],
 ];
 
-const FADE_IN_MS = 400;
+const FADE_IN_MS = COMBAT_BG_FADE_MS;
+const FADE_IN_DELAY_MS = COMBAT_BG_FADE_DELAY_MS;
+const FADE_IN_SW_MS = 200;
+const UNFURL_INITIAL_SCALE = 1.14;
 
 function createSolidBackdrop(viewport: Viewport, shade: string): Texture {
   const canvas = document.createElement("canvas");
@@ -139,11 +143,35 @@ function fitCover(sprite: Sprite, texture: Texture, viewport: Viewport): void {
   );
 }
 
-export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
+export interface PixiCombatOverlayProps {
+  readonly skipEntryDelay?: boolean;
+}
+
+export const PixiCombatOverlay = memo(function PixiCombatOverlay({
+  skipEntryDelay = false,
+}: PixiCombatOverlayProps = {}) {
+  const hasRevealedRef = useRef(false);
+  const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastBuiltKeyRef = useRef<string | null>(null);
+  const activeTexturesRef = useRef<Texture[]>([]);
+
+  const handleTeardown = useCallback(() => {
+    if (revealDelayTimerRef.current !== null) {
+      clearTimeout(revealDelayTimerRef.current);
+      revealDelayTimerRef.current = null;
+    }
+    lastBuiltKeyRef.current = null;
+    for (const texture of activeTexturesRef.current) {
+      if (texture !== Texture.EMPTY) texture.destroy(true);
+    }
+    activeTexturesRef.current = [];
+  }, []);
+
   const { app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef } = usePixiOverlay({
     label: "battleground",
     zIndex: PIXI_Z_INDEX.COMBAT_BACKGROUND,
     interactive: false,
+    onTeardown: handleTeardown,
   });
   const { state } = useGame();
   const viewport = useViewport();
@@ -168,47 +196,88 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
     const animationManager = animManagerRef.current;
     if (!isReady || !root || !animationManager) return;
 
+    const buildKey = `${viewport.width}x${viewport.height}:${timeOfDay}`;
+    if (
+      lastBuiltKeyRef.current === buildKey &&
+      activeTexturesRef.current.length > 0 &&
+      root.children.length > 0
+    ) {
+      return;
+    }
+
     let isActive = true;
     const shade = BATTLEGROUND_SHADES[timeOfDay];
-    const canvasTextures: Texture[] = [];
 
-    const clearRoot = () => {
-      animationManager.cancel("battleground-fade-in");
+    const replaceContents = (buildNext: (nextTextures: Texture[]) => void) => {
+      // Cancel any in-flight fade/unfurl before resetting root transform on resize rebuild.
+      if (hasRevealedRef.current) {
+        animationManager.cancel("battleground-fade-in");
+      }
+      const nextTextures: Texture[] = [];
+      const prevTextures = activeTexturesRef.current;
       if (!root.destroyed) {
         for (const child of root.removeChildren()) {
           child.destroy({ children: true });
         }
         root.alpha = 1;
+        root.scale.set(1);
+        root.position.set(0, 0);
       }
-      for (const texture of canvasTextures) {
+      buildNext(nextTextures);
+      activeTexturesRef.current = nextTextures;
+      lastBuiltKeyRef.current = buildKey;
+      for (const texture of prevTextures) {
         if (texture !== Texture.EMPTY) texture.destroy(true);
       }
-      canvasTextures.length = 0;
     };
 
-    const fillShade = (texture: Texture) => {
+    const appendShade = (nextTextures: Texture[], texture: Texture) => {
       const sprite = new Sprite(texture);
       sprite.width = viewport.width;
       sprite.height = viewport.height;
       root.addChild(sprite);
-      canvasTextures.push(texture);
+      nextTextures.push(texture);
     };
 
     const reveal = () => {
-      if (prefersReducedMotion() || isSoftwareWebGLRenderer()) return;
+      // Only animate initial combat entry — never replay fade/unfurl on viewport resize.
+      if (hasRevealedRef.current) return;
+      hasRevealedRef.current = true;
+      if (prefersReducedMotion()) return;
+      if (isSoftwareWebGLRenderer() || skipEntryDelay) {
+        root.alpha = 0;
+        animationManager.animate("battleground-fade-in", root, {
+          endAlpha: 1,
+          duration: skipEntryDelay ? 160 : FADE_IN_SW_MS,
+          easing: Easing.easeOutQuad,
+        });
+        return;
+      }
       root.alpha = 0;
-      animationManager.animate("battleground-fade-in", root, {
-        endAlpha: 1,
-        duration: FADE_IN_MS,
-        easing: Easing.easeOutQuad,
-      });
+      root.scale.set(UNFURL_INITIAL_SCALE);
+      root.position.set(
+        -(viewport.width * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
+        -(viewport.height * (UNFURL_INITIAL_SCALE - 1)) * 0.5,
+      );
+      // Wait briefly so the live hex-map plunge + clash flare register before battleground sweeps in.
+      revealDelayTimerRef.current = setTimeout(() => {
+        revealDelayTimerRef.current = null;
+        if (isDestroyedRef.current || root.destroyed) return;
+        animationManager.animate("battleground-fade-in", root, {
+          endAlpha: 1,
+          endScale: 1,
+          endX: 0,
+          endY: 0,
+          duration: FADE_IN_MS,
+          easing: Easing.easeOutCubic,
+        });
+      }, FADE_IN_DELAY_MS);
     };
 
     const draw = async () => {
       try {
         const vignette = await Assets.load<Texture>(UI_ART.combatVignette);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
-        clearRoot();
         const rendererResolution =
           app?.renderer?.resolution ??
           (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
@@ -219,20 +288,23 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
           shade,
           rendererResolution,
         );
-        if (composited) {
-          fillShade(composited);
-        } else {
-          const backdrop = new Sprite(vignette);
-          backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
-          fitCover(backdrop, vignette, viewport);
-          root.addChild(backdrop);
-          fillShade(createShade(viewport, shade));
-        }
+        replaceContents((nextTextures) => {
+          if (composited) {
+            appendShade(nextTextures, composited);
+          } else {
+            const backdrop = new Sprite(vignette);
+            backdrop.tint = BATTLEGROUND_TINTS[timeOfDay];
+            fitCover(backdrop, vignette, viewport);
+            root.addChild(backdrop);
+            appendShade(nextTextures, createShade(viewport, shade));
+          }
+        });
       } catch (error: unknown) {
         console.warn("The battleground art could not be loaded", error);
         if (!isActive || isDestroyedRef.current || root.destroyed) return;
-        clearRoot();
-        fillShade(createSolidBackdrop(viewport, shade));
+        replaceContents((nextTextures) => {
+          appendShade(nextTextures, createSolidBackdrop(viewport, shade));
+        });
       }
       reveal();
     };
@@ -240,9 +312,8 @@ export const PixiCombatOverlay = memo(function PixiCombatOverlay() {
 
     return () => {
       isActive = false;
-      clearRoot();
     };
-  }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport]);
+  }, [app, overlayLayer, isReady, rootContainerRef, animManagerRef, isDestroyedRef, timeOfDay, viewport, skipEntryDelay]);
 
   return null;
 });

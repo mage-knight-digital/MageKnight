@@ -20,13 +20,16 @@ import { useGame } from "../../hooks/useGame";
 import { useHeldKeyboard } from "../../hooks/useHeldKeyboard";
 import { REVEAL_HIDDEN, REVEAL_REVEALING, useIntroReveal } from "../../hooks/useIntroReveal";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
-import { SITE_TYPE_KEEP } from "../../rust/types";
+import { SESSION_MODE_REPLAY, SITE_TYPE_KEEP } from "../../rust/types";
+import { didArriveViaUndo } from "../Combat/combatTransitions";
 import { playSound } from "../../utils/audioManager";
 import {
   DEV_WORLD_VFX_DAY_TO_NIGHT,
   DEV_WORLD_VFX_NIGHT_TO_DAY,
+  DEV_WORLD_VFX_ROUND_HERALD,
   subscribeDevWorldVfxPreview,
 } from "../../utils/devWorldVfxPreview";
+import { RoundHerald, type RoundHeraldPayload } from "./RoundHerald";
 import { getTacticMetadata } from "../Hand/tacticCatalog";
 import { PlayerListPanel } from "../PlayerList";
 import "./RoundBoard.css";
@@ -78,10 +81,10 @@ function ConcedeConfirmDialog({ onCancel, onConfirm }: ConcedeConfirmDialogProps
   }, [onCancel, heldKeyboard.ref]);
 
   return (
-    <div className="concede-dialog__overlay" onClick={onCancel}>
+    <div className="concede-dialog__overlay wt-scrim-in" onClick={onCancel}>
       <div
         {...heldKeyboard}
-        className="concede-dialog__modal"
+        className="concede-dialog__modal wt-modal-in"
         data-testid="concede-confirm-dialog"
         role="dialog"
         aria-modal="true"
@@ -133,24 +136,67 @@ export interface RoundBoardProps {
 
 /** The day and night board, in the corner of the table: what time it is and how long is left. */
 export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoardProps = {}) {
-  const { state, myPlayerId, concedeGame } = useGame();
+  const { state, myPlayerId, concedeGame, events, lastEvents, sessionMode } = useGame();
   const myPlayer = useMyPlayer();
   const revealState = useIntroReveal(UI_REVEAL_TIMING.topBar);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isConcedeOpen, setIsConcedeOpen] = useState(false);
 
-  // Detect actual Day <-> Night transitions (never firing on initial mount).
+  // Detect actual Day <-> Night transitions AND forward round increments (never on initial mount or Undo rollback).
   const currentTimeOfDay = state?.timeOfDay ?? null;
+  const currentRound = state?.round ?? null;
   const [prevTimeOfDay, setPrevTimeOfDay] = useState<typeof currentTimeOfDay>(currentTimeOfDay);
+  const [prevRound, setPrevRound] = useState<typeof currentRound>(currentRound);
   const [previewTimeOfDay, setPreviewTimeOfDay] = useState<typeof currentTimeOfDay>(null);
   const [dayNightShiftKey, setDayNightShiftKey] = useState(0);
+  const [roundAdvanceKey, setRoundAdvanceKey] = useState(0);
   const [isShiftingTimeOfDay, setIsShiftingTimeOfDay] = useState(false);
-  if (currentTimeOfDay !== prevTimeOfDay) {
+  const [heraldState, setHeraldState] = useState<{
+    readonly key: number;
+    readonly payload: RoundHeraldPayload;
+  } | null>(null);
+
+  const isBackwardRound = prevRound !== null && currentRound !== null && currentRound < prevRound;
+  const suppressTransition =
+    didArriveViaUndo(lastEvents ?? events) ||
+    sessionMode === SESSION_MODE_REPLAY ||
+    isBackwardRound;
+  const skyChanged =
+    !suppressTransition &&
+    prevTimeOfDay !== null &&
+    currentTimeOfDay !== null &&
+    currentTimeOfDay !== prevTimeOfDay;
+  const roundIncremented =
+    !suppressTransition &&
+    prevRound !== null &&
+    currentRound !== null &&
+    currentRound > prevRound;
+
+  if (currentTimeOfDay !== prevTimeOfDay || currentRound !== prevRound) {
     setPrevTimeOfDay(currentTimeOfDay);
-    setPreviewTimeOfDay(null);
-    if (prevTimeOfDay !== null && currentTimeOfDay !== null) {
+    setPrevRound(currentRound);
+    if (skyChanged) {
+      setPreviewTimeOfDay(null);
       setDayNightShiftKey((k) => k + 1);
       setIsShiftingTimeOfDay(true);
+      setHeraldState((prev) => ({
+        key: (prev?.key ?? 0) + 1,
+        payload: {
+          round: currentRound ?? 1,
+          timeOfDay: currentTimeOfDay!,
+          skyChanged: true,
+        },
+      }));
+    } else if (roundIncremented && currentTimeOfDay !== null) {
+      setRoundAdvanceKey((k) => k + 1);
+      setHeraldState((prev) => ({
+        key: (prev?.key ?? 0) + 1,
+        payload: {
+          round: currentRound!,
+          timeOfDay: currentTimeOfDay,
+          skyChanged: false,
+        },
+      }));
     }
   }
 
@@ -158,14 +204,39 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
 
   useEffect(() => {
     return subscribeDevWorldVfxPreview((kind) => {
+      if (kind === DEV_WORLD_VFX_ROUND_HERALD) {
+        const nextTime = currentTimeOfDay ?? TIME_OF_DAY_DAY;
+        setRoundAdvanceKey((k) => k + 1);
+        setHeraldState((prev) => ({
+          key: (prev?.key ?? 0) + 1,
+          payload: {
+            round: (currentRound ?? 1) + 1,
+            timeOfDay: nextTime,
+            skyChanged: false,
+          },
+        }));
+        return;
+      }
       if (kind !== DEV_WORLD_VFX_DAY_TO_NIGHT && kind !== DEV_WORLD_VFX_NIGHT_TO_DAY) return;
-      setPreviewTimeOfDay(
-        kind === DEV_WORLD_VFX_DAY_TO_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY,
-      );
+      const nextTime = kind === DEV_WORLD_VFX_DAY_TO_NIGHT ? TIME_OF_DAY_NIGHT : TIME_OF_DAY_DAY;
+      setPreviewTimeOfDay(nextTime);
       setDayNightShiftKey((k) => k + 1);
       setIsShiftingTimeOfDay(true);
+      setHeraldState((prev) => ({
+        key: (prev?.key ?? 0) + 1,
+        payload: {
+          round: currentRound ?? 1,
+          timeOfDay: nextTime,
+          skyChanged: true,
+        },
+      }));
     });
-  }, []);
+  }, [currentRound, currentTimeOfDay]);
+
+  useEffect(() => {
+    if (roundAdvanceKey === 0) return;
+    playSound("roundAdvance");
+  }, [roundAdvanceKey]);
 
   useEffect(() => {
     if (dayNightShiftKey === 0) return;
@@ -549,6 +620,13 @@ export const RoundBoard = memo(function RoundBoard({ debugToggleRef }: RoundBoar
         <ConcedeConfirmDialog
           onCancel={() => setIsConcedeOpen(false)}
           onConfirm={handleConfirmConcede}
+        />
+      )}
+      {heraldState && (
+        <RoundHerald
+          key={`round-herald-${heraldState.key}`}
+          payload={heraldState.payload}
+          onDone={() => setHeraldState(null)}
         />
       )}
     </>

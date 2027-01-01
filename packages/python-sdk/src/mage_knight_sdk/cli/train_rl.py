@@ -1455,10 +1455,25 @@ def _train_curriculum(
         phase_scenario_id = phase.scenario_id if phase.scenario_id is not None else scenario_id
         phase_expansions = _merge_expansions(phase.enabled_expansions, enabled_expansions)
 
+        full_game_overrides: list[str] = []
+        if phase.scenario.kind == "full_game":
+            if phase.scenario.params.get("starting_level") is not None:
+                full_game_overrides.append(
+                    f"starting_level={phase.scenario.params['starting_level']}"
+                )
+            if phase.scenario.params.get("higher_level_influence_per_level") is not None:
+                full_game_overrides.append(
+                    f"inf_per_level={phase.scenario.params['higher_level_influence_per_level']}"
+                )
+            if phase.scenario.params.get("city_levels") is not None:
+                full_game_overrides.append(
+                    f"city_levels={phase.scenario.params['city_levels']}"
+                )
+        override_suffix = f" [{', '.join(full_game_overrides)}]" if full_game_overrides else ""
         print(f"\n{'=' * 88}")
         print(f"Phase {phase_idx + 1}/{len(schedule.phases)}: {phase.name}")
         print(
-            f"  Scenario: {phase.scenario.kind} ({phase_scenario_id}) | "
+            f"  Scenario: {phase.scenario.kind} ({phase_scenario_id}){override_suffix} | "
             f"Envs: {num_envs} × T={rollout_steps} | "
             f"Episodes: {phase_episodes_done}/{phase.episodes} | Max steps: {phase.max_steps}"
         )
@@ -1652,11 +1667,16 @@ def _train_curriculum(
                 tiles = meta.tiles_explored
                 explore_fame = tiles * _fame_per_tile_explored(phase_scenario_id)
                 combat_fame = max(0, meta.total_fame_delta - explore_fame)
+                cities_str = (
+                    f"  cities={meta.cities_conquered}"
+                    if phase_scenario_id == "solo_conquest" or meta.cities_conquered > 0
+                    else ""
+                )
                 print(
                     f"ep={global_ep:04d} [{phase.name}] steps={steps:<4} "
                     f"R={total_reward:>7.1f}  "
                     f"fame={meta.total_fame_delta:>3}(t{tiles}/c{combat_fame})  "
-                    f"score={meta.game_score:>3}  "
+                    f"score={meta.game_score:>3}{cities_str}  "
                     f"wounds={bd.wound_penalty:>5.1f}  "
                     f"ent={opt_stats.entropy:.2f}"
                 )

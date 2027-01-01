@@ -3,8 +3,8 @@
 //! Do not fall back to owner-facing labels or debug formatting here. A new
 //! choice resolution must be explicitly classified before it can compile.
 
-use mk_types::effect::{CardEffect, EffectType};
-use mk_types::enums::ManaColor;
+use mk_types::effect::CardEffect;
+use mk_types::enums::{HandCardDestination, ManaColor};
 use mk_types::ids::{CardId, SkillId};
 use mk_types::modifier::{ModifierEffect, RuleOverride};
 use mk_types::pending::{ActivePending, ChoiceResolution, UnitAbilityChoiceOption};
@@ -65,18 +65,21 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::MaximalEffect { .. }
         | CardEffect::DiscardForAttack { .. }
+        | CardEffect::DiscardCardsForAttack { .. }
         | CardEffect::ManaBolt { .. }
         | CardEffect::ManaClaim { .. }
         | CardEffect::SelectUnitForModifier { .. }
         | CardEffect::SongOfWindPowered
         | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::DodgeAndWeave { .. }
         | CardEffect::PowerOfCrystalsBasic
-        | CardEffect::PowerOfCrystalsPowered
+        | CardEffect::PowerOfCrystalsPowered { .. }
         | CardEffect::CrystalMasteryBasic
         | CardEffect::CrystalMasteryPowered
         | CardEffect::ManaMeltdown { .. }
         | CardEffect::MindRead { .. }
         | CardEffect::WingsOfNight
+        | CardEffect::BannerOfFearPowered
         | CardEffect::PossessEnemy
         | CardEffect::Meditation { .. }
         | CardEffect::GrantWoundImmunity
@@ -85,7 +88,6 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::ActivateBannerProtection
         | CardEffect::FamePerEnemyDefeated { .. }
         | CardEffect::RollDieForWound { .. }
-        | CardEffect::ChooseBonusWithRisk { .. }
         | CardEffect::CircletOfProficiencyBasic
         | CardEffect::CircletOfProficiencyPowered
         | CardEffect::GainAttackBowResolved { .. }
@@ -95,7 +97,9 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::Sacrifice
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. }
         | CardEffect::RollForCrystals { .. }
+        | CardEffect::DruidicStaffMove
         | CardEffect::SelectHexForCostReduction { .. }
         | CardEffect::SelectTerrainForCostReduction { .. } => effect.describe(),
         CardEffect::SelectCombatEnemy { .. } => Some("Target enemy".to_string()),
@@ -144,7 +148,8 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
             | ModifierEffect::RecruitmentBonus { .. }
             | ModifierEffect::UnitCombatBonus { .. }
             | ModifierEffect::UnitArmorBonus { .. }
-            | ModifierEffect::BannerGloryFameTracking { .. } => effect.describe(),
+            | ModifierEffect::BannerGloryFameTracking { .. }
+            | ModifierEffect::SavageHarvesting { .. } => effect.describe(),
             _ => None,
         },
         CardEffect::DiscardCost { then_effect, .. } => {
@@ -172,9 +177,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         }
         CardEffect::Conditional { then_effect, .. } => public_effect_description(then_effect),
         CardEffect::Scaling { base_effect, .. } => public_effect_description(base_effect),
-        CardEffect::Other {
-            effect_type: EffectType::TerrainBasedBlock,
-        } => effect.describe(),
+        CardEffect::TerrainBasedBlock { .. } => effect.describe(),
         _ => None,
     }
 }
@@ -203,8 +206,12 @@ pub(crate) fn public_choice_description(
                     }
                     _ => "Skip revealed artifact".to_string(),
                 }),
-                ChoiceResolution::DiscardThenContinue { .. } => {
-                    Some(safe_effect().unwrap_or_else(|| "Discard a card".to_string()))
+                ChoiceResolution::DiscardThenContinue { destination, .. } => {
+                    let fallback = match destination {
+                        HandCardDestination::Discard => "Discard a card",
+                        HandCardDestination::Removed => "Throw away a card",
+                    };
+                    Some(safe_effect().unwrap_or_else(|| fallback.to_string()))
                 }
                 ChoiceResolution::MagicTalentDiscardSelect { .. } => {
                     Some("Discard a card".to_string())
@@ -311,6 +318,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::WolfsHowlAttackTarget { .. }
                 | ChoiceResolution::SourceOpeningDieSelect { .. }
                 | ChoiceResolution::EnergyFlowTarget { .. }
+                | ChoiceResolution::EnergyFlowSpendRivalUnit { .. }
                 | ChoiceResolution::ManaBoltTokenSelect { .. }
                 | ChoiceResolution::SacrificePairSelect { .. }
                 | ChoiceResolution::ManaClaimDieSelect { .. }
@@ -328,17 +336,23 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::BloodBasicAaSelect { .. }
                 | ChoiceResolution::BloodPoweredWoundSelect
                 | ChoiceResolution::BloodPoweredAaSelect
+                | ChoiceResolution::DodgeAndWeaveAttackTarget { .. }
                 | ChoiceResolution::MagicTalentSpellSelect { .. }
                 | ChoiceResolution::MagicTalentGainSelect { .. }
+                | ChoiceResolution::ManaMeltdownGainCrystal { .. }
                 | ChoiceResolution::ManaMeltdownColorSelect { .. }
                 | ChoiceResolution::MindReadColorSelect { .. }
                 | ChoiceResolution::MindReadRivalDiscard { .. }
                 | ChoiceResolution::MindStealSelect { .. }
                 | ChoiceResolution::CallToArmsUnitSelect { .. }
                 | ChoiceResolution::FreeRecruitTarget { .. }
+                | ChoiceResolution::FreeRecruitDisband { .. }
+                | ChoiceResolution::BannerOfCommandAssign { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }
+                | ChoiceResolution::BannerOfFearTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }
                 | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+                | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
                 | ChoiceResolution::PvpBlockEffectTarget { .. } => {
                     crate::choice_description::describe_choice_resolution(
                         &choice.resolution,

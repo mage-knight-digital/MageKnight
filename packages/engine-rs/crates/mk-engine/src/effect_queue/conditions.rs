@@ -1,7 +1,7 @@
 //! Resolvability checks and condition/scaling evaluators.
 
 use arrayvec::ArrayVec;
-use mk_data::cards::{CARD_DRUIDIC_STAFF, CARD_WOUND};
+use mk_data::cards::CARD_WOUND;
 use mk_types::effect::*;
 use mk_types::enums::*;
 use mk_types::legal_action::ManaSourceInfo;
@@ -16,7 +16,7 @@ use crate::unit_eligibility::{
 use super::{
     eligible_action_hand_indices,
     eligible_crystal_gain_colors, eligible_hand_card_indices,
-    free_recruit_unit_indices, CrystalGainEligibility,
+    free_recruit_unit_indices, has_eligible_discard_for_attack_card, CrystalGainEligibility,
 };
 
 // =============================================================================
@@ -40,14 +40,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
     is_resolvable_with_context(state, player_idx, effect, excluded_hand_index, None)
 }
 
-/// Check if an effect can currently be resolved with optional `source_card_color`
-/// (enforces Red/Blue resistance exclusions on PvP `SelectCombatEnemy` enumeration).
+/// Check if an effect can currently be resolved with optional `source_card_id`
+/// (enforces Red/Blue resistance exclusions on PvP `SelectCombatEnemy` enumeration,
+/// including both printed colors of UE dual-color AAs).
 pub(crate) fn is_resolvable_with_context(
     state: &GameState,
     player_idx: usize,
     effect: &CardEffect,
     excluded_hand_index: Option<usize>,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
 ) -> bool {
     let player = &state.players[player_idx];
 
@@ -75,7 +76,7 @@ pub(crate) fn is_resolvable_with_context(
             ..
         }
         | CardEffect::AttackWithDefeatBonus { .. }
-        | CardEffect::Other { effect_type: EffectType::TerrainBasedBlock } => {
+        | CardEffect::TerrainBasedBlock { .. } => {
             crate::pvp::is_in_any_combat(state)
         }
         CardEffect::ScheduleEndTurn { .. } => true,
@@ -97,7 +98,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 e,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }),
 
@@ -108,7 +109,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 o,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }),
 
@@ -124,7 +125,7 @@ pub(crate) fn is_resolvable_with_context(
                     player_idx,
                     then_effect,
                     excluded_hand_index,
-                    source_card_color,
+                    source_card_id,
                 )
             } else {
                 else_effect.as_deref().is_some_and(|e| {
@@ -133,7 +134,7 @@ pub(crate) fn is_resolvable_with_context(
                         player_idx,
                         e,
                         excluded_hand_index,
-                        source_card_color,
+                        source_card_id,
                     )
                 })
             }
@@ -146,7 +147,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 base_effect,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }
 
@@ -176,7 +177,19 @@ pub(crate) fn is_resolvable_with_context(
         | CardEffect::HandLimitBonus { .. }
         | CardEffect::DiscardForBonus { .. }
         | CardEffect::Decompose { .. }
-        | CardEffect::DiscardForAttack { .. } => true,
+        | CardEffect::DiscardCardsForAttack { .. } => true,
+
+        // DiscardForAttack: requires combat and at least one other matching Action card in hand.
+        CardEffect::DiscardForAttack {
+            attacks_by_color, ..
+        } => {
+            crate::pvp::is_in_any_combat(state)
+                && has_eligible_discard_for_attack_card(
+                    &player.hand,
+                    excluded_hand_index,
+                    attacks_by_color,
+                )
+        }
 
         // Pure Magic / Mana Bolt: the extra basic-color mana must be payable (Pure Magic S2,
         // Mana Bolt S1).
@@ -201,7 +214,7 @@ pub(crate) fn is_resolvable_with_context(
                     state,
                     player_idx,
                     template,
-                    source_card_color,
+                    source_card_id,
                     None,
                 )
             } else {
@@ -294,14 +307,15 @@ pub(crate) fn is_resolvable_with_context(
         }
         CardEffect::SongOfWindPowered => true,
         CardEffect::RushOfAdrenaline { .. } => true,
+        CardEffect::DodgeAndWeave { .. } => super::dodge_and_weave::is_resolvable(state, player_idx),
         CardEffect::PowerOfCrystalsBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,
-                CrystalGainEligibility::AnyBelowMaximum,
+                CrystalGainEligibility::NotOwned,
             )
             .is_empty()
         }
-        CardEffect::PowerOfCrystalsPowered => !crate::pvp::is_in_any_combat(state),
+        CardEffect::PowerOfCrystalsPowered { .. } => !crate::pvp::is_in_any_combat(state),
         CardEffect::CrystalMasteryBasic => {
             !eligible_crystal_gain_colors(
                 &player.crystals,
@@ -328,23 +342,17 @@ pub(crate) fn is_resolvable_with_context(
 
         // === Spell effects (new) ===
         CardEffect::ManaMeltdown { powered } => {
-            if *powered {
-                // Solo Mana Radiance: need at least 1 crystal
-                let c = &player.crystals;
-                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
-            } else {
-                // Solo Mana Meltdown basic: skip (no opponents)
-                false
-            }
+            *powered || crate::end_turn::active_player_count(state) > 1
         }
         CardEffect::MindRead { .. } => true,
         CardEffect::CallToArms => super::call_to_arms::is_resolvable(state, player_idx),
         CardEffect::FreeRecruit => {
-            let has_command_slot = player.units.len() < crate::commerce::player_command_slots(player);
-            !free_recruit_unit_indices(&state.offers.units, has_command_slot).is_empty()
+            let can_recruit = player.units.len() < crate::commerce::player_command_slots(player)
+                || !crate::commerce::disbandable_unit_indices_for_free_recruit(player).is_empty();
+            !free_recruit_unit_indices(&state.offers.units, can_recruit).is_empty()
         }
-        CardEffect::WingsOfNight => {
-            !super::spells::wings_of_night_eligible_enemies(state, player_idx).is_empty()
+        CardEffect::WingsOfNight | CardEffect::BannerOfFearPowered => {
+            !super::spells::skip_enemy_attack_eligible_enemies(state, player_idx).is_empty()
         }
         CardEffect::PossessEnemy => {
             if state.pvp_combat.is_some() {
@@ -374,15 +382,27 @@ pub(crate) fn is_resolvable_with_context(
                     )
             })
         }
+        CardEffect::ReadyUnitsForInfluence {
+            max_level,
+            cost_per_level,
+        } => crate::unit_eligibility::has_eligible_spent_unit_for_influence(
+            state,
+            player_idx,
+            *max_level,
+            *cost_per_level,
+        ),
         CardEffect::GrantWoundImmunity => true,
 
         // === Artifact effects ===
-        CardEffect::ReadyAllUnits => has_allowed_spent_unit(state, player_idx),
-        CardEffect::HealAllUnits => has_allowed_wounded_unit(state, player_idx),
+        CardEffect::ReadyAllUnits => {
+            !crate::pvp::is_in_any_combat(state) && has_allowed_spent_unit(state, player_idx)
+        }
+        CardEffect::HealAllUnits => {
+            !crate::pvp::is_in_any_combat(state) && has_allowed_wounded_unit(state, player_idx)
+        }
         CardEffect::ActivateBannerProtection => true,
         CardEffect::FamePerEnemyDefeated { .. } => state.combat.is_some(),
         CardEffect::RollDieForWound { .. } => true,
-        CardEffect::ChooseBonusWithRisk { .. } => crate::pvp::is_in_any_combat(state),
         CardEffect::RollForCrystals { .. } => true,
         CardEffect::BookOfWisdom { .. } => super::book_of_wisdom::is_resolvable(state, player_idx),
         CardEffect::TomeOfAllSpells { mode } => {
@@ -407,15 +427,17 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::CircletOfProficiencyPowered => {
             !super::artifacts::circlet_powered_available_skills(state, player_idx).is_empty()
         }
-        CardEffect::MysteriousBox => !state.offers.artifacts.is_empty(),
+        CardEffect::MysteriousBox => crate::setup::has_available_artifacts(&state.decks),
         CardEffect::DruidicStaffBasic => {
-            // Need non-wound card in hand to discard
             !eligible_hand_card_indices(&player.hand, |card_id| {
-                card_id.as_str() != CARD_WOUND && card_id.as_str() != CARD_DRUIDIC_STAFF
+                super::artifacts::is_druidic_staff_basic_card_eligible(state, player_idx, card_id)
             })
             .is_empty()
         }
-        CardEffect::DruidicStaffPowered => true, // Always has 6 choices
+        CardEffect::DruidicStaffMove => {
+            super::artifacts::is_druidic_staff_move_allowed(state, player_idx)
+        }
+        CardEffect::DruidicStaffPowered => true, // Always has at least Blue + Red
         CardEffect::GainAttackBowResolved { .. } => crate::pvp::is_in_any_combat(state),
 
         // Unknown: default resolvable
@@ -433,7 +455,6 @@ pub(crate) enum PostPaymentResourceCheck {
     PureMagic,
     ManaBolt,
     Sacrifice,
-    ManaMeltdownPowered,
     ManaClaim,
     ManaDrawPowered,
     CallToArms,
@@ -447,9 +468,6 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::PureMagic { .. } => PostPaymentResourceCheck::PureMagic,
         CardEffect::ManaBolt { .. } => PostPaymentResourceCheck::ManaBolt,
         CardEffect::Sacrifice => PostPaymentResourceCheck::Sacrifice,
-        CardEffect::ManaMeltdown { powered: true } => {
-            PostPaymentResourceCheck::ManaMeltdownPowered
-        }
         CardEffect::ManaClaim { .. } => PostPaymentResourceCheck::ManaClaim,
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
@@ -543,10 +561,6 @@ impl PostPaymentResourceCheck {
                     || has_pair(c.white, c.red)
                     || has_pair(c.white, c.blue)
             }
-            Self::ManaMeltdownPowered => {
-                let c = crystals_after_payment(&player.crystals, payment);
-                c.red > 0 || c.blue > 0 || c.green > 0 || c.white > 0
-            }
             Self::ManaClaim => super::mana_claim::is_resolvable_after_payment(state, payment),
             // The die that pays to power the card can't also be the die it takes.
             Self::ManaDrawPowered => state.source.dice.iter().any(|d| {
@@ -591,7 +605,6 @@ impl PostPaymentResourceCheck {
             ),
             Self::None
             | Self::Sacrifice
-            | Self::ManaMeltdownPowered
             | Self::ManaClaim
             | Self::ManaDrawPowered => false,
         }
@@ -698,10 +711,7 @@ pub(crate) fn evaluate_condition(state: &GameState, player_idx: usize, condition
 
         EffectCondition::IsNightOrUnderground => crate::mana::is_night_mana_rules(state, player_idx),
 
-        EffectCondition::InInteraction => {
-            // Simplified: check if player is at a site (full check needs site properties)
-            crate::movement::player_site_type(state, player_idx).is_some()
-        }
+        EffectCondition::InInteraction => player.flags.contains(PlayerFlags::IS_INTERACTING),
 
         EffectCondition::AtFortifiedSite => {
             match crate::movement::player_site_type(state, player_idx) {

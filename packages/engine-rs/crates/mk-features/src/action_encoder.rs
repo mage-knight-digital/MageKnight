@@ -56,7 +56,7 @@ use crate::vocab::{
 // =============================================================================
 //
 // Preserves the 34-slot v2 wire layout while bumping encoding semantics
-// to v5 (`FEATURE_ENCODING_VERSION = 5`).
+// to v6 (`FEATURE_ENCODING_VERSION = 6`).
 //
 // Disjoint slot reuse (`24..=26`):
 // - Spatial hex/terrain actions (`Move`, `ForcePvpRetreat`, `ResolveHexCostReduction`,
@@ -219,8 +219,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::EnterMazePath { .. } => ACTION_ENTER_MAZE_PATH,
         LegalAction::AbandonMazeEntry => ACTION_ABANDON_MAZE_ENTRY,
         LegalAction::InteractSite { .. }
-        | LegalAction::HealUnitAtSite { .. }
-        | LegalAction::SpendHealingOnUnit { .. } => "INTERACT",
+        | LegalAction::HealUnitAtSite { .. } => "INTERACT",
+        LegalAction::SpendHealingOnHero => crate::vocab::ACTION_SPEND_HEALING_ON_HERO,
+        LegalAction::SpendHealingOnUnit { .. } => crate::vocab::ACTION_SPEND_HEALING_ON_UNIT,
         LegalAction::PlunderSite => "PLUNDER_VILLAGE",
         LegalAction::EndMovement => crate::vocab::ACTION_END_MOVEMENT,
         LegalAction::ResolvePursuitMove { .. } => crate::vocab::ACTION_RESOLVE_PURSUIT_MOVE,
@@ -286,6 +287,9 @@ fn derive_action_type(action: &LegalAction) -> u16 {
         LegalAction::LearnAdvancedAction { .. } => "LEARN_ADVANCED_ACTION",
         LegalAction::BuyArtifact => "BUY_ARTIFACT",
         LegalAction::BuyCityAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
+        // WHY: Reuse existing ACTION_TYPE_VOCAB entry to keep FEATURE_VOCABULARY_VERSION = 30
+        // (same pattern as RemoveTactic above). Destination and cost are encoded in scalars.
+        LegalAction::BuyLearningAdvancedAction { .. } => "BUY_CITY_ADVANCED_ACTION",
         LegalAction::BuyCityAdvancedActionFromDeck => "BUY_CITY_ADVANCED_ACTION_FROM_DECK",
         LegalAction::AddEliteToOffer => "ADD_ELITE_TO_OFFER",
         LegalAction::AddRegularUnitToOffer => ACTION_ADD_REGULAR_UNIT_TO_OFFER,
@@ -632,6 +636,9 @@ fn populate_action_features(
         LegalAction::InteractSite { healing } => {
             scalars[SLOT_AMOUNT] = scale(*healing as f32, 10.0);
         }
+        LegalAction::SpendHealingOnHero => {
+            scalars[SLOT_AMOUNT] = scale(1.0, 10.0);
+        }
         LegalAction::HealUnitAtSite { unit_instance_id }
         | LegalAction::SpendHealingOnUnit { unit_instance_id } => {
             scalars[SLOT_HAS_UNIT] = 1.0;
@@ -842,6 +849,9 @@ fn populate_action_features(
             mk_types::legal_action::CardEndTurnDecision::SelectDiscard { discard_index } => {
                 scalars[SLOT_AMOUNT] = 0.5;
                 if let Some(index) = discard_index {
+                    if let Some(cid) = player.hand.get(*index) {
+                        entities.card_id = CARD_VOCAB.encode(cid.as_str());
+                    }
                     scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 20.0);
                 }
             }
@@ -906,9 +916,15 @@ fn populate_action_features(
                             entities.card_id = CARD_VOCAB.encode(cid.as_str());
                         }
                     }
-                    SubsetSelectionKind::RestWoundDiscard { wound_hand_indices } => {
+                    SubsetSelectionKind::RestWoundDiscard {
+                        wound_hand_indices: hand_indices,
+                    }
+                    | SubsetSelectionKind::DiscardCardsForAttack {
+                        eligible_hand_indices: hand_indices,
+                        ..
+                    } => {
                         scalars[SLOT_HAS_CARD] = 1.0;
-                        if let Some(&hand_idx) = wound_hand_indices.get(*index) {
+                        if let Some(&hand_idx) = hand_indices.get(*index) {
                             if let Some(cid) = player.hand.get(hand_idx) {
                                 entities.card_id = CARD_VOCAB.encode(cid.as_str());
                             }
@@ -990,6 +1006,31 @@ fn populate_action_features(
             entities.card_id = CARD_VOCAB.encode(card_id.as_str());
             scalars[SLOT_HAS_CARD] = 1.0;
             scalars[SLOT_COST] = scale(CITY_AA_PURCHASE_COST as f32, 10.0);
+        }
+        LegalAction::BuyLearningAdvancedAction {
+            card_id,
+            destination,
+            ..
+        } => {
+            entities.card_id = CARD_VOCAB.encode(card_id.as_str());
+            scalars[SLOT_HAS_CARD] = 1.0;
+            let (default_cost, dest_flag) = match destination {
+                mk_types::modifier::LearningDestination::Discard => (CITY_AA_PURCHASE_COST, 0.0),
+                mk_types::modifier::LearningDestination::Hand => (9, 1.0),
+            };
+            let cost = mk_engine::modifiers::find_learning_discount_modifier(
+                state,
+                player_idx,
+                *destination,
+                None,
+            )
+            .map_or(default_cost, |(_, c)| c);
+            scalars[SLOT_COST] = scale(cost as f32, 10.0);
+            // Separate Discard (is_basic=1, choice=0.2) and Hand (is_powered=1, choice=0.4)
+            // from Green City BuyCityAdvancedAction (all 0).
+            scalars[SLOT_IS_BASIC] = 1.0 - dest_flag;
+            scalars[SLOT_IS_POWERED] = dest_flag;
+            scalars[SLOT_CHOICE_INDEX] = scale(1.0 + dest_flag, 5.0);
         }
         LegalAction::BuyArtifact => {
             scalars[SLOT_COST] = scale(CITY_ARTIFACT_PURCHASE_COST as f32, 10.0);
@@ -1862,6 +1903,17 @@ fn enrich_choice_effect_scalars(scalars: &mut [f32], effect: &CardEffect) {
         } => {
             set_mana_color_one_hot(scalars, ManaColor::from(*basic_color));
         }
+        CardEffect::Compound { effects } => {
+            // Unpack inner effects so compound choice options (e.g., Horn of Wrath powered)
+            // expose their attack/block/mana scalars while preserving the first non-zero amount.
+            for sub in effects {
+                let prev_amount = scalars[SLOT_AMOUNT];
+                enrich_choice_effect_scalars(scalars, sub);
+                if prev_amount != 0.0 {
+                    scalars[SLOT_AMOUNT] = prev_amount;
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -1935,7 +1987,7 @@ fn enrich_choice_resolution_semantics(
                     MysteriousBoxOptionMode::Skip => unreachable!("handled above"),
                 },
                 ChoiceCardTargetKind::Boost
-                | ChoiceCardTargetKind::DiscardThenContinue
+                | ChoiceCardTargetKind::DiscardThenContinue { .. }
                 | ChoiceCardTargetKind::ShapeshiftTransform
                 | ChoiceCardTargetKind::DiscardForCrystal
                 | ChoiceCardTargetKind::BloodBasicAa
@@ -1957,7 +2009,7 @@ fn enrich_choice_resolution_semantics(
                     };
                 }
                 ChoiceManaColorKind::GainCrystal
-                | ChoiceManaColorKind::SacrificeCrystals
+                | ChoiceManaColorKind::ManaRadianceColor
                 | ChoiceManaColorKind::SpendBasicMana
                 | ChoiceManaColorKind::ManaStormDie(_)
                 | ChoiceManaColorKind::ManaClaimDie
@@ -1994,6 +2046,12 @@ fn enrich_choice_resolution_semantics(
             }
         }
         Sem::EnemyAttackIndex {
+            enemy_id,
+            damage,
+            element,
+            ..
+        }
+        | Sem::DodgeAndWeaveTarget {
             enemy_id,
             damage,
             element,
@@ -2310,6 +2368,7 @@ mod tests {
             LegalAction::AbandonMazeEntry,
             LegalAction::InteractSite { healing: 1 },
             LegalAction::HealUnitAtSite { unit_instance_id: unit_inst.clone() },
+            LegalAction::SpendHealingOnHero,
             LegalAction::SpendHealingOnUnit { unit_instance_id: unit_inst.clone() },
             LegalAction::PlunderSite,
             LegalAction::DeclinePlunder,
@@ -2322,8 +2381,8 @@ mod tests {
             LegalAction::BidHeroAuction { fame: 2 },
             LegalAction::PassHeroAuction,
             LegalAction::SelectInteractiveCombatColor { color: ManaColor::Red },
-            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3, use_bonds_of_loyalty: false },
-            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 0, use_bonds_of_loyalty: true },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3, use_bonds_of_loyalty: false, discount_reputation_penalty: 0 },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 0, use_bonds_of_loyalty: true, discount_reputation_penalty: 0 },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },
             LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id: unit_inst.clone() },
@@ -2359,6 +2418,16 @@ mod tests {
             LegalAction::BuyArtifact,
             LegalAction::BuyCityAdvancedAction { card_id: card.clone(), offer_index: 0 },
             LegalAction::BuyCityAdvancedActionFromDeck,
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Discard,
+            },
+            LegalAction::BuyLearningAdvancedAction {
+                card_id: card.clone(),
+                offer_index: 0,
+                destination: mk_types::modifier::LearningDestination::Hand,
+            },
             LegalAction::AddEliteToOffer,
             LegalAction::AddRegularUnitToOffer,
             LegalAction::PursueStragglers {
@@ -2440,14 +2509,26 @@ mod tests {
 
     #[test]
     fn card_end_turn_decision_encodes_choice_and_discard_index() {
+        let mut state = mk_engine::setup::create_solo_game(1, Hero::Goldyx);
+        state.players[0].hand = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_THREATEN),
+            CardId::from(CARD_SWIFTNESS),
+        ];
         let action = LegalAction::ResolveCardEndTurnEffect {
             decision: mk_types::legal_action::CardEndTurnDecision::SelectDiscard {
                 discard_index: Some(3),
             },
         };
-        let scalars = scalars_for(&action);
-        assert_eq!(scalars[0], 0.5, "select-discard decision marker");
-        assert_eq!(scalars[19], scale(3.0, 20.0), "discard index");
+        let encoded = encode_single_action(&state, 0, &action);
+        assert_eq!(encoded.scalars[0], 0.5, "select-discard decision marker");
+        assert_eq!(encoded.scalars[19], scale(3.0, 20.0), "hand card index");
+        assert_eq!(
+            encoded.card_id,
+            CARD_VOCAB.encode(CARD_SWIFTNESS),
+            "encodes hand card being discarded"
+        );
     }
 
     #[test]
@@ -2562,6 +2643,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
 
         let hero_dmg = encode_single_action(&state, 0, &LegalAction::AssignPvpDamageToHero);
@@ -3122,12 +3204,14 @@ mod tests {
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
                 LegalAction::RecruitUnit {
                     unit_id: unit,
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: true,
+                    discount_reputation_penalty: 0,
                 },
             ],
         );
@@ -3497,6 +3581,24 @@ mod tests {
         let rw = encode_single_action(&state, 0, &LegalAction::SubsetSelect { index: 0 });
         assert_eq!(rw.card_id, CARD_VOCAB.encode(CARD_WOUND));
         assert_eq!(rw.scalars[SLOT_HAS_CARD], 1.0);
+
+        // 3b. DiscardCardsForAttack
+        state.players[0].pending.active = Some(ActivePending::SubsetSelection(SubsetSelectionState {
+            kind: SubsetSelectionKind::DiscardCardsForAttack {
+                eligible_hand_indices: vec![0, 2],
+                attack_per_card: 3,
+                combat_type: CombatType::Melee,
+                element: Element::Physical,
+                source_card_id: None,
+            },
+            pool_size: 2,
+            max_selections: 2,
+            min_selections: 0,
+            selected: vec![],
+        }));
+        let dc = encode_single_action(&state, 0, &LegalAction::SubsetSelect { index: 1 });
+        assert_eq!(dc.card_id, CARD_VOCAB.encode(CARD_RAGE));
+        assert_eq!(dc.scalars[SLOT_HAS_CARD], 1.0);
 
         // 4. ManaSearch
         const D0: &str = "ms_die_0";
@@ -4149,6 +4251,7 @@ mod tests {
             possessed_attacks: Default::default(),
             deferred_melee_attacks: Default::default(),
             wounds_to_hand_by_player: Default::default(),
+            non_enemy_wounds_to_hand_pre_attack: Default::default(),
         }));
         let fear_pvp = encode_actions(
             &pvp_fear,
@@ -4437,11 +4540,65 @@ mod tests {
                 LegalAction::BuyCityAdvancedAction { card_id: c2, .. },
             ) => c1 == c2,
             (
+                LegalAction::BuyLearningAdvancedAction {
+                    card_id: c1,
+                    destination: d1,
+                    ..
+                },
+                LegalAction::BuyLearningAdvancedAction {
+                    card_id: c2,
+                    destination: d2,
+                    ..
+                },
+            ) => c1 == c2 && d1 == d2,
+            (
                 LegalAction::RecruitUnit { unit_id: u1, influence_cost: c1, use_bonds_of_loyalty: b1, .. },
                 LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, .. },
             ) => u1 == u2 && c1 == c2 && b1 == b2,
             _ => false,
         }
+    }
+
+    #[test]
+    fn enrich_choice_effect_scalars_unpacks_horn_of_wrath_powered_compounds() {
+        let CardEffect::Choice { options } =
+            mk_data::cards::get_card(mk_data::cards::CARD_HORN_OF_WRATH)
+                .unwrap()
+                .powered_effect
+        else {
+            panic!("expected Choice for Horn of Wrath powered");
+        };
+        assert_eq!(options.len(), 6);
+        for (extra, option) in options.iter().enumerate() {
+            let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+            enrich_choice_effect_scalars(&mut scalars, option);
+            assert!(
+                (scalars[SLOT_AMOUNT] - scale((5 + extra) as f32, 10.0)).abs() < 1e-6,
+                "option {extra}: expected amount {}, got {}",
+                5 + extra,
+                scalars[SLOT_AMOUNT]
+            );
+            assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+            assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
+        }
+
+        // Verify trailing unequal amount writes (e.g. Mysterious Box GainFame(1)) do not
+        // overwrite an earlier primary non-zero amount.
+        let compound_with_trailing_fame = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainAttack {
+                    amount: 5,
+                    combat_type: CombatType::Siege,
+                    element: Element::Physical,
+                },
+                CardEffect::GainFame { amount: 1 },
+            ],
+        };
+        let mut scalars = [0.0f32; ACTION_SCALAR_DIM];
+        enrich_choice_effect_scalars(&mut scalars, &compound_with_trailing_fame);
+        assert!((scalars[SLOT_AMOUNT] - scale(5.0, 10.0)).abs() < 1e-6);
+        assert_eq!(scalars[SLOT_COMBAT_TYPE_SIEGE], 1.0);
+        assert_eq!(scalars[SLOT_ELEMENT_PHYSICAL], 1.0);
     }
 
     #[test]
@@ -4487,5 +4644,41 @@ mod tests {
                     });
             }
         }
+    }
+
+    #[test]
+    fn buy_learning_aa_reuses_city_vocab_with_distinct_scalars() {
+        use mk_data::cards::CARD_AGILITY;
+        use mk_types::ids::CardId;
+        use mk_types::modifier::LearningDestination;
+
+        let state = mk_engine::setup::create_solo_game(42, Hero::Arythea);
+        let card = CardId::from(CARD_AGILITY);
+        let city = LegalAction::BuyCityAdvancedAction {
+            card_id: card.clone(),
+            offer_index: 0,
+        };
+        let discard = LegalAction::BuyLearningAdvancedAction {
+            card_id: card.clone(),
+            offer_index: 0,
+            destination: LearningDestination::Discard,
+        };
+        let hand = LegalAction::BuyLearningAdvancedAction {
+            card_id: card,
+            offer_index: 0,
+            destination: LearningDestination::Hand,
+        };
+        let encoded = encode_actions(&state, 0, &[city, discard, hand]);
+        assert_eq!(encoded[0].action_type_id, encoded[1].action_type_id);
+        assert_eq!(encoded[1].action_type_id, encoded[2].action_type_id);
+        assert_eq!(encoded[0].source_id, encoded[1].source_id);
+        assert_eq!(encoded[1].source_id, encoded[2].source_id);
+        assert!((encoded[0].scalars[SLOT_COST] - 0.6).abs() < 1e-6);
+        assert!((encoded[1].scalars[SLOT_COST] - 0.6).abs() < 1e-6);
+        assert!((encoded[2].scalars[SLOT_COST] - 0.9).abs() < 1e-6);
+        assert_ne!(encoded[0].scalars[SLOT_CHOICE_INDEX], encoded[1].scalars[SLOT_CHOICE_INDEX]);
+        assert_ne!(encoded[1].scalars[SLOT_CHOICE_INDEX], encoded[2].scalars[SLOT_CHOICE_INDEX]);
+        assert_ne!(encoded[0].scalars[SLOT_IS_BASIC], encoded[1].scalars[SLOT_IS_BASIC]);
+        assert_ne!(encoded[1].scalars[SLOT_IS_POWERED], encoded[2].scalars[SLOT_IS_POWERED]);
     }
 }
