@@ -352,9 +352,13 @@ pub(super) fn is_druidic_staff_basic_card_eligible(
     if card_id.as_str() == CARD_WOUND || card_id.as_str() == CARD_DRUIDIC_STAFF {
         return false;
     }
-    match mk_data::cards::get_card_color(card_id.as_str()) {
-        Some(color) => is_druidic_staff_color_allowed(state, player_idx, color),
-        None => !crate::pvp::is_in_any_combat(state),
+    let colors = mk_data::cards::action_card_colors(card_id.as_str());
+    if colors.is_empty() {
+        !crate::pvp::is_in_any_combat(state)
+    } else {
+        colors
+            .into_iter()
+            .any(|color| is_druidic_staff_color_allowed(state, player_idx, color))
     }
 }
 
@@ -421,13 +425,24 @@ pub(super) fn apply_druidic_staff_basic(
     state: &mut GameState,
     player_idx: usize,
 ) -> ResolveResult {
-    // Discard an eligible card from hand → effect based on card color.
+    // Discard an eligible card from hand → effect based on card color (choice for dual-color AAs).
     let (eligible_indices, options) = hand_card_effect_choices(
         &state.players[player_idx].hand,
         |card_id| is_druidic_staff_basic_card_eligible(state, player_idx, card_id),
-        |card_id| match mk_data::cards::get_card_color(card_id.as_str()) {
-            Some(color) => druidic_staff_color_effect(color),
-            None => CardEffect::Noop,
+        |card_id| {
+            let allowed_effects: Vec<CardEffect> =
+                mk_data::cards::action_card_colors(card_id.as_str())
+                    .into_iter()
+                    .filter(|&color| is_druidic_staff_color_allowed(state, player_idx, color))
+                    .map(druidic_staff_color_effect)
+                    .collect();
+            match allowed_effects.len() {
+                0 => CardEffect::Noop,
+                1 => allowed_effects.into_iter().next().expect("checked len == 1"),
+                _ => CardEffect::Choice {
+                    options: allowed_effects,
+                },
+            }
         },
     );
 

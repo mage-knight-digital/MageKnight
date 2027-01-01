@@ -2,7 +2,7 @@
 //!
 //! Directly accesses Rust structs instead of crawling JSON dicts.
 
-use mk_data::cards::{get_card_color, CardCategory, CARD_WOUND};
+use mk_data::cards::{action_card_colors, CardCategory, CARD_WOUND};
 use mk_data::enemies::attack_count;
 use mk_data::enemy_piles::enemy_id_from_token;
 use mk_engine::combat_resolution::{
@@ -201,18 +201,6 @@ pub(crate) fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
         return (0, 0);
     }
 
-    // Count remaining cards by basic mana color
-    let mut color_counts = [0u32; 4]; // red, blue, green, white
-    let mut colorless_count = 0u32;
-    for card_id in &dummy.deck {
-        if let Some(color) = get_card_color(card_id.as_str()) {
-            let idx = basic_color_index(color);
-            color_counts[idx] += 1;
-        } else {
-            colorless_count += 1;
-        }
-    }
-
     // Crystal counts by basic color
     let crystal_counts = [
         *dummy.crystals.get(&BasicManaColor::Red).unwrap_or(&0),
@@ -224,19 +212,40 @@ pub(crate) fn compute_dummy_turn_bounds(dummy: &DummyPlayer) -> (u32, u32) {
     // --- MAX TURNS: avoid crystal matches at position 3 ---
     // If we can always place a non-matching card at position 3, each turn
     // flips exactly 3 cards with no bonus.
-    // A card is "safe" if it has no color or its color has 0 crystals.
-    let safe_count: u32 = colorless_count
-        + (0..4)
-            .filter(|&i| crystal_counts[i] == 0)
-            .map(|i| color_counts[i])
-            .sum::<u32>();
+    // A card is "safe" if it has no color or ALL of its colors have 0 crystals.
+    let safe_count = count_safe_dummy_cards(dummy, &crystal_counts);
 
     let max_turns = compute_max_turns(remaining as u32, safe_count);
 
-    // --- MIN TURNS: maximize crystal bonus every turn ---
-    let min_turns = compute_min_turns(remaining as u32, &crystal_counts);
+    // --- MIN TURNS: maximize crystal bonus each turn (summing both colors on dual-color cards) ---
+    let mut card_bonuses_desc: Vec<u32> = dummy
+        .deck
+        .iter()
+        .map(|card_id| {
+            action_card_colors(card_id.as_str())
+                .into_iter()
+                .map(|color| crystal_counts[basic_color_index(color)])
+                .sum()
+        })
+        .collect();
+    card_bonuses_desc.sort_unstable_by(|a, b| b.cmp(a));
+    let min_turns = compute_min_turns(remaining as u32, &card_bonuses_desc);
 
     (min_turns, max_turns)
+}
+
+/// Count cards in Dummy's deck that cannot trigger a crystal match: colorless cards
+/// or action cards where ALL printed colors have 0 crystals.
+pub(crate) fn count_safe_dummy_cards(dummy: &DummyPlayer, crystal_counts: &[u32; 4]) -> u32 {
+    dummy
+        .deck
+        .iter()
+        .filter(|card_id| {
+            action_card_colors(card_id.as_str())
+                .into_iter()
+                .all(|color| crystal_counts[basic_color_index(color)] == 0)
+        })
+        .count() as u32
 }
 
 /// Max turns: greedily place safe (non-matching) cards at position 3.
@@ -266,30 +275,30 @@ fn compute_max_turns(total_remaining: u32, total_safe: u32) -> u32 {
     turns
 }
 
-/// Min turns: greedily arrange for max crystal bonus each turn.
-fn compute_min_turns(total_remaining: u32, crystal_counts: &[u32; 4]) -> u32 {
+/// Min turns: greedily arrange for max per-card crystal bonus each turn.
+/// `card_bonuses_desc` holds each remaining card's combined matching crystal count, sorted descending;
+/// taking the top bonus once per turn guarantees `min_turns <= actual_turns`.
+fn compute_min_turns(total_remaining: u32, card_bonuses_desc: &[u32]) -> u32 {
     let mut rem = total_remaining;
-    let mut turns = 0;
+    let mut turns = 0usize;
 
     while rem > 0 {
         let base = rem.min(3);
         rem -= base;
 
         if base >= 3 {
-            // Pick the crystal color with the highest count for max bonus
-            let best_bonus = crystal_counts
-                .iter()
+            let best_bonus = card_bonuses_desc
+                .get(turns)
                 .copied()
-                .map(|c| c.min(rem))
-                .max()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .min(rem);
             rem -= best_bonus;
         }
 
         turns += 1;
     }
 
-    turns
+    turns as u32
 }
 
 fn basic_color_index(color: BasicManaColor) -> usize {

@@ -1072,7 +1072,7 @@ pub fn describe_choice_resolution_semantics(
             .offers
             .advanced_actions
             .iter()
-            .filter(|card_id| mk_data::cards::get_card_color(card_id.as_str()) == Some(*color))
+            .filter(|card_id| mk_data::cards::card_has_color(card_id.as_str(), *color))
             .nth(choice_index)
             .map(|card_id| Sem::CardTarget {
                 card_id: card_id.clone(),
@@ -1488,8 +1488,16 @@ pub fn describe_choice_resolution_semantics(
         } => {
             let hand_idx = *eligible_hand_indices.get(choice_index)?;
             let card_id = player.hand.get(hand_idx)?.clone();
-            let color = mk_data::cards::get_card(card_id.as_str())
-                .and_then(|def| def.color.to_basic_mana_color())?;
+            let colors = mk_data::cards::card_colors(card_id.as_str());
+            let color = colors
+                .iter()
+                .copied()
+                .find(|c| {
+                    state.offers.spells.iter().any(|spell_id| {
+                        mk_data::cards::get_spell_color(spell_id.as_str()) == Some(*c)
+                    })
+                })
+                .or_else(|| colors.first().copied())?;
             Some(Sem::CardTarget {
                 card_id,
                 kind: ChoiceCardTargetKind::MagicTalentDiscard { color },

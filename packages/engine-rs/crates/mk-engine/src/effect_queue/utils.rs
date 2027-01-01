@@ -15,7 +15,7 @@ pub(crate) use super::card_queries::{
     colored_card_offer_entries, eligible_action_hand_indices, eligible_colored_hand_cards,
     eligible_hand_card_indices, hand_card_effect_choices, hand_indices_matching_offer_spells,
     has_eligible_discard_for_attack_card, is_action_card, is_eligible_discard_for_attack_card,
-    ColoredHandCardScope,
+    offer_entries_matching_any_color, offer_entries_matching_color, ColoredHandCardScope,
 };
 
 use super::{

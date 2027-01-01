@@ -247,24 +247,31 @@ pub(super) fn attack_element_to_element(ae: AttackElement) -> Element {
     }
 }
 
-/// Return the fixed crystal color gained when discarding `def`, or `None` when the player
-/// may choose any basic crystal color (all Artifacts — including colored Rings — and colorless cards).
-pub(super) fn discard_crystal_color(
+/// Return the crystal colors granted when discarding `def`:
+/// - `[]` for all Artifacts (including colored Rings) and colorless cards (4-color choice)
+/// - `[c]` for single-color cards (immediate gain)
+/// - `[c1, c2]` for UE dual-color AAs (2-color choice)
+pub(super) fn discard_crystal_colors(
     def: &mk_data::cards::CardDefinition,
-) -> Option<BasicManaColor> {
+) -> arrayvec::ArrayVec<BasicManaColor, 2> {
     if def.card_type == DeedCardType::Artifact {
-        None
+        arrayvec::ArrayVec::new()
     } else {
-        def.color.to_basic_mana_color()
+        mk_data::cards::card_colors(def.id)
     }
+}
+
+/// Crystal choice options for the supplied basic colors in order.
+pub(super) fn crystal_choice_options(colors: &[BasicManaColor]) -> Vec<CardEffect> {
+    colors
+        .iter()
+        .map(|&color| CardEffect::GainCrystal { color: Some(color) })
+        .collect()
 }
 
 /// 4-color crystal choice options in canonical `ALL_BASIC_MANA_COLORS` order.
 pub(super) fn four_color_crystal_options() -> Vec<CardEffect> {
-    ALL_BASIC_MANA_COLORS
-        .into_iter()
-        .map(|color| CardEffect::GainCrystal { color: Some(color) })
-        .collect()
+    crystal_choice_options(&ALL_BASIC_MANA_COLORS)
 }
 
 fn non_wound_hand_cards(player: &PlayerState) -> Vec<CardId> {
@@ -431,11 +438,15 @@ pub(super) fn apply_discard_for_crystal(
                 .insert(PlayerFlags::DISCARDED_CARD_THIS_TURN);
         }
         if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-            if let Some(basic) = discard_crystal_color(&def) {
-                crate::mana::gain_crystal(&mut state.players[player_idx], basic);
-            } else {
-                // Artifact (colorless or colored Ring) or colorless card — need color choice
-                return ResolveResult::NeedsChoice(four_color_crystal_options());
+            let colors = discard_crystal_colors(&def);
+            match colors.as_slice() {
+                [only] => {
+                    crate::mana::gain_crystal(&mut state.players[player_idx], *only);
+                }
+                // Artifact (colorless or colored Ring) or colorless card — 4-color choice
+                [] => return ResolveResult::NeedsChoice(four_color_crystal_options()),
+                // Dual-color card — 2-color choice
+                multi => return ResolveResult::NeedsChoice(crystal_choice_options(multi)),
             }
         }
         return ResolveResult::Applied;
@@ -681,14 +692,11 @@ pub(super) fn resolve_select_combat_enemy(
     undo: &mut Option<&mut crate::undo::UndoStack>,
 ) -> ResolveResult {
     if state.pvp_combat.is_some() {
-        let source_card_color = source_card_id
-            .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-            .map(|def| def.color);
         let eligible_ids = crate::pvp::pvp_select_enemy_eligible_ids(
             state,
             player_idx,
             template,
-            source_card_color,
+            source_card_id.map(CardId::as_str),
             None,
         );
         return match eligible_ids.len() {

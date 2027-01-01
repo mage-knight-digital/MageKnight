@@ -373,13 +373,16 @@ fn resolve_choice(
     options: &[CardEffect],
     source_card_id: Option<&CardId>,
 ) -> ResolveResult {
-    let source_card_color = source_card_id
-        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-        .map(|def| def.color);
     let resolvable: Vec<CardEffect> = options
         .iter()
         .filter(|opt| {
-            is_resolvable_with_context(state, player_idx, opt, None, source_card_color)
+            is_resolvable_with_context(
+                state,
+                player_idx,
+                opt,
+                None,
+                source_card_id.map(CardId::as_str),
+            )
         })
         .filter(|opt| is_useful_in_current_combat_phase(state, player_idx, opt))
         .cloned()

@@ -9,7 +9,7 @@
 //! - `packages/core/src/engine/commands/dummyTurnCommand.ts`
 //! - `packages/core/src/engine/commands/endRound/dummyOfferGains.ts`
 
-use mk_data::cards::{get_card_color, get_spell_color};
+use mk_data::cards::{action_card_colors, get_spell_color};
 use mk_data::heroes::{
     build_starting_deck_for_expansions, hero_starting_crystals, select_unused_hero, ALL_EXPANSIONS,
 };
@@ -95,13 +95,21 @@ pub fn precompute_dummy_turns(dummy: &DummyPlayer) -> Vec<PrecomputedDummyTurn> 
         let mut bonus_flipped = 0u32;
         let mut matched_color: Option<BasicManaColor> = None;
 
-        if let Some(color) = get_card_color(last_card.as_str()) {
+        let mut total_crystals = 0u32;
+        let mut best_color: Option<(BasicManaColor, u32)> = None;
+        for color in action_card_colors(last_card.as_str()) {
             let crystal_count = dummy.crystals.get(&color).copied().unwrap_or(0);
             if crystal_count > 0 {
-                matched_color = Some(color);
-                bonus_flipped = (crystal_count as usize).min(remaining.len()) as u32;
-                remaining.drain(..(bonus_flipped as usize));
+                total_crystals += crystal_count;
+                if best_color.is_none_or(|(_, best)| crystal_count > best) {
+                    best_color = Some((color, crystal_count));
+                }
             }
+        }
+        if total_crystals > 0 {
+            matched_color = best_color.map(|(color, _)| color);
+            bonus_flipped = (total_crystals as usize).min(remaining.len()) as u32;
+            remaining.drain(..(bonus_flipped as usize));
         }
 
         turns.push(PrecomputedDummyTurn {

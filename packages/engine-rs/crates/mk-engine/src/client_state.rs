@@ -760,12 +760,8 @@ fn pending_pvp_target_picker(
             template,
             ..
         } => {
-            let source_card_color = card_id
-                .as_ref()
-                .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-                .map(|def| def.color);
             let excluded_resistance = crate::pvp::pvp_effective_exclude_resistance(
-                source_card_color,
+                card_id.as_ref().map(CardId::as_str),
                 *unit_mana_cost,
                 template.exclude_resistance,
             );

@@ -70,8 +70,8 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
 
     match pending.phase {
         TomeOfAllSpellsPhase::SelectCard => {
-            // Discard the selected card from hand, determine its color
-            let Some((_, card_color)) = super::select_colored_hand_card(
+            // Discard the selected card from hand, determine all its colors
+            let Some((discarded_card, card_color)) = super::select_colored_hand_card(
                 &mut state.players[player_idx],
                 selection_index,
                 CARD_TOME_OF_ALL_SPELLS,
@@ -84,6 +84,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                     "ResolveTomeOfAllSpells: hand index is not an eligible card".to_string(),
                 ));
             };
+            let card_colors = mk_data::cards::action_card_colors(discarded_card.as_str());
 
             // Find matching-color spells in offer (excluding blocked Time Bending casts)
             let available_spells: Vec<CardId> = super::utils::colored_card_offer_entries(
@@ -92,7 +93,7 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             )
             .into_iter()
             .filter(|(_, card_id, color)| {
-                *color == card_color
+                card_colors.contains(color)
                     && is_tome_offer_spell_allowed(state, player_idx, pending.mode, card_id)
             })
             .map(|(_, card_id, _)| card_id)

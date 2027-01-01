@@ -1123,8 +1123,8 @@ fn edge_cases_frontier_explore_parity_and_maze_unit_and_multi_attack_enemy() {
 #[test]
 fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     use super::static_stats::{
-        write_card_zone_stats, CARD_COMPACT_STATIC_DIM, CARD_FULL_STATIC_DIM,
-        OFFER_CARD_STATIC_DIM,
+        write_card_compact_stats, write_card_zone_stats, write_offer_card_static_stats,
+        CARD_COMPACT_STATIC_DIM, CARD_FULL_STATIC_DIM, OFFER_CARD_STATIC_DIM,
     };
     use mk_data::cards::{
         CARD_CHILLING_STARE, CARD_EXPLOSIVE_BOLT, CARD_POWER_OF_CRYSTALS, CARD_RUSH_OF_ADRENALINE,
@@ -1134,7 +1134,7 @@ fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     assert_eq!(CARD_COMPACT_STATIC_DIM, 53);
     assert_eq!(OFFER_CARD_STATIC_DIM, 47);
 
-    // Slot order in write_powered_by (&mut dst[11..17]): [Red, Blue, Green, White, AnyBasic, Free].
+    // Slot order in write_card_color and write_powered_by: [Red, Blue, Green, White, ...].
     let expected: &[(&str, [f32; 6])] = &[
         (CARD_POWER_OF_CRYSTALS, [0.0, 1.0, 1.0, 0.0, 0.0, 0.0]), // Green + Blue
         (CARD_EXPLOSIVE_BOLT, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),    // White + Red
@@ -1143,8 +1143,61 @@ fn v2_dual_color_cards_encode_multi_hot_powered_by_without_dim_change() {
     ];
 
     for &(card_id, want) in expected {
-        let mut buf = [0.0f32; CARD_FULL_STATIC_DIM];
-        write_card_zone_stats(&mut buf, card_id);
-        assert_eq!(&buf[11..17], want, "multi-hot powered_by mismatch for {card_id}");
+        let mut zone_buf = [0.0f32; CARD_FULL_STATIC_DIM];
+        write_card_zone_stats(&mut zone_buf, card_id);
+        assert_eq!(&zone_buf[5..11], want, "multi-hot zone color mismatch for {card_id}");
+        assert_eq!(&zone_buf[11..17], want, "multi-hot powered_by mismatch for {card_id}");
+
+        let mut compact_buf = [0.0f32; CARD_COMPACT_STATIC_DIM];
+        write_card_compact_stats(&mut compact_buf, card_id);
+        assert_eq!(&compact_buf[5..11], want, "multi-hot compact color mismatch for {card_id}");
+
+        let mut offer_buf = [0.0f32; OFFER_CARD_STATIC_DIM];
+        write_offer_card_static_stats(&mut offer_buf, card_id);
+        assert_eq!(&offer_buf[0..6], want, "multi-hot offer color mismatch for {card_id}");
     }
+}
+
+#[test]
+fn compute_dummy_turn_bounds_treats_dual_color_card_unsafe_if_either_color_has_crystal() {
+    use crate::state_encoder::{compute_dummy_turn_bounds, count_safe_dummy_cards};
+    use mk_data::cards::{CARD_MARCH, CARD_POWER_OF_CRYSTALS, CARD_RAGE};
+    use mk_types::enums::{BasicManaColor, Hero};
+    use mk_types::ids::CardId;
+
+    let mut state = mk_engine::setup::create_solo_game(42, Hero::Arythea);
+    let dummy = state.dummy_player.as_mut().unwrap();
+    // Power of Crystals (Green primary / Blue secondary), March (Green), Rage (Red).
+    dummy.deck = vec![
+        CardId::from(CARD_POWER_OF_CRYSTALS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+    ];
+    // [Red, Blue, Green, White]: only Blue crystal (secondary color of Power of Crystals).
+    // March and Rage are safe; Power of Crystals is NOT safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 1, 0, 0]), 2);
+    // Only Green crystal (primary color): Power of Crystals and March are unsafe; only Rage is safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 1, 0]), 1);
+    // No crystals: all 3 cards are safe.
+    assert_eq!(count_safe_dummy_cards(dummy, &[0, 0, 0, 0]), 3);
+
+    // 6 cards with Power of Crystals at position 3, 1 Green + 2 Blue crystals:
+    // Dummy sums both colors (1 + 2 = 3 bonus flips) and finishes in 1 turn,
+    // so compute_dummy_turn_bounds must report min_turns == 1 (never 2).
+    dummy.crystals.clear();
+    dummy.crystals.insert(BasicManaColor::Green, 1);
+    dummy.crystals.insert(BasicManaColor::Blue, 2);
+    dummy.deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_POWER_OF_CRYSTALS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
+    ];
+    let actual_turns = mk_engine::dummy_player::precompute_dummy_turns(dummy).len() as u32;
+    assert_eq!(actual_turns, 1);
+    let (min_turns, max_turns) = compute_dummy_turn_bounds(dummy);
+    assert_eq!(min_turns, 1);
+    assert!(min_turns <= actual_turns && actual_turns <= max_turns);
 }

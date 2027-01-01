@@ -2,7 +2,7 @@
 //! resolves exact primary, secondary, and multi-target CSR entity pointers
 //! into `StateFeaturesV2.entities` via `EntityIndexMap`.
 
-use mk_data::cards::{get_card_color, CARD_WOUND};
+use mk_data::cards::{card_has_color, CARD_WOUND};
 use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
 use mk_engine::choice_description::{
     describe_choice_resolution_semantics, ChoiceResolutionOptionSemantics,
@@ -1343,7 +1343,7 @@ fn resolve_choice_resolution_pointers(
                 .advanced_actions
                 .iter()
                 .enumerate()
-                .filter(|(_, cid)| get_card_color(cid.as_str()) == Some(*color))
+                .filter(|(_, cid)| card_has_color(cid.as_str(), *color))
                 .nth(choice_index)
                 .and_then(|(offer_idx, _)| {
                     index_map

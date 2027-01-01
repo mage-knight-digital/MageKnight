@@ -82,37 +82,42 @@ pub(crate) fn resolve_decompose_with_undo(
 
     // Validate the card is an action card
     let card_id = &player.hand[hand_index];
-    let card_def = mk_data::cards::get_card(card_id.as_str());
-    let card_color = card_def.as_ref().and_then(|d| d.color.to_basic_mana_color());
-
     if !is_action_card(card_id) {
         state.players[player_idx].pending.active = Some(ActivePending::Decompose(decompose));
         return Err(ResolveChoiceError::InvalidChoiceIndex);
     }
 
+    let card_colors = mk_data::cards::action_card_colors(card_id.as_str());
+
     // Remove card from hand to removed_cards (permanent removal)
     let removed_card = state.players[player_idx].hand.remove(hand_index);
     state.players[player_idx].removed_cards.push(removed_card);
 
-    // Build crystal gain effects based on mode + color
-    let mut effects: Vec<CardEffect> = Vec::new();
-    if let Some(color) = card_color {
-        match decompose.mode {
-            EffectMode::Basic => {
-                // Gain 2 crystals of matching color
-                effects.push(CardEffect::GainCrystal { color: Some(color) });
-                effects.push(CardEffect::GainCrystal { color: Some(color) });
-            }
-            EffectMode::Powered => {
-                // Gain 1 crystal of each non-matching basic color
-                for &c in &ALL_BASIC_MANA_COLORS {
-                    if c != color {
-                        effects.push(CardEffect::GainCrystal { color: Some(c) });
-                    }
-                }
-            }
-        }
-    }
+    let crystal_effects_for_color = |color| match decompose.mode {
+        EffectMode::Basic => vec![
+            CardEffect::GainCrystal { color: Some(color) },
+            CardEffect::GainCrystal { color: Some(color) },
+        ],
+        EffectMode::Powered => ALL_BASIC_MANA_COLORS
+            .into_iter()
+            .filter(|&c| c != color)
+            .map(|c| CardEffect::GainCrystal { color: Some(c) })
+            .collect(),
+    };
+
+    // Build crystal gain effects based on mode + color (2-option Choice for dual-color AAs)
+    let effects: Vec<CardEffect> = match card_colors.as_slice() {
+        [] => Vec::new(),
+        [only] => crystal_effects_for_color(*only),
+        multi => vec![CardEffect::Choice {
+            options: multi
+                .iter()
+                .map(|&color| CardEffect::Compound {
+                    effects: crystal_effects_for_color(color),
+                })
+                .collect(),
+        }],
+    };
 
     // Drain the crystal effects through the queue
     if effects.is_empty() {

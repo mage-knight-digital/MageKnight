@@ -97,17 +97,17 @@ fn is_offer_spell_castable(
         && card_payment::can_pay(state, player_idx, spell_def, mode, None)
 }
 
-/// Collect castable offer spells (basic and/or powered) matching `color`.
-fn eligible_offer_spells_for_color(
+/// Collect castable offer spells (basic and/or powered) matching any color in `colors`.
+fn eligible_offer_spells_for_colors(
     state: &GameState,
     player_idx: usize,
-    color: BasicManaColor,
+    colors: &[BasicManaColor],
 ) -> Vec<MagicTalentSpellEntry> {
     let mut entries = Vec::new();
     for (offer_index, spell_id, spell_color) in
         colored_card_offer_entries(&state.offers.spells, mk_data::cards::get_spell_color)
     {
-        if spell_color != color {
+        if !colors.contains(&spell_color) {
             continue;
         }
         let Some(spell_def) = mk_data::cards::get_spell_card(spell_id.as_str()) else {
@@ -253,12 +253,12 @@ pub(super) fn apply_magic_talent_basic(
         0 => ResolveResult::Skipped,
         1 => {
             let hand_index = eligible_discards[0];
-            let Some(card_color) = ColoredHandCardScope::AllColored
-                .card_color(&state.players[player_idx].hand[hand_index])
-            else {
+            let card_colors = ColoredHandCardScope::AllColored
+                .card_colors(&state.players[player_idx].hand[hand_index]);
+            if card_colors.is_empty() {
                 return ResolveResult::Skipped;
-            };
-            let spell_entries = eligible_offer_spells_for_color(state, player_idx, card_color);
+            }
+            let spell_entries = eligible_offer_spells_for_colors(state, player_idx, &card_colors);
             if spell_entries.is_empty() {
                 return ResolveResult::Skipped;
             }
@@ -397,17 +397,18 @@ pub(super) fn resolve_choice(
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InvalidChoiceIndex);
             };
-            let card_color = state.players[player_idx]
+            let card_colors = state.players[player_idx]
                 .hand
                 .get(hand_index)
-                .and_then(|card_id| ColoredHandCardScope::AllColored.card_color(card_id));
-            let Some(card_color) = card_color else {
+                .map(|card_id| ColoredHandCardScope::AllColored.card_colors(card_id))
+                .unwrap_or_default();
+            if card_colors.is_empty() {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(
                     "Magic Talent discard target is no longer a colored card".into(),
                 ));
-            };
-            let spell_entries = eligible_offer_spells_for_color(state, player_idx, card_color);
+            }
+            let spell_entries = eligible_offer_spells_for_colors(state, player_idx, &card_colors);
             if spell_entries.is_empty() {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(

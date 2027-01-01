@@ -324,21 +324,30 @@ pub(crate) fn resolve_pending_choice_with_undo(
                         super::spells::consume_one_savage_harvesting(state, player_idx);
                     }
                     if let Some(def) = mk_data::cards::get_card(cid.as_str()) {
-                        if let Some(basic) = super::spells::discard_crystal_color(&def) {
-                            crate::mana::gain_crystal(&mut state.players[player_idx], basic);
-                        } else {
-                            // Artifact (colorless or colored Ring) or colorless card — present 4-color crystal choice
-                            state.players[player_idx].pending.active =
-                                Some(ActivePending::Choice(PendingChoice {
-                                    card_id: source_card_id,
-                                    skill_id: None,
-                                    unit_instance_id: None,
-                                    options: super::spells::four_color_crystal_options(),
-                                    continuation: choice.continuation.into_iter().collect(),
-                                    movement_bonus_applied: false,
-                                    resolution: ChoiceResolution::Standard,
-                                }));
-                            return Ok(());
+                        let colors = super::spells::discard_crystal_colors(&def);
+                        match colors.as_slice() {
+                            [only] => {
+                                crate::mana::gain_crystal(&mut state.players[player_idx], *only);
+                            }
+                            _ => {
+                                // Empty (Artifact/Ring/colorless) -> 4-color choice; dual-color -> 2-color choice.
+                                let options = if colors.is_empty() {
+                                    super::spells::four_color_crystal_options()
+                                } else {
+                                    super::spells::crystal_choice_options(&colors)
+                                };
+                                state.players[player_idx].pending.active =
+                                    Some(ActivePending::Choice(PendingChoice {
+                                        card_id: source_card_id,
+                                        skill_id: None,
+                                        unit_instance_id: None,
+                                        options,
+                                        continuation: choice.continuation.into_iter().collect(),
+                                        movement_bonus_applied: false,
+                                        resolution: ChoiceResolution::Standard,
+                                    }));
+                                return Ok(());
+                            }
                         }
                     }
                 }

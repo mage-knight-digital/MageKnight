@@ -40,14 +40,15 @@ pub(crate) fn is_resolvable_excluding_hand_index(
     is_resolvable_with_context(state, player_idx, effect, excluded_hand_index, None)
 }
 
-/// Check if an effect can currently be resolved with optional `source_card_color`
-/// (enforces Red/Blue resistance exclusions on PvP `SelectCombatEnemy` enumeration).
+/// Check if an effect can currently be resolved with optional `source_card_id`
+/// (enforces Red/Blue resistance exclusions on PvP `SelectCombatEnemy` enumeration,
+/// including both printed colors of UE dual-color AAs).
 pub(crate) fn is_resolvable_with_context(
     state: &GameState,
     player_idx: usize,
     effect: &CardEffect,
     excluded_hand_index: Option<usize>,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
 ) -> bool {
     let player = &state.players[player_idx];
 
@@ -97,7 +98,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 e,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }),
 
@@ -108,7 +109,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 o,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }),
 
@@ -124,7 +125,7 @@ pub(crate) fn is_resolvable_with_context(
                     player_idx,
                     then_effect,
                     excluded_hand_index,
-                    source_card_color,
+                    source_card_id,
                 )
             } else {
                 else_effect.as_deref().is_some_and(|e| {
@@ -133,7 +134,7 @@ pub(crate) fn is_resolvable_with_context(
                         player_idx,
                         e,
                         excluded_hand_index,
-                        source_card_color,
+                        source_card_id,
                     )
                 })
             }
@@ -146,7 +147,7 @@ pub(crate) fn is_resolvable_with_context(
                 player_idx,
                 base_effect,
                 excluded_hand_index,
-                source_card_color,
+                source_card_id,
             )
         }
 
@@ -213,7 +214,7 @@ pub(crate) fn is_resolvable_with_context(
                     state,
                     player_idx,
                     template,
-                    source_card_color,
+                    source_card_id,
                     None,
                 )
             } else {

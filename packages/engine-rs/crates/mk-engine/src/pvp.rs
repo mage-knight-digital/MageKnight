@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use mk_data::cards::{CARD_BURNING_SHIELD, CARD_MYSTERIOUS_BOX, CARD_SHIELD_BASH, CARD_WOUND};
 use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    BasicManaColor, CardColor, CombatPhase, CombatType, DeedCardType, Element, EnemyAbilityType,
+    BasicManaColor, CombatPhase, CombatType, DeedCardType, Element, EnemyAbilityType,
     PvpArtifactLocation, PvpBlockReason, PvpCombatOutcome, PvpCombatPhase, PvpDefenderAttendance,
     PvpSubPhase, ResistanceElement, SidewaysAs, SiteType, UnitState,
 };
@@ -1720,16 +1720,25 @@ pub(crate) fn pvp_know_your_prey_targets(
 
 /// Resolve the effective resistance exclusion for a PvP `SelectCombatEnemy` source
 /// (Red card / Red mana → Fire; Blue card / Blue mana → Ice).
+/// Checks both printed colors for Ultimate Edition dual-color Advanced Actions.
 pub(crate) fn pvp_effective_exclude_resistance(
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
     explicit: Option<ResistanceElement>,
 ) -> Option<ResistanceElement> {
-    match (source_card_color, source_unit_mana_cost) {
-        (Some(CardColor::Red), _) | (_, Some(BasicManaColor::Red)) => Some(ResistanceElement::Fire),
-        (Some(CardColor::Blue), _) | (_, Some(BasicManaColor::Blue)) => Some(ResistanceElement::Ice),
-        _ => explicit,
+    if source_unit_mana_cost == Some(BasicManaColor::Red)
+        || source_card_id
+            .is_some_and(|id| mk_data::cards::card_has_color(id, BasicManaColor::Red))
+    {
+        return Some(ResistanceElement::Fire);
     }
+    if source_unit_mana_cost == Some(BasicManaColor::Blue)
+        || source_card_id
+            .is_some_and(|id| mk_data::cards::card_has_color(id, BasicManaColor::Blue))
+    {
+        return Some(ResistanceElement::Ice);
+    }
+    explicit
 }
 
 /// Instance IDs of PvP targets eligible for `SelectEnemyTemplate`.
@@ -1737,7 +1746,7 @@ pub(crate) fn pvp_select_enemy_eligible_ids(
     state: &GameState,
     player_idx: usize,
     template: &SelectEnemyTemplate,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
 ) -> Vec<String> {
     let Some(pvp) = state.pvp_combat.as_deref() else {
@@ -1751,7 +1760,7 @@ pub(crate) fn pvp_select_enemy_eligible_ids(
     };
     let (_, blocker_idx) = pvp_attacker_and_blocker_idx(pvp);
     let effective_exclude = pvp_effective_exclude_resistance(
-        source_card_color,
+        source_card_id,
         source_unit_mana_cost,
         template.exclude_resistance,
     );
@@ -1856,14 +1865,14 @@ pub(crate) fn pvp_select_enemy_has_target(
     state: &GameState,
     player_idx: usize,
     template: &SelectEnemyTemplate,
-    source_card_color: Option<CardColor>,
+    source_card_id: Option<&str>,
     source_unit_mana_cost: Option<BasicManaColor>,
 ) -> bool {
     !pvp_select_enemy_eligible_ids(
         state,
         player_idx,
         template,
-        source_card_color,
+        source_card_id,
         source_unit_mana_cost,
     )
     .is_empty()
@@ -1891,11 +1900,11 @@ pub(crate) fn apply_pvp_select_enemy_effects(
     };
 
     let player_id = state.players[player_idx].id.clone();
-    let source_card_color = card_id
-        .and_then(|cid| mk_data::cards::get_card(cid.as_str()))
-        .map(|def| def.color);
-    let effective_exclude =
-        pvp_effective_exclude_resistance(source_card_color, unit_mana_cost, template.exclude_resistance);
+    let effective_exclude = pvp_effective_exclude_resistance(
+        card_id.map(CardId::as_str),
+        unit_mana_cost,
+        template.exclude_resistance,
+    );
 
     let source = if let Some(uid) = unit_instance_id {
         let unit_idx = state.players[player_idx]
