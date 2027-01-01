@@ -89,10 +89,12 @@ RESUME_JSON_PREFIX = "__MK_RESUME_JSON__="
 AUDIT_JSON_PREFIX = "__MK_AUDIT_JSON__="
 
 DEFAULT_EXEC_TIMEOUT = 120.0
+POLL_EXEC_TIMEOUT = 30.0
 DRIVE_SYNC_EXEC_TIMEOUT = 300.0
 BOOTSTRAP_EXEC_TIMEOUT = 600.0
 EVAL_EXEC_TIMEOUT = 3600.0
 MAX_CONSECUTIVE_MIDRUN_SYNC_FAILURES = 3
+MAX_CONSECUTIVE_POLL_TIMEOUTS = 5
 
 # (canonical_flag, unambiguous_minimum_prefix) for flags owned by colab_headless.py.
 _FORBIDDEN_FORWARDED_FLAGS: tuple[tuple[str, str], ...] = (
@@ -2008,6 +2010,7 @@ def cmd_train(
         log_offset = 0
         last_full_sync_mono = time.monotonic()
         consecutive_sync_failures = 0
+        consecutive_poll_timeouts = 0
 
         def _tail_remote_log(cur_offset: int) -> tuple[int, dict[str, Any]]:
             out = colab.exec_python(
@@ -2022,6 +2025,7 @@ def cmd_train(
                     "max_bytes": 262_144,
                     "prefix": POLL_JSON_PREFIX,
                 },
+                timeout=POLL_EXEC_TIMEOUT,
             )
             probe = extract_prefixed_json(out, POLL_JSON_PREFIX)
             chunk = str(probe.get("log_chunk") or "")
@@ -2032,8 +2036,22 @@ def cmd_train(
             return int(probe.get("log_offset", cur_offset)), probe
 
         while True:
-            log_offset, probe = _tail_remote_log(log_offset)
-            if probe.get("pid") is not None:
+            probe: dict[str, Any] | None = None
+            try:
+                log_offset, probe = _tail_remote_log(log_offset)
+                consecutive_poll_timeouts = 0
+            except subprocess.TimeoutExpired as exc:
+                consecutive_poll_timeouts += 1
+                print(
+                    f"[poll] WARNING: remote status poll timed out "
+                    f"({consecutive_poll_timeouts}/{MAX_CONSECUTIVE_POLL_TIMEOUTS}): {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                if consecutive_poll_timeouts >= MAX_CONSECUTIVE_POLL_TIMEOUTS:
+                    raise
+
+            if probe is not None and probe.get("pid") is not None:
                 remote_pid = int(probe["pid"])
                 remote_pgid = int(probe.get("pgid", remote_pid))
 
@@ -2052,7 +2070,7 @@ def cmd_train(
                 cu_ledger_path,
                 {
                     "utc": utc_now_iso(),
-                    "event": "poll",
+                    "event": "poll_timeout" if probe is None else "poll",
                     "session_name": session_name,
                     "gpu": args.gpu,
                     "balance": latest_usage["balance"],
@@ -2061,28 +2079,32 @@ def cmd_train(
                 },
             )
 
-            done_info = probe.get("done")
-            is_alive = bool(probe.get("alive"))
-            if done_info is None and not is_alive:
-                # Supervisor may take a brief moment after process exit to write `.done`.
-                for _recheck in range(3):
-                    _interruptible_sleep(2.0, lambda: mac_stop_requested, sleep_fn=sleep_fn)
-                    log_offset, recheck_probe = _tail_remote_log(log_offset)
-                    done_info = recheck_probe.get("done")
-                    is_alive = bool(recheck_probe.get("alive"))
-                    if done_info is not None or is_alive:
-                        probe = recheck_probe
-                        break
-            if done_info is not None:
-                train_rc = int(done_info.get("returncode", 0))
-                stop_reason = str(done_info.get("reason", "completed"))
-                print(f"[train] Remote training exited (rc={train_rc}, reason={stop_reason}).", flush=True)
-                break
-            if not is_alive:
-                stop_reason = "remote_process_exited_without_done"
-                print("[train] WARNING: Remote training process no longer alive.", file=sys.stderr, flush=True)
-                train_rc = 1
-                break
+            if probe is not None:
+                done_info = probe.get("done")
+                is_alive = bool(probe.get("alive"))
+                if done_info is None and not is_alive:
+                    # Supervisor may take a brief moment after process exit to write `.done`.
+                    for _recheck in range(3):
+                        _interruptible_sleep(2.0, lambda: mac_stop_requested, sleep_fn=sleep_fn)
+                        try:
+                            log_offset, recheck_probe = _tail_remote_log(log_offset)
+                        except subprocess.TimeoutExpired:
+                            continue
+                        done_info = recheck_probe.get("done")
+                        is_alive = bool(recheck_probe.get("alive"))
+                        if done_info is not None or is_alive:
+                            probe = recheck_probe
+                            break
+                if done_info is not None:
+                    train_rc = int(done_info.get("returncode", 0))
+                    stop_reason = str(done_info.get("reason", "completed"))
+                    print(f"[train] Remote training exited (rc={train_rc}, reason={stop_reason}).", flush=True)
+                    break
+                if not is_alive:
+                    stop_reason = "remote_process_exited_without_done"
+                    print("[train] WARNING: Remote training process no longer alive.", file=sys.stderr, flush=True)
+                    train_rc = 1
+                    break
 
             # Enforce hard Mac-side stop conditions (Ctrl-C, CU cap, balance floor, wall cap).
             budget_trigger: str | None = None
@@ -2101,15 +2123,17 @@ def cmd_train(
                 stop_reason = budget_trigger
                 print(f"[budget] Triggering graceful VM stop: {budget_trigger}", flush=True)
                 _graceful_stop_vm(remote_pid, remote_pgid)
-                log_offset, post_probe = _tail_remote_log(log_offset)
-                post_done = post_probe.get("done")
-                if not isinstance(post_done, dict):
-                    for _wait_done in range(3):
+                post_done: Any = None
+                for _wait_done in range(4):
+                    if _wait_done > 0:
                         _interruptible_sleep(2.0, lambda: False, sleep_fn=sleep_fn)
+                    try:
                         log_offset, post_probe = _tail_remote_log(log_offset)
-                        post_done = post_probe.get("done")
-                        if isinstance(post_done, dict):
-                            break
+                    except subprocess.TimeoutExpired:
+                        continue
+                    post_done = post_probe.get("done")
+                    if isinstance(post_done, dict):
+                        break
                 if isinstance(post_done, dict) and "returncode" in post_done:
                     train_rc = int(post_done["returncode"])
                 else:
@@ -2117,6 +2141,15 @@ def cmd_train(
                     stop_reason = f"{budget_trigger}:unconfirmed_flush"
                     train_rc = 1
                 break
+
+            if probe is None:
+                # Transient poll timeout with budget still intact: brief pause before retrying probe.
+                _interruptible_sleep(
+                    min(float(args.poll_interval_secs), 10.0),
+                    lambda: mac_stop_requested,
+                    sleep_fn=sleep_fn,
+                )
+                continue
 
             # Mid-run Drive syncs: full periodic push vs checkpoint-immediate --skip-mutable push.
             if not args.no_drive:
@@ -2160,7 +2193,8 @@ def cmd_train(
                                 flush=True,
                             )
                             _graceful_stop_vm(remote_pid, remote_pgid)
-                            log_offset, _ = _tail_remote_log(log_offset)
+                            with contextlib.suppress(subprocess.TimeoutExpired):
+                                log_offset, _ = _tail_remote_log(log_offset)
                             exit_code = 1
                             break
 
