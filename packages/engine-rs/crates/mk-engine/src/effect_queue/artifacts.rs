@@ -249,19 +249,18 @@ pub(super) fn apply_mysterious_box(
     player_idx: usize,
     undo: &mut Option<&mut UndoStack>,
 ) -> ResolveResult {
-    // Reveal top artifact from artifact deck/offer.
-    if state.offers.artifacts.is_empty() {
+    crate::setup::ensure_artifact_deck_initialized(state);
+    // Reveal top artifact from the Artifact deck.
+    if state.decks.artifact_deck.is_empty() {
         return ResolveResult::Skipped;
     }
 
-    // Reveal the top artifact (first in offer)
-    let artifact_id = state.offers.artifacts.remove(0);
-
-    // Look up the revealed artifact's definition
-    let card_def = match mk_data::cards::get_card(artifact_id.as_str()) {
-        Some(def) => def,
-        None => return ResolveResult::Skipped,
+    // Validate the top artifact definition before removing it so an unknown ID
+    // cannot silently drop a card from the deck.
+    let Some(card_def) = mk_data::cards::get_card(state.decks.artifact_deck[0].as_str()) else {
+        return ResolveResult::Skipped;
     };
+    let artifact_id = state.decks.artifact_deck.remove(0);
 
     if let Some(stack) = undo.as_mut() {
         stack.set_checkpoint();

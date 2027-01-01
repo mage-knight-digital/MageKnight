@@ -4995,12 +4995,14 @@ fn puppet_master_cooldown_and_mysterious_box_keepable_gating() {
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
 
-    // Unrevealed Mysterious Box with non-empty artifact offer and Puppet Master in common skills
+    // Unrevealed Mysterious Box with non-empty artifact deck and Puppet Master in common skills
     // records keepable without inspecting hidden artifact order.
     let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_PUPPET_MASTER)];
-    state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+    state.decks.artifact_deck_initialized = true;
     state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX)];
     let t3 = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
     crate::combat::execute_enter_combat(
@@ -5015,11 +5017,13 @@ fn puppet_master_cooldown_and_mysterious_box_keepable_gating() {
     crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
     assert_eq!(state.players[0].keepable_enemy_tokens.len(), 1);
 
-    // Unrevealed Mysterious Box with EMPTY artifact offer cannot reveal Circlet -> not keepable.
+    // Unrevealed Mysterious Box with exhausted artifact deck cannot reveal Circlet -> not keepable.
     let mut state = crate::setup::create_solo_game(42, Hero::Tovak);
     state.round_phase = RoundPhase::PlayerTurns;
     state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_PUPPET_MASTER)];
     state.offers.artifacts.clear();
+    state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
     state.players[0].hand = vec![CardId::from(mk_data::cards::CARD_MYSTERIOUS_BOX)];
     let t4 = setup_hex_enemy_combat(&mut state, ENEMY_PROWLERS, 1, EnemyColor::Green, hex_coord);
     crate::combat::execute_enter_combat(

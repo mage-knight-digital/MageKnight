@@ -1,7 +1,7 @@
 use super::*;
 use mk_data::cards::{
-    CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CIRCLET_OF_PROFICIENCY, CARD_FIREBALL,
-    CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER,
+    CARD_BOOK_OF_WISDOM, CARD_BOW_OF_STARSDAWN, CARD_CIRCLET_OF_PROFICIENCY, CARD_DRUIDIC_STAFF,
+    CARD_FIREBALL, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_REFRESHING_WALK, CARD_SOUL_HARVESTER,
     CARD_SWORD_OF_JUSTICE, CARD_TOME_OF_ALL_SPELLS, CARD_WOUND,
 };
 use mk_data::skills::{
@@ -17,7 +17,9 @@ use mk_data::enemy_piles::format_enemy_token_id;
 #[test]
 fn mysterious_box_awards_fame_after_book_of_wisdom_resolves() {
     let mut state = setup_playing_game(vec![CARD_MYSTERIOUS_BOX, CARD_MARCH]);
-    state.offers.artifacts = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
+    state.decks.artifact_deck_initialized = true;
     state.offers.advanced_actions = vec![CardId::from(CARD_REFRESHING_WALK)];
     state.decks.advanced_action_deck.clear();
     let initial_fame = state.players[0].fame;
@@ -1654,7 +1656,9 @@ fn mysterious_box_circlet_powered_resumes_fame_continuation_and_skips_when_empty
         state.round_phase = RoundPhase::PlayerTurns;
         state.phase = GamePhase::Round;
         state.players[0].skills.clear();
-        state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.offers.artifacts.clear();
+        state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.decks.artifact_deck_initialized = true;
         state.offers.common_skills = vec![SkillId::from(SKILL_ARYTHEA_DARK_PATHS)];
         state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
         let fame_before = state.players[0].fame;
@@ -1698,7 +1702,9 @@ fn mysterious_box_circlet_powered_resumes_fame_continuation_and_skips_when_empty
         state.round_phase = RoundPhase::PlayerTurns;
         state.phase = GamePhase::Round;
         state.players[0].skills = vec![SkillId::from(SKILL_NOROWAS_DAY_SHARPSHOOTING)];
-        state.offers.artifacts = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.offers.artifacts.clear();
+        state.decks.artifact_deck = vec![CardId::from(CARD_CIRCLET_OF_PROFICIENCY)];
+        state.decks.artifact_deck_initialized = true;
         state.offers.common_skills.clear();
         state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
         let fame_before = state.players[0].fame;
@@ -2352,5 +2358,181 @@ fn convert_move_to_attack_ranged_triggers_bow_powered_choice() {
         LegalAction::ResolveChoice { choice_index: 1 }
     ));
     assert_eq!(state.players[0].combat_accumulator.attack.siege, 3);
+}
+
+fn setup_tovak_solo_conquest_level2_with_box() -> GameState {
+    let mut cfg = mk_data::scenarios::solo_conquest();
+    cfg.starting_level = 2;
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        103,
+        Hero::Tovak,
+        cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    // Dismiss the promoted starting level-2 reward so PlayerTurns exposes card play.
+    state.players[0].pending.active = None;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.phase = GamePhase::Round;
+    state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX), CardId::from(CARD_MARCH)];
+    state.offers.artifacts.clear();
+    state
+}
+
+#[test]
+fn mysterious_box_reveals_from_artifact_deck_checkpoints_undo_and_returns_to_bottom() {
+    let mut state = setup_tovak_solo_conquest_level2_with_box();
+    state.decks.artifact_deck = vec![
+        CardId::from(CARD_DRUIDIC_STAFF),
+        CardId::from(CARD_BOOK_OF_WISDOM),
+    ];
+    state.decks.artifact_deck_initialized = true;
+    let rng_before = state.rng;
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert_eq!(state.rng, rng_before, "legality check must not mutate RNG");
+    assert!(legal.actions.iter().any(|action| matches!(
+        action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id }
+            if card_id.as_str() == CARD_MYSTERIOUS_BOX
+    )));
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardBasic { hand_index: 0, card_id }
+                if card_id.as_str() == CARD_MYSTERIOUS_BOX
+        )
+    });
+
+    let box_state = state.players[0]
+        .mysterious_box_state
+        .as_ref()
+        .expect("Mysterious Box must record revealed artifact");
+    assert_eq!(box_state.revealed_artifact_id.as_str(), CARD_DRUIDIC_STAFF);
+    assert!(state.offers.artifacts.is_empty());
+    assert_eq!(state.decks.artifact_deck, vec![CardId::from(CARD_BOOK_OF_WISDOM)]);
+    assert!(!undo.can_undo(), "Mysterious Box reveal must checkpoint undo");
+
+    // Skip using the revealed artifact, take a turn action if needed, and end the turn.
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 2 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+    // Calling cleanup again must be a no-op so the artifact is returned exactly once.
+    crate::end_turn::apply_mysterious_box_cleanup(&mut state, 0);
+
+    assert!(state.players[0].mysterious_box_state.is_none());
+    assert_eq!(
+        state.decks.artifact_deck,
+        vec![
+            CardId::from(CARD_BOOK_OF_WISDOM),
+            CardId::from(CARD_DRUIDIC_STAFF),
+        ]
+    );
+}
+
+#[test]
+fn mysterious_box_lazy_inits_uninitialized_artifact_deck_without_perturbing_legality_rng() {
+    let mut state = setup_tovak_solo_conquest_level2_with_box();
+    state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = false;
+    let rng_before = state.rng;
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|action| matches!(
+        action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id }
+            if card_id.as_str() == CARD_MYSTERIOUS_BOX
+    )));
+    assert_eq!(state.rng, rng_before, "read-only legality check must not mutate RNG");
+    assert!(
+        !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty(),
+        "read-only legality check must not initialize artifact_deck"
+    );
+
+    let mut expected_rng = rng_before;
+    let mut expected_deck: Vec<CardId> = mk_data::cards::ARTIFACT_IDS
+        .iter()
+        .copied()
+        .map(CardId::from)
+        .collect();
+    expected_rng.shuffle(&mut expected_deck);
+    let expected_top = expected_deck[0].clone();
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardBasic { hand_index: 0, card_id }
+                if card_id.as_str() == CARD_MYSTERIOUS_BOX
+        )
+    });
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(state.rng, expected_rng);
+    assert_eq!(
+        state.players[0]
+            .mysterious_box_state
+            .as_ref()
+            .unwrap()
+            .revealed_artifact_id,
+        expected_top
+    );
+    assert_eq!(state.decks.artifact_deck, expected_deck[1..]);
+    assert!(!undo.can_undo(), "lazy init reveal must checkpoint undo");
+
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::ResolveChoice { choice_index: 2 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(action, LegalAction::EndTurn)
+    });
+
+    assert_eq!(state.decks.artifact_deck.len(), expected_deck.len());
+    assert_eq!(state.decks.artifact_deck.last(), Some(&expected_top));
+}
+
+#[test]
+fn mysterious_box_disallowed_when_artifact_deck_exhausted() {
+    let mut state = setup_tovak_solo_conquest_level2_with_box();
+    state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
+    // Populate offers.artifacts to prove Mysterious Box ignores it entirely.
+    state.offers.artifacts = vec![CardId::from(CARD_BOOK_OF_WISDOM)];
+    let rng_before = state.rng;
+    let mut undo = UndoStack::new();
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.iter().any(|action| matches!(
+        action,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id }
+            if card_id.as_str() == CARD_MYSTERIOUS_BOX
+    )));
+    let epoch = state.action_epoch;
+    let res = apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        },
+        epoch,
+    );
+    assert!(matches!(res, Err(CheckedApplyError::ActionNotLegal)));
+    assert_eq!(state.rng, rng_before);
+    assert_eq!(state.offers.artifacts, vec![CardId::from(CARD_BOOK_OF_WISDOM)]);
+
+    let mut queue = crate::effect_queue::EffectQueue::new();
+    queue.push(CardEffect::MysteriousBox, None);
+    let drain = queue.drain(&mut state, 0);
+    assert!(matches!(drain, crate::effect_queue::DrainResult::Complete));
+    assert!(state.players[0].mysterious_box_state.is_none());
+    assert_eq!(state.rng, rng_before);
+    assert_eq!(state.offers.artifacts, vec![CardId::from(CARD_BOOK_OF_WISDOM)]);
 }
 

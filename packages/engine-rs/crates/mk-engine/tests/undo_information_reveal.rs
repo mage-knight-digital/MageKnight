@@ -409,10 +409,12 @@ fn move_revealing_garrison_or_ruins_clears_undo_stack() {
 
 #[test]
 fn offer_deck_replenish_and_mysterious_box_clear_undo_stack() {
-    // 1. Mysterious Box reveals top artifact from offers.artifacts
+    // 1. Mysterious Box reveals top artifact from decks.artifact_deck
     let mut state = base_playing_state(Hero::Arythea);
     state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    state.offers.artifacts.clear();
+    state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    state.decks.artifact_deck_initialized = true;
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
     apply_legal_action(

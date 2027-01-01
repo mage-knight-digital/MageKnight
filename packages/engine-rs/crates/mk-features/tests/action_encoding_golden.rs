@@ -935,7 +935,9 @@ fn mysterious_box_peaceful_moment_and_specialized_choices_encode_exhaustively() 
     // and Skip (option 2) leaves the revealed artifact unused (no card target).
     let mut box_state = setup_base_state();
     box_state.players[0].hand = vec![CardId::from(CARD_MYSTERIOUS_BOX)];
-    box_state.offers.artifacts = vec![CardId::from(CARD_RUBY_RING)];
+    box_state.offers.artifacts.clear();
+    box_state.decks.artifact_deck = vec![CardId::from(CARD_RUBY_RING)];
+    box_state.decks.artifact_deck_initialized = true;
     let mut box_undo = UndoStack::new();
     let box_legal = enumerate_legal_actions_with_undo(&box_state, 0, &box_undo);
     let play_box = LegalAction::PlayCardBasic {

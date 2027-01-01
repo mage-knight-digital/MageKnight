@@ -4176,7 +4176,8 @@ fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
             let mut box_state = setup_game(vec![CARD_MYSTERIOUS_BOX]);
             box_state.combat = state.combat.clone();
             box_state.players[0].units = state.players[0].units.clone();
-            box_state.offers.artifacts = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck_initialized = true;
             let mut queue = crate::effect_queue::EffectQueue::new();
             queue.push(CardEffect::MysteriousBox, None);
             let drain = queue.drain(&mut box_state, 0);
@@ -4238,7 +4239,8 @@ fn banner_fortitude_and_courage_mysterious_box_blocked_in_pve_and_pvp_combat() {
             let mut unit = crate::make_unit("u0", UNIT_PEASANTS, 1, banner_id == CARD_BANNER_OF_FORTITUDE);
             unit.state = UnitState::Spent;
             box_state.players[0].units.push(unit);
-            box_state.offers.artifacts = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck = vec![CardId::from(banner_id)];
+            box_state.decks.artifact_deck_initialized = true;
 
             let mut queue = crate::effect_queue::EffectQueue::new();
             queue.push(CardEffect::MysteriousBox, None);
