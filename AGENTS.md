@@ -71,6 +71,7 @@ Read the relevant scoped guide when working inside a subsystem:
 | Path | Scope & Guide |
 |---|---|
 | `packages/engine-rs/` | Primary Rust game engine, `mk-server`, `mk-cli`, RL env → **[packages/engine-rs/AGENTS.md](packages/engine-rs/AGENTS.md)** |
+| [Engine correctness audits](scripts/mage-knight-audit/SKILL.md) | Run `python3 scripts/mage-knight-audit/audit.py next` from the repo root for the last review and next question. Follow the guide to reproduce checks and save a handoff. |
 | `packages/client/` | React + PixiJS frontend |
 | `packages/shared/` | Shared UI types, hex/terrain utils, Rust event narration |
 | `packages/python-sdk/` | Python/PyO3 RL training & replay viewer → **[packages/python-sdk/AGENTS.md](packages/python-sdk/AGENTS.md)** |

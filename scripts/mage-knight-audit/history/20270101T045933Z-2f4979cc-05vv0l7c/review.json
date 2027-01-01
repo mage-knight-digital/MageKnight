@@ -1,0 +1,16 @@
+{
+  "topic": "conservation",
+  "disposition": "no mismatch",
+  "checks": [
+    "experiment::reverse_sideways_pair_preserves_move_and_hand"
+  ],
+  "rule": "docs/rules/rulebook.md lines 206 and 453. Each non-Wound played sideways supplies one Move.",
+  "expected": "Reversing two different basic cards played sideways for Move gives +2 total and the same remaining hand, deck and discard. The played cards themselves follow play order. RNG stays unchanged.",
+  "observed": "All 16 matched pairs agreed. Each of 32 branches gained two Move and preserved the expected card zones.",
+  "reachability": "Fresh First Reconnaissance setup, Tovak, Great Start, seeds 210 through 225. The public checked pipeline plays both branches.",
+  "countercheck": "Each branch separately checks printed strength and play order. The paired comparison ignores the intentionally reversed play area. Earlier conservation controls separately test undo and an illegal card.",
+  "tracker": "No mismatch found. No novelty claim or fresh tracker search for this demonstration.",
+  "next_question": "Repeat with an active next-Move bonus and a third, ordinary movement card. Does only the eligible play consume it?",
+  "commit": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "recorded": "2027-01-01T05:01:30.946729+00:00"
+}
