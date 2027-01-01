@@ -1,9 +1,9 @@
 use super::*;
 use mk_data::cards::{
     CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_CONCENTRATION,
-    CARD_IMPROVISATION, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE, CARD_OFFERING, CARD_RAGE,
-    CARD_SONG_OF_WIND, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS, CARD_TOVAK_INSTINCT,
-    CARD_TRANQUILITY, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
+    CARD_IMPROVISATION, CARD_MARCH, CARD_MEDITATION, CARD_MOUNTAIN_LORE, CARD_OFFERING,
+    CARD_POWER_OF_CRYSTALS, CARD_RAGE, CARD_SONG_OF_WIND, CARD_SPACE_BENDING, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_TOVAK_INSTINCT, CARD_TRANQUILITY, CARD_WOLFHAWK_TIRELESSNESS, CARD_WOUND,
 };
 use mk_data::skills::{SKILL_ARYTHEA_DARK_PATHS, SKILL_KRANG_MASTER_OF_CHAOS};
 use mk_data::units::UNIT_FORESTERS;
@@ -2154,4 +2154,165 @@ fn concentration_boosts_tirelessness_powered_and_preserves_move_card_bonus() {
     )
     .unwrap();
     assert_eq!(state.players[0].move_points, 9);
+}
+
+#[test]
+fn power_of_crystals_powered_applies_movement_bonus_once_across_choices() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_POWER_OF_CRYSTALS,
+        CARD_MARCH,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    // Blue powers Tirelessness; Green powers Power of Crystals; 1 complete R/G/B/W set remains.
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.green = 2;
+    state.players[0].crystals.blue = 2;
+    state.players[0].crystals.white = 1;
+
+    // 1. Tirelessness Powered: Move 4 + MovementCardBonus { amount: 1, remaining: None }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // 2. Power of Crystals Powered: choose Move for both choices (4 and 2).
+    //    Bonus applies ONCE per card play: 4 + 1 + 2 = 7 (total 11), NOT 8 (total 12).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 9);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 11);
+
+    // 3. A later Move card play (March Basic) still receives its own +1 bonus (2 + 1 = 3 -> 14).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 14);
+}
+
+#[test]
+fn power_of_crystals_powered_applies_bonus_to_later_move_choice_when_earlier_is_non_move() {
+    let mut state = setup_playing_game(vec![
+        CARD_WOLFHAWK_TIRELESSNESS,
+        CARD_POWER_OF_CRYSTALS,
+        CARD_WOUND,
+    ]);
+    let mut undo = UndoStack::new();
+    state.source.dice.clear();
+    state.players[0].crystals.red = 1;
+    state.players[0].crystals.green = 2;
+    state.players[0].crystals.blue = 2;
+    state.players[0].crystals.white = 1;
+
+    // Tirelessness Powered: Move 4 + MovementCardBonus { amount: 1, remaining: None }.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_WOLFHAWK_TIRELESSNESS),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Power of Crystals Powered: choose Healing on step 1 (non-Move), Move 2 on step 2.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_POWER_OF_CRYSTALS),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    let heal_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::Choice(choice)) => choice
+            .options
+            .iter()
+            .position(|o| matches!(o, CardEffect::GainHealing { .. }))
+            .expect("Healing option should be present"),
+        other => panic!("Expected Choice pending, got {other:?}"),
+    };
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: heal_idx,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 4);
+
+    // Step 2 chooses Move 2 -> receives the +1 bonus (2 + 1 = 3 -> total 7).
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].move_points, 7);
 }

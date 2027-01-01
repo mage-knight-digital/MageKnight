@@ -122,9 +122,14 @@ pub(super) fn apply_gain_move(
     player_idx: usize,
     amount: u32,
     source_card_id: Option<&CardId>,
+    movement_bonus_applied: &mut bool,
 ) -> ResolveResult {
-    let bonus = if amount > 0 && source_card_id.is_some() {
-        crate::card_play::consume_movement_card_bonus(state, player_idx)
+    let bonus = if amount > 0 && source_card_id.is_some() && !*movement_bonus_applied {
+        let applied = crate::card_play::consume_movement_card_bonus(state, player_idx);
+        if applied > 0 {
+            *movement_bonus_applied = true;
+        }
+        applied
     } else {
         0
     };
