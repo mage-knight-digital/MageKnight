@@ -142,6 +142,7 @@ describe("TurnActions cohesive TurnPlate reveal (Wave 1)", () => {
         declaredAttackArmorNeeded: null,
         isCombatWon: false,
         isGhostlyAttack: false,
+        unitsAllowed: true,
       },
     });
 

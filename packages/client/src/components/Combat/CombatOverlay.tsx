@@ -10,6 +10,8 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import {
   COMBAT_PHASE_ASSIGN_DAMAGE,
   COMBAT_PHASE_RANGED_SIEGE,
+  formatEntityName,
+  getUnit,
   TIME_OF_DAY_NIGHT,
 } from "@mage-knight/shared";
 import type { ClientCombatEnemy, ClientCombatState, ClientFactionLeaderState } from "../../rust/types";
@@ -141,6 +143,28 @@ export const CombatOverlay = memo(function CombatOverlay({
     ? state?.players.find((p) => p.id === activeFighterId)
     : undefined;
   const player = activeFighter ?? myPlayer;
+  const fightingPlayer =
+    activeFighter ??
+    state?.players.find((p) => p.id === state.currentPlayerId) ??
+    player;
+  const unitsAllowed = combat.unitsAllowed ?? true;
+  const disallowedUnitSet = useMemo(
+    () => new Set(combat.disallowedUnitInstanceIds ?? []),
+    [combat.disallowedUnitInstanceIds],
+  );
+  const hasAllowedUnit =
+    fightingPlayer?.units.some((u) => !disallowedUnitSet.has(u.instanceId)) ?? false;
+  const hasExemptUnit = !unitsAllowed && hasAllowedUnit;
+  const hasSingleUnitLimit = unitsAllowed && combat.allowedUnitInstanceId != null;
+  const allowedUnitName = hasSingleUnitLimit
+    ? (() => {
+        const unit = fightingPlayer?.units.find(
+          (u) => u.instanceId === combat.allowedUnitInstanceId,
+        );
+        if (!unit) return undefined;
+        return getUnit(unit.unitId)?.name ?? formatEntityName(unit.unitId);
+      })()
+    : undefined;
   const activeFighterLabel = activeFighter
     ? `Cooperative assault: ${activeFighter.hero}`
     : undefined;
@@ -237,7 +261,7 @@ export const CombatOverlay = memo(function CombatOverlay({
       if (rafId !== null && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
       stopObserving();
     };
-  }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, activeFighterLabel, player?.skills.length, viewport.width, viewport.height]);
+  }, [phase, combat.isCombatWon, combat.isAtFortifiedSite, combat.isWallFortified, unitsAllowed, hasSingleUnitLimit, hasExemptUnit, activeFighterLabel, player?.skills.length, viewport.width, viewport.height]);
 
   // Mutual exclusion: dismiss an open EnemyDetailPanel if the player opens CardStage.
   const prevCardStateTypeRef = useRef(cardInteractionState.type);
@@ -722,6 +746,10 @@ export const CombatOverlay = memo(function CombatOverlay({
         isAtFortifiedSite={combat.isAtFortifiedSite}
         isWallFortified={combat.isWallFortified}
         isGhostlyAttack={combat.isGhostlyAttack}
+        unitsAllowed={unitsAllowed}
+        hasSingleUnitLimit={hasSingleUnitLimit}
+        hasExemptUnit={hasExemptUnit}
+        allowedUnitName={allowedUnitName}
         incomingDamage={incomingDamage}
         isOfferViewVisible={isOfferViewVisible}
         trackRef={phaseTrackRef}

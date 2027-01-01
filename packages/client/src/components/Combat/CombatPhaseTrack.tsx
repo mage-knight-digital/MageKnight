@@ -67,6 +67,14 @@ interface CombatPhaseTrackProps {
   readonly isWallFortified?: boolean;
   /** True during a Ghostly Attack (#505): Ranged/Siege -> Block -> Assign Damage only. */
   readonly isGhostlyAttack?: boolean;
+  /** Whether units are generally allowed in this combat (defaults to true for legacy snapshots). */
+  readonly unitsAllowed?: boolean;
+  /** True when only one chosen unit may participate (Maze/Labyrinth). */
+  readonly hasSingleUnitLimit?: boolean;
+  /** True when `!unitsAllowed` yet an exempt unit (Bonds of Loyalty) may still participate. */
+  readonly hasExemptUnit?: boolean;
+  /** Display name of the sole chosen unit when `hasSingleUnitLimit` is true. */
+  readonly allowedUnitName?: string;
   /** Remaining unblocked incoming damage summary during Assign Damage. */
   readonly incomingDamage?: IncomingDamageSummary | null;
   /** True while OfferView covers the table so the phase track yields cleanly without blocking tabs. */
@@ -93,6 +101,35 @@ export function getFortificationBadgeLabel(
   return null;
 }
 
+export function getUnitRestrictionBadge(
+  unitsAllowed: boolean,
+  hasSingleUnitLimit: boolean,
+  hasExemptUnit: boolean,
+  allowedUnitName?: string,
+): { readonly label: string; readonly title: string } | null {
+  if (!unitsAllowed && hasExemptUnit) {
+    return {
+      label: "Bonds unit only",
+      title: "Units cannot be used in this combat, except your unit bound to Bonds of Loyalty.",
+    };
+  }
+  if (!unitsAllowed) {
+    return {
+      label: "No units allowed",
+      title: "Units cannot be used in this combat.",
+    };
+  }
+  if (hasSingleUnitLimit) {
+    return {
+      label: "1 unit only",
+      title: allowedUnitName
+        ? `Only ${allowedUnitName} may participate in this combat.`
+        : "Only your chosen unit may participate in this combat.",
+    };
+  }
+  return null;
+}
+
 /** The four steps of a fight, along the top edge of the table, and what to do in this one. */
 export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   phase,
@@ -101,6 +138,10 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   isAtFortifiedSite = false,
   isWallFortified = false,
   isGhostlyAttack = false,
+  unitsAllowed = true,
+  hasSingleUnitLimit = false,
+  hasExemptUnit = false,
+  allowedUnitName,
   incomingDamage = null,
   isOfferViewVisible = false,
   trackRef,
@@ -122,6 +163,13 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
   const fortificationLabel = !isWon
     ? getFortificationBadgeLabel(isAtFortifiedSite, isWallFortified)
     : null;
+  const unitRestriction = !isWon
+    ? getUnitRestrictionBadge(unitsAllowed, hasSingleUnitLimit, hasExemptUnit, allowedUnitName)
+    : null;
+  const instructionText =
+    !isWon && phase === COMBAT_PHASE_ASSIGN_DAMAGE && !unitsAllowed && !hasExemptUnit
+      ? "Every attack you didn't block lands on your hero (units cannot be used)."
+      : steps[currentIndex]?.instruction;
   const isCompact = gap.width < COMPACT_TRACK_THRESHOLD_PX;
   const trackClassName = [
     "phase-track",
@@ -181,7 +229,7 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
           aria-live="polite"
         >
           {activeFighterLabel ? `${activeFighterLabel} — ` : ""}
-          {isWon ? FIGHT_WON : steps[currentIndex]?.instruction}
+          {isWon ? FIGHT_WON : instructionText}
         </p>
         {!isWon && incomingDamage && incomingDamage.totalDamage > 0 && (
           <span
@@ -200,6 +248,16 @@ export const CombatPhaseTrack = memo(function CombatPhaseTrack({
           <span className="phase-track__fortification" data-testid="combat-fortification-badge" role="status">
             <GameIcon type="fortified" size="sm" className="phase-track__fortification-emblem" />
             {fortificationLabel}
+          </span>
+        )}
+        {unitRestriction && (
+          <span
+            className="phase-track__unit-restriction"
+            data-testid="combat-unit-restriction-badge"
+            role="status"
+            title={unitRestriction.title}
+          >
+            {unitRestriction.label}
           </span>
         )}
       </div>

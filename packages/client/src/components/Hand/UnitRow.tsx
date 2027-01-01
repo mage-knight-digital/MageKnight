@@ -177,6 +177,10 @@ interface UnitRowProps {
   readonly bondsOfLoyaltyUnitInstanceId?: string;
   readonly viewMode: CardFanViewMode;
   readonly activations: ReadonlyMap<string, readonly UnitActivation[]>;
+  /** Unit instance IDs barred from participating in the current combat or Maze/Labyrinth. */
+  readonly disallowedUnitIds?: ReadonlySet<string>;
+  /** Explanatory tooltip shown on disallowed unit cards. */
+  readonly disallowedReason?: string;
   readonly openUnitId: string | null;
   readonly onOpenChange: (unitInstanceId: string | null) => void;
   /** True while combat overlay is active so hover scaling clears enemy action plates. */
@@ -214,6 +218,7 @@ export function describeNextPlace(
 const EMPTY_BANNERS: readonly BannerAttachment[] = [];
 const EMPTY_RESISTANCES: readonly ResistanceType[] = [];
 const EMPTY_ACTIVATIONS: readonly UnitActivation[] = [];
+const EMPTY_DISALLOWED_UNIT_IDS: ReadonlySet<string> = new Set();
 
 interface UnitCardButtonProps {
   readonly unit: ClientPlayerUnit;
@@ -225,6 +230,8 @@ interface UnitCardButtonProps {
   readonly canAct: boolean;
   readonly isOpen: boolean;
   readonly isBondsUnit: boolean;
+  readonly isDisallowed: boolean;
+  readonly disallowedReason?: string;
   readonly condition: string | null;
   readonly resistances: readonly ResistanceType[];
   readonly ariaLabel: string;
@@ -243,6 +250,8 @@ const UnitCardButton = memo(function UnitCardButton({
   canAct,
   isOpen,
   isBondsUnit,
+  isDisallowed,
+  disallowedReason,
   condition,
   resistances,
   ariaLabel,
@@ -268,7 +277,10 @@ const UnitCardButton = memo(function UnitCardButton({
       : fallbackStyle;
   const conditionClassName = unit.wounded
     ? "unit-row__condition unit-row__condition--wounded"
-    : "unit-row__condition unit-row__condition--spent";
+    : isDisallowed
+      ? "unit-row__condition unit-row__condition--restricted"
+      : "unit-row__condition unit-row__condition--spent";
+  const hasHeaderItems = condition !== null || isBondsUnit;
   const hasFooterItems = resistances.length > 0 || unitBanners.length > 0;
 
   return (
@@ -278,7 +290,9 @@ const UnitCardButton = memo(function UnitCardButton({
       style={{ ...artStyle, "--raise-by": raiseScale } as CSSProperties}
       aria-label={ariaLabel}
       aria-expanded={canAct ? isOpen : undefined}
+      title={isDisallowed ? (disallowedReason ?? "Units cannot be used in this combat.") : undefined}
       data-unit-instance-id={unit.instanceId}
+      data-disallowed={isDisallowed ? "true" : undefined}
       data-raise-scale={raiseScale.toFixed(3)}
       data-sprite-src={spriteSrc}
       onClick={() => onToggleOpen(unit.instanceId, canAct, isOpen)}
@@ -292,17 +306,18 @@ const UnitCardButton = memo(function UnitCardButton({
           </span>
         </span>
       )}
-      {condition && (
-        <span className={conditionClassName} data-testid={`unit-condition-${unit.instanceId}`}>
-          {condition}
-        </span>
-      )}
-      {isBondsUnit && (
-        <span
-          className={condition ? "unit-row__bonds unit-row__bonds--below-condition" : "unit-row__bonds"}
-          data-testid={`unit-bonds-${unit.instanceId}`}
-        >
-          Bonds of Loyalty
+      {hasHeaderItems && (
+        <span className="unit-row__header-stack">
+          {condition && (
+            <span className={conditionClassName} data-testid={`unit-condition-${unit.instanceId}`}>
+              {condition}
+            </span>
+          )}
+          {isBondsUnit && (
+            <span className="unit-row__bonds" data-testid={`unit-bonds-${unit.instanceId}`}>
+              Bonds of Loyalty
+            </span>
+          )}
         </span>
       )}
       {hasFooterItems && (
@@ -345,6 +360,8 @@ export const UnitRow = memo(function UnitRow({
   bondsOfLoyaltyUnitInstanceId,
   viewMode,
   activations,
+  disallowedUnitIds = EMPTY_DISALLOWED_UNIT_IDS,
+  disallowedReason,
   openUnitId,
   onOpenChange,
   inCombat = false,
@@ -411,7 +428,13 @@ export const UnitRow = memo(function UnitRow({
         const unitBanners = bannersByUnit.get(unit.instanceId) ?? EMPTY_BANNERS;
         const canAct = unitActivations.length > 0;
         const isOpen = openUnitId === unit.instanceId;
-        const condition = describeCondition(unit);
+        const isDisallowed = disallowedUnitIds.has(unit.instanceId);
+        const baseCondition = describeCondition(unit);
+        const condition = isDisallowed
+          ? baseCondition
+            ? `${baseCondition} · Not allowed`
+            : "Not allowed"
+          : baseCondition;
         const unitDef = getUnit(unit.unitId);
         const name = unitDef?.name ?? formatEntityName(unit.unitId);
         const resistances = unitDef?.resistances ?? EMPTY_RESISTANCES;
@@ -430,7 +453,8 @@ export const UnitRow = memo(function UnitRow({
         const ariaLabel = [
           name,
           isBondsUnit ? "Bonds of Loyalty" : null,
-          condition,
+          baseCondition,
+          isDisallowed ? (disallowedReason ?? "Not allowed in this combat") : null,
           resistanceSummary,
           bannerSummary,
         ]
@@ -468,6 +492,8 @@ export const UnitRow = memo(function UnitRow({
               canAct={canAct}
               isOpen={isOpen}
               isBondsUnit={isBondsUnit}
+              isDisallowed={isDisallowed}
+              disallowedReason={disallowedReason}
               condition={condition}
               resistances={resistances}
               ariaLabel={ariaLabel}

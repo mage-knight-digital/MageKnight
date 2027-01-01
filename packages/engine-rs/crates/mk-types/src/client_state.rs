@@ -21,6 +21,10 @@ use crate::state::{
     VolkareCoopMode, VolkareCoopPhase, VolkareMovementMode,
 };
 
+fn default_true() -> bool {
+    true
+}
+
 // =============================================================================
 // Top-level client state
 // =============================================================================
@@ -727,6 +731,19 @@ pub struct ClientCombatState {
     /// True during a Ghostly Attack combat (`#505`): Ranged/Siege -> Block -> AssignDamage only.
     #[serde(default)]
     pub is_ghostly_attack: bool,
+    /// Whether units are generally allowed in this combat (`false` in Dungeons, Tombs,
+    /// Burn Monastery, and 0-unit Maze/Labyrinth combats).
+    #[serde(default = "default_true")]
+    pub units_allowed: bool,
+    /// When set (Maze/Labyrinth), only this chosen unit instance may participate in combat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub allowed_unit_instance_id: Option<UnitInstanceId>,
+    /// Fighting player's unit instance IDs barred from participating in this combat
+    /// (computed via `combat_resolution::is_unit_allowed_in_combat`; omitted when empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub disallowed_unit_instance_ids: Option<Vec<UnitInstanceId>>,
     /// Participants in cyclic Round Order during sequential cooperative city assault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]

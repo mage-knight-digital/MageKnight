@@ -153,7 +153,11 @@ export function ClientStateTab() {
   const combatSummary = combat
     ? `${combat.phase} (${combat.enemies.length} enemies, ${combat.woundsThisCombat} wounds${
         combat.isAtFortifiedSite ? ", fortified" : ""
-      }${combat.isWallFortified ? ", wall-fortified" : ""})`
+      }${combat.isWallFortified ? ", wall-fortified" : ""}${
+        combat.unitsAllowed === false ? ", no units" : ""
+      }${
+        combat.unitsAllowed !== false && combat.allowedUnitInstanceId ? ", 1 unit only" : ""
+      })`
     : "None";
 
   const seedLabel =

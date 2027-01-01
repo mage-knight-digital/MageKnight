@@ -105,6 +105,10 @@
   border-color: var(--brass-trim);
 }
 
+.hero-mat__tab--restricted {
+  padding-inline: 0.56em;
+}
+
 .hero-mat__tab-badge {
   display: inline-flex;
   align-items: center;
@@ -119,6 +123,12 @@
   border: 1px solid #8c6a12;
   border-radius: 999px;
   box-shadow: 0 1px 4px rgb(6 9 16 / 0.45);
+}
+
+.hero-mat__tab-badge--restricted {
+  color: #f4e2c2;
+  background: rgb(62 42 20 / 0.92);
+  border-color: #a87634;
 }
 
 .hero-mat__tab:hover {

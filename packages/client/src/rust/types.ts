@@ -234,6 +234,7 @@ export const PENDING_KIND_PITY_WOUND = "pity_wound_choice" as const;
 export const PENDING_KIND_PLUNDER = "plunder_decision" as const;
 export const SITE_TYPE_KEEP = "keep" as const;
 export const SITE_TYPE_MAGE_TOWER = "mage_tower" as const;
+export const SITE_TYPE_MAZE = "maze" as const;
 export const CARD_BANNER_OF_FORTITUDE = "banner_of_fortitude" as const;
 export const PVP_PHASE_DEFENDER_ATTENDANCE = "defender_attendance" as const;
 export const PVP_PHASE_RANGED_SIEGE = "ranged_siege" as const;

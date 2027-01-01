@@ -5,6 +5,7 @@ import type { CombatInstanceId } from "./CombatInstanceId";
 import type { CombatPhase } from "./CombatPhase";
 import type { CombatType } from "./CombatType";
 import type { PlayerId } from "./PlayerId";
+import type { UnitInstanceId } from "./UnitInstanceId";
 
 /**
  * Filtered combat state — enemy definitions hydrated, internals stripped.
@@ -44,6 +45,20 @@ isCombatWon: boolean,
  * True during a Ghostly Attack combat (`#505`): Ranged/Siege -> Block -> AssignDamage only.
  */
 isGhostlyAttack: boolean, 
+/**
+ * Whether units are generally allowed in this combat (`false` in Dungeons, Tombs,
+ * Burn Monastery, and 0-unit Maze/Labyrinth combats).
+ */
+unitsAllowed: boolean, 
+/**
+ * When set (Maze/Labyrinth), only this chosen unit instance may participate in combat.
+ */
+allowedUnitInstanceId?: UnitInstanceId, 
+/**
+ * Fighting player's unit instance IDs barred from participating in this combat
+ * (computed via `combat_resolution::is_unit_allowed_in_combat`; omitted when empty).
+ */
+disallowedUnitInstanceIds?: Array<UnitInstanceId>, 
 /**
  * Participants in cyclic Round Order during sequential cooperative city assault.
  */

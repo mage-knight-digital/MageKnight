@@ -114,11 +114,19 @@
 .unit-row__unit--out:hover,
 .unit-row__unit--out:focus-visible { filter: none; }
 
-.unit-row__bonds {
+.unit-row__header-stack {
   position: absolute;
-  top: 0.25rem;
-  right: 0.25rem;
-  left: 0.25rem;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  pointer-events: none;
+}
+
+.unit-row__bonds {
+  margin: 0 0.25rem;
   overflow: hidden;
   padding: 0.1rem 0.25rem;
   font-size: max(12px, 0.78rem);
@@ -133,8 +141,8 @@
   pointer-events: none;
 }
 
-.unit-row__bonds--below-condition {
-  top: 1.75rem;
+.unit-row__bonds:first-child {
+  margin-top: 0.25rem;
 }
 
 .unit-row__footer-stack {
@@ -204,10 +212,6 @@
 
 /* Crisp top status ribbon so printed unit names and middle art are never covered. */
 .unit-row__condition {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
   padding: 0.18rem 0.3rem 0.22rem;
   border-radius: 8px 8px 0 0;
   font-size: max(12px, 0.82rem);
@@ -222,6 +226,12 @@
   background: var(--alert-bg);
   color: var(--alert-text);
   border-bottom: 1px solid color-mix(in srgb, var(--alert-text) 30%, transparent);
+}
+
+.unit-row__condition--restricted {
+  background: rgb(56 38 18 / 0.96);
+  color: #f9e6c4;
+  border-bottom: 1px solid #c98a3a;
 }
 
 .unit-row__condition--spent {
