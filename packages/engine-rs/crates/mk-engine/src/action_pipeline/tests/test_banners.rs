@@ -6,7 +6,7 @@ use mk_data::cards::{
 };
 use mk_data::enemies::{
     ENEMY_DIGGERS, ENEMY_GARGOYLE, ENEMY_MEDUSA, ENEMY_MINOTAUR, ENEMY_MUMMY, ENEMY_ORC_SUMMONERS,
-    ENEMY_PROWLERS,
+    ENEMY_PROWLERS, ENEMY_WOLF_RIDERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::units::{
@@ -539,6 +539,116 @@ fn banner_fear_cancels_attack_and_grants_fame() {
     assert!(state.combat.as_ref().unwrap().enemies[0].attacks_cancelled[0]);
     // +1 fame
     assert_eq!(state.players[0].fame, initial_fame + 1);
+}
+
+#[test]
+fn banner_fear_crossing_level_threshold_defers_armor_until_end_turn() {
+    let unit_iid = mk_types::ids::UnitInstanceId::from("unit_0");
+    let prowlers_iid = CombatInstanceId::from("enemy_0");
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS, ENEMY_WOLF_RIDERS]);
+    let mut undo = UndoStack::new();
+
+    // Level 2 hero at 7 Fame (1 shy of Level 3 threshold 8).
+    let l2_stats = mk_data::levels::get_level_stats(2);
+    state.players[0].level = 2;
+    state.players[0].armor = l2_stats.armor;
+    state.players[0].hand_limit = l2_stats.hand_limit;
+    state.players[0].command_tokens = l2_stats.command_slots;
+    state.players[0].fame = 7;
+
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: mk_types::ids::UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: vec![],
+        mana_token: None,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_BANNER_OF_FEAR),
+        unit_instance_id: unit_iid.clone(),
+        is_used_this_round: false,
+    });
+
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let hand_before = state.players[0].hand.len();
+
+    let epoch = state.action_epoch;
+    let fear_res = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseBannerFear {
+            unit_instance_id: unit_iid,
+            enemy_instance_id: prowlers_iid,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Fame advances to 8 immediately, but level/armor/command_tokens stay at Level 2.
+    assert_eq!(state.players[0].fame, 8);
+    assert_eq!(state.players[0].level, 2);
+    assert_eq!(state.players[0].armor, 2);
+    assert_eq!(state.players[0].hand_limit, 5);
+    assert_eq!(state.players[0].command_tokens, 1);
+    assert!(state.players[0].pending.deferred.is_empty());
+    assert!(!fear_res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+    // Advance Block -> AssignDamage and take Wolf Riders' unblocked Attack 3.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // With Armor 2 (not premature Armor 3), Attack 3 deals 2 Wounds instead of 1.
+    let wounds = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    assert_eq!(state.players[0].hand.len(), hand_before + 2);
+    assert_eq!(wounds, 2);
+    assert_eq!(state.players[0].level, 2);
+    assert_eq!(state.players[0].armor, 2);
+    assert_eq!(state.players[0].command_tokens, 1);
+
+    // Finish combat (AssignDamage -> Attack -> end combat) and end the turn.
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(state.combat.is_none());
+
+    let epoch = state.action_epoch;
+    let eot_res =
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+    assert_eq!(state.players[0].level, 3);
+    assert_eq!(state.players[0].armor, 3);
+    assert_eq!(state.players[0].hand_limit, 5);
+    assert_eq!(state.players[0].command_tokens, 2);
+    assert!(eot_res
+        .events
+        .iter()
+        .any(|e| matches!(e, GameEvent::LevelUp { .. })));
 }
 
 // =========================================================================

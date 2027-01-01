@@ -826,9 +826,6 @@ pub(super) fn apply_altar_tribute(
         .flags
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
-    // Check for level-ups from fame gain
-    crate::end_turn::process_level_ups_pub(state, player_idx);
-
     Ok(ApplyResult {
         needs_reenumeration: true,
         game_ended: false,
@@ -1277,9 +1274,8 @@ pub(super) fn apply_use_banner_fear(
         enemy.attacks_cancelled[attack_index] = true;
     }
 
-    // Grant +1 fame
+    // Grant +1 fame without triggering mid-combat level-up.
     crate::fame::award_fame(state, player_idx, 1);
-    crate::end_turn::process_level_ups_pub(state, player_idx);
 
     crate::skills::skills_complex::mark_dueling_unit_involvement(
         state,
