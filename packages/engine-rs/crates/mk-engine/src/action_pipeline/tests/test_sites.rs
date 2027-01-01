@@ -2570,6 +2570,94 @@ fn altar_tribute_sets_has_taken_action() {
     );
 }
 
+#[test]
+fn altar_tribute_crossing_level_thresholds_defers_until_end_turn() {
+    const ALTAR_BLUE: &str = "altar_blue";
+    const ALTAR_ALL_COLORS: &str = "altar_all_colors";
+
+    // Case 1: Blue altar (+7 fame) L2 -> L4 (7 -> 14): crosses odd L3 (armor 2->3, cmd 1->2) and even L4 (reward).
+    // Case 2: All-colors altar (+10 fame) L4 -> L6 (19 -> 29): crosses odd L5 (hand_limit 5->6, cmd 2->3) and even L6 (reward).
+    let cases = [
+        (ALTAR_BLUE, 2, 7, 14, 4, (3, 5, 2)),
+        (ALTAR_ALL_COLORS, 4, 19, 29, 6, (3, 6, 3)),
+    ];
+
+    for (token_id, start_level, start_fame, expected_fame, expected_level, expected_stats) in cases
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        let start_stats = mk_data::levels::get_level_stats(start_level);
+        state.players[0].level = start_level;
+        state.players[0].armor = start_stats.armor;
+        state.players[0].hand_limit = start_stats.hand_limit;
+        state.players[0].command_tokens = start_stats.command_slots;
+        state.players[0].fame = start_fame;
+        place_player_on_ruins(&mut state, token_id, true);
+        if token_id == ALTAR_BLUE {
+            state.players[0].crystals.blue = 3;
+        } else {
+            state.players[0].crystals.blue = 1;
+            state.players[0].crystals.green = 1;
+            state.players[0].crystals.red = 1;
+            state.players[0].crystals.white = 1;
+        }
+
+        let mut undo = UndoStack::new();
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let tribute = actions
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::AltarTribute { .. }))
+            .unwrap()
+            .clone();
+
+        let epoch = state.action_epoch;
+        let res = apply_legal_action(&mut state, &mut undo, 0, &tribute, epoch).unwrap();
+
+        assert_eq!(state.players[0].fame, expected_fame);
+        assert_eq!(state.players[0].level, start_level);
+        assert_eq!(state.players[0].armor, start_stats.armor);
+        assert_eq!(state.players[0].hand_limit, start_stats.hand_limit);
+        assert_eq!(state.players[0].command_tokens, start_stats.command_slots);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state.players[0].pending.active.is_none());
+        assert!(!res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+        let play_epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            play_epoch,
+        )
+        .unwrap();
+
+        let eot_epoch = state.action_epoch;
+        let eot_res =
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, eot_epoch).unwrap();
+
+        assert_eq!(state.players[0].level, expected_level);
+        assert_eq!(state.players[0].armor, expected_stats.0);
+        assert_eq!(state.players[0].hand_limit, expected_stats.1);
+        assert_eq!(state.players[0].command_tokens, expected_stats.2);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(ref reward))
+                if u32::from(reward.level) == expected_level
+        ));
+        assert!(eot_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+    }
+}
+
 // --- Combat (enter site with enemy token) tests ---
 
 /// Helper: set up ancient ruins combat (enter site with enemy token).

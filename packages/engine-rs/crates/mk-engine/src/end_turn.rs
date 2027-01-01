@@ -508,7 +508,7 @@ fn compute_mountain_lore_bonus(state: &GameState, player_idx: usize) -> usize {
 // Level-up processing
 // =============================================================================
 
-/// Public wrapper for process_level_ups (used by movement.rs on explore fame).
+/// Public wrapper for `process_level_ups` (retained for test setup only).
 pub fn process_level_ups_pub(state: &mut GameState, player_idx: usize) {
     process_level_ups(state, player_idx);
 }

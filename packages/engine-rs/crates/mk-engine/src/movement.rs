@@ -3042,7 +3042,6 @@ fn execute_explore_inner(
     }
     if fame > 0 {
         crate::fame::award_fame(state, player_idx, fame);
-        crate::end_turn::process_level_ups_pub(state, player_idx);
     }
 
     // Secret Dungeon / Secret Tomb triggers (Dungeon Lords)
@@ -4151,13 +4150,60 @@ pub(crate) mod tests {
                 state.time_of_day = time;
                 state.players[0].fame = 13;
                 let mut undo = UndoStack::new();
-                apply(&mut state, &mut undo, LegalAction::Explore { target_center: CENTER });
-                assert_eq!(state.players[0].fame, 16);
-                assert_eq!(state.players[0].level, 4);
+                let explore_epoch = state.action_epoch;
+                let explore_res = apply_checked_action(
+                    &mut state,
+                    &mut undo,
+                    0,
+                    &LegalAction::Explore { target_center: CENTER },
+                    explore_epoch,
+                )
+                .unwrap();
+                assert_eq!(state.players[0].fame, 15);
+                assert_eq!(state.players[0].level, 3);
+                assert_eq!(state.players[0].armor, 3);
+                assert_eq!(state.players[0].command_tokens, 2);
+                assert!(state.players[0].pending.deferred.is_empty());
+                assert!(!explore_res
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, mk_types::events::GameEvent::LevelUp { .. })));
+
+                let mut eot_state = state.clone();
+                let mut eot_undo = UndoStack::new();
+                let play_epoch = eot_state.action_epoch;
+                let card_id = eot_state.players[0].hand[0].clone();
+                apply_checked_action(
+                    &mut eot_state,
+                    &mut eot_undo,
+                    0,
+                    &LegalAction::PlayCardBasic {
+                        hand_index: 0,
+                        card_id,
+                    },
+                    play_epoch,
+                )
+                .unwrap();
+                let eot_epoch = eot_state.action_epoch;
+                let eot_res = apply_checked_action(
+                    &mut eot_state,
+                    &mut eot_undo,
+                    0,
+                    &LegalAction::EndTurn,
+                    eot_epoch,
+                )
+                .unwrap();
+                assert_eq!(eot_state.players[0].fame, 16);
+                assert_eq!(eot_state.players[0].level, 4);
                 assert!(matches!(
-                    state.players[0].pending.deferred.as_slice(),
-                    [mk_types::pending::DeferredPending::LevelUpRewards(rewards)] if rewards.len() == 1
+                    eot_state.players[0].pending.active,
+                    Some(mk_types::pending::ActivePending::LevelUpReward(ref reward))
+                        if reward.level == 4
                 ));
+                assert!(eot_res
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, mk_types::events::GameEvent::LevelUp { .. })));
                 let guard = &state.map.hexes[&CENTER.key()];
                 assert!(state.cities.is_empty());
                 assert!(guard.site.as_ref().unwrap().city_color.is_none());
@@ -7998,6 +8044,387 @@ pub(crate) mod tests {
             ));
         }
     }
+
+    #[test]
+    fn explore_level_up_deferred_until_end_turn_keeps_armor_against_wolf_riders() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::undo::UndoStack;
+        use mk_data::cards::{CARD_MARCH, CARD_WOUND};
+        use mk_data::enemies::ENEMY_WOLF_RIDERS;
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::state::CompetitiveVariantsConfig;
+
+        const CENTER: HexCoord = HexCoord::new(4, -5);
+        let mut cfg = lost_relic_competitive_2p();
+        cfg.fame_per_level_crossed = 0;
+        cfg.variants = CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            ..Default::default()
+        };
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        state.map.tile_deck.countryside =
+            vec![TileId::Countryside1, TileId::Countryside3, TileId::Countryside4];
+        state.map.tile_deck.core = vec![TileId::Core4];
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        for player in &mut state.players {
+            player.pending = Default::default();
+            player.deck = vec![CardId::from(CARD_MARCH); 5];
+        }
+        let l1_stats = mk_data::levels::get_level_stats(1);
+        state.players[1].level = 1;
+        state.players[1].armor = l1_stats.armor;
+        state.players[1].hand_limit = l1_stats.hand_limit;
+        state.players[1].command_tokens = l1_stats.command_slots;
+        state.players[1].fame = 0;
+
+        let l2_stats = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].armor = l2_stats.armor;
+        state.players[0].hand_limit = l2_stats.hand_limit;
+        state.players[0].command_tokens = l2_stats.command_slots;
+        state.players[0].fame = 7;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].position = Some(HexCoord::new(3, -3));
+        state.players[0].move_points = 12;
+
+        let initial_brown = state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .brown_token
+            .clone()
+            .expect("brown token initialized");
+        let mut undo = UndoStack::new();
+        let hand_before = state.players[0].hand.len();
+
+        let epoch = state.action_epoch;
+        let explore_res = apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: CENTER,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .queued_attacks
+            .is_empty());
+        assert!(!explore_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+        // Enter combat with Wolf Riders (Attack 3 Physical, Swift) and take unblocked damage.
+        let wolf_token = EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1));
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &[wolf_token],
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::AssignDamageToHero {
+                enemy_index: 0,
+                attack_index: 0,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let wounds = state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count();
+        assert_eq!(state.players[0].hand.len(), hand_before + 2);
+        assert_eq!(wounds, 2);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+
+        // End combat (AssignDamage -> Attack -> end combat) and end the turn.
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+            .unwrap();
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+            .unwrap();
+        assert!(state.combat.is_none());
+
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+        let epoch = state.action_epoch;
+        let eot_res =
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].armor, 3);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 2);
+        assert!(eot_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+        // Odd L2 -> L3 (vs P1 L1, d_all = 2) triggers one Brown Ghostly Attack revealed at turn end.
+        let ga = state.ghostly_attacks.as_ref().unwrap();
+        assert!(ga.pending_turn_triggers.is_empty());
+        assert_eq!(
+            ga.queued_attacks.get(&0).map(Vec::as_slice),
+            Some([initial_brown].as_slice())
+        );
+    }
+
+    #[test]
+    fn explore_and_combat_multi_level_blitz_and_ghostly_trigger_defer_to_end_turn() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::undo::UndoStack;
+        use mk_data::cards::CARD_MARCH;
+        use mk_data::enemies::{ENEMY_PROWLERS, ENEMY_WOLF_RIDERS};
+        use mk_data::scenarios::{lost_relic_competitive_2p, SCENARIO_LOST_RELIC_COMPETITIVE_2P};
+        use mk_types::events::GameEvent;
+        use mk_types::legal_action::LegalAction;
+        use mk_types::pending::ActivePending;
+        use mk_types::state::{CompetitiveVariantsConfig, GhostlyAttackTrigger};
+
+        const CENTER: HexCoord = HexCoord::new(4, -5);
+        let mut cfg = lost_relic_competitive_2p();
+        cfg.fame_per_level_crossed = 1;
+        cfg.variants = CompetitiveVariantsConfig {
+            ghostly_attacks: true,
+            ..Default::default()
+        };
+        let mut state = crate::setup::create_multiplayer_game(
+            99,
+            &[Hero::Arythea, Hero::Tovak],
+            cfg,
+            SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        state.map.tile_deck.countryside =
+            vec![TileId::Countryside1, TileId::Countryside3, TileId::Countryside4];
+        state.map.tile_deck.core = vec![TileId::Core4];
+        crate::setup::place_initial_tiles(&mut state);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        for player in &mut state.players {
+            player.pending = Default::default();
+            player.deck = vec![CardId::from(CARD_MARCH); 5];
+        }
+        let l1_stats = mk_data::levels::get_level_stats(1);
+        state.players[1].level = 1;
+        state.players[1].armor = l1_stats.armor;
+        state.players[1].hand_limit = l1_stats.hand_limit;
+        state.players[1].command_tokens = l1_stats.command_slots;
+        state.players[1].fame = 0;
+
+        let l2_stats = mk_data::levels::get_level_stats(2);
+        state.players[0].level = 2;
+        state.players[0].armor = l2_stats.armor;
+        state.players[0].hand_limit = l2_stats.hand_limit;
+        state.players[0].command_tokens = l2_stats.command_slots;
+        state.players[0].fame = 7;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].position = Some(HexCoord::new(3, -3));
+        state.players[0].move_points = 12;
+
+        let initial_red = state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .red_token
+            .clone()
+            .expect("red token initialized");
+        let mut undo = UndoStack::new();
+
+        // 1. Play March, then explore non-city Core4 (+1 -> 8 Fame, crossing L3 threshold 8).
+        let play_epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MARCH),
+            },
+            play_epoch,
+        )
+        .unwrap();
+        let epoch = state.action_epoch;
+        let explore_res = apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::Explore {
+                target_center: CENTER,
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].fame, 8);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+        assert!(!explore_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+
+        // 2. Combat defeating Prowlers (+2) and Wolf Riders (+3) -> 13 Fame (still mid-turn L2).
+        let tokens = [
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_WOLF_RIDERS, 1)),
+        ];
+        crate::combat::execute_enter_combat(
+            &mut state,
+            0,
+            &tokens,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+        let attack = &mut state.players[0].combat_accumulator.attack;
+        attack.normal = 20;
+        attack.normal_elements.physical = 20;
+
+        for index in 0..2 {
+            let epoch = state.action_epoch;
+            apply_checked_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::SubsetSelect { index },
+                epoch,
+            )
+            .unwrap();
+        }
+        if state.players[0].pending.has_active() {
+            let epoch = state.action_epoch;
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::SubsetConfirm, epoch)
+                .unwrap();
+        }
+        let epoch = state.action_epoch;
+        apply_checked_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+            .unwrap();
+        if state.combat.is_some() {
+            let epoch = state.action_epoch;
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+                .unwrap();
+        }
+
+        assert_eq!(state.players[0].fame, 13);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+        assert!(state
+            .ghostly_attacks
+            .as_ref()
+            .unwrap()
+            .pending_turn_triggers
+            .is_empty());
+
+        // 3. EndTurn cascades Blitz bonuses: L3 (+1 -> 14) -> L4 (+1 -> 15), pauses on L4 reward.
+        let epoch = state.action_epoch;
+        let eot_res =
+            apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
+
+        assert_eq!(state.players[0].fame, 15);
+        assert_eq!(state.players[0].level, 4);
+        assert_eq!(state.players[0].armor, 3);
+        assert_eq!(state.players[0].command_tokens, 2);
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::LevelUpReward(ref reward)) if reward.level == 4
+        ));
+        assert!(eot_res
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::LevelUp { .. })));
+        // Ghostly trigger recorded once (highest: Red for L4 vs L1) and not revealed until reward resolves.
+        let ga = state.ghostly_attacks.as_ref().unwrap();
+        assert_eq!(
+            ga.pending_turn_triggers.get(&0).copied(),
+            Some(GhostlyAttackTrigger::Red)
+        );
+        assert!(ga.queued_attacks.is_empty());
+
+        // 4. Resolve Level 4 reward -> reveal exactly the one Red token.
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: false,
+            },
+            epoch,
+        )
+        .unwrap();
+        let aa_id = state.offers.advanced_actions[0].clone();
+        let epoch = state.action_epoch;
+        apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ChooseLevelUpAdvancedAction {
+                advanced_action_id: aa_id,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        let ga_after = state.ghostly_attacks.as_ref().unwrap();
+        assert!(ga_after.pending_turn_triggers.is_empty());
+        assert_eq!(
+            ga_after.queued_attacks.get(&0).map(Vec::as_slice),
+            Some([initial_red].as_slice())
+        );
+    }
 }
-
-
