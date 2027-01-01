@@ -3744,6 +3744,7 @@ fn artifact_selection_enumeration() {
 fn artifact_reward_empty_deck_no_pending() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
 
     queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
 
@@ -4594,6 +4595,7 @@ fn red_city_no_artifact_when_deck_empty() {
     place_player_on_conquered_city(&mut state, BasicManaColor::Red);
     state.players[0].influence_points = 12;
     state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
 
     let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
     let buy_artifacts: Vec<_> = actions.actions.iter()
@@ -10705,4 +10707,376 @@ fn invalid_site_actions_reject_before_pursuit_mutates_state() {
         .expect_err("invalid PursueStragglers must fail");
         assert_pursuit_untouched(&state, pursuer_hex, "PursueStragglers");
     }
+}
+
+#[test]
+fn burn_monastery_level_1_solo_conquest_seed_5_offers_two_artifacts() {
+    let mut cfg = mk_data::scenarios::solo_conquest();
+    cfg.enabled_expansions
+        .push(mk_types::scoring::ExpansionId::LostLegion);
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        5,
+        Hero::Tovak,
+        cfg,
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.decks.artifact_deck.is_empty());
+
+    place_player_on_site(&mut state, SiteType::Monastery);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch).unwrap();
+    win_burn_monastery_combat(&mut state, &mut undo);
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(
+        state.decks.artifact_deck.len(),
+        mk_data::cards::ARTIFACT_IDS.len() - 2
+    );
+    match &state.players[0].pending.active {
+        Some(ActivePending::ArtifactSelection(sel)) => {
+            assert_eq!(sel.choices.len(), 2, "Burning a Monastery must offer 2 Artifacts");
+            assert_eq!(sel.keep_count, 1);
+            assert_ne!(sel.choices[0], sel.choices[1]);
+        }
+        other => panic!("Expected ArtifactSelection after burning Monastery, got {:?}", other),
+    }
+}
+
+fn setup_fresh_level_1_multiplayer(seed: u32) -> GameState {
+    let mut state = crate::setup::create_multiplayer_game(
+        seed,
+        &[Hero::Tovak, Hero::Goldyx],
+        mk_data::scenarios::full_conquest_2p(),
+        mk_data::scenarios::SCENARIO_FULL_CONQUEST_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state
+}
+
+#[test]
+fn level_1_multiplayer_burn_monastery_initializes_artifact_deck_once() {
+    let mut state = setup_fresh_level_1_multiplayer(17);
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.decks.artifact_deck.is_empty());
+
+    place_player_on_site(&mut state, SiteType::Monastery);
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BurnMonastery, epoch).unwrap();
+    win_burn_monastery_combat(&mut state, &mut undo);
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(
+        state.decks.artifact_deck.len(),
+        mk_data::cards::ARTIFACT_IDS.len() - 2
+    );
+    let first_pick = match &state.players[0].pending.active {
+        Some(ActivePending::ArtifactSelection(sel)) => {
+            assert_eq!(sel.choices.len(), 2);
+            assert_ne!(sel.choices[0], sel.choices[1]);
+            sel.choices[0].clone()
+        }
+        other => panic!("Expected ArtifactSelection after Monastery burn, got {:?}", other),
+    };
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::SelectArtifact {
+            card_id: first_pick,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let rng_after_init = state.rng;
+    let expected_next = [
+        state.decks.artifact_deck[0].clone(),
+        state.decks.artifact_deck[1].clone(),
+    ];
+    queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+    assert_eq!(state.rng, rng_after_init, "Initialized deck must not be reshuffled");
+    match &state.players[0].pending.active {
+        Some(ActivePending::ArtifactSelection(sel)) => {
+            assert_eq!(sel.choices.as_slice(), &expected_next);
+        }
+        other => panic!("Expected second ArtifactSelection, got {:?}", other),
+    }
+}
+
+#[test]
+fn level_1_multiplayer_tomb_and_ruins_offer_artifacts() {
+    // Tomb conquest (Spell first, then Artifact).
+    {
+        let mut state = setup_fresh_level_1_multiplayer(23);
+        assert!(!state.decks.artifact_deck_initialized);
+        assert!(state.decks.artifact_deck.is_empty());
+
+        place_player_on_site(&mut state, SiteType::Tomb);
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+        win_burn_monastery_combat(&mut state, &mut undo);
+
+        assert!(matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::SiteRewardChoice {
+                reward: SiteReward::Spell { count: 1 },
+                ..
+            })
+        ));
+        let spell_id = state.offers.spells[0].clone();
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SelectReward {
+                card_id: spell_id,
+                reward_index: 0,
+                unit_id: None,
+            },
+            epoch,
+        )
+        .unwrap();
+
+        assert!(state.decks.artifact_deck_initialized);
+        assert_eq!(
+            state.decks.artifact_deck.len(),
+            mk_data::cards::ARTIFACT_IDS.len() - 2
+        );
+        match &state.players[0].pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) => {
+                assert_eq!(sel.choices.len(), 2);
+                assert_eq!(sel.keep_count, 1);
+                assert_ne!(sel.choices[0], sel.choices[1]);
+            }
+            other => panic!("Expected ArtifactSelection after Tomb Spell reward, got {:?}", other),
+        }
+    }
+
+    // Ancient Ruins victory with a single-Artifact enemy token.
+    {
+        let mut state = setup_fresh_level_1_multiplayer(29);
+        assert!(!state.decks.artifact_deck_initialized);
+        assert!(state.decks.artifact_deck.is_empty());
+
+        let artifact_token_id = mk_data::ruins_tokens::all_ruins_token_ids()
+            .into_iter()
+            .find(|id| {
+                matches!(
+                    mk_data::ruins_tokens::get_ruins_token(id.as_str()),
+                    Some(mk_data::ruins_tokens::RuinsTokenDef::Enemy(def))
+                        if def.rewards == [mk_data::ruins_tokens::RuinsRewardType::Artifact]
+                )
+            })
+            .expect("artifact ruins token must exist");
+        let coord = place_player_on_site(&mut state, SiteType::AncientRuins);
+        state.map.hexes.get_mut(&coord.key()).unwrap().ruins_token =
+            Some(mk_types::state::RuinsToken {
+                token_id: artifact_token_id,
+                is_revealed: true,
+            });
+        state.players[0].flags.insert(PlayerFlags::HAS_MOVED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EnterSite, epoch).unwrap();
+        win_burn_monastery_combat(&mut state, &mut undo);
+
+        assert!(state.decks.artifact_deck_initialized);
+        assert_eq!(
+            state.decks.artifact_deck.len(),
+            mk_data::cards::ARTIFACT_IDS.len() - 2
+        );
+        match &state.players[0].pending.active {
+            Some(ActivePending::ArtifactSelection(sel)) => {
+                assert_eq!(sel.choices.len(), 2);
+                assert_eq!(sel.keep_count, 1);
+                assert_ne!(sel.choices[0], sel.choices[1]);
+            }
+            other => panic!("Expected ArtifactSelection after Ruins victory, got {:?}", other),
+        }
+    }
+}
+
+#[test]
+fn red_city_buy_artifact_lazy_init_preserves_rng_on_legality_check() {
+    let mut state = crate::setup::create_solo_game_with_scenario(
+        11,
+        Hero::Tovak,
+        mk_data::scenarios::solo_conquest(),
+        mk_data::scenarios::SCENARIO_SOLO_CONQUEST,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    place_player_on_conquered_city(&mut state, BasicManaColor::Red);
+    state.players[0].influence_points = 12;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+
+    assert!(!state.decks.artifact_deck_initialized);
+    assert!(state.decks.artifact_deck.is_empty());
+    let rng_before = state.rng;
+
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BuyArtifact)),
+        "Fresh Level-1 game must expose BuyArtifact at conquered Red city"
+    );
+    assert_eq!(
+        state.rng, rng_before,
+        "Read-only legality check must not mutate RNG"
+    );
+    assert!(
+        !state.decks.artifact_deck_initialized && state.decks.artifact_deck.is_empty(),
+        "Read-only legality check must not initialize artifact_deck"
+    );
+
+    let mut expected_rng = rng_before;
+    let mut expected_deck: Vec<CardId> = mk_data::cards::ARTIFACT_IDS
+        .iter()
+        .copied()
+        .map(CardId::from)
+        .collect();
+    expected_rng.shuffle(&mut expected_deck);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BuyArtifact, epoch).unwrap();
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(state.rng, expected_rng);
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.decks.artifact_deck, expected_deck[2..]);
+    match &state.players[0].pending.active {
+        Some(ActivePending::ArtifactSelection(sel)) => {
+            assert_eq!(sel.choices.as_slice(), &expected_deck[..2]);
+            assert_eq!(sel.keep_count, 1);
+        }
+        other => panic!("Expected ArtifactSelection after BuyArtifact, got {:?}", other),
+    }
+}
+
+#[test]
+fn artifact_deck_single_card_grants_cleanly_then_exhausts() {
+    // Reward path with a 1-card uninitialized deck.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.decks.artifact_deck = vec![CardId::from(CARD_BANNER_OF_COMMAND)];
+        state.decks.artifact_deck_initialized = false;
+        let rng_before = state.rng;
+        let deck_before = state.players[0].deck.len();
+
+        queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+
+        assert!(state.decks.artifact_deck_initialized);
+        assert!(state.decks.artifact_deck.is_empty());
+        assert!(!crate::setup::has_available_artifacts(&state.decks));
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.players[0].deck.len(), deck_before + 1);
+        assert_eq!(state.players[0].deck[0].as_str(), CARD_BANNER_OF_COMMAND);
+        assert!(state.players[0].pending.active.is_none());
+    }
+
+    // Red City purchase path with a 1-card uninitialized deck, then verify exhaustion.
+    {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        place_player_on_conquered_city(&mut state, BasicManaColor::Red);
+        state.players[0].influence_points = 24;
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        state.decks.artifact_deck = vec![CardId::from(CARD_AMULET_OF_THE_SUN)];
+        state.decks.artifact_deck_initialized = false;
+        let rng_before = state.rng;
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BuyArtifact, epoch).unwrap();
+
+        assert!(state.decks.artifact_deck_initialized);
+        assert!(state.decks.artifact_deck.is_empty());
+        assert!(!crate::setup::has_available_artifacts(&state.decks));
+        assert_eq!(state.rng, rng_before);
+        assert_eq!(state.players[0].influence_points, 12);
+        assert_eq!(state.players[0].deck[0].as_str(), CARD_AMULET_OF_THE_SUN);
+        assert!(state.players[0].pending.active.is_none());
+
+        let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !actions
+                .actions
+                .iter()
+                .any(|a| matches!(a, LegalAction::BuyArtifact))
+        );
+        let epoch = state.action_epoch;
+        assert!(
+            apply_legal_action(&mut state, &mut undo, 0, &LegalAction::BuyArtifact, epoch).is_err()
+        );
+        assert_eq!(state.players[0].influence_points, 12);
+        assert_eq!(state.rng, rng_before);
+    }
+}
+
+#[test]
+fn preloaded_uninitialized_artifact_deck_preserved_without_reshuffling() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    let preloaded = vec![
+        CardId::from(CARD_BANNER_OF_COMMAND),
+        CardId::from(CARD_AMULET_OF_THE_SUN),
+    ];
+    state.decks.artifact_deck = preloaded.clone();
+    state.decks.artifact_deck_initialized = false;
+    let rng_before = state.rng;
+
+    crate::setup::ensure_artifact_deck_initialized(&mut state);
+
+    assert!(state.decks.artifact_deck_initialized);
+    assert_eq!(state.decks.artifact_deck, preloaded);
+    assert_eq!(state.rng, rng_before);
+}
+
+#[test]
+fn exhausted_artifact_deck_blocks_reward_and_red_city_without_touching_rng() {
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    place_player_on_conquered_city(&mut state, BasicManaColor::Red);
+    state.players[0].influence_points = 12;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.decks.artifact_deck.clear();
+    state.decks.artifact_deck_initialized = true;
+    let rng_before = state.rng;
+
+    assert!(!crate::setup::has_available_artifacts(&state.decks));
+
+    queue_site_reward(&mut state, 0, SiteReward::Artifact { count: 1 });
+    assert!(state.players[0].pending.active.is_none());
+    assert!(state.decks.artifact_deck.is_empty());
+    assert_eq!(state.rng, rng_before);
+
+    let undo = UndoStack::new();
+    let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::BuyArtifact))
+    );
+
+    let mut undo_exec = UndoStack::new();
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(&mut state, &mut undo_exec, 0, &LegalAction::BuyArtifact, epoch)
+            .is_err()
+    );
+    assert_eq!(state.players[0].influence_points, 12);
+    assert_eq!(state.rng, rng_before);
 }

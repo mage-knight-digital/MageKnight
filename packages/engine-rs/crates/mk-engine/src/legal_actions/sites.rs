@@ -254,7 +254,7 @@ pub(super) fn enumerate_site_actions(
                 // Artifact from deck (draw 2, keep 1), cost 12
                 BasicManaColor::Red => {
                     if effective_influence >= CITY_ARTIFACT_PURCHASE_COST
-                        && !state.decks.artifact_deck.is_empty()
+                        && crate::setup::has_available_artifacts(&state.decks)
                     {
                         actions.push(LegalAction::BuyArtifact);
                     }

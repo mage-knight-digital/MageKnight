@@ -1338,6 +1338,8 @@ pub(super) fn apply_buy_artifact(
     // Deduct influence
     state.players[player_idx].influence_points -= cost;
 
+    crate::setup::ensure_artifact_deck_initialized(state);
+
     // Draw up to 2 from artifact deck
     let first = state.decks.artifact_deck.remove(0);
     if state.decks.artifact_deck.is_empty() {
@@ -1791,6 +1793,7 @@ fn activate_or_resolve_site_reward(state: &mut GameState, player_idx: usize, rew
             }
         }
         SiteReward::Artifact { count } => {
+            crate::setup::ensure_artifact_deck_initialized(state);
             // Draw count+1 from artifact deck, keep count, return rest to deck bottom.
             let deck_len = state.decks.artifact_deck.len() as u32;
             let draw_count = (count + 1).min(deck_len);
