@@ -5,9 +5,10 @@ use super::*;
 use arrayvec::ArrayVec;
 use mk_data::cards::{
     CARD_AGILITY, CARD_BLOOD_RAGE, CARD_CALL_TO_ARMS, CARD_CHARM, CARD_CONCENTRATION,
-    CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT, CARD_MARCH,
-    CARD_MAXIMAL_EFFECT, CARD_NOROWAS_NOBLE_MANNERS, CARD_POWER_OF_CRYSTALS, CARD_RESTORATION,
-    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_WOUND,
+    CARD_CRYSTAL_MASTERY, CARD_FIREBALL, CARD_HEROIC_TALE, CARD_ICE_BOLT,
+    CARD_KRANG_RUTHLESS_COERCION, CARD_MARCH, CARD_MAXIMAL_EFFECT, CARD_NOROWAS_NOBLE_MANNERS,
+    CARD_POWER_OF_CRYSTALS, CARD_PROMISE, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM,
+    CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::sites::MAX_REPUTATION;
@@ -150,18 +151,21 @@ fn village_commerce_preserves_order_and_costs() {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_THUGS),
             offer_index: 2,
             influence_cost: 7,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_HERBALIST),
             offer_index: 3,
             influence_cost: 3,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
     ];
     assert_eq!(actual, expected);
@@ -208,6 +212,7 @@ fn monastery_commerce_preserves_order_and_costs() {
             offer_index: 1,
             influence_cost: 3,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
     ];
     assert_eq!(actual, expected);
@@ -264,6 +269,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     offer_index: 1,
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
             ]
         );
@@ -306,6 +312,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     offer_index: 0,
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
             ]
         );
@@ -338,6 +345,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     offer_index: 0,
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
             ]
         );
@@ -370,12 +378,14 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     offer_index: 0,
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
                 LegalAction::RecruitUnit {
                     unit_id: UnitId::from(UNIT_SCOUTS),
                     offer_index: 1,
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
             ]
         );
@@ -792,6 +802,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 0,
                 influence_cost: 4,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit insufficient influence",
         );
@@ -805,6 +816,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 0,
                 influence_cost: 1, // forged discount
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit forged influence_cost mismatch",
         );
@@ -816,6 +828,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit missing from offer",
         );
@@ -827,6 +840,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 1,
                 influence_cost: 6,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit not available at Village",
         );
@@ -844,6 +858,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 2,
                 influence_cost: 7,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit violates hero/thug exclusion",
         );
@@ -861,6 +876,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 0,
                 influence_cost: 4,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit at command limit",
         );
@@ -883,6 +899,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 offer_index: 1,
                 influence_cost: 6,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             "RecruitUnit at Keep owned by another player",
         );
@@ -951,6 +968,7 @@ fn thugs_negative_rep_execution_matches_enumerated_cost_and_leaves_zero_influenc
             offer_index: 0,
             influence_cost: 0,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }
     );
 
@@ -1031,6 +1049,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             offer_index: 0,
             influence_cost: 1,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }),
         "Peasants should enumerate at discounted cost 1, got {:?}",
         legal.actions
@@ -1041,6 +1060,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             offer_index: 1,
             influence_cost: 2,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }),
         "Foresters should enumerate at discounted cost 2, got {:?}",
         legal.actions
@@ -1056,6 +1076,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             offer_index: 0,
             influence_cost: 1,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         legal.epoch,
     )
@@ -1087,6 +1108,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             offer_index: 0,
             influence_cost: 5,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }),
         "Foresters should enumerate at full cost 5 after discount was consumed"
     );
@@ -1138,6 +1160,7 @@ fn recruit_discount_drops_cost_to_zero_with_zero_influence() {
         offer_index: 0,
         influence_cost: 0,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&expected));
 
@@ -1170,6 +1193,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         offer_index: 0,
         influence_cost: 0,
         use_bonds_of_loyalty: true,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&bonds_peasants));
     apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
@@ -1186,6 +1210,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         offer_index: 0,
         influence_cost: 2,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(legal2.actions.contains(&normal_foresters));
     apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal2.epoch).unwrap();
@@ -1214,6 +1239,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         offer_index: 0,
         influence_cost: 0,
         use_bonds_of_loyalty: true,
+        discount_reputation_penalty: 0,
     };
     assert!(legal_b.actions.contains(&bonds_golems));
     apply_legal_action(&mut state_b, &mut undo_b, 0, &bonds_golems, legal_b.epoch).unwrap();
@@ -1240,6 +1266,7 @@ fn recruit_discount_undo_restores_modifier_and_discounted_action() {
         offer_index: 0,
         influence_cost: 1,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &discounted, epoch).unwrap();
@@ -1297,12 +1324,14 @@ fn recruit_discount_stacks_after_camp_surcharge_and_rep_deltas_and_applies_rep_c
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: -1,
     };
     let hero_action = LegalAction::RecruitUnit {
         unit_id: UnitId::from(UNIT_HERO_BLUE),
         offer_index: 1,
         influence_cost: 5,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: -1,
     };
     assert!(legal.actions.contains(&thugs_action), "got {:?}", legal.actions);
     assert!(legal.actions.contains(&hero_action), "got {:?}", legal.actions);
@@ -1378,6 +1407,7 @@ fn recruit_discount_consumes_only_first_positive_modifier() {
         offer_index: 0,
         influence_cost: 1, // 4 - 3
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
@@ -1388,6 +1418,7 @@ fn recruit_discount_consumes_only_first_positive_modifier() {
         offer_index: 0,
         influence_cost: 3, // 5 - 2
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&second));
@@ -1412,6 +1443,524 @@ fn recruit_discount_expires_at_end_of_turn() {
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndTurn, epoch).unwrap();
     assert_eq!(count_recruit_discounts(&state), 0);
+}
+
+// =========================================================================
+// Krang Ruthless Coercion (#1787)
+// =========================================================================
+
+fn push_spent_unit(state: &mut GameState, player_idx: usize, inst: &str, unit_id: &str, level: u8) {
+    let mut unit = crate::make_unit(inst, unit_id, level, false);
+    unit.state = UnitState::Spent;
+    state.players[player_idx].units.push(unit);
+}
+
+#[test]
+fn ruthless_coercion_basic_offers_optional_full_and_penalizing_discount_recruit() {
+    // Player at Rep 0 has 3 Influence, plays Basic (+2 Influence -> 5, RecruitDiscount(2, -1)).
+    // Foresters cost 5: BOTH cost-5 (0 Rep) and cost-3 (-1 Rep) must be enumerated.
+    let mut state = setup_playing_game(vec![CARD_KRANG_RUTHLESS_COERCION, CARD_MARCH]);
+    state.players[0].hero = Hero::Krang;
+    state.players[0].level = 3; // 2 command slots
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 3;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.offers.units = vec![UnitId::from(UNIT_FORESTERS), UnitId::from(UNIT_PEASANTS)];
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 5);
+    assert_eq!(state.players[0].reputation, 0);
+    assert_eq!(count_recruit_discounts(&state), 1);
+
+    let full_foresters = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
+    };
+    let disc_foresters = LegalAction::RecruitUnit {
+        unit_id: UnitId::from(UNIT_FORESTERS),
+        offer_index: 0,
+        influence_cost: 3,
+        use_bonds_of_loyalty: false,
+        discount_reputation_penalty: -1,
+    };
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&full_foresters), "got {:?}", legal.actions);
+    assert!(legal.actions.contains(&disc_foresters), "got {:?}", legal.actions);
+
+    // Branch A: Pick full-price -> keeps Rep 0 and preserves discount modifier.
+    let mut state_full = state.clone();
+    let mut undo_full = undo.clone();
+    apply_legal_action(&mut state_full, &mut undo_full, 0, &full_foresters, legal.epoch).unwrap();
+    assert_eq!(state_full.players[0].influence_points, 0);
+    assert_eq!(state_full.players[0].reputation, 0);
+    assert_eq!(count_recruit_discounts(&state_full), 1);
+
+    // Branch B: Pick discounted -> consumes modifier, pays 3 (not 4! -1 Rep applies AFTER cost), sets Rep -1.
+    let mut state_disc = state.clone();
+    let mut undo_disc = undo.clone();
+    apply_legal_action(&mut state_disc, &mut undo_disc, 0, &disc_foresters, legal.epoch).unwrap();
+    assert_eq!(state_disc.players[0].influence_points, 2);
+    assert_eq!(state_disc.players[0].reputation, -1);
+    assert_eq!(count_recruit_discounts(&state_disc), 0);
+
+    // Branch C: End turn without recruiting -> 0 Rep loss and modifier expires.
+    let mut state_end = state;
+    let mut undo_end = undo;
+    state_end.players[0]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    let epoch = state_end.action_epoch;
+    apply_legal_action(&mut state_end, &mut undo_end, 0, &LegalAction::EndTurn, epoch).unwrap();
+    assert_eq!(state_end.players[0].reputation, 0);
+    assert_eq!(count_recruit_discounts(&state_end), 0);
+}
+
+#[test]
+fn ruthless_coercion_basic_only_discounted_when_short_and_skipped_at_cost_zero() {
+    // Player with 4 Influence at Rep 0 recruiting Foresters (cost 5): only cost-3 (-1 Rep) is enumerated.
+    let mut state = setup_playing_game(vec![CARD_MARCH]);
+    state.players[0].reputation = 0;
+    state.players[0].influence_points = 4;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+    state.offers.units = vec![UnitId::from(UNIT_FORESTERS)];
+    push_recruit_discount(&mut state, 0, 2, -1);
+
+    let undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let foresters_actions: Vec<_> = legal
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
+        .collect();
+    assert_eq!(
+        foresters_actions,
+        vec![&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_FORESTERS),
+            offer_index: 0,
+            influence_cost: 3,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: -1,
+        }]
+    );
+
+    // Bonds of Loyalty dropping cost to 0: NO penalizing-discount action emitted.
+    let mut state_bonds = setup_playing_game(vec![CARD_MARCH]);
+    state_bonds.players[0].hero = Hero::Norowas;
+    state_bonds.players[0]
+        .skills
+        .push(SkillId::from(SKILL_NOROWAS_BONDS_OF_LOYALTY));
+    state_bonds.players[0].level = 1;
+    state_bonds.players[0].reputation = 0;
+    state_bonds.players[0].influence_points = 0;
+    state_bonds.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    place_site(&mut state_bonds, SiteType::Village, false, None, None, vec![]);
+    state_bonds.offers.units = vec![UnitId::from(UNIT_PEASANTS)]; // base 4 - 5 = 0
+    push_recruit_discount(&mut state_bonds, 0, 2, -1);
+
+    let legal_bonds = enumerate_legal_actions_with_undo(&state_bonds, 0, &undo);
+    let peasants_actions: Vec<_> = legal_bonds
+        .actions
+        .iter()
+        .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_PEASANTS))
+        .collect();
+    assert_eq!(
+        peasants_actions,
+        vec![&LegalAction::RecruitUnit {
+            unit_id: UnitId::from(UNIT_PEASANTS),
+            offer_index: 0,
+            influence_cost: 0,
+            use_bonds_of_loyalty: true,
+            discount_reputation_penalty: 0,
+        }]
+    );
+}
+
+#[test]
+fn ruthless_coercion_discount_dominated_by_charm_regardless_of_order() {
+    for charm_first in [true, false] {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.players[0].reputation = 0;
+        state.players[0].influence_points = 5;
+        state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+        place_site(&mut state, SiteType::Village, false, None, None, vec![]);
+        state.offers.units = vec![UnitId::from(UNIT_FORESTERS)]; // base 5
+        if charm_first {
+            push_recruit_discount(&mut state, 0, 3, 0);
+            push_recruit_discount(&mut state, 0, 2, -1);
+        } else {
+            push_recruit_discount(&mut state, 0, 2, -1);
+            push_recruit_discount(&mut state, 0, 3, 0);
+        }
+
+        let undo = UndoStack::new();
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let foresters_actions: Vec<_> = legal
+            .actions
+            .iter()
+            .filter(|a| matches!(a, LegalAction::RecruitUnit { unit_id, .. } if unit_id.as_str() == UNIT_FORESTERS))
+            .collect();
+        assert_eq!(
+            foresters_actions,
+            vec![&LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_FORESTERS),
+                offer_index: 0,
+                influence_cost: 2,
+                use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
+            }],
+            "charm_first={charm_first}"
+        );
+    }
+}
+
+#[test]
+fn ruthless_coercion_powered_ready_loop_and_labels() {
+    // Outside interaction with 1 spent Lv I + 1 spent Lv II unit:
+    // Grants 6 Inf, -1 Rep -> prompts [Done, Lv I (2), Lv II (4)] -> ready Lv II (2 left)
+    // -> prompts [Done, Lv I (2)] -> ready Lv I (0 left) -> finishes cleanly.
+    let mut state = setup_playing_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
+    state.players[0].hero = Hero::Krang;
+    state.players[0].reputation = 0;
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_spent_unit(&mut state, 0, "u_lv1", UNIT_PEASANTS, 1);
+    push_spent_unit(&mut state, 0, "u_lv2", UNIT_UTEM_GUARDSMEN, 2);
+
+    let mut undo = UndoStack::new();
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    let play = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+        mana_color: Some(BasicManaColor::Red),
+    };
+    assert!(legal.actions.contains(&play));
+    apply_legal_action(&mut state, &mut undo, 0, &play, legal.epoch).unwrap();
+
+    assert_eq!(state.players[0].influence_points, 6);
+    assert_eq!(state.players[0].reputation, -1);
+
+    let Some(mk_types::pending::ActivePending::Choice(ref choice)) = state.players[0].pending.active
+    else {
+        panic!("expected ReadyUnitsForInfluenceSelect choice");
+    };
+    assert_eq!(choice.options.len(), 3);
+    assert_eq!(
+        crate::choice_description::describe_choice_resolution(&choice.resolution, 0, &state, 0),
+        Some("Done".to_string())
+    );
+    assert_eq!(
+        crate::choice_description::describe_choice_resolution(&choice.resolution, 1, &state, 0),
+        Some(format!("Ready {UNIT_PEASANTS} (2 Influence)"))
+    );
+    assert_eq!(
+        crate::choice_description::describe_choice_resolution(&choice.resolution, 2, &state, 0),
+        Some(format!("Ready {UNIT_UTEM_GUARDSMEN} (4 Influence)"))
+    );
+
+    // Ready Lv II unit (index 2, costs 4 Influence -> 2 left)
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 2 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+    assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+
+    // Must still prompt [Done, Lv I (2)]
+    let Some(mk_types::pending::ActivePending::Choice(ref choice2)) =
+        state.players[0].pending.active
+    else {
+        panic!("expected second ReadyUnitsForInfluenceSelect choice");
+    };
+    assert_eq!(choice2.options.len(), 2);
+
+    // Ready Lv I unit (index 1, costs 2 Influence -> 0 left) -> loop finishes cleanly
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn ruthless_coercion_powered_single_unit_offers_done_and_keeps_influence() {
+    let mut state = setup_playing_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
+    state.players[0].hero = Hero::Krang;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_spent_unit(&mut state, 0, "u_lv2", UNIT_UTEM_GUARDSMEN, 2);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Must NOT auto-ready even with 1 eligible unit: offers [Done, Lv II (4)].
+    let Some(mk_types::pending::ActivePending::Choice(ref choice)) = state.players[0].pending.active
+    else {
+        panic!("expected ReadyUnitsForInfluenceSelect choice with Done option");
+    };
+    assert_eq!(choice.options.len(), 2);
+
+    // Choose Done (0) -> keeps all 6 Influence and leaves unit Spent.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 0 },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 6);
+    assert_eq!(state.players[0].units[0].state, UnitState::Spent);
+    assert!(state.players[0].pending.active.is_none());
+}
+
+#[test]
+fn ruthless_coercion_powered_uses_preexisting_influence_and_concentration_boost() {
+    // Promise (+2 Inf) before Ruthless Coercion Powered (+6 Inf -> total 8) lets player ready two Lv II units.
+    let mut state = setup_playing_game(vec![CARD_PROMISE, CARD_KRANG_RUTHLESS_COERCION]);
+    state.players[0].hero = Hero::Krang;
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_spent_unit(&mut state, 0, "u_a", UNIT_UTEM_GUARDSMEN, 2);
+    push_spent_unit(&mut state, 0, "u_b", UNIT_UTEM_SWORDSMEN, 2);
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_PROMISE),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 2);
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+            mana_color: Some(BasicManaColor::Red),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert_eq!(state.players[0].influence_points, 8);
+
+    // Ready first Lv II (4 left), then second Lv II (0 left).
+    for _ in 0..2 {
+        let epoch = state.action_epoch;
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state.players[0].influence_points, 0);
+    assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(state.players[0].units[1].state, UnitState::Ready);
+    assert!(state.players[0].pending.active.is_none());
+
+    // Concentration (+2) auto-boosts and plays Ruthless Coercion Powered from 6 to 8 Influence.
+    let mut state_boost = setup_playing_game(vec![CARD_CONCENTRATION, CARD_KRANG_RUTHLESS_COERCION]);
+    state_boost.players[0].hero = Hero::Krang;
+    state_boost.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state_boost.source.dice.clear();
+    state_boost.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    push_spent_unit(&mut state_boost, 0, "u_a", UNIT_UTEM_GUARDSMEN, 2);
+    push_spent_unit(&mut state_boost, 0, "u_b", UNIT_UTEM_SWORDSMEN, 2);
+
+    let mut undo_b = UndoStack::new();
+    let epoch = state_boost.action_epoch;
+    apply_legal_action(
+        &mut state_boost,
+        &mut undo_b,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CONCENTRATION),
+            mana_color: Some(BasicManaColor::Green),
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state_boost.players[0].hand.is_empty());
+    assert_eq!(state_boost.players[0].influence_points, 8);
+    for _ in 0..2 {
+        let epoch = state_boost.action_epoch;
+        apply_legal_action(
+            &mut state_boost,
+            &mut undo_b,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 1 },
+            epoch,
+        )
+        .unwrap();
+    }
+    assert_eq!(state_boost.players[0].units[0].state, UnitState::Ready);
+    assert_eq!(state_boost.players[0].units[1].state, UnitState::Ready);
+}
+
+#[test]
+fn ruthless_coercion_powered_pruning_and_maze_and_combat_gating() {
+    let play = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_KRANG_RUTHLESS_COERCION),
+        mana_color: Some(BasicManaColor::Red),
+    };
+    let undo = UndoStack::new();
+
+    // 0 spent units outside interaction -> pruned
+    let mut state0 = setup_playing_game(vec![CARD_KRANG_RUTHLESS_COERCION]);
+    state0.players[0].hero = Hero::Krang;
+    state0.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    assert!(!enumerate_legal_actions_with_undo(&state0, 0, &undo).actions.contains(&play));
+
+    // Only spent Lv III unit outside interaction -> pruned
+    let mut state_lv3 = state0.clone();
+    push_spent_unit(&mut state_lv3, 0, "u_lv3", UNIT_NORTHERN_MONKS, 3);
+    assert!(!enumerate_legal_actions_with_undo(&state_lv3, 0, &undo).actions.contains(&play));
+
+    // Spent Lv I unit excluded by Maze restriction outside interaction -> pruned
+    let mut state_maze = state0.clone();
+    push_spent_unit(&mut state_maze, 0, "u_lv1", UNIT_PEASANTS, 1);
+    state_maze.players[0].maze_entry = Some(mk_types::state::MazeEntryState {
+        hex_coord: HexCoord::new(0, 0),
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: Some(UnitInstanceId::from("u_other")),
+        baseline_move_points: 0,
+    });
+    assert!(!enumerate_legal_actions_with_undo(&state_maze, 0, &undo).actions.contains(&play));
+
+    // When Maze allows one unit (u_lv2) and excludes another (u_lv1), only u_lv2 is offered.
+    let mut state_maze_ok = state0.clone();
+    state_maze_ok.source.dice.clear();
+    push_spent_unit(&mut state_maze_ok, 0, "u_lv1", UNIT_PEASANTS, 1);
+    push_spent_unit(&mut state_maze_ok, 0, "u_lv2", UNIT_UTEM_GUARDSMEN, 2);
+    state_maze_ok.players[0].maze_entry = Some(mk_types::state::MazeEntryState {
+        hex_coord: HexCoord::new(0, 0),
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: Some(UnitInstanceId::from("u_lv2")),
+        baseline_move_points: 0,
+    });
+    let mut undo_maze = UndoStack::new();
+    let legal_maze = enumerate_legal_actions_with_undo(&state_maze_ok, 0, &undo_maze);
+    assert!(legal_maze.actions.contains(&play));
+    apply_legal_action(&mut state_maze_ok, &mut undo_maze, 0, &play, legal_maze.epoch).unwrap();
+    let Some(mk_types::pending::ActivePending::Choice(ref choice)) =
+        state_maze_ok.players[0].pending.active
+    else {
+        panic!("expected ReadyUnitsForInfluenceSelect choice");
+    };
+    assert_eq!(choice.options.len(), 2); // Done + u_lv2 only
+    assert_eq!(
+        crate::choice_description::describe_choice_resolution(
+            &choice.resolution,
+            1,
+            &state_maze_ok,
+            0
+        ),
+        Some(format!("Ready {UNIT_UTEM_GUARDSMEN} (4 Influence)"))
+    );
+
+    // In combat without InfluenceCardsInCombat -> pruned; with InfluenceCardsInCombat -> playable
+    let mut state_combat = state0;
+    state_combat.combat = Some(Box::new(CombatState {
+        phase: CombatPhase::Block,
+        ..CombatState::default()
+    }));
+    assert!(!enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions.contains(&play));
+
+    let player_id = state_combat.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut state_combat,
+        0,
+        "test_inf_in_combat",
+        ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_NOROWAS_INSPIRATION),
+            player_id,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::RuleOverride {
+            rule: RuleOverride::InfluenceCardsInCombat,
+        },
+    );
+    assert!(enumerate_legal_actions_with_undo(&state_combat, 0, &undo).actions.contains(&play));
 }
 
 // =========================================================================
@@ -1448,6 +1997,7 @@ fn heroic_tale_basic_and_powered_apply_recruitment_bonus() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -1588,6 +2138,7 @@ fn heroic_tale_persists_across_multiple_recruits_and_expires_at_end_of_turn() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
@@ -1604,6 +2155,7 @@ fn heroic_tale_persists_across_multiple_recruits_and_expires_at_end_of_turn() {
         offer_index: 0,
         influence_cost: 5,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&second));
@@ -1666,6 +2218,7 @@ fn heroic_tale_maximal_effect_basic_stacks_additively() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -1698,6 +2251,7 @@ fn heroic_tale_clamps_reputation_and_awards_fame_crossing_level_threshold() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -1849,6 +2403,7 @@ fn heroic_tale_recruit_undo_reverts_rep_fame_and_keeps_modifier_active() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -1911,6 +2466,7 @@ fn heroic_tale_self_scope_does_not_apply_to_other_player() {
         offer_index: 0,
         influence_cost: 4,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1, &recruit, epoch).unwrap();

@@ -4,6 +4,7 @@
 //! rules, healing/commerce/recruitment calculations, and full transaction
 //! validation shared between `legal_actions` and `action_pipeline`.
 
+use arrayvec::ArrayVec;
 use mk_data::cards::{get_spell_color, CARD_BANNER_OF_COMMAND, CARD_WOUND};
 use mk_data::levels::get_level_stats;
 use mk_data::sites::{
@@ -1285,7 +1286,7 @@ pub(crate) fn compute_unit_recruit_cost(
     effective_influence: u32,
     use_bonds_of_loyalty: bool,
 ) -> u32 {
-    compute_camp_or_site_recruit_cost(
+    compute_camp_or_site_recruit_cost_options(
         state,
         player_idx,
         Some(site),
@@ -1293,39 +1294,29 @@ pub(crate) fn compute_unit_recruit_cost(
         unit,
         effective_influence,
         use_bonds_of_loyalty,
-    )
+    )[0]
+    .influence_cost
 }
 
-/// Compute the influence cost to recruit `unit` at an optional `site` (`recruit_site`),
-/// supporting empty hexes and `VolkaresCamp` when adjacent to a conquered Camp (#499).
-pub(crate) fn compute_camp_or_site_recruit_cost(
-    state: &GameState,
-    player_idx: usize,
-    site: Option<&Site>,
-    recruit_site: Option<RecruitSite>,
-    unit: &UnitDefinition,
-    effective_influence: u32,
-    use_bonds_of_loyalty: bool,
-) -> u32 {
-    compute_camp_or_site_recruit_cost_with_discount(
-        state,
-        player_idx,
-        site,
-        recruit_site,
-        unit,
-        effective_influence,
-        use_bonds_of_loyalty,
-    )
-    .0
+/// One legal pricing option for recruiting a unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecruitCostOption {
+    pub influence_cost: u32,
+    /// Non-zero reputation penalty shown on `LegalAction::RecruitUnit` when
+    /// opting into a penalizing `RecruitDiscount` modifier (`reputation_change < 0`).
+    pub reputation_penalty: i32,
+    pub consumed_recruit_discount: Option<(ModifierId, i32)>,
 }
 
-/// Compute the influence cost to recruit `unit` together with the single
-/// active `RecruitDiscount` modifier that would be consumed (`(id, reputation_change)`),
-/// if any.
+/// Compute all legal pricing options for recruiting `unit`:
+/// - Index 0 is always the non-penalizing option (auto-applying the first active
+///   `RecruitDiscount` with `discount > 0 && reputation_change >= 0`, if any).
+/// - If an active penalizing `RecruitDiscount` (`discount > 0 && reputation_change < 0`)
+///   strictly lowers cost below index 0, index 1 offers that opt-in discounted option.
 ///
 /// Bonds of Loyalty (-5) is applied first; if the pre-discount cost is already `0`,
 /// no `RecruitDiscount` modifier is applied or consumed.
-pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
+pub(crate) fn compute_camp_or_site_recruit_cost_options(
     state: &GameState,
     player_idx: usize,
     site: Option<&Site>,
@@ -1333,7 +1324,7 @@ pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
     unit: &UnitDefinition,
     effective_influence: u32,
     use_bonds_of_loyalty: bool,
-) -> (u32, Option<(ModifierId, i32)>) {
+) -> ArrayVec<RecruitCostOption, 2> {
     let player = &state.players[player_idx];
     let has_recruited_hero = player
         .units_recruited_this_interaction
@@ -1384,26 +1375,68 @@ pub(crate) fn compute_camp_or_site_recruit_cost_with_discount(
         total_cost = total_cost.saturating_sub(5);
     }
 
-    // Consume at most one matching RecruitDiscount (e.g. Charm) when pre-discount cost > 0.
-    let mut consumed_recruit_discount = None;
-    if total_cost > 0 {
-        if let Some((mod_id, discount, reputation_change)) = crate::modifiers::modifiers_for_in_state(
-            state,
-            crate::modifiers::ModifierTarget::Player(&player.id),
-        )
-        .find_map(|m| match m.effect {
-            ModifierEffect::RecruitDiscount {
-                discount,
-                reputation_change,
-            } if discount > 0 => Some((m.id.clone(), discount, reputation_change)),
-            _ => None,
-        }) {
-            total_cost = total_cost.saturating_sub(discount);
-            consumed_recruit_discount = Some((mod_id, reputation_change));
+    let mut options = ArrayVec::new();
+    if total_cost == 0 {
+        options.push(RecruitCostOption {
+            influence_cost: 0,
+            reputation_penalty: 0,
+            consumed_recruit_discount: None,
+        });
+        return options;
+    }
+
+    let mut non_penalizing = None;
+    let mut penalizing = None;
+    for m in crate::modifiers::modifiers_for_in_state(
+        state,
+        crate::modifiers::ModifierTarget::Player(&player.id),
+    ) {
+        if let ModifierEffect::RecruitDiscount {
+            discount,
+            reputation_change,
+        } = m.effect
+        {
+            if discount == 0 {
+                continue;
+            }
+            if reputation_change >= 0 && non_penalizing.is_none() {
+                non_penalizing = Some((m.id.clone(), discount, reputation_change));
+            } else if reputation_change < 0 && penalizing.is_none() {
+                penalizing = Some((m.id.clone(), discount, reputation_change));
+            }
+            if non_penalizing.is_some() && penalizing.is_some() {
+                break;
+            }
         }
     }
 
-    (total_cost, consumed_recruit_discount)
+    let base_option = match non_penalizing {
+        Some((mod_id, discount, reputation_change)) => RecruitCostOption {
+            influence_cost: total_cost.saturating_sub(discount),
+            reputation_penalty: 0,
+            consumed_recruit_discount: Some((mod_id, reputation_change)),
+        },
+        None => RecruitCostOption {
+            influence_cost: total_cost,
+            reputation_penalty: 0,
+            consumed_recruit_discount: None,
+        },
+    };
+    let base_cost_after_auto = base_option.influence_cost;
+    options.push(base_option);
+
+    if let Some((mod_id, discount, reputation_change)) = penalizing {
+        let discounted_cost = total_cost.saturating_sub(discount);
+        if discounted_cost < base_cost_after_auto {
+            options.push(RecruitCostOption {
+                influence_cost: discounted_cost,
+                reputation_penalty: reputation_change,
+                consumed_recruit_discount: Some((mod_id, reputation_change)),
+            });
+        }
+    }
+
+    options
 }
 
 /// Validated unit recruitment transaction (`RecruitUnit`).
@@ -1424,6 +1457,7 @@ pub(crate) fn validate_recruit_unit(
     offer_index: usize,
     expected_cost: u32,
     use_bonds_of_loyalty: bool,
+    discount_reputation_penalty: i32,
 ) -> Result<RecruitUnitPlan, String> {
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
     if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
@@ -1490,7 +1524,7 @@ pub(crate) fn validate_recruit_unit(
         ));
     }
 
-    let (computed_cost, consumed_recruit_discount) = compute_camp_or_site_recruit_cost_with_discount(
+    let options = compute_camp_or_site_recruit_cost_options(
         state,
         player_idx,
         ctx.site,
@@ -1499,25 +1533,31 @@ pub(crate) fn validate_recruit_unit(
         ctx.effective_influence,
         use_bonds_of_loyalty,
     );
-    if expected_cost != computed_cost {
-        return Err(format!(
-            "RecruitUnit: cost mismatch for '{}' (expected {}, computed {})",
-            unit_id.as_str(),
-            expected_cost,
-            computed_cost
-        ));
-    }
+    let selected = options
+        .into_iter()
+        .find(|opt| {
+            opt.influence_cost == expected_cost
+                && opt.reputation_penalty == discount_reputation_penalty
+        })
+        .ok_or_else(|| {
+            format!(
+                "RecruitUnit: cost/penalty mismatch for '{}' (expected cost {} rep {})",
+                unit_id.as_str(),
+                expected_cost,
+                discount_reputation_penalty
+            )
+        })?;
 
-    if ctx.effective_influence < computed_cost {
+    if ctx.effective_influence < selected.influence_cost {
         return Err("RecruitUnit: insufficient influence".into());
     }
 
     Ok(RecruitUnitPlan {
         offer_index,
-        influence_cost: computed_cost,
+        influence_cost: selected.influence_cost,
         level: unit_def.level,
         use_bonds_of_loyalty,
-        consumed_recruit_discount,
+        consumed_recruit_discount: selected.consumed_recruit_discount,
     })
 }
 
@@ -1588,11 +1628,11 @@ mod tests {
         );
 
         let unit_id = UnitId::from(UNIT_UTEM_GUARDSMEN);
-        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false).is_ok());
+        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0).is_ok());
 
         // Teammate enters the same Keep -> shared non-exempt hex guard rejects recruitment.
         state.players[1].position = Some(keep_hex);
-        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false)
+        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0)
             .expect_err("recruitment must fail on shared non-exempt hex");
         assert!(
             err.contains("sharing a non-exempt hex"),

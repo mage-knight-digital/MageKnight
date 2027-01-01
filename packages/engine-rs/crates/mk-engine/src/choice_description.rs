@@ -22,6 +22,7 @@ pub enum ChoiceUnitAction {
     Disband,
     AssignBannerOfCommand,
     ReadyWithBudget { remaining_levels: u32 },
+    ReadyForInfluence { cost: u32 },
     OfferSelect,
     SpendRival { rival_hero: Hero, wounded: bool },
 }
@@ -1211,6 +1212,25 @@ pub fn describe_choice_resolution_semantics(
                     })
             }
         }
+        ChoiceResolution::ReadyUnitsForInfluenceSelect {
+            eligible_unit_indices,
+            cost_per_level,
+            ..
+        } => {
+            if choice_index == 0 {
+                Some(Sem::Done)
+            } else {
+                eligible_unit_indices
+                    .get(choice_index - 1)
+                    .and_then(|&idx| player.units.get(idx))
+                    .map(|u| Sem::UnitTarget {
+                        unit_id: u.unit_id.clone(),
+                        action: ChoiceUnitAction::ReadyForInfluence {
+                            cost: (u.level as u32).saturating_mul(*cost_per_level),
+                        },
+                    })
+            }
+        }
         ChoiceResolution::FreeRecruitDisband {
             eligible_unit_indices,
         } => eligible_unit_indices
@@ -1757,6 +1777,9 @@ pub(crate) fn describe_choice_resolution(
             }
             ChoiceUnitAction::ReadyWithBudget { remaining_levels } => {
                 format!("Ready {} (budget: {})", unit_id, remaining_levels)
+            }
+            ChoiceUnitAction::ReadyForInfluence { cost } => {
+                format!("Ready {} ({cost} Influence)", unit_id)
             }
             ChoiceUnitAction::SpendRival {
                 rival_hero,

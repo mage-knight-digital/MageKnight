@@ -437,7 +437,8 @@ fn effect_to_source_str(effect: &CardEffect) -> &'static str {
         CardEffect::Noop => "pending_choice.noop",
         CardEffect::CardBoost { .. } => "pending_choice.card_boost",
         CardEffect::ReadyUnit { .. }
-        | CardEffect::ReadyUnitsBudget { .. } => "pending_choice.ready_unit",
+        | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. } => "pending_choice.ready_unit",
         CardEffect::Compound { .. } => "pending_choice.compound",
         CardEffect::Conditional { .. } => "pending_choice.conditional",
         CardEffect::Scaling { .. } => "pending_choice.scaling",
@@ -565,12 +566,14 @@ mod tests {
                 offer_index: 0,
                 influence_cost: 3,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),

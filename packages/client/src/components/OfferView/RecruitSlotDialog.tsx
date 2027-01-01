@@ -26,6 +26,33 @@ export interface RecruitSlotDialogProps {
   readonly handleEscape?: boolean;
 }
 
+function recruitOptionKey(opt: RecruitActionInfo): string {
+  const slot = opt.useBondsOfLoyalty ? "bonds" : "normal";
+  return opt.discountReputationPenalty !== 0
+    ? `${slot}-rep-${opt.discountReputationPenalty}`
+    : slot;
+}
+
+function recruitOptionLabel(opt: RecruitActionInfo): string {
+  const slot = opt.useBondsOfLoyalty ? "Bonds of Loyalty slot" : "Normal command slot";
+  const rep =
+    opt.discountReputationPenalty !== 0 ? `, ${opt.discountReputationPenalty} Rep` : "";
+  return `${slot} (${opt.influenceCost} Influence${rep})`;
+}
+
+function recruitOptionDetail(opt: RecruitActionInfo): string {
+  const parts: string[] = [];
+  if (opt.useBondsOfLoyalty) {
+    parts.push("−5 Influence discount, usable in dungeons, cannot be disbanded");
+  } else {
+    parts.push("Keeps Bonds of Loyalty open; can be disbanded later");
+  }
+  if (opt.discountReputationPenalty !== 0) {
+    parts.push(`Applies ${opt.discountReputationPenalty} Reputation discount`);
+  }
+  return parts.join(" · ");
+}
+
 export const RecruitSlotDialog = memo(function RecruitSlotDialog({
   selection,
   onPick,
@@ -46,25 +73,27 @@ export const RecruitSlotDialog = memo(function RecruitSlotDialog({
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [handleEscape, onCancel]);
 
+  const hasBondsChoice =
+    selection.options.some((opt) => opt.useBondsOfLoyalty) &&
+    selection.options.some((opt) => !opt.useBondsOfLoyalty);
+
   return (
     <TableQuestion testId="bonds-recruit-slot-dialog">
       <ChoicePlates
         question={`Recruit ${getUnitDisplayName(selection.unitId)}`}
-        note="Choose which Command token this Unit occupies."
+        note={
+          hasBondsChoice
+            ? "Choose which Command token and pricing option to use."
+            : "Choose whether to apply the optional Reputation discount."
+        }
         plates={selection.options.map((opt) => ({
-          id: opt.useBondsOfLoyalty ? "bonds" : "normal",
-          text: opt.useBondsOfLoyalty
-            ? `Bonds of Loyalty slot (${opt.influenceCost} Influence)`
-            : `Normal command slot (${opt.influenceCost} Influence)`,
-          detail: opt.useBondsOfLoyalty
-            ? "−5 Influence discount, usable in dungeons, cannot be disbanded"
-            : "Keeps Bonds of Loyalty open; can be disbanded later",
-          testId: opt.useBondsOfLoyalty ? "recruit-slot-bonds" : "recruit-slot-normal",
+          id: recruitOptionKey(opt),
+          text: recruitOptionLabel(opt),
+          detail: recruitOptionDetail(opt),
+          testId: `recruit-slot-${recruitOptionKey(opt)}`,
         }))}
         onSelect={(id) => {
-          const picked = selection.options.find(
-            (opt) => (opt.useBondsOfLoyalty ? "bonds" : "normal") === id,
-          );
+          const picked = selection.options.find((opt) => recruitOptionKey(opt) === id);
           if (picked) {
             onPick(picked, selection.epoch);
           } else {

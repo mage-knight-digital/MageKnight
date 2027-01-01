@@ -88,6 +88,7 @@ struct NormalPlayabilityContext {
     is_interacting: bool,
     can_use_influence_for_explore: bool,
     has_learning_discount: bool,
+    min_spent_allowed_unit_level: Option<u8>,
     has_taken_action: bool,
     has_combatted: bool,
     pursuit_resolved: bool,
@@ -111,6 +112,9 @@ impl NormalPlayabilityContext {
             ),
             has_learning_discount: !in_maze_entry
                 && crate::commerce::has_active_learning_discount(state, player_idx),
+            min_spent_allowed_unit_level: crate::unit_eligibility::min_spent_allowed_unit_level(
+                state, player_idx,
+            ),
             has_taken_action: player.flags.contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN),
             has_combatted: player.flags.contains(PlayerFlags::HAS_COMBATTED_THIS_TURN),
             pursuit_resolved: player
@@ -131,10 +135,15 @@ impl NormalPlayabilityContext {
         } else {
             is_combat_only(categories)
         };
-        (!self.is_interacting
+        let influence_useless = !self.is_interacting
             && !self.can_use_influence_for_explore
-            && !self.has_learning_discount
-            && is_influence_only(effect))
+            && !self.has_learning_discount;
+        (influence_useless
+            && (is_influence_only(effect)
+                || ready_units_for_influence_max_level(effect).is_some_and(|max_level| {
+                    self.min_spent_allowed_unit_level
+                        .is_none_or(|lvl| lvl > max_level)
+                })))
             || (!self.in_maze_entry
                 && (self.is_interacting
                     || self.is_resting
@@ -1044,6 +1053,7 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         // === Influence leaves ===
         CardEffect::GainInfluence { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Influence),
         CardEffect::PeacefulMomentAction { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. }
         | CardEffect::ApplyModifier {
             effect: ModifierEffect::LearningDiscount { .. },
             ..
@@ -1280,6 +1290,50 @@ pub(crate) fn is_influence_only(effect: &CardEffect) -> bool {
         EffectLeafClass::allows_influence_only,
     )
     .is_pure()
+}
+
+/// If `effect` is composed solely of `ReadyUnitsForInfluence` paired with
+/// influence/neutral leaves (no move/attack/block/etc.), returns the maximum
+/// `max_level` across its `ReadyUnitsForInfluence` leaves.
+///
+/// Outside site interaction (with no explore-with-influence or Learning discount),
+/// such an effect (e.g. *Ruthless Coercion* powered) is pruned unless the player
+/// controls at least one Maze-allowed spent unit at or below that level.
+fn ready_units_for_influence_max_level(effect: &CardEffect) -> Option<u8> {
+    fn visit(effect: &CardEffect, max_level: &mut Option<u8>) -> bool {
+        match effect {
+            CardEffect::ReadyUnitsForInfluence { max_level: cap, .. } => {
+                *max_level = Some(max_level.map_or(*cap, |prev| prev.max(*cap)));
+                true
+            }
+            CardEffect::Compound { effects } => effects.iter().all(|e| visit(e, max_level)),
+            CardEffect::Choice { options } => options.iter().all(|o| visit(o, max_level)),
+            CardEffect::Conditional {
+                then_effect,
+                else_effect,
+                ..
+            } => {
+                visit(then_effect, max_level)
+                    && else_effect.as_deref().is_none_or(|e| visit(e, max_level))
+            }
+            CardEffect::Scaling { base_effect, .. }
+            | CardEffect::DiscardCost {
+                then_effect: base_effect,
+                ..
+            } => visit(base_effect, max_level),
+            other => match classify_effect(other) {
+                ClassifiedEffect::Leaf(class) => class.allows_influence_only(),
+                _ => false,
+            },
+        }
+    }
+
+    let mut max_level = None;
+    if visit(effect, &mut max_level) {
+        max_level
+    } else {
+        None
+    }
 }
 
 /// Returns true if the effect tree produces only movement (no influence/attack/block/other value)

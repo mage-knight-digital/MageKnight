@@ -645,6 +645,7 @@ fn assert_step_v2_valid(
                                 assert_primary_if_present(EntityType::HandCard);
                             }
                             ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+                            | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
                             | ChoiceResolution::PeacefulMomentConversion { .. }
                             | ChoiceResolution::BannerOfCommandAssign { .. } => {
                                 assert_primary_if_present(EntityType::Unit);
@@ -1322,6 +1323,7 @@ fn map_frontier_skills_modifiers_and_all_six_offer_pools() {
             offer_index: 1,
             influence_cost: 2,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         },
         LegalAction::BuySpell {
             card_id: CardId::from(CARD_MANA_BOLT),

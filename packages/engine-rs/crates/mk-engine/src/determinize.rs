@@ -391,6 +391,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::BannerOfFearTarget { .. }
         | ChoiceResolution::PossessEnemyTarget { .. }
         | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+        | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }
         | ChoiceResolution::OrbOfTwilightColor { .. }
         | ChoiceResolution::MysticalMapSlot { .. }

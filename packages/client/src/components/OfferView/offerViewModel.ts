@@ -524,22 +524,40 @@ export function buildOfferPaneCards(
         }
       }
 
-      const normalRecruit = matchingRecruits.find((r) => !r.useBondsOfLoyalty);
-      const bondsRecruit = matchingRecruits.find((r) => r.useBondsOfLoyalty);
-
-      if (normalRecruit && bondsRecruit) {
+      if (matchingRecruits.length > 1) {
+        const normalRecruit = matchingRecruits.find(
+          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const bondsRecruit = matchingRecruits.find(
+          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const acquireLabel =
+          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
+            ? `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`
+            : `Recruit: ${matchingRecruits
+                .map((r) => {
+                  const tags: string[] = [];
+                  if (r.useBondsOfLoyalty) tags.push("Bonds");
+                  if (r.discountReputationPenalty !== 0) {
+                    tags.push(`${r.discountReputationPenalty} Rep`);
+                  }
+                  return tags.length > 0
+                    ? `${r.influenceCost} (${tags.join(", ")})`
+                    : `${r.influenceCost} Inf`;
+                })
+                .join(" / ")}`;
         return {
           id: unitId,
           canAcquire: true,
-          acquireLabel: `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`,
+          acquireLabel,
           isElite,
           ...recruitSitesField,
           ...markField,
-          recruitSlotOptions: [normalRecruit, bondsRecruit],
+          recruitSlotOptions: matchingRecruits,
         };
       }
 
-      const singleRecruit = normalRecruit ?? bondsRecruit;
+      const singleRecruit = matchingRecruits[0];
       const viewerPlayer =
         state.players.find((p) => p.id === (state.viewerPlayerId ?? state.currentPlayerId)) ??
         state.players[0];
@@ -547,13 +565,17 @@ export function buildOfferPaneCards(
         !singleRecruit && viewerPlayer
           ? computeEffectiveUnitRecruitCost(unitId, viewerPlayer.reputation)
           : null;
+      const singleTags: string[] = [];
+      if (singleRecruit?.useBondsOfLoyalty) singleTags.push("Bonds");
+      if (singleRecruit && singleRecruit.discountReputationPenalty !== 0) {
+        singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
+      }
+      const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
       return {
         id: unitId,
         canAcquire: Boolean(singleRecruit),
         acquireLabel: singleRecruit
-          ? singleRecruit.useBondsOfLoyalty
-            ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
-            : `Recruit for ${singleRecruit.influenceCost} Influence`
+          ? `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`
           : "",
         ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,

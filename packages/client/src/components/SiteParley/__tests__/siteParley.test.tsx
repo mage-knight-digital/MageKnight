@@ -685,6 +685,46 @@ describe("Site Parley view-model (Rust commerce.rs parity)", () => {
     expect(bondsModel.categories[0]?.cards[0]?.recruitSlotOptions).toHaveLength(2);
   });
 
+  it("exposes optional -1 Rep recruit discount alongside full-price option", () => {
+    const setup = makeParleyState(
+      makeSite(SITE_VILLAGE),
+      { influencePoints: 5 },
+      {
+        offers: {
+          units: [UNIT_SCOUTS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const fullScouts: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_SCOUTS,
+        offer_index: 0,
+        influence_cost: 5,
+        use_bonds_of_loyalty: false,
+      },
+    };
+    const discountedScouts: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_SCOUTS,
+        offer_index: 0,
+        influence_cost: 3,
+        use_bonds_of_loyalty: false,
+        discount_reputation_penalty: -1,
+      },
+    };
+    const model = buildSiteParleyModel(setup.state, setup.player, [
+      fullScouts,
+      discountedScouts,
+    ]);
+    const card = model.categories[0]?.cards[0];
+    expect(card?.canAcquire).toBe(true);
+    expect(card?.caption).toBe("Recruit (5 Inf or 3 -1 Rep)");
+    expect(card?.recruitSlotOptions).toHaveLength(2);
+  });
+
   it("formats crisp arrival preview copy and classifies Parley card modes + unspent purchases", () => {
     const village = makeParleyState(
       makeSite(SITE_VILLAGE),

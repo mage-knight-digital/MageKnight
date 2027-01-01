@@ -586,6 +586,12 @@ pub enum CardEffect {
     Meditation { powered: bool },
     /// Ready Units Budget: iteratively ready spent units up to total_levels.
     ReadyUnitsBudget { total_levels: u32 },
+    /// Ready Units for Influence: iteratively ready spent units up to `max_level`
+    /// by paying `cost_per_level * unit.level` Influence each. Always offers "Done".
+    ReadyUnitsForInfluence {
+        max_level: u8,
+        cost_per_level: u32,
+    },
     /// Grant wound immunity: next wound from enemy is ignored (Mist Form powered).
     GrantWoundImmunity,
 
@@ -945,6 +951,12 @@ impl CardEffect {
             CardEffect::ReadyUnitsBudget { total_levels } => {
                 Some(format!("Ready units (up to {total_levels} levels)"))
             }
+            CardEffect::ReadyUnitsForInfluence {
+                max_level,
+                cost_per_level,
+            } => Some(format!(
+                "Ready units (up to level {max_level}, {cost_per_level} Influence/level)"
+            )),
             CardEffect::RollForCrystals { .. } => Some("Roll for crystals".to_string()),
             CardEffect::ApplyModifier { effect, .. } => effect.describe(),
             CardEffect::Noop => None,

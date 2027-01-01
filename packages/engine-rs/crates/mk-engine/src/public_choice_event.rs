@@ -96,6 +96,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::Sacrifice
         | CardEffect::AttackWithDefeatBonus { .. }
         | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. }
         | CardEffect::RollForCrystals { .. }
         | CardEffect::DruidicStaffMove
         | CardEffect::SelectHexForCostReduction { .. }
@@ -349,6 +350,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::BannerOfFearTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }
                 | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
+                | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
                 | ChoiceResolution::PvpBlockEffectTarget { .. } => {
                     crate::choice_description::describe_choice_resolution(
                         &choice.resolution,

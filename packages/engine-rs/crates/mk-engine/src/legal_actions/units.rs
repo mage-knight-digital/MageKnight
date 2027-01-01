@@ -143,7 +143,7 @@ pub(super) fn enumerate_unit_actions(
                 continue;
             }
 
-            let total_cost = commerce::compute_camp_or_site_recruit_cost(
+            let cost_options = commerce::compute_camp_or_site_recruit_cost_options(
                 state,
                 player_idx,
                 site,
@@ -153,17 +153,20 @@ pub(super) fn enumerate_unit_actions(
                 use_bonds_of_loyalty,
             );
 
-            // Check player can afford (using effective influence which includes blanket bonus)
-            if effective_influence < total_cost {
-                continue;
-            }
+            for option in cost_options {
+                // Check player can afford (using effective influence which includes blanket bonus)
+                if effective_influence < option.influence_cost {
+                    continue;
+                }
 
-            actions.push(LegalAction::RecruitUnit {
-                unit_id: unit_id.clone(),
-                offer_index: offer_idx,
-                influence_cost: total_cost,
-                use_bonds_of_loyalty,
-            });
+                actions.push(LegalAction::RecruitUnit {
+                    unit_id: unit_id.clone(),
+                    offer_index: offer_idx,
+                    influence_cost: option.influence_cost,
+                    use_bonds_of_loyalty,
+                    discount_reputation_penalty: option.reputation_penalty,
+                });
+            }
         }
     }
 }

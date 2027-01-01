@@ -1633,6 +1633,7 @@ mod tests {
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             })
         })
         .unwrap();
@@ -1641,6 +1642,7 @@ mod tests {
             offer_index: 0,
             influence_cost: 5,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         })
         .and_then(|(s, _)| {
             step(&s, &LegalAction::PlayCardBasic {

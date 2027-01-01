@@ -643,6 +643,13 @@ pub enum ChoiceResolution {
         eligible_unit_indices: Vec<usize>,
         remaining_levels: u32,
     },
+    /// Ready Units for Influence: iterative unit selection paying `cost_per_level * level`
+    /// Influence per unit. Index 0 is always "Done".
+    ReadyUnitsForInfluenceSelect {
+        eligible_unit_indices: Vec<usize>,
+        max_level: u8,
+        cost_per_level: u32,
+    },
 
     // === Artifact ChoiceResolutions ===
 

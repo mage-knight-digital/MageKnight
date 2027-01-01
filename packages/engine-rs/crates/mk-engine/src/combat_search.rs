@@ -2030,6 +2030,7 @@ fn effect_has_special_defeat_or_armor_reduction(effect: &mk_types::effect::CardE
         | CardEffect::CardBoost { .. }
         | CardEffect::ReadyUnit { .. }
         | CardEffect::ReadyUnitsBudget { .. }
+        | CardEffect::ReadyUnitsForInfluence { .. }
         | CardEffect::ReadyAllUnits
         | CardEffect::EnergyFlow { .. }
         | CardEffect::CallToArms

@@ -926,10 +926,28 @@ export function buildSiteParleyModel(
       const matchingRecruits = siteActions.recruitActions.filter(
         (r) => r.offerIndex === offerIndex && r.unitId === unitId,
       );
-      const normalRecruit = matchingRecruits.find((r) => !r.useBondsOfLoyalty);
-      const bondsRecruit = matchingRecruits.find((r) => r.useBondsOfLoyalty);
-
-      if (normalRecruit && bondsRecruit) {
+      if (matchingRecruits.length > 1) {
+        const normalRecruit = matchingRecruits.find(
+          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const bondsRecruit = matchingRecruits.find(
+          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+        );
+        const caption =
+          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
+            ? `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`
+            : `Recruit (${matchingRecruits
+                .map((r) => {
+                  const tags: string[] = [];
+                  if (r.useBondsOfLoyalty) tags.push("Bonds");
+                  if (r.discountReputationPenalty !== 0) {
+                    tags.push(`${r.discountReputationPenalty} Rep`);
+                  }
+                  return tags.length > 0
+                    ? `${r.influenceCost} ${tags.join(", ")}`
+                    : `${r.influenceCost} Inf`;
+                })
+                .join(" or ")})`;
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -938,15 +956,21 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption: `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`,
+          caption,
           detail: markText,
-          recruitSlotOptions: [normalRecruit, bondsRecruit],
+          recruitSlotOptions: matchingRecruits,
         });
         return;
       }
 
-      const singleRecruit = normalRecruit ?? bondsRecruit;
+      const singleRecruit = matchingRecruits[0];
       if (singleRecruit) {
+        const singleTags: string[] = [];
+        if (singleRecruit.useBondsOfLoyalty) singleTags.push("Bonds");
+        if (singleRecruit.discountReputationPenalty !== 0) {
+          singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
+        }
+        const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -955,9 +979,7 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption: singleRecruit.useBondsOfLoyalty
-            ? `Recruit for ${singleRecruit.influenceCost} Influence (Bonds)`
-            : `Recruit for ${singleRecruit.influenceCost} Influence`,
+          caption: `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`,
           detail: markText,
           action: singleRecruit.action,
         });

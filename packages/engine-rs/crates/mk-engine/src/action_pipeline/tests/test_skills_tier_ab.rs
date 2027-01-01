@@ -1774,12 +1774,14 @@ fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             &LegalAction::RecruitUnit {
                 unit_id: UnitId::from(UNIT_FORESTERS),
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
         ],
         "With both normal and Bonds slots open, enumeration must emit normal then Bonds"
@@ -1811,6 +1813,7 @@ fn bonds_single_discount_slot_binds_on_choice_and_refreshes_on_destruction() {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }],
         "2nd recruited unit must not receive -5 discount while Bonds slot is occupied"
     );
@@ -1902,6 +1905,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
         offer_index: 0,
         influence_cost: 5,
         use_bonds_of_loyalty: false,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&normal_foresters));
     apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal.epoch).unwrap();
@@ -1919,6 +1923,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
         offer_index: 0,
         influence_cost: 0,
         use_bonds_of_loyalty: true,
+        discount_reputation_penalty: 0,
     };
     assert!(legal.actions.contains(&bonds_peasants));
     apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
@@ -1944,6 +1949,7 @@ fn bonds_player_can_choose_normal_slot_first_then_bind_bonds_later_and_undo() {
             offer_index: 0,
             influence_cost: 5,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         }]
     );
 
@@ -1978,6 +1984,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             }]
         );
         let before_undo_depth = undo.depth();
@@ -1990,6 +1997,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             legal.epoch,
         );
@@ -2020,6 +2028,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             }]
         );
         let before_undo_depth = undo.depth();
@@ -2032,6 +2041,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             legal.epoch,
         );
@@ -2064,12 +2074,14 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
                 },
                 &LegalAction::RecruitUnit {
                     unit_id: UnitId::from(UNIT_THUGS),
                     offer_index: 0,
                     influence_cost: 0,
                     use_bonds_of_loyalty: true,
+                    discount_reputation_penalty: 0,
                 },
             ],
             "Both normal and Bonds slots must be offered even when normal_cost == bonds_cost == 0"
@@ -2110,6 +2122,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2126,6 +2139,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 5,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2144,6 +2158,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )
@@ -2170,6 +2185,7 @@ fn bonds_slot_gating_affordability_normal_full_zero_cost_and_forged_rejection() 
                 offer_index: 0,
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
             },
             epoch,
         )

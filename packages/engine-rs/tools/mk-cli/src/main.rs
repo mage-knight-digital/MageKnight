@@ -1159,19 +1159,26 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             unit_id,
             influence_cost,
             use_bonds_of_loyalty,
+            discount_reputation_penalty,
             ..
         } => {
             let name = get_unit(unit_id.as_str())
                 .map(|d| d.name)
                 .unwrap_or("?");
-            if *use_bonds_of_loyalty {
-                format!(
-                    "Recruit {} (cost: {} influence) [Bonds of Loyalty]",
-                    name, influence_cost
-                )
+            let bonds = if *use_bonds_of_loyalty {
+                " [Bonds of Loyalty]"
             } else {
-                format!("Recruit {} (cost: {} influence)", name, influence_cost)
-            }
+                ""
+            };
+            let rep = if *discount_reputation_penalty != 0 {
+                format!(" [{} Rep]", discount_reputation_penalty)
+            } else {
+                String::new()
+            };
+            format!(
+                "Recruit {} (cost: {} influence){}{}",
+                name, influence_cost, bonds, rep
+            )
         }
         LegalAction::ActivateUnit {
             unit_instance_id,
@@ -1952,12 +1959,14 @@ mod choice_label_tests {
             offer_index: 0,
             influence_cost: 4,
             use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
         };
         let bonds = LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_PEASANTS),
             offer_index: 0,
             influence_cost: 0,
             use_bonds_of_loyalty: true,
+            discount_reputation_penalty: 0,
         };
 
         assert_eq!(

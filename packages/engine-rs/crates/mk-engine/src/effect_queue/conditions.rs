@@ -380,6 +380,15 @@ pub(crate) fn is_resolvable_with_context(
                     )
             })
         }
+        CardEffect::ReadyUnitsForInfluence {
+            max_level,
+            cost_per_level,
+        } => crate::unit_eligibility::has_eligible_spent_unit_for_influence(
+            state,
+            player_idx,
+            *max_level,
+            *cost_per_level,
+        ),
         CardEffect::GrantWoundImmunity => true,
 
         // === Artifact effects ===

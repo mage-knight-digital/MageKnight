@@ -5,6 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
 use crate::enums::{
     BasicManaColor, Element, FactionTokenDiscardBonus, GladeWoundChoice, Hero, ManaColor,
     ManaSourceType, MazePath, PvpArtifactLocation, PvpDefenderAttendance, SidewaysAs, Terrain,
@@ -223,6 +227,10 @@ pub enum LegalAction {
         // and RL/commerce_search need no extra pending ply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         use_bonds_of_loyalty: bool,
+        /// Non-zero reputation delta incurred by opting into a penalizing
+        /// `RecruitDiscount` modifier (e.g. `-1` for Krang's *Ruthless Coercion*).
+        #[serde(default, skip_serializing_if = "is_zero_i32")]
+        discount_reputation_penalty: i32,
     },
     ActivateUnit {
         unit_instance_id: UnitInstanceId,
