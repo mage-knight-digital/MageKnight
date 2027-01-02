@@ -5017,15 +5017,31 @@ fn arythea_motivation_round_cooldown() {
 }
 
 #[test]
-fn arythea_motivation_cross_player_cooldown() {
+fn arythea_motivation_per_player_lockout_allows_other_player() {
     let (mut state, mut undo) = setup_motivation(Hero::Arythea, SKILL_ARYTHEA_MOTIVATION);
+    state.players[0]
+        .skills
+        .push(mk_types::ids::SkillId::from(SKILL_NOROWAS_MOTIVATION));
     activate_skill(&mut state, &mut undo, SKILL_ARYTHEA_MOTIVATION);
-    // Switch to player 1 and check they can't use their motivation
+    // Same player cannot chain a second Motivation skill this turn.
+    let p0_actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(
+        !p0_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_NOROWAS_MOTIVATION
+        )),
+        "Same player's second Motivation should be locked out until end of turn"
+    );
+    // Other player's Motivation remains available.
     switch_to_player_1(&mut state);
-    let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION)),
-        "Player 1's motivation should be blocked by cross-player cooldown");
+    let p1_actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+    assert!(
+        p1_actions.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION
+        )),
+        "Player 1's motivation must not be blocked by player 0's Motivation"
+    );
 }
 
 // ---- Goldyx Motivation ----
@@ -5057,13 +5073,23 @@ fn goldyx_motivation_not_lowest_no_mana() {
 }
 
 #[test]
-fn goldyx_motivation_cross_player_cooldown() {
+fn goldyx_motivation_per_player_lockout_allows_other_player() {
     let (mut state, mut undo) = setup_motivation(Hero::Goldyx, SKILL_GOLDYX_MOTIVATION);
+    state.players[0]
+        .skills
+        .push(mk_types::ids::SkillId::from(SKILL_NOROWAS_MOTIVATION));
     activate_skill(&mut state, &mut undo, SKILL_GOLDYX_MOTIVATION);
+    let p0_actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(!p0_actions.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_NOROWAS_MOTIVATION
+    )));
     switch_to_player_1(&mut state);
-    let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION)));
+    let p1_actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+    assert!(p1_actions.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION
+    )));
 }
 
 // ---- Norowas Motivation ----
@@ -5162,13 +5188,23 @@ fn wolfhawk_motivation_not_lowest_no_fame() {
 }
 
 #[test]
-fn wolfhawk_motivation_cross_player_cooldown() {
+fn wolfhawk_motivation_per_player_lockout_allows_other_player() {
     let (mut state, mut undo) = setup_motivation(Hero::Wolfhawk, SKILL_WOLFHAWK_MOTIVATION);
+    state.players[0]
+        .skills
+        .push(mk_types::ids::SkillId::from(SKILL_NOROWAS_MOTIVATION));
     activate_skill(&mut state, &mut undo, SKILL_WOLFHAWK_MOTIVATION);
+    let p0_actions = enumerate_legal_actions_with_undo(&state, 0, &UndoStack::new());
+    assert!(!p0_actions.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_NOROWAS_MOTIVATION
+    )));
     switch_to_player_1(&mut state);
-    let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a| matches!(a,
-        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION)));
+    let p1_actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+    assert!(p1_actions.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { ref skill_id } if skill_id.as_str() == SKILL_TOVAK_MOTIVATION
+    )));
 }
 
 #[test]

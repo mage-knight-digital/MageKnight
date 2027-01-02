@@ -65,7 +65,7 @@ pub(super) fn enumerate_skill_activations(
             _ => {}
         }
 
-        // Shared contextual eligibility (phase, motivation cross-cooldown,
+        // Shared contextual eligibility (phase, per-player motivation lockout,
         // sideways exclusivity, preconditions, and interaction gating).
         if !crate::skills::activation::is_skill_usable_in_context(
             state, player_idx, skill_id, &def, None,
@@ -266,18 +266,34 @@ mod tests {
     }
 
     #[test]
-    fn motivation_cross_cooldown() {
+    fn motivation_per_player_lockout() {
         let mut state = test_state_with_skill(SKILL_ARYTHEA_MOTIVATION);
-        // Another player already used a motivation this round
+        // Same player already used another Motivation skill on this turn / before their next turn.
         state.players[0]
             .skill_cooldowns
             .used_this_round
+            .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
+        state.players[0]
+            .skill_cooldowns
+            .active_until_next_turn
             .push(SkillId::from(SKILL_TOVAK_MOTIVATION));
         let mut actions = Vec::new();
         enumerate_skill_activations(&state, 0, &mut actions);
         assert!(
             !actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_MOTIVATION)),
-            "Motivation should be blocked when another motivation was used this round"
+            "Motivation should be blocked while this player's Motivation lockout is active"
+        );
+
+        // Once the turn-scoped lockout expires, this player's second unused Motivation becomes usable.
+        state.players[0]
+            .skill_cooldowns
+            .active_until_next_turn
+            .clear();
+        actions.clear();
+        enumerate_skill_activations(&state, 0, &mut actions);
+        assert!(
+            actions.iter().any(|a| matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_ARYTHEA_MOTIVATION)),
+            "Unused second Motivation should be enumerated after turn-scoped lockout clears"
         );
     }
 
