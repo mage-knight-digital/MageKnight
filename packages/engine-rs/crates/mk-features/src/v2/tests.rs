@@ -1450,3 +1450,106 @@ fn pooled_healing_and_site_healing_emit_distinct_v1_and_v2_tokens() {
     );
 }
 
+#[test]
+fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tokens() {
+    use std::borrow::Cow;
+
+    use mk_data::enemies::ENEMY_GUARDSMEN;
+    use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+    use mk_engine::setup::create_solo_game_with_scenario;
+    use mk_types::enums::RampagingEnemyType;
+    use mk_types::ids::EnemyTokenId;
+    use mk_types::state::{HexEnemy, RuinsToken};
+
+    use super::state_encoder::redact_hidden_info_for_viewer;
+
+    let mut state = create_solo_game_with_scenario(
+        7,
+        Hero::Arythea,
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    place_initial_tiles(&mut state);
+
+    // Place an unconquered AncientRuins site with both an unrevealed enemy and unrevealed ruins
+    // token on a passable hex adjacent to the player in PlayerTurns (so Move action encoding is
+    // actually exercised alongside site/entity encoding).
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone()];
+    let player_pos = state.players[0].position.expect("player must have position");
+    state.players[0].move_points = 10;
+    let (target_key, target_coord) = state
+        .map
+        .hexes
+        .iter()
+        .find(|(_, h)| h.rampaging_enemies.is_empty() && h.coord.distance(player_pos) == 1)
+        .map(|(k, h)| (k.clone(), h.coord))
+        .expect("map must contain an adjacent non-rampaging hex");
+    {
+        let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.terrain = Terrain::Plains;
+        hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+            is_secret: false,
+        });
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 0)),
+            color: EnemyColor::Gray,
+            is_revealed: false,
+        });
+        hex.ruins_token = Some(RuinsToken {
+            token_id: sample_altar_ruins_id(),
+            is_revealed: false,
+        });
+    }
+
+    assert!(
+        matches!(redact_hidden_info_for_viewer(&state, 0), Cow::Borrowed(_)),
+        "unrevealed non-rampaging enemies and ruins tokens must not trigger full GameState::clone()"
+    );
+
+    // Verify encode_step_v2 is bit-identical when unrevealed non-rampaging enemy & ruins tokens
+    // are swapped to completely different concrete tokens (guarding against any future unguarded
+    // encoder read leaking hidden info without a redaction clone).
+    let actions = enumerate_legal_actions(&state, 0);
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == target_coord)),
+        "test fixture must exercise Move action encoding onto the modified hex"
+    );
+    let enc_before = encode_step_v2(&state, 0, &actions.actions);
+    {
+        let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.enemies[0].token_id = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        hex.ruins_token = Some(RuinsToken {
+            token_id: sample_enemy_ruins_id(),
+            is_revealed: false,
+        });
+    }
+    assert!(matches!(
+        redact_hidden_info_for_viewer(&state, 0),
+        Cow::Borrowed(_)
+    ));
+    let enc_after = encode_step_v2(&state, 0, &actions.actions);
+    assert_eq!(
+        enc_before, enc_after,
+        "swapping unrevealed non-rampaging enemy/ruins tokens must produce bit-identical encodings"
+    );
+
+    // Adding an unrevealed enemy to a rampaging hex MUST trigger redaction (Cow::Owned).
+    let hex = state.map.hexes.get_mut(&target_key).unwrap();
+    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    assert!(
+        matches!(redact_hidden_info_for_viewer(&state, 0), Cow::Owned(_)),
+        "unrevealed rampaging enemies must still trigger redaction clone"
+    );
+}
+

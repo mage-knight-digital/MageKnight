@@ -10583,4 +10583,58 @@ mod tests {
         let default_json: serde_json::Value = serde_json::from_slice(&default_body).unwrap();
         assert!(default_json["lobby"].get("draftAtStart").is_none());
     }
+
+    #[test]
+    fn solo_drill_session_preserves_interactive_undo() {
+        let drill = mk_env::TrainingScenario::ExplorationDrill {
+            countryside_count: Some(2),
+            core_tile_count: None,
+            starting_move_points: None,
+            hand_override: None,
+            extra_cards: None,
+        };
+        let mut session = GameSession::new_solo_with_options(
+            42,
+            Hero::Arythea,
+            &drill,
+            &[],
+            local_sessions::LocalSessionOptions::default(),
+        )
+        .expect("exploration drill session should initialize");
+
+        let hand_before = session.state.players[0].hand.clone();
+        let play_action =
+            mk_engine::legal_actions::enumerate_legal_actions_with_undo(
+                &session.state,
+                0,
+                &session.undo_stack,
+            )
+            .actions
+            .into_iter()
+            .find(|a| matches!(a, LegalAction::PlayCardSideways { .. }))
+            .expect("exploration drill should allow a reversible sideways card play");
+        let epoch_before = session.state.action_epoch;
+        session.apply_action(&play_action, epoch_before).unwrap();
+
+        assert!(
+            session.undo_stack.can_undo(),
+            "interactive drill session must keep a snapshot-backed undo stack"
+        );
+        let actions_after_play = mk_engine::legal_actions::enumerate_legal_actions_with_undo(
+            &session.state,
+            0,
+            &session.undo_stack,
+        );
+        assert!(
+            actions_after_play.actions.contains(&LegalAction::Undo),
+            "LegalAction::Undo must be offered after a reversible card play"
+        );
+        assert!(!session.state.players[0].play_area.is_empty());
+
+        let undo_epoch = session.state.action_epoch;
+        session.apply_action(&LegalAction::Undo, undo_epoch).unwrap();
+        assert_eq!(session.state.players[0].hand, hand_before);
+        assert!(session.state.players[0].play_area.is_empty());
+        assert!(!session.undo_stack.can_undo());
+    }
 }

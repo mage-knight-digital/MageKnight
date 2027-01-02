@@ -1976,5 +1976,326 @@ class AtomicCheckpointAndBf16ContractTest(unittest.TestCase):
         self.assertTrue(all(a == torch.float32 and b == torch.float32 for a, b in observed_critic_loss_dtypes))
 
 
+class PerfQuickWinsParityTest(unittest.TestCase):
+    def test_unified_entity_vocab_lookup_parity_gradients_and_state_dict(self) -> None:
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            EntityTransformerNetwork,
+            ENTITY_SCALAR_DIM_V2,
+        )
+
+        torch.manual_seed(7)
+        net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        # Ensure index 0 (<UNK>) is strictly non-zero across all 7 tables so any accidental
+        # routing of inactive/ActiveModifier slots to <UNK> fails immediately.
+        tables = (
+            net.terrain_emb,
+            net.card_emb,
+            net.unit_emb,
+            net.skill_emb,
+            net.enemy_emb,
+            net.hero_emb,
+            net.site_emb,
+        )
+        with torch.no_grad():
+            for idx, tbl in enumerate(tables, start=1):
+                tbl.weight[0].fill_(float(idx) * 3.5)
+
+        self.assertNotIn("_zero_emb", net.state_dict())
+
+        # Cover every entity type 0..10, all et=5 sub-kinds (including ActiveModifier),
+        # all et=8 offer sub-kinds, plus masked padding slots.
+        specs: list[tuple[int, tuple[int, int, int], dict[int, float]]] = [
+            (0, (2, 3, 4), {}),          # Hex: terrain, site, top enemy
+            (1, (1, 1, 1), {}),          # Frontier: no vocab slots
+            (2, (5, 0, 0), {}),          # Hand card
+            (3, (6, 0, 0), {}),          # Deck card
+            (4, (7, 0, 0), {}),          # Discard card
+            (5, (8, 0, 0), {0: 1.0}),    # PlayAreaCard
+            (5, (9, 0, 0), {1: 1.0}),    # ActiveModifier (slot 0 intentionally omitted -> 0.0)
+            (5, (3, 0, 0), {3: 1.0}),    # KeptEnemy
+            (5, (2, 0, 0), {4: 1.0}),    # InteractiveSkill
+            (6, (4, 9, 0), {}),          # Unit + banner card
+            (7, (3, 0, 0), {}),          # Skill
+            (8, (2, 0, 0), {0: 1.0}),    # UnitOffer
+            (8, (10, 0, 0), {1: 1.0}),   # AAOffer
+            (8, (11, 0, 0), {2: 1.0}),   # SpellOffer
+            (8, (12, 0, 0), {3: 1.0}),   # MonasteryOffer
+            (8, (4, 0, 0), {4: 1.0}),    # SkillOffer
+            (8, (13, 0, 0), {5: 1.0}),   # ArtifactOffer
+            (9, (5, 0, 0), {}),          # CombatEnemy
+            (10, (3, 14, 0), {}),        # OtherPlayer hero + tactic card
+            (0, (2, 3, 4), {}),          # Masked padding slot (must emit exact 0.0)
+        ]
+        max_e = len(specs)
+        et = torch.zeros((1, max_e), dtype=torch.long)
+        eids = torch.zeros((1, max_e, 3), dtype=torch.long)
+        escalars = torch.zeros((1, max_e, ENTITY_SCALAR_DIM_V2), dtype=torch.float32)
+        emask = torch.ones((1, max_e), dtype=torch.bool)
+        emask[0, -1] = False
+
+        for i, (t_id, ids3, s_map) in enumerate(specs):
+            et[0, i] = t_id
+            eids[0, i] = torch.tensor(ids3, dtype=torch.long)
+            for k, v in s_map.items():
+                escalars[0, i, k] = v
+
+        actual = net._encode_entity_vocab_ids(et, eids, escalars, emask)
+
+        # Reference per-table masked sum.
+        safe_et = torch.where(emask, et, 0)
+        safe_ids = torch.where(emask.unsqueeze(-1), eids, 0)
+        id0, id1, id2 = safe_ids[..., 0], safe_ids[..., 1], safe_ids[..., 2]
+        is_terrain_0 = emask & (safe_et == 0)
+        is_card_0 = emask & (
+            (safe_et == 2) | (safe_et == 3) | (safe_et == 4)
+            | ((safe_et == 5) & (escalars[..., 0] > 0.5))
+            | ((safe_et == 8) & ((escalars[..., 1] + escalars[..., 2] + escalars[..., 3] + escalars[..., 5]) > 0.5))
+        )
+        is_unit_0 = emask & ((safe_et == 6) | ((safe_et == 8) & (escalars[..., 0] > 0.5)))
+        is_skill_0 = emask & ((safe_et == 7) | ((safe_et == 5) & (escalars[..., 4] > 0.5)) | ((safe_et == 8) & (escalars[..., 4] > 0.5)))
+        is_enemy_0 = emask & ((safe_et == 9) | ((safe_et == 5) & (escalars[..., 3] > 0.5)))
+        is_hero_0 = emask & (safe_et == 10)
+        is_site_1 = emask & (safe_et == 0)
+        is_card_1 = emask & ((safe_et == 6) | (safe_et == 10))
+        is_enemy_2 = emask & (safe_et == 0)
+        slot0 = (
+            net.terrain_emb(torch.where(is_terrain_0, id0, 0)) * is_terrain_0.unsqueeze(-1)
+            + net.card_emb(torch.where(is_card_0, id0, 0)) * is_card_0.unsqueeze(-1)
+            + net.unit_emb(torch.where(is_unit_0, id0, 0)) * is_unit_0.unsqueeze(-1)
+            + net.skill_emb(torch.where(is_skill_0, id0, 0)) * is_skill_0.unsqueeze(-1)
+            + net.enemy_emb(torch.where(is_enemy_0, id0, 0)) * is_enemy_0.unsqueeze(-1)
+            + net.hero_emb(torch.where(is_hero_0, id0, 0)) * is_hero_0.unsqueeze(-1)
+        )
+        slot1 = (
+            net.site_emb(torch.where(is_site_1, id1, 0)) * is_site_1.unsqueeze(-1)
+            + net.card_emb(torch.where(is_card_1, id1, 0)) * is_card_1.unsqueeze(-1)
+        )
+        slot2 = net.enemy_emb(torch.where(is_enemy_2, id2, 0)) * is_enemy_2.unsqueeze(-1)
+        expected = torch.cat([slot0, slot1, slot2], dim=-1)
+
+        torch.testing.assert_close(actual, expected, atol=1e-6, rtol=0.0)
+        # ActiveModifier slot (index 6) and masked slot (index -1) must be exact zero.
+        self.assertTrue(bool((actual[0, 6] == 0.0).all().item()))
+        self.assertTrue(bool((actual[0, -1] == 0.0).all().item()))
+
+        # Gradients must flow back into all 7 original nn.Embedding tables.
+        actual.pow(2).sum().backward()
+        for tbl in tables:
+            self.assertIsNotNone(tbl.weight.grad)
+            self.assertGreater(float(tbl.weight.grad.abs().sum().item()), 0.0)
+
+    def test_expand_csr_and_pool_masked_csr_output_size_parity(self) -> None:
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            _pool_masked_csr,
+            expand_csr_gather_indices,
+        )
+
+        starts = torch.tensor([0, 0, 2, 2, 5], dtype=torch.long)
+        counts = torch.tensor([0, 2, 0, 3, 1], dtype=torch.long)
+        s_none, g_none = expand_csr_gather_indices(starts, counts, output_size=None)
+        s_opt, g_opt = expand_csr_gather_indices(starts, counts, output_size=6)
+        torch.testing.assert_close(s_opt, s_none)
+        torch.testing.assert_close(g_opt, g_none)
+
+        s_zero, g_zero = expand_csr_gather_indices(
+            torch.zeros(3, dtype=torch.long),
+            torch.zeros(3, dtype=torch.long),
+            output_size=0,
+        )
+        self.assertEqual(s_zero.numel(), 0)
+        self.assertEqual(g_zero.numel(), 0)
+
+        # Truncated action_mask (slot 0 of row 0 and slot 1 of row 1 masked out despite
+        # CSR payload having entries): output_size=len(payload) must match output_size=None
+        # with zero leakage into masked slots.
+        offsets = torch.tensor([0, 2, 2, 2, 4, 5], dtype=torch.long)
+        payload = torch.arange(1, 6, dtype=torch.float32).unsqueeze(-1).repeat(1, 4)
+        action_mask = torch.tensor([[False, True], [True, False]], dtype=torch.bool)
+        pooled_ref, cnt_ref = _pool_masked_csr(
+            offsets,
+            action_mask,
+            lambda _s, g: payload[g],
+            batch_size=2,
+            max_actions=2,
+            feature_dim=4,
+            dtype=torch.float32,
+            device=torch.device("cpu"),
+            output_size=None,
+        )
+        pooled_fast, cnt_fast = _pool_masked_csr(
+            offsets,
+            action_mask,
+            lambda _s, g: payload[g],
+            batch_size=2,
+            max_actions=2,
+            feature_dim=4,
+            dtype=torch.float32,
+            device=torch.device("cpu"),
+            output_size=int(payload.shape[0]),
+        )
+        torch.testing.assert_close(pooled_fast, pooled_ref)
+        torch.testing.assert_close(cnt_fast, cnt_ref)
+        # Independently verify expected pooled values & counts (row 1 slot 0 = flat slot 2
+        # averages payload[2:4] = [3.0, 4.0] -> 3.5; masked/empty slots 0, 1, 3 are exact 0.0).
+        expected_pooled = torch.zeros((4, 4), dtype=torch.float32)
+        expected_pooled[2].fill_(3.5)
+        torch.testing.assert_close(pooled_fast, expected_pooled, atol=1e-6, rtol=0.0)
+        torch.testing.assert_close(cnt_fast, torch.tensor([0, 0, 2, 0], dtype=torch.long))
+
+    def test_effective_entropy_coef_tensor_matches_expected_values(self) -> None:
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            _compute_effective_entropy_coef,
+            _compute_effective_entropy_coef_tensor,
+        )
+
+        # Explicitly verify formula: base * min(floor / max(ent, 1e-6), 10.0) when ent < floor.
+        cases = (
+            (0.0, 0.6, 0.15, 0.0),
+            (0.03, 0.0, 0.15, 0.03),
+            (0.03, 0.6, 1.2, 0.03),
+            (0.03, 0.6, 0.6, 0.03),
+            (0.03, 0.6, 0.3, 0.06),
+            (0.03, 0.6, 0.15, 0.12),
+            (0.03, 0.6, 0.0, 0.30),  # capped at MAX_ENTROPY_FLOOR_BOOST_RATIO (10x)
+        )
+        for base, floor, ent, expected in cases:
+            res = _compute_effective_entropy_coef_tensor(
+                base, torch.tensor(ent, dtype=torch.float32), floor,
+            )
+            self.assertIsInstance(res, torch.Tensor)
+            self.assertAlmostEqual(float(res.item()), expected, places=6)
+            self.assertAlmostEqual(
+                _compute_effective_entropy_coef(base, ent, floor), expected, places=6,
+            )
+
+    def test_choose_actions_batch_nan_guard_raises_cleanly(self) -> None:
+        policy = ReinforcePolicy(_small_config())
+        dummy_batch = {"action_counts": np.array([2, 2], dtype=np.int32)}
+
+        def nan_forward(_batch: dict, device: torch.device):
+            logits = torch.tensor([[0.5, float("nan")], [0.2, -0.3]], device=device)
+            values = torch.tensor([0.1, 0.2], device=device)
+            return logits, values
+
+        with patch.object(policy._network, "forward_batch", side_effect=nan_forward):
+            with self.assertRaisesRegex(RuntimeError, "probability tensor contains"):
+                policy.choose_actions_batch(dummy_batch)
+
+    def test_evaluate_search_batch_vectorized_softmax_handles_mixed_and_zero_counts(self) -> None:
+        policy = ReinforcePolicy(_small_config())
+        dummy_batch = {"action_counts": np.array([0, 3, 1], dtype=np.int32)}
+
+        def fake_forward(_batch: dict, device: torch.device):
+            logits = torch.tensor(
+                [
+                    [float("-inf"), float("-inf"), float("-inf")],
+                    [1.0, 2.0, 0.0],
+                    [0.5, float("-inf"), float("-inf")],
+                ],
+                dtype=torch.float32,
+                device=device,
+            )
+            values = torch.tensor([0.1, 0.2, 0.3], dtype=torch.float32, device=device)
+            return logits, values
+
+        with patch.object(policy._network, "forward_batch", side_effect=fake_forward):
+            priors, vals = policy.evaluate_search_batch(dummy_batch)
+
+        self.assertEqual(priors.shape, (3, 3))
+        self.assertEqual(vals.shape, (3,))
+        np.testing.assert_allclose(priors[0], np.zeros(3, dtype=np.float32), atol=1e-7)
+        np.testing.assert_allclose(
+            priors[1],
+            np.array([0.24472847, 0.66524096, 0.09003057], dtype=np.float32),
+            atol=1e-6,
+        )
+        self.assertAlmostEqual(float(priors[1].sum()), 1.0, places=6)
+        self.assertAlmostEqual(float(priors[2, 0]), 1.0, places=6)
+        np.testing.assert_allclose(priors[2, 1:], np.zeros(2, dtype=np.float32), atol=1e-7)
+
+    def test_unified_entity_vocab_bounds_check_and_rust_vocab_size_pin(self) -> None:
+        import mk_python
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            EntityTransformerNetwork,
+            ENTITY_SCALAR_DIM_V2,
+            _checked_csr_output_size,
+        )
+        from mage_knight_sdk.sim.rl.vocabularies import (
+            CARD_VOCAB,
+            ENEMY_VOCAB,
+            SITE_VOCAB,
+            SKILL_VOCAB,
+            TERRAIN_VOCAB,
+            UNIT_VOCAB,
+        )
+
+        # Pin unified embedding table sizes directly against Rust mk_python vocabs.
+        rust_sizes = mk_python.get_vocab_sizes()
+        self.assertEqual(TERRAIN_VOCAB.size, rust_sizes["terrain"])
+        self.assertEqual(CARD_VOCAB.size, rust_sizes["card"])
+        self.assertEqual(UNIT_VOCAB.size, rust_sizes["unit"])
+        self.assertEqual(SKILL_VOCAB.size, rust_sizes["skill"])
+        self.assertEqual(ENEMY_VOCAB.size, rust_sizes["enemy"])
+        self.assertEqual(SITE_VOCAB.size, rust_sizes["site"])
+
+        # Out-of-range vocab ID on CPU must fail loudly instead of indexing a neighbor table.
+        net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        et = torch.tensor([[0]], dtype=torch.long)  # Hex -> slot 0 uses terrain_emb
+        bad_eids = torch.tensor([[[TERRAIN_VOCAB.size, 0, 0]]], dtype=torch.long)
+        escalars = torch.zeros((1, 1, ENTITY_SCALAR_DIM_V2), dtype=torch.float32)
+        emask = torch.tensor([[True]], dtype=torch.bool)
+        with self.assertRaisesRegex(IndexError, "Entity vocab ID out of range"):
+            net._encode_entity_vocab_ids(et, bad_eids, escalars, emask)
+
+        # Mismatched CSR offset span total vs payload length must raise ValueError.
+        bad_offsets = np.array([0, 2, 2], dtype=np.int32)
+        with self.assertRaisesRegex(ValueError, "CSR offset span total"):
+            _checked_csr_output_size(bad_offsets, 3, 1, 2, name="action_target_offsets")
+
+    def test_load_checkpoint_resets_optimizer_fused_flag_to_target_device(self) -> None:
+        policy = ReinforcePolicy(_small_config())
+        # Perform an optimizer step before saving so Adam's state dict contains initialized
+        # `step`, `exp_avg`, and `exp_avg_sq` tensors.
+        for p in policy._network.parameters():
+            p.grad = torch.ones_like(p) * 0.01
+        policy._optimizer.step()
+        policy._optimizer.zero_grad()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1. CUDA fused checkpoint resumed on CPU -> fused reset to False before load_state_dict.
+            ckpt_fused = Path(tmpdir) / "cuda_fused.pt"
+            policy.save_checkpoint(ckpt_fused)
+            payload = torch.load(ckpt_fused, map_location="cpu", weights_only=False)
+            for group in payload["optimizer_state_dict"]["param_groups"]:
+                group["fused"] = True
+            torch.save(payload, ckpt_fused)
+
+            loaded_cpu, _ = ReinforcePolicy.load_checkpoint(ckpt_fused, device_override="cpu")
+            for group in loaded_cpu._optimizer.param_groups:
+                self.assertFalse(group.get("fused", False))
+            for p in loaded_cpu._network.parameters():
+                p.grad = torch.zeros_like(p)
+            loaded_cpu._optimizer.step()
+
+            # 2. Pre-fused (non-fused) initialized checkpoint resumed on CUDA -> fused=True set
+            #    before load_state_dict so Adam migrates `step` tensors onto CUDA cleanly.
+            if torch.cuda.is_available():
+                ckpt_nonfused = Path(tmpdir) / "cpu_nonfused.pt"
+                policy.save_checkpoint(ckpt_nonfused)
+                payload_nf = torch.load(ckpt_nonfused, map_location="cpu", weights_only=False)
+                for group in payload_nf["optimizer_state_dict"]["param_groups"]:
+                    group["fused"] = False
+                torch.save(payload_nf, ckpt_nonfused)
+
+                loaded_cuda, _ = ReinforcePolicy.load_checkpoint(
+                    ckpt_nonfused, device_override="cuda",
+                )
+                for group in loaded_cuda._optimizer.param_groups:
+                    self.assertTrue(group.get("fused", False))
+                for p in loaded_cuda._network.parameters():
+                    p.grad = torch.zeros_like(p)
+                loaded_cuda._optimizer.step()
+
+
 if __name__ == "__main__":
     unittest.main()

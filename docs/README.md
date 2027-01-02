@@ -48,7 +48,7 @@ These documents retain useful rules/design context, but their file paths (`packa
 - `design/scoring-system-architecture.md` - Scenario scoring architecture (historical TS paths)
 
 ### Plans and Tickets
-- `plans/` - Proposals and early drafts for features
+- `plans/` - Proposals, performance audits, and early drafts for features (e.g., `plans/rl-training-performance-audit.md`)
 - `tickets/` - Implementation tasks and open issues
 
 Track current work on the [GitHub project board](https://github.com/users/eshaffer321/projects/1).

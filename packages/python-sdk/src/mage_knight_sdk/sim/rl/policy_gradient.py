@@ -83,17 +83,35 @@ _LOGIT_CLAMP = 50.0
 MAX_ENTROPY_FLOOR_BOOST_RATIO = 10.0
 
 
+def _compute_effective_entropy_coef_tensor(
+    base_coef: float,
+    entropy: torch.Tensor,
+    entropy_floor: float,
+    max_boost_ratio: float = MAX_ENTROPY_FLOOR_BOOST_RATIO,
+) -> torch.Tensor:
+    """Boost entropy_coef when policy entropy dips below *entropy_floor* (zero CUDA syncs)."""
+    base = torch.full_like(entropy, base_coef)
+    if entropy_floor <= 0.0:
+        return base
+    boost = (entropy_floor / entropy.clamp(min=1e-6)).clamp(max=max_boost_ratio)
+    return torch.where(entropy < entropy_floor, base * boost, base)
+
+
 def _compute_effective_entropy_coef(
     base_coef: float,
     entropy: float,
     entropy_floor: float,
     max_boost_ratio: float = MAX_ENTROPY_FLOOR_BOOST_RATIO,
 ) -> float:
-    """Boost entropy_coef when policy entropy dips below *entropy_floor*, capped at *max_boost_ratio*."""
-    if entropy_floor <= 0.0 or entropy >= entropy_floor:
-        return base_coef
-    boost = min(entropy_floor / max(entropy, 1e-6), max_boost_ratio)
-    return base_coef * boost
+    """Scalar wrapper over ``_compute_effective_entropy_coef_tensor``."""
+    return float(
+        _compute_effective_entropy_coef_tensor(
+            base_coef,
+            torch.tensor(entropy, dtype=torch.float64),
+            entropy_floor,
+            max_boost_ratio,
+        ).item()
+    )
 
 _EXPECTED_EMBEDDING_VOCABS: tuple[tuple[str, Vocabulary], ...] = (
     ("card_emb.weight", CARD_VOCAB),
@@ -384,7 +402,10 @@ class ReinforcePolicy:
             num_value_bins=self.config.num_value_bins,
             value_symlog_max=self.config.value_symlog_max,
         ).to(self._device)
-        self._optimizer = torch.optim.Adam(self._network.parameters(), lr=self.config.learning_rate)
+        adam_kwargs: dict[str, Any] = {"lr": self.config.learning_rate}
+        if self._device.type == "cuda":
+            adam_kwargs["fused"] = True
+        self._optimizer = torch.optim.Adam(self._network.parameters(), **adam_kwargs)
 
         self._episode_log_probs: list[torch.Tensor] = []
         self._episode_entropies: list[torch.Tensor] = []
@@ -471,10 +492,26 @@ class ReinforcePolicy:
         )
         log_probs_all = torch.log_softmax(logits, dim=-1)  # (N, max_M)
         probs = log_probs_all.exp()
-        if torch.isnan(probs).any() or torch.isinf(probs).any() or (probs < 0).any():
-            bad_rows = (torch.isnan(probs) | torch.isinf(probs) | (probs < 0)).any(dim=-1)
-            for idx in bad_rows.nonzero(as_tuple=True)[0][:3]:
-                i = idx.item()
+        # Guard against NaN/Inf/<0 without pre-sampling CUDA syncs or CUDA_KERNEL_ASSERT
+        # poisoning: substitute safe uniform weights for invalid rows, then check `bad_rows`
+        # on CPU alongside the unavoidable per-step D2H transfer.
+        bad_rows = (~torch.isfinite(probs) | (probs < 0)).any(dim=-1)
+        safe_probs = torch.where(bad_rows.unsqueeze(-1), torch.ones_like(probs), probs)
+        selected = torch.multinomial(safe_probs, 1).squeeze(-1)  # (N,)
+
+        n = logits.shape[0]
+        arange_n = torch.arange(n, device=self._device)
+        selected_log_probs = log_probs_all[arange_n, selected]  # (N,)
+
+        self.last_step_info = None  # batch mode doesn't use per-step info
+
+        bad_rows_np = bad_rows.detach().cpu().numpy()
+        selected_np = selected.detach().cpu().numpy().astype(np.int32)
+        log_probs_np = selected_log_probs.detach().cpu().numpy().astype(np.float32)
+        values_np = values.detach().cpu().numpy().astype(np.float32)
+
+        if bad_rows_np.any():
+            for i in np.flatnonzero(bad_rows_np)[:3].tolist():
                 print(f"[NaN DEBUG] env={i}")
                 print(f"  raw logits:  {logits[i][finite_mask[i]]}")
                 print(f"  probs:       {probs[i][finite_mask[i]]}")
@@ -496,19 +533,11 @@ class ReinforcePolicy:
                         limit = n_actions if isinstance(n_actions, int) else 5
                         for j in range(min(limit, scalars.shape[0])):
                             print(f"  action[{j}] scalars: {scalars[j]}")
-        selected = torch.multinomial(probs, 1).squeeze(-1)  # (N,)
+            raise RuntimeError(
+                "probability tensor contains either `inf`, `nan` or element < 0"
+            )
 
-        n = logits.shape[0]
-        arange_n = torch.arange(n, device=self._device)
-        selected_log_probs = log_probs_all[arange_n, selected]  # (N,)
-
-        self.last_step_info = None  # batch mode doesn't use per-step info
-
-        return (
-            selected.detach().cpu().numpy().astype(np.int32),
-            selected_log_probs.detach().cpu().numpy().astype(np.float32),
-            values.detach().cpu().numpy().astype(np.float32),
-        )
+        return selected_np, log_probs_np, values_np
 
     def evaluate_search_batch(
         self, batch_dict: dict[str, Any],
@@ -532,14 +561,19 @@ class ReinforcePolicy:
                     logits, values = self._network.forward_batch(batch_dict, self._device)
                 logits = logits.float()
                 values = values.float()
-                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP)
-                priors = torch.zeros_like(logits)
-                for row, raw_count in enumerate(action_counts):
-                    action_count = int(raw_count)
-                    if action_count > 0:
-                        priors[row, :action_count] = torch.softmax(
-                            logits[row, :action_count], dim=0,
-                        )
+                max_m = logits.shape[1]
+                if max_m == 0:
+                    priors = torch.zeros_like(logits)
+                else:
+                    ac_t = torch.as_tensor(action_counts, dtype=torch.long, device=self._device)
+                    action_mask = torch.arange(max_m, device=self._device).unsqueeze(0) < ac_t.unsqueeze(1)
+                    has_actions = (ac_t > 0).unsqueeze(1)
+                    masked_logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP).masked_fill(
+                        ~action_mask, float("-inf"),
+                    )
+                    # Replace all-masked rows with zeros before softmax to avoid NaN, then zero out.
+                    safe_logits = torch.where(has_actions, masked_logits, torch.zeros_like(masked_logits))
+                    priors = torch.softmax(safe_logits, dim=-1) * has_actions.to(dtype=logits.dtype)
         finally:
             self._network.train(was_training)
 
@@ -734,10 +768,13 @@ class ReinforcePolicy:
             if float(std.item()) > 1e-8:
                 adv_t = (adv_t - adv_t.mean()) / std
 
-        total_loss = 0.0
-        total_critic = 0.0
-        total_entropy = 0.0
-        total_clipped = 0.0
+        # Stage large CSR payload tensors onto the target device once per rollout
+        # (keeping small CSR offset arrays on CPU so slice_minibatch needs zero syncs),
+        # and always release them when the update exits so VRAM is not held until GC.
+        total_loss_t = torch.zeros((), dtype=torch.float32, device=self._device)
+        total_critic_t = torch.zeros((), dtype=torch.float32, device=self._device)
+        total_entropy_t = torch.zeros((), dtype=torch.float32, device=self._device)
+        total_clipped_t = torch.zeros((), dtype=torch.float32, device=self._device)
         total_clip_samples = 0
         num_batches = 0
 
@@ -745,90 +782,109 @@ class ReinforcePolicy:
         net.train()
 
         epochs_used = 0
+        last_epoch_kl_sum_t = torch.zeros((), dtype=torch.float32, device=self._device)
+        last_epoch_kl_count = 0
         epoch_kl = 0.0
+        check_target_kl = target_kl is not None and target_kl > 0.0
 
-        for _epoch in range(ppo_epochs):
-            perm = torch.randperm(n)
-            epoch_kl_sum = 0.0
-            epoch_kl_count = 0
+        try:
+            if hasattr(rollout_batch, "prepare_device"):
+                rollout_batch.prepare_device(self._device)
+            for _epoch in range(ppo_epochs):
+                perm = torch.randperm(n)
+                epoch_kl_sum_t = torch.zeros((), dtype=torch.float32, device=self._device)
+                epoch_kl_count = 0
 
-            for start in range(0, n, mini_batch_size):
-                mb_pos = perm[start : start + mini_batch_size]
-                bs = int(mb_pos.numel())
-                rollout_idx = valid_indices[mb_pos]
-                mb_pos_dev = mb_pos.to(device=self._device)
+                for start in range(0, n, mini_batch_size):
+                    mb_pos = perm[start : start + mini_batch_size]
+                    bs = int(mb_pos.numel())
+                    rollout_idx = valid_indices[mb_pos]
+                    mb_pos_dev = mb_pos.to(device=self._device)
 
-                self._optimizer.zero_grad(set_to_none=True)
+                    self._optimizer.zero_grad(set_to_none=True)
 
-                minibatch = rollout_batch.slice_minibatch(rollout_idx, self._device)
-                with self._bf16_autocast():
-                    logits, value_logits = net.forward_batch_raw(minibatch, self._device)
-                logits = logits.float()
-                value_logits = value_logits.float()
+                    minibatch = rollout_batch.slice_minibatch(rollout_idx, self._device)
+                    with self._bf16_autocast():
+                        logits, value_logits = net.forward_batch_raw(minibatch, self._device)
+                    logits = logits.float()
+                    value_logits = value_logits.float()
 
-                # Clamp finite logits to match rollout sampling, preserving -inf at padded slots
-                max_m = logits.shape[1]
-                ac_t = _to_long_tensor(minibatch["action_counts"], self._device)
-                action_mask = torch.arange(max_m, device=self._device).unsqueeze(0) < ac_t.unsqueeze(1)
-                logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP).masked_fill(
-                    ~action_mask, float("-inf"),
-                )
-                log_probs = torch.log_softmax(logits, dim=-1)
+                    # Clamp finite logits to match rollout sampling, preserving -inf at padded slots
+                    max_m = logits.shape[1]
+                    ac_t = _to_long_tensor(minibatch["action_counts"], self._device)
+                    action_mask = torch.arange(max_m, device=self._device).unsqueeze(0) < ac_t.unsqueeze(1)
+                    logits = logits.clamp(min=-_LOGIT_CLAMP, max=_LOGIT_CLAMP).masked_fill(
+                        ~action_mask, float("-inf"),
+                    )
+                    log_probs = torch.log_softmax(logits, dim=-1)
 
-                batch_action_idx = action_indices_valid[mb_pos_dev]
-                arange_bs = torch.arange(bs, device=self._device)
-                new_lps = log_probs[arange_bs, batch_action_idx]
+                    batch_action_idx = action_indices_valid[mb_pos_dev]
+                    arange_bs = torch.arange(bs, device=self._device)
+                    new_lps = log_probs[arange_bs, batch_action_idx]
 
-                # Vectorized PPO clipped surrogate loss (strictly float32)
-                ratios = torch.exp(new_lps - old_lp[mb_pos_dev])
-                surr1 = ratios * adv_t[mb_pos_dev]
-                surr2 = torch.clamp(
-                    ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon,
-                ) * adv_t[mb_pos_dev]
-                b_policy = -torch.min(surr1, surr2).sum()
+                    # Vectorized PPO clipped surrogate loss (strictly float32)
+                    ratios = torch.exp(new_lps - old_lp[mb_pos_dev])
+                    surr1 = ratios * adv_t[mb_pos_dev]
+                    surr2 = torch.clamp(
+                        ratios, 1.0 - clip_epsilon, 1.0 + clip_epsilon,
+                    ) * adv_t[mb_pos_dev]
+                    b_policy = -torch.min(surr1, surr2).sum()
 
-                # Zero out masked positions to avoid 0 * (-inf) = NaN
-                safe_lp = log_probs.masked_fill(~action_mask, 0.0)
-                safe_p = log_probs.exp().masked_fill(~action_mask, 0.0)
-                per_sample_entropy = -(safe_p * safe_lp).sum(dim=-1)
-                b_entropy = per_sample_entropy.sum()
+                    # Zero out masked positions to avoid 0 * (-inf) = NaN
+                    safe_lp = log_probs.masked_fill(~action_mask, 0.0)
+                    safe_p = log_probs.exp().masked_fill(~action_mask, 0.0)
+                    per_sample_entropy = -(safe_p * safe_lp).sum(dim=-1)
+                    b_entropy = per_sample_entropy.sum()
 
-                b_critic = net.value_head.loss(
-                    value_logits, ret_t[mb_pos_dev], reduction="sum",
-                )
+                    b_critic = net.value_head.loss(
+                        value_logits, ret_t[mb_pos_dev], reduction="sum",
+                    )
 
-                avg_entropy = float(b_entropy.detach().item()) / bs
-                ent_coef = _compute_effective_entropy_coef(
-                    self.config.entropy_coefficient, avg_entropy, entropy_floor,
-                )
+                    avg_entropy_t = b_entropy.detach() / bs
+                    ent_coef = _compute_effective_entropy_coef_tensor(
+                        self.config.entropy_coefficient, avg_entropy_t, entropy_floor,
+                    )
 
-                loss = (
-                    b_policy / bs
-                    + self.config.critic_coefficient * b_critic / bs
-                    - ent_coef * b_entropy / bs
-                )
-                loss.backward()
-                nn.utils.clip_grad_norm_(self._network.parameters(), max_norm=max_grad_norm)
-                self._optimizer.step()
+                    loss = (
+                        b_policy / bs
+                        + self.config.critic_coefficient * b_critic / bs
+                        - ent_coef * b_entropy / bs
+                    )
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(self._network.parameters(), max_norm=max_grad_norm)
+                    self._optimizer.step()
 
-                total_loss += float(loss.detach().cpu().item())
-                total_critic += float(b_critic.detach().cpu().item()) / bs
-                total_entropy += float(b_entropy.detach().cpu().item()) / bs
-                num_batches += 1
+                    with torch.no_grad():
+                        total_loss_t += loss.detach()
+                        total_critic_t += b_critic.detach() / bs
+                        total_entropy_t += avg_entropy_t
+                        num_batches += 1
 
-                with torch.no_grad():
-                    log_ratio = new_lps - old_lp[mb_pos_dev]
-                    approx_kl_batch = float(((torch.exp(log_ratio) - 1) - log_ratio).mean().item())
-                    epoch_kl_sum += approx_kl_batch * bs
-                    epoch_kl_count += bs
-                    total_clipped += float(((ratios - 1.0).abs() > clip_epsilon).sum().item())
-                    total_clip_samples += bs
+                        log_ratio = new_lps - old_lp[mb_pos_dev]
+                        epoch_kl_sum_t += ((torch.exp(log_ratio) - 1.0) - log_ratio).sum()
+                        epoch_kl_count += bs
+                        total_clipped_t += ((ratios - 1.0).abs() > clip_epsilon).sum().to(torch.float32)
+                        total_clip_samples += bs
 
-            epochs_used = _epoch + 1
-            if epoch_kl_count > 0:
-                epoch_kl = epoch_kl_sum / epoch_kl_count
-            if target_kl is not None and target_kl > 0.0 and epoch_kl > target_kl:
-                break
+                epochs_used = _epoch + 1
+                last_epoch_kl_sum_t = epoch_kl_sum_t
+                last_epoch_kl_count = epoch_kl_count
+                if check_target_kl and epoch_kl_count > 0:
+                    epoch_kl = float(epoch_kl_sum_t.item()) / epoch_kl_count
+                    if epoch_kl > target_kl:
+                        break
+        finally:
+            if hasattr(rollout_batch, "release_device"):
+                rollout_batch.release_device()
+
+        if not check_target_kl and last_epoch_kl_count > 0:
+            epoch_kl = float(last_epoch_kl_sum_t.item()) / last_epoch_kl_count
+
+        total_loss, total_critic, total_entropy, total_clipped = (
+            torch.stack([total_loss_t, total_critic_t, total_entropy_t, total_clipped_t])
+            .cpu()
+            .tolist()
+        )
 
         d = max(num_batches, 1)
         total_reward = float(rollout_batch.rewards.reshape(-1)[valid_flat.numpy()].sum())
@@ -1024,7 +1080,22 @@ class ReinforcePolicy:
         )
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
-            policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
+            # Reconcile Adam's `fused` flag BEFORE load_state_dict so PyTorch migrates
+            # initialized `step` tensors to the target device (CUDA for fused=True, CPU
+            # for fused=False) rather than leaving them mismatched on cross-device resume.
+            raw_opt_state = payload["optimizer_state_dict"]
+            use_fused = policy._device.type == "cuda"
+            if isinstance(raw_opt_state, dict) and isinstance(raw_opt_state.get("param_groups"), list):
+                opt_state = {
+                    **raw_opt_state,
+                    "param_groups": [
+                        {**group, "fused": use_fused}
+                        for group in raw_opt_state["param_groups"]
+                    ],
+                }
+            else:
+                opt_state = raw_opt_state
+            policy._optimizer.load_state_dict(opt_state)
         raw_meta = payload.get("metadata")
         metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
         reward_normalizer = payload.get("reward_normalizer")

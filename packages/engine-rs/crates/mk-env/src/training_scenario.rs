@@ -490,7 +490,7 @@ fn try_setup_full_game(
 /// purchases using `state.rng` so the RL agent begins at Round 1 `TacticsSelection`
 /// with a varied, official-rules loadout and zero Turn-0 reward leakage.
 fn auto_resolve_higher_level_setup(state: &mut GameState) -> Result<(), String> {
-    let mut scratch_undo = UndoStack::new();
+    let mut scratch_undo = UndoStack::new_checkpoint_tracker();
     for _ in 0..MAX_AUTO_DRAFT_STEPS {
         match &state.players[0].pending.active {
             None => {

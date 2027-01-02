@@ -1814,5 +1814,122 @@ class TurnBoundaryGaeTest(unittest.TestCase):
         self.assertEqual(engine.full_deck_wound_count(), int(step_res["wound_counts"][0]))
 
 
+class RolloutPerfHelpersTest(unittest.TestCase):
+    def test_rollout_phase_timings_and_staged_payload_slice_parity(self) -> None:
+        import torch
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
+
+        from unittest.mock import patch
+
+        env = PyVecEnv(num_envs=2, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
+        policy = ReinforcePolicy(PolicyGradientConfig(d_model=32, n_heads=2, n_layers=1, embedding_dim=8))
+
+        # Controlled monotonic clock (+1.0s per perf_counter call) proves every exercised
+        # phase accumulator actually records elapsed time rather than staying at default 0.0.
+        clock_ticks = {"t": 0.0}
+
+        def fake_perf_counter() -> float:
+            val = clock_ticks["t"]
+            clock_ticks["t"] += 1.0
+            return val
+
+        with patch("mage_knight_sdk.sim.rl.vec_env_runner.time.perf_counter", side_effect=fake_perf_counter):
+            res = collect_fixed_horizon_rollout(
+                env, policy, RewardConfig(), rollout_steps=4,
+            )
+        self.assertIsNotNone(res.phase_timings)
+        assert res.phase_timings is not None
+        self.assertAlmostEqual(res.phase_timings.encode_s, 5.0, places=6)       # 4 steps + final_batch
+        self.assertAlmostEqual(res.phase_timings.choose_actions_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.step_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.bootstrap_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.reward_loop_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.record_step_s, 5.0, places=6)  # 4 steps + build()
+        self.assertAlmostEqual(res.phase_timings.final_value_s, 1.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.total_s, 55.0, places=6)
+
+        # Verify CPU path matches staged-payload path bit-for-bit across all minibatch keys.
+        # Always test the staged path via force=True on CPU (so CPU-only CI covers it) AND
+        # on CUDA/MPS when an accelerator is available, plus verify release_device() frees state.
+        idx = torch.tensor([0, 3, 5, 7], dtype=torch.long)
+        cpu_mb = res.batch.slice_minibatch(idx, torch.device("cpu"))
+
+        from mage_knight_sdk.sim.rl.features import (
+            ACTION_ID_COUNT,
+            ACTION_SCALAR_DIM,
+            ENTITY_ID_COUNT_V2,
+            ENTITY_SCALAR_DIM_V2,
+            STATE_ID_COUNT_V2,
+            STATE_SCALAR_DIM_V2,
+            EncodedStepV2,
+        )
+        from mage_knight_sdk.sim.rl.policy_gradient import Transition
+        from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+        step_nested = EncodedStepV2(
+            state_scalars=np.zeros(STATE_SCALAR_DIM_V2, dtype=np.float32),
+            state_ids=np.zeros(STATE_ID_COUNT_V2, dtype=np.int32),
+            entity_types=np.array([0, 9, 9], dtype=np.int32),
+            entity_ids=np.zeros((3, ENTITY_ID_COUNT_V2), dtype=np.int32),
+            entity_scalars=np.zeros((3, ENTITY_SCALAR_DIM_V2), dtype=np.float32),
+            action_ids=np.zeros((2, ACTION_ID_COUNT), dtype=np.int32),
+            action_scalars=np.zeros((2, ACTION_SCALAR_DIM), dtype=np.float32),
+            action_target_entity_idx=np.array([1, -1], dtype=np.int32),
+            action_secondary_entity_idx=np.array([-1, 2], dtype=np.int32),
+            action_target_offsets=np.array([0, 2, 3], dtype=np.int32),
+            action_target_ids=np.array([4, 7, 2], dtype=np.int32),
+            action_target_entity_offsets=np.array([0, 2, 2], dtype=np.int32),
+            action_target_entity_indices=np.array([1, 2], dtype=np.int32),
+        )
+        nested_rb = RolloutBatch.from_transitions(
+            [Transition(step_nested, 0, -0.5, 0.1, 0.2), Transition(step_nested, 1, -0.7, 0.2, 0.3)],
+            [0.1, -0.1],
+            [0.2, 0.3],
+        )
+        n_idx = torch.tensor([1, 0], dtype=torch.long)
+        nested_cpu = nested_rb.slice_minibatch(n_idx, torch.device("cpu"))
+
+        devices_to_test: list[tuple[torch.device, bool]] = [(torch.device("cpu"), True)]
+        if torch.cuda.is_available():
+            devices_to_test.append((torch.device("cuda"), False))
+        elif torch.backends.mps.is_available():
+            devices_to_test.append((torch.device("mps"), False))
+
+        for target_dev, force_stage in devices_to_test:
+            res.batch.prepare_device(target_dev, force=force_stage)
+            self.assertEqual(res.batch._payload_device, target_dev)
+            dev_mb = res.batch.slice_minibatch(idx, target_dev)
+            self.assertEqual(set(dev_mb.keys()), set(cpu_mb.keys()))
+            for key, val in cpu_mb.items():
+                if isinstance(val, torch.Tensor):
+                    torch.testing.assert_close(dev_mb[key].cpu(), val)
+                else:
+                    self.assertEqual(dev_mb[key], val)
+            res.batch.release_device()
+            self.assertIsNone(res.batch._payload_device)
+            self.assertIsNone(res.batch._entity_types_dev)
+
+            nested_rb.prepare_device(target_dev, force=force_stage)
+            nested_dev = nested_rb.slice_minibatch(n_idx, target_dev)
+            for key, val in nested_cpu.items():
+                if isinstance(val, torch.Tensor):
+                    torch.testing.assert_close(nested_dev[key].cpu(), val)
+                else:
+                    self.assertEqual(nested_dev[key], val)
+            nested_rb.release_device()
+            self.assertIsNone(nested_rb._payload_device)
+
+        # Verify optimize_ppo_batch releases any staged payloads upon completion.
+        nested_rb.prepare_device(torch.device("cpu"), force=True)
+        policy.optimize_ppo_batch(nested_rb, ppo_epochs=1, mini_batch_size=2)
+        self.assertIsNone(nested_rb._payload_device)
+
+
 if __name__ == "__main__":
     unittest.main()

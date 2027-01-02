@@ -49,6 +49,9 @@ metrics = "0.25"
 # Testing
 proptest = "1"
 
+[profile.release]
+lto = "thin"
+
 [profile.dev-opt]
 inherits = "dev"
 opt-level = 2
