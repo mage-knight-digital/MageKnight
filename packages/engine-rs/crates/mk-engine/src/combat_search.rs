@@ -5130,8 +5130,8 @@ mod tests {
         assert_eq!(reduce_res.wounds_taken, 0);
 
         // 2. WOUND_IMMUNITY_ACTIVE: Diggers (3 Physical) + Prowlers (4 Physical), Peasants (Armor 3), Hero (Armor 2).
-        // Peasants absorbs Diggers 3 (-40), then Hero takes Prowlers 4 under wound immunity (0 hero wounds, -40)
-        // instead of burning wound immunity on Diggers and taking carryover/wounds on Prowlers (-120).
+        // Peasants absorbs Diggers 3 (0 leftover), then Hero takes Prowlers 4 (2 raw - 1 Veil = 1 hero wound)
+        // instead of absorbing Prowlers (1 leftover ignored + Diggers 2 hero wounds = 2 hero wounds).
         let mut immune_state = setup_combat_state(
             &[
                 &format_enemy_token_id(ENEMY_DIGGERS, 1),
@@ -5162,7 +5162,7 @@ mod tests {
             immune_end.players[0].units[0].wounded,
             "Greedy should absorb Diggers with Peasants and save wound immunity for Prowlers"
         );
-        assert_eq!(immune_res.wounds_taken, 0);
+        assert_eq!(immune_res.wounds_taken, 1);
 
         // 3. Forced redirect (Taunt) + HeroDamageReduction(2):
         // Hydra (attack 0 = 2 Physical pending; attacks 1 & 2 blocked) + Taunted Prowlers

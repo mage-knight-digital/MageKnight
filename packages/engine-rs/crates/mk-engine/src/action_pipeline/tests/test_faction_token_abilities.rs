@@ -683,12 +683,27 @@ fn cloak_of_shielding_reduces_by_one_wound_preserving_riders_or_preventing_all()
     assert!(light_res.consumed_ignore_next_wound_id.is_some());
     assert!(!light_res.wound_immunity_consumed);
 
-    // Mist Form WOUND_IMMUNITY_ACTIVE still zeroes ALL wounds independently without consuming Cloak.
+    // Veil of Mist ignores wound #1 and Cloak ignores wound #2 on a 3-wound attack.
     state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     let mist_res = evaluate_hero_damage(&heavy_attack, &state.players[0], 0, &state.active_modifiers);
-    assert_eq!(mist_res.total_wounds, 0);
+    assert_eq!(mist_res.hand_wounds, 1);
+    assert_eq!(mist_res.discard_wounds, 1);
+    assert_eq!(mist_res.total_wounds, 2);
+    assert!(!mist_res.knocked_out);
+    assert_eq!(heavy_attack.vampiric_growth(mist_res.hand_wounds), 1);
     assert!(mist_res.wound_immunity_consumed);
-    assert!(mist_res.consumed_ignore_next_wound_id.is_none());
+    assert!(mist_res.consumed_ignore_next_wound_id.is_some());
+
+    // On a 1-wound attack, Veil zeroes the wound alone and preserves Cloak.
+    let mist_light_res =
+        evaluate_hero_damage(&light_attack, &state.players[0], 1, &state.active_modifiers);
+    assert_eq!(mist_light_res.hand_wounds, 0);
+    assert_eq!(mist_light_res.discard_wounds, 0);
+    assert_eq!(mist_light_res.total_wounds, 0);
+    assert!(!mist_light_res.knocked_out);
+    assert_eq!(light_attack.vampiric_growth(mist_light_res.hand_wounds), 0);
+    assert!(mist_light_res.wound_immunity_consumed);
+    assert!(mist_light_res.consumed_ignore_next_wound_id.is_none());
 }
 
 // =============================================================================

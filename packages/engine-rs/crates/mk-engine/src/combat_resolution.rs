@@ -543,17 +543,11 @@ pub(crate) fn evaluate_hero_damage(
         effective_damage.div_ceil(player.armor)
     };
 
+    // Mist Form powered (Veil of Mist): ignores strictly the first wound and its riders.
+    let mut wound_immunity_consumed = false;
     if hand_wounds > 0 && player.flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE) {
-        return HeroDamageResolution {
-            effective_damage,
-            hand_wounds: 0,
-            discard_wounds: 0,
-            total_wounds: 0,
-            knocked_out: false,
-            wound_immunity_consumed: true,
-            consumed_damage_reduction_id,
-            consumed_ignore_next_wound_id: None,
-        };
+        hand_wounds = hand_wounds.saturating_sub(1);
+        wound_immunity_consumed = true;
     }
 
     // Cloak of Shielding: ignores strictly one wound and its riders (bypasses ArcaneImmunity),
@@ -580,7 +574,7 @@ pub(crate) fn evaluate_hero_damage(
         discard_wounds,
         total_wounds,
         knocked_out,
-        wound_immunity_consumed: false,
+        wound_immunity_consumed,
         consumed_damage_reduction_id,
         consumed_ignore_next_wound_id,
     }
@@ -3870,9 +3864,11 @@ mod tests {
         assert!(!res.wound_immunity_consumed);
         assert!(!res.knocked_out);
 
-        // 2. Non-zero wounds with WOUND_IMMUNITY_ACTIVE consumes immunity and yields 0 wounds.
+        // 2. Non-zero wounds with WOUND_IMMUNITY_ACTIVE consumes immunity and ignores only 1 wound.
         let res_immune = evaluate_hero_damage(&physical_attack, &player, 0, &[]);
-        assert_eq!(res_immune.total_wounds, 0);
+        assert_eq!(res_immune.hand_wounds, 1);
+        assert_eq!(res_immune.discard_wounds, 0);
+        assert_eq!(res_immune.total_wounds, 1);
         assert!(res_immune.wound_immunity_consumed);
         assert!(!res_immune.knocked_out);
 

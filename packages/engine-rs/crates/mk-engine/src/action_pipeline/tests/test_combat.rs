@@ -1,9 +1,9 @@
 use super::*;
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BURNING_SHIELD, CARD_CHILL, CARD_DEMOLISH, CARD_DIPLOMACY, CARD_EXPOSE,
-    CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MANA_DRAW, CARD_MARCH, CARD_RAGE,
-    CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY,
-    CARD_WHIRLWIND, CARD_WOUND,
+    CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM,
+    CARD_RAGE, CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
+    CARD_TRANQUILITY, CARD_WHIRLWIND, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYPT_WORM, ENEMY_CRYSTAL_SPRITES,
@@ -12,7 +12,7 @@ use mk_data::enemies::{
     ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_GOLEMS, ENEMY_ICE_MAGES, ENEMY_MEDUSA,
     ENEMY_MINOTAUR, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
     ENEMY_SHROUDED_NECROMANCERS, ENEMY_SKELETAL_WARRIORS, ENEMY_SWAMP_DRAGON, ENEMY_SWORDSMEN,
-    ENEMY_THUGS_GRAY, ENEMY_WOLF_RIDERS, ENEMY_ZOMBIE_HORDE,
+    ENEMY_THUGS_GRAY, ENEMY_VAMPIRE, ENEMY_WOLF_RIDERS, ENEMY_ZOMBIE_HORDE,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::skills::{SKILL_KRANG_CURSE, SKILL_WOLFHAWK_DUELING};
@@ -6348,7 +6348,7 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
         );
         assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
 
-        // Second hit with immunity active (no reduction left) consumes immunity and deals 0 wounds
+        // Second hit (Prowlers 4 dmg vs Armor 2 = 2 raw wounds) consumes immunity and leaves 1 wound
         state.combat.as_mut().unwrap().enemies[0].attacks_damage_assigned[0] = false;
         state.combat.as_mut().unwrap().enemies[0].damage_assigned = false;
         if use_auto {
@@ -6373,7 +6373,7 @@ fn hero_damage_auto_and_manual_parity_with_reduction_and_immunity() {
             !state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
             "WOUND_IMMUNITY_ACTIVE must be consumed on first real wound"
         );
-        assert_eq!(state.players[0].wounds_received_this_turn.hand, 0);
+        assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
     }
 }
 
@@ -9187,4 +9187,206 @@ fn successive_fortified_and_unfortified_groups_never_double_spend() {
     .unwrap();
     assert_eq!(eval_atk.result.effective_attack, 0);
     assert!(!eval_atk.result.success);
+}
+
+#[test]
+fn veil_of_mist_ignores_only_first_wound_on_multi_wound_attack() {
+    let mut state = setup_combat_game(&[ENEMY_PROWLERS]);
+    state.time_of_day = TimeOfDay::Night;
+    state.players[0].armor = 2;
+    state.players[0].hand = vec![CardId::from(CARD_MIST_FORM)];
+    state.players[0].pure_mana = [ManaColor::Blue, ManaColor::Black]
+        .into_iter()
+        .map(|color| ManaToken {
+            color,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        })
+        .collect();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let mut undo = UndoStack::new();
+    let cast_mist_form = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_MIST_FORM
+            )
+        })
+        .expect("Veil of Mist (powered Mist Form) should be castable in Block at Night with Blue + Black mana");
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &cast_mist_form, epoch).unwrap();
+    assert!(state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    assert!(
+        !state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE),
+        "WOUND_IMMUNITY_ACTIVE must be consumed on first wound"
+    );
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+    assert_eq!(state.players[0].wounds_received_this_turn.discard, 0);
+    assert_eq!(
+        state.players[0]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() == CARD_WOUND)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn veil_of_mist_riders_on_two_wound_attacks_and_zeroed_one_wound_controls() {
+    // 1. Cursed Hags (3 Physical, Poison) vs Armor 2 -> 2 raw -> 1 hand + 1 discard wound.
+    let mut hags_2 = setup_combat_game(&[ENEMY_CURSED_HAGS]);
+    hags_2.players[0].armor = 2;
+    hags_2.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    hags_2.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = hags_2.action_epoch;
+    apply_checked_action(
+        &mut hags_2,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!hags_2.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(hags_2.players[0].wounds_received_this_turn.hand, 1);
+    assert_eq!(hags_2.players[0].wounds_received_this_turn.discard, 1);
+    assert_eq!(
+        hags_2.players[0].hand.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1
+    );
+    assert_eq!(
+        hags_2.players[0].discard.iter().filter(|c| c.as_str() == CARD_WOUND).count(),
+        1
+    );
+
+    // 2. Cursed Hags control vs Armor 3 -> 1 raw -> 0 hand, 0 discard.
+    let mut hags_1 = setup_combat_game(&[ENEMY_CURSED_HAGS]);
+    hags_1.players[0].armor = 3;
+    hags_1.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    hags_1.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = hags_1.action_epoch;
+    apply_checked_action(
+        &mut hags_1,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!hags_1.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(hags_1.players[0].wounds_received_this_turn.hand, 0);
+    assert_eq!(hags_1.players[0].wounds_received_this_turn.discard, 0);
+    assert!(hags_1.players[0].discard.is_empty());
+
+    // 3. Medusa (6 Physical, Paralyze) vs Armor 3 -> 2 raw -> 1 hand wound, Paralyze discards non-wounds.
+    let mut medusa_2 = setup_combat_game(&[ENEMY_MEDUSA]);
+    medusa_2.players[0].armor = 3;
+    medusa_2.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    medusa_2.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    medusa_2.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = medusa_2.action_epoch;
+    apply_checked_action(
+        &mut medusa_2,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!medusa_2.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(medusa_2.players[0].wounds_received_this_turn.hand, 1);
+    assert!(!medusa_2.players[0].hand.iter().any(|c| c.as_str() == CARD_MARCH));
+    assert!(medusa_2.players[0].discard.iter().any(|c| c.as_str() == CARD_MARCH));
+
+    // 4. Medusa control vs Armor 6 -> 1 raw -> 0 hand wounds, no Paralyze discard.
+    let mut medusa_1 = setup_combat_game(&[ENEMY_MEDUSA]);
+    medusa_1.players[0].armor = 6;
+    medusa_1.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    medusa_1.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    medusa_1.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = medusa_1.action_epoch;
+    apply_checked_action(
+        &mut medusa_1,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!medusa_1.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(medusa_1.players[0].wounds_received_this_turn.hand, 0);
+    assert!(medusa_1.players[0].hand.iter().any(|c| c.as_str() == CARD_MARCH));
+    assert!(medusa_1.players[0].discard.is_empty());
+
+    // 5. Vampire (5 Physical, Vampiric) vs Armor 3 -> 2 raw -> 1 hand wound, +1 vampiric armor bonus.
+    let mut vamp_2 = setup_combat_game(&[ENEMY_VAMPIRE]);
+    vamp_2.players[0].armor = 3;
+    vamp_2.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    vamp_2.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = vamp_2.action_epoch;
+    apply_checked_action(
+        &mut vamp_2,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!vamp_2.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(vamp_2.players[0].wounds_received_this_turn.hand, 1);
+    let vamp_2_combat = vamp_2.combat.as_ref().unwrap();
+    let vamp_2_id = vamp_2_combat.enemies[0].instance_id.as_str();
+    assert_eq!(vamp_2_combat.vampiric_armor_bonus.get(vamp_2_id).copied().unwrap_or(0), 1);
+
+    // 6. Vampire control vs Armor 5 -> 1 raw -> 0 hand wounds, 0 vampiric armor bonus.
+    let mut vamp_1 = setup_combat_game(&[ENEMY_VAMPIRE]);
+    vamp_1.players[0].armor = 5;
+    vamp_1.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    vamp_1.combat.as_mut().unwrap().phase = CombatPhase::AssignDamage;
+    let mut undo = UndoStack::new();
+    let epoch = vamp_1.action_epoch;
+    apply_checked_action(
+        &mut vamp_1,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(!vamp_1.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+    assert_eq!(vamp_1.players[0].wounds_received_this_turn.hand, 0);
+    let vamp_1_combat = vamp_1.combat.as_ref().unwrap();
+    let vamp_1_id = vamp_1_combat.enemies[0].instance_id.as_str();
+    assert_eq!(vamp_1_combat.vampiric_armor_bonus.get(vamp_1_id).copied().unwrap_or(0), 0);
 }
