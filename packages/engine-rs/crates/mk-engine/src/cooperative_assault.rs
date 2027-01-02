@@ -7576,4 +7576,339 @@ mod tests {
             "3p around a 3-enemy city must enumerate all non-empty invitee subsets in deterministic order"
         );
     }
+
+    fn advance_p0_coop_combat_to_p1_pre_move(state: &mut GameState, undo: &mut UndoStack) {
+        enter_coop_city_for_active(state);
+        {
+            let combat = state.combat.as_mut().unwrap();
+            combat.phase = CombatPhase::Attack;
+            combat.enemies[0].is_defeated = true;
+        }
+        let end_p0 = crate::legal_actions::enumerate_legal_actions_with_undo(state, 0, undo);
+        crate::action_pipeline::apply_legal_action(
+            state,
+            undo,
+            0,
+            &LegalAction::EndCombatPhase,
+            end_p0.epoch,
+        )
+        .unwrap();
+        assert!(is_in_cooperative_pre_move(state, 1));
+    }
+
+    #[test]
+    fn issue_1886_coop_pre_move_mana_search_proposer_and_invitee() {
+        use mk_data::tactics::TACTIC_MANA_SEARCH;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        for player in &mut state.players {
+            player.selected_tactic = Some(TacticId::from(TACTIC_MANA_SEARCH));
+            player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
+            player.move_points = 2;
+        }
+        for die in &mut state.source.dice {
+            die.color = ManaColor::Blue;
+            die.is_depleted = false;
+            die.taken_by_player_id = None;
+        }
+        assert!(!state.source.dice.is_empty());
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        assert!(is_in_cooperative_pre_move(&state, 0));
+
+        let mut undo = UndoStack::new();
+        let p0_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            p0_legal.actions.contains(&LegalAction::InitiateManaSearch),
+            "Proposer must be offered InitiateManaSearch in cooperative Pre-Move"
+        );
+
+        // Execute InitiateManaSearch and complete SubsetSelection -> returns cleanly to Pre-Move.
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::InitiateManaSearch,
+            p0_legal.epoch,
+        )
+        .unwrap();
+        let sel_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        let select_die = sel_legal
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::SubsetSelect { .. }))
+            .cloned()
+            .expect("ManaSearch must offer a die to select");
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &select_die,
+            sel_legal.epoch,
+        )
+        .unwrap();
+        let confirm_legal =
+            crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::SubsetConfirm,
+            confirm_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].tactic_state.mana_search_used_this_turn);
+        assert!(is_in_cooperative_pre_move(&state, 0));
+        assert!(!state.players[0].pending.has_active());
+        let p0_after = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!p0_after.actions.contains(&LegalAction::InitiateManaSearch));
+        assert!(
+            p0_after.actions.contains(&LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            }),
+            "Completing ManaSearch SubsetSelection must return cleanly to Pre-Move"
+        );
+
+        advance_p0_coop_combat_to_p1_pre_move(&mut state, &mut undo);
+        let p1_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            p1_legal.actions.contains(&LegalAction::InitiateManaSearch),
+            "Invitee must be offered InitiateManaSearch in cooperative Pre-Move"
+        );
+    }
+
+    #[test]
+    fn issue_1886_coop_pre_move_long_night_proposer_and_invitee() {
+        use mk_data::tactics::TACTIC_LONG_NIGHT;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        for player in &mut state.players {
+            player.selected_tactic = Some(TacticId::from(TACTIC_LONG_NIGHT));
+            player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
+            player.hand = vec![CardId::from(CARD_MARCH)];
+            player.deck.clear();
+            player.discard = vec![
+                CardId::from(CARD_MARCH),
+                CardId::from(CARD_SWIFTNESS),
+                CardId::from(CARD_MANA_DRAW),
+                CardId::from(CARD_CHILL),
+            ];
+            player.move_points = 0;
+        }
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        for player in &mut state.players {
+            player.hand.clear();
+        }
+        assert!(is_in_cooperative_pre_move(&state, 0));
+
+        let mut undo = UndoStack::new();
+        let p0_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            p0_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Proposer must be offered Long Night in cooperative Pre-Move"
+        );
+        assert!(
+            !p0_legal.actions.contains(&LegalAction::EndTurn),
+            "Unaffordable EndTurn skip must not trigger while Long Night is available"
+        );
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateTactic,
+            p0_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        assert_eq!(state.players[0].deck.len(), 3);
+        assert_eq!(state.players[0].discard.len(), 1);
+        let p0_after = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(!p0_after.actions.contains(&LegalAction::ActivateTactic));
+
+        advance_p0_coop_combat_to_p1_pre_move(&mut state, &mut undo);
+        let p1_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            p1_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Invitee must be offered Long Night in cooperative Pre-Move"
+        );
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ActivateTactic,
+            p1_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        assert_eq!(state.players[1].deck.len(), 3);
+        assert_eq!(state.players[1].discard.len(), 1);
+    }
+
+    #[test]
+    fn issue_1886_coop_pre_move_the_right_moment_proposer_only() {
+        use mk_data::tactics::TACTIC_THE_RIGHT_MOMENT;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.end_of_round_announced_by = None;
+        for player in &mut state.players {
+            player.selected_tactic = Some(TacticId::from(TACTIC_THE_RIGHT_MOMENT));
+            player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        }
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        assert!(is_in_cooperative_pre_move(&state, 0));
+
+        let mut undo = UndoStack::new();
+        let p0_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            p0_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Proposer must be offered The Right Moment in cooperative Pre-Move"
+        );
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ActivateTactic,
+            p0_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[0].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        assert!(state.players[0].tactic_state.extra_turn_pending);
+
+        advance_p0_coop_combat_to_p1_pre_move(&mut state, &mut undo);
+        assert!(
+            state.players[1]
+                .flags
+                .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+        );
+        assert!(!state.players[1].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        let p1_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            !p1_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Invitee with flipped Round Order token must not be offered The Right Moment"
+        );
+        let err = crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ActivateTactic,
+            p1_legal.epoch,
+        );
+        assert!(
+            err.is_err(),
+            "Direct ActivateTactic (The Right Moment) must be rejected for invitee with flipped token"
+        );
+        assert!(!state.players[1].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        assert!(!state.players[1].tactic_state.extra_turn_pending);
+    }
+
+    #[test]
+    fn issue_1886_coop_pre_move_midnight_meditation_invitee_only_and_resumes() {
+        use mk_data::tactics::TACTIC_MIDNIGHT_MEDITATION;
+
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Night;
+        for player in &mut state.players {
+            player.selected_tactic = Some(TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+            player.flags.remove(PlayerFlags::TACTIC_FLIPPED);
+            player.hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+            player.deck = vec![CardId::from(CARD_MANA_DRAW), CardId::from(CARD_CHILL)];
+            player.move_points = 2;
+        }
+
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        assert!(is_in_cooperative_pre_move(&state, 0));
+
+        // Proposer stays blocked by agreement-set HAS_TAKEN_ACTION_THIS_TURN.
+        assert!(
+            state.players[0]
+                .flags
+                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        );
+        assert!(!state.players[0].flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN));
+        let mut undo = UndoStack::new();
+        let p0_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(
+            !p0_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Proposer must remain blocked from Midnight Meditation via HAS_TAKEN_ACTION_THIS_TURN"
+        );
+
+        advance_p0_coop_combat_to_p1_pre_move(&mut state, &mut undo);
+        assert!(
+            !state.players[1]
+                .flags
+                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        );
+        let p1_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            p1_legal.actions.contains(&LegalAction::ActivateTactic),
+            "Invitee must be offered Midnight Meditation in cooperative Pre-Move"
+        );
+
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::ActivateTactic,
+            p1_legal.epoch,
+        )
+        .unwrap();
+        assert!(state.players[1].flags.contains(PlayerFlags::TACTIC_FLIPPED));
+        assert!(matches!(
+            state.players[1].pending.active,
+            Some(mk_types::pending::ActivePending::SubsetSelection(ref ss))
+                if ss.kind == mk_types::pending::SubsetSelectionKind::MidnightMeditation
+        ));
+
+        let sel_legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SubsetSelect { index: 0 },
+            sel_legal.epoch,
+        )
+        .unwrap();
+        let confirm_legal =
+            crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SubsetConfirm,
+            confirm_legal.epoch,
+        )
+        .unwrap();
+
+        assert!(!state.players[1].pending.has_active());
+        assert_eq!(state.players[1].hand.len(), 2);
+        assert_eq!(state.players[1].deck.len(), 2);
+        assert!(is_in_cooperative_pre_move(&state, 1));
+        let p1_after = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(!p1_after.actions.contains(&LegalAction::ActivateTactic));
+        assert!(
+            p1_after.actions.contains(&LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            }),
+            "Completing MidnightMeditation SubsetSelection must return cleanly to Pre-Move"
+        );
+    }
 }
