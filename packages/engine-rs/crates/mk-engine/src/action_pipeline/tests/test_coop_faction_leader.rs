@@ -933,3 +933,129 @@ fn issue_1883_proposer_can_play_move_cards_in_coop_faction_leader_pre_move() {
     assert_eq!(g.state.players[0].position, Some(POS));
     assert!(g.state.combat.is_some());
 }
+
+#[test]
+fn coop_faction_leader_invitee_receives_turn_start_effects_after_combat() {
+    use mk_data::cards::{CARD_MANA_CLAIM, CARD_MARCH};
+    use mk_data::tactics::TACTIC_SPARING_POWER;
+    use mk_types::ids::{ModifierId, SourceDieId};
+    use mk_types::legal_action::TacticDecisionData;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+    use mk_types::pending::{ActivePending, PendingTacticDecision};
+    use mk_types::state::ManaTokenSource;
+
+    let mut g = game(1, 2, None);
+    g.state.time_of_day = TimeOfDay::Day;
+    g.state.turn_order = vec![g.state.players[0].id.clone(), g.state.players[1].id.clone()];
+    g.state.current_player_index = 0;
+
+    for origin in g.origins {
+        g.state.map.hexes.insert(
+            origin.key(),
+            HexState {
+                coord: origin,
+                terrain: Terrain::Plains,
+                tile_id: TileId::StartingA,
+                site: Some(Site {
+                    site_type: SiteType::MagicalGlade,
+                    owner: None,
+                    is_conquered: false,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    g.state.players[0].pure_mana.clear();
+    let p1_id = g.state.players[1].id.clone();
+    g.state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("fl_test_mana_claim"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_CLAIM),
+            player_id: p1_id.clone(),
+        },
+        duration: ModifierDuration::Round,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ManaClaimSustained {
+            color: BasicManaColor::Blue,
+            claimed_die_id: SourceDieId::from("fl_test_claimed_die"),
+        },
+        created_at_round: 1,
+        created_by_player_id: p1_id,
+    });
+    g.state.players[1].pure_mana.clear();
+    g.state.players[1].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+    g.state.players[1]
+        .flags
+        .remove(PlayerFlags::TACTIC_FLIPPED | PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    g.state.players[1].deck = vec![CardId::from(CARD_MARCH)];
+    g.state.players[1].pending.active = Some(ActivePending::TacticDecision(
+        PendingTacticDecision::ManaSteal,
+    ));
+    g.state.players[1].pending.stashed_turn_start_pending = None;
+
+    let initial_turn = g.state.turn_number;
+    agree(&mut g);
+    assert_eq!(g.state.turn_number, initial_turn);
+    assert!(g.state.players[0].pure_mana.is_empty());
+
+    enter(&mut g, 0);
+    finish_combat(&mut g, 0);
+
+    assert_eq!(g.state.turn_number, initial_turn + 1);
+    assert!(g.state.players[0].pure_mana.is_empty());
+    assert!(
+        !g.state.players[0]
+            .flags
+            .contains(PlayerFlags::TOOK_TURN_IN_ADVANCE)
+    );
+    assert_eq!(
+        g.state.players[1]
+            .pure_mana
+            .iter()
+            .map(|t| (t.color, t.source))
+            .collect::<Vec<_>>(),
+        vec![
+            (ManaColor::Blue, ManaTokenSource::Die),
+            (ManaColor::Gold, ManaTokenSource::Effect),
+        ]
+    );
+    assert!(matches!(
+        g.state.players[1].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+    ));
+    assert!(matches!(
+        g.state.players[1]
+            .pending
+            .stashed_turn_start_pending
+            .as_deref(),
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+    ));
+
+    let epoch = g.state.action_epoch;
+    crate::action_pipeline::apply_checked_action(
+        &mut g.state,
+        &mut g.undo,
+        1,
+        &LegalAction::ResolveTacticDecision {
+            data: TacticDecisionData::SparingPowerStash,
+        },
+        epoch,
+    )
+    .unwrap();
+    g.state.players[1].move_points = 10;
+    let legal = crate::legal_actions::enumerate_legal_actions(&g.state, 1);
+    assert!(legal
+        .actions
+        .iter()
+        .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == POS)));
+}
