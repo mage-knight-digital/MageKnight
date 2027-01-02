@@ -150,7 +150,7 @@ pub(crate) fn payments_for_card_from_hand<'a>(
                 Some(payment),
             )
         } else {
-            resource_check.is_satisfied_after_payment(state, player_idx, payment)
+            resource_check.is_satisfied_after_payment(state, player_idx, payment, source_hand_index)
         }
     })
 }

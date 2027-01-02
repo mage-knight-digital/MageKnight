@@ -336,7 +336,9 @@ pub(crate) fn is_resolvable_with_context(
         CardEffect::BloodOfAncientsBasic => {
             super::blood_of_ancients::is_basic_resolvable(state, player_idx)
         }
-        CardEffect::BloodOfAncientsPowered => super::blood_of_ancients::is_powered_resolvable(state),
+        CardEffect::BloodOfAncientsPowered => {
+            super::blood_of_ancients::is_powered_resolvable(state, player_idx, excluded_hand_index)
+        }
         CardEffect::PeacefulMomentAction { .. } => !crate::pvp::is_in_any_combat(state),
         CardEffect::PeacefulMomentConvert { .. } => true,
 
@@ -459,6 +461,7 @@ pub(crate) enum PostPaymentResourceCheck {
     ManaDrawPowered,
     CallToArms,
     SongOfWindPowered,
+    BloodOfAncientsPowered,
 }
 
 /// Classify whether `effect` requires a post-payment mana/crystal/die check.
@@ -472,6 +475,7 @@ pub(crate) fn post_payment_resource_check(effect: &CardEffect) -> PostPaymentRes
         CardEffect::ManaDrawPowered { .. } => PostPaymentResourceCheck::ManaDrawPowered,
         CardEffect::CallToArms => PostPaymentResourceCheck::CallToArms,
         CardEffect::SongOfWindPowered => PostPaymentResourceCheck::SongOfWindPowered,
+        CardEffect::BloodOfAncientsPowered => PostPaymentResourceCheck::BloodOfAncientsPowered,
         _ => PostPaymentResourceCheck::None,
     }
 }
@@ -536,6 +540,7 @@ impl PostPaymentResourceCheck {
         state: &GameState,
         player_idx: usize,
         payment: &CardManaPayment,
+        excluded_hand_index: Option<usize>,
     ) -> bool {
         let player = &state.players[player_idx];
         match self {
@@ -568,6 +573,14 @@ impl PostPaymentResourceCheck {
             }),
             Self::CallToArms => {
                 super::call_to_arms::is_resolvable_after_payment(state, player_idx, payment)
+            }
+            Self::BloodOfAncientsPowered => {
+                super::blood_of_ancients::is_powered_resolvable_after_payment(
+                    state,
+                    player_idx,
+                    excluded_hand_index,
+                    payment,
+                )
             }
         }
     }
@@ -606,7 +619,8 @@ impl PostPaymentResourceCheck {
             Self::None
             | Self::Sacrifice
             | Self::ManaClaim
-            | Self::ManaDrawPowered => false,
+            | Self::ManaDrawPowered
+            | Self::BloodOfAncientsPowered => false,
         }
     }
 }
@@ -647,7 +661,7 @@ pub(crate) fn payment_preserves_effect_resources(
     effect: &CardEffect,
     payment: &CardManaPayment,
 ) -> bool {
-    post_payment_resource_check(effect).is_satisfied_after_payment(state, player_idx, payment)
+    post_payment_resource_check(effect).is_satisfied_after_payment(state, player_idx, payment, None)
 }
 
 // =============================================================================

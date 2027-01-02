@@ -88,6 +88,7 @@ use mk_types::state::*;
 
 use crate::undo::UndoStack;
 
+pub(crate) use self::blood_of_ancients::is_powered_offer_index_eligible as is_blood_powered_offer_index_eligible;
 pub use self::choice_resolution::{resolve_pending_choice, ResolveChoiceError};
 pub(crate) use self::choice_resolution::resolve_pending_choice_with_undo;
 pub(crate) use self::decompose::{enumerate_decompose_choices, resolve_decompose_with_undo};

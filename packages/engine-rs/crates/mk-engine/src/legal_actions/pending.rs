@@ -42,6 +42,19 @@ pub(super) fn enumerate_pending(
     actions: &mut Vec<LegalAction>,
 ) {
     match active {
+        ActivePending::Choice(choice)
+            if matches!(
+                choice.resolution,
+                mk_types::pending::ChoiceResolution::BloodPoweredAaSelect
+            ) =>
+        {
+            for i in 0..choice.options.len() {
+                if crate::effect_queue::is_blood_powered_offer_index_eligible(state, player_idx, i)
+                {
+                    actions.push(LegalAction::ResolveChoice { choice_index: i });
+                }
+            }
+        }
         ActivePending::Choice(choice) => {
             // Category 7: ResolveChoice by index.
             let player = &state.players[player_idx];

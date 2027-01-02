@@ -6,12 +6,14 @@ use super::choice_resolution::ResolveChoiceError;
 use super::utils::{offer_entries_matching_color, replenish_aa_offer};
 use super::{QueuedEffect, ResolveResult};
 use crate::undo::UndoStack;
-use mk_data::cards::CARD_WOUND;
+use mk_data::cards::{CARD_BLOOD_OF_ANCIENTS, CARD_WOUND};
 use mk_types::effect::CardEffect;
-use mk_types::enums::{BasicManaColor, ManaColor, ALL_BASIC_MANA_COLORS};
+use mk_types::enums::{BasicManaColor, CombatPhase, ManaColor, ALL_BASIC_MANA_COLORS};
 use mk_types::legal_action::ManaSourceInfo;
 use mk_types::ids::CardId;
-use mk_types::pending::{ActivePending, ChoiceResolution, ContinuationEntry, PendingChoice};
+use mk_types::pending::{
+    ActivePending, CardManaPayment, ChoiceResolution, ContinuationEntry, PendingChoice,
+};
 use mk_types::state::GameState;
 
 /// Every (payment source, AA color) the basic effect can use: each distinct way to pay
@@ -165,10 +167,10 @@ pub(super) fn apply_blood_of_ancients_basic(
 
 pub(super) fn apply_blood_of_ancients_powered(
     state: &mut GameState,
-    _player_idx: usize,
+    player_idx: usize,
 ) -> ResolveResult {
-    // Check if any AAs in offer
-    if state.offers.advanced_actions.is_empty() {
+    // Check if any offer AA has an eligible powered effect in the current context
+    if !is_powered_resolvable(state, player_idx, None) {
         return ResolveResult::Skipped;
     }
 
@@ -291,9 +293,10 @@ pub(super) fn resolve_choice(
                 player.discard.push(CardId::from(CARD_WOUND));
                 player.wounds_received_this_turn.discard += 1;
             }
-            // Now present all AAs in offer
+            // Present BloodPoweredAaSelect while keeping offer indices aligned for
+            // sparse option filtering, descriptions, and feature pointers.
             let aa_count = state.offers.advanced_actions.len();
-            if aa_count > 0 {
+            if (0..aa_count).any(|idx| is_powered_offer_index_eligible(state, player_idx, idx)) {
                 let options: Vec<CardEffect> = (0..aa_count).map(|_| CardEffect::Noop).collect();
                 let continuation: Vec<ContinuationEntry> =
                     choice.continuation.into_iter().collect();
@@ -309,30 +312,46 @@ pub(super) fn resolve_choice(
                     }));
                 return Ok(());
             }
+            super::continuation::run_continuation(
+                state,
+                player_idx,
+                choice.continuation,
+                super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                undo,
+            );
+            return Ok(());
         }
         ChoiceResolution::BloodPoweredAaSelect => {
-            // Select AA from offer — resolve its powered effect for free
-            let aa_list: Vec<mk_types::ids::CardId> = state.offers.advanced_actions.clone();
-            if choice_index < aa_list.len() {
-                let aa_id = &aa_list[choice_index];
-                // Get the AA's powered effect
-                if let Some(card_def) = mk_data::cards::get_card(aa_id.as_str()) {
-                    let powered_effect = card_def.powered_effect;
-                    // Resolve the powered effect through the queue (AA stays in offer)
-                    super::continuation::run_effect(
-                        state,
-                        player_idx,
-                        QueuedEffect {
-                            effect: powered_effect,
-                            source_card_id: Some(aa_id.clone()),
-                        },
-                        choice.continuation,
-                        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
-                        undo,
-                    );
-                    return Ok(());
-                }
+            // Select AA from offer — validate eligibility before resolving its powered effect.
+            let Some(aa_id) = state.offers.advanced_actions.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if !is_powered_offer_aa_eligible_with_payment(state, player_idx, &aa_id, None, None) {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "Blood of Ancients powered AA is not allowed in current phase".into(),
+                ));
             }
+            let Some(card_def) = mk_data::cards::get_card(aa_id.as_str()) else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(
+                    "Blood of Ancients powered AA card definition not found".into(),
+                ));
+            };
+            // Resolve the powered effect through the queue (AA stays in offer)
+            super::continuation::run_effect(
+                state,
+                player_idx,
+                QueuedEffect {
+                    effect: card_def.powered_effect,
+                    source_card_id: Some(aa_id),
+                },
+                choice.continuation,
+                super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                undo,
+            );
+            return Ok(());
         }
         _ => {
             return Err(ResolveChoiceError::InternalError(
@@ -352,7 +371,182 @@ pub(super) fn resolve_choice(
     Ok(())
 }
 
-/// Descriptions use the same current offer and indices as the legacy pipeline.
-pub(super) fn is_powered_resolvable(state: &GameState) -> bool {
-    !state.offers.advanced_actions.is_empty()
+/// Whether `aa_id` from the AA offer can be legally used via Blood of Ancients Powered.
+///
+/// Outside combat, preserves the legacy offer-selection contract (all offer AAs except
+/// Blood of Ancients itself to guard against self-recursion). During combat, enforces
+/// `CombatPlayabilityContext` domination/prohibition rules (including healing bans and
+/// `CardCategory::Combat` Choice handling), effect resolvability, and optional
+/// post-payment resource preservation.
+fn is_powered_offer_aa_eligible_with_payment(
+    state: &GameState,
+    player_idx: usize,
+    aa_id: &CardId,
+    excluded_hand_index: Option<usize>,
+    payment: Option<&CardManaPayment>,
+) -> bool {
+    if aa_id.as_str() == CARD_BLOOD_OF_ANCIENTS {
+        return false;
+    }
+    if mk_data::cards::get_card(aa_id.as_str()).is_none() {
+        return false;
+    }
+    let Some(phase) = crate::pvp::combat_phase_for_state(state) else {
+        return true;
+    };
+    if phase == CombatPhase::AssignDamage {
+        return false;
+    }
+    is_card_powered_effect_combat_eligible(
+        state,
+        player_idx,
+        phase,
+        aa_id,
+        excluded_hand_index,
+        payment,
+        true,
+    )
+}
+
+fn is_card_powered_effect_combat_eligible(
+    state: &GameState,
+    player_idx: usize,
+    phase: CombatPhase,
+    card_id: &CardId,
+    excluded_hand_index: Option<usize>,
+    payment: Option<&CardManaPayment>,
+    allow_nested_maximal: bool,
+) -> bool {
+    if card_id.as_str() == CARD_BLOOD_OF_ANCIENTS {
+        return false;
+    }
+    let Some(card_def) = mk_data::cards::get_card(card_id.as_str()) else {
+        return false;
+    };
+    let combat_ctx = crate::legal_actions::cards::CombatPlayabilityContext::from_state(
+        state,
+        player_idx,
+        phase,
+    )
+    .for_card(&card_def, card_id);
+    if combat_ctx.is_card_effect_dominated(
+        &card_def.powered_effect,
+        card_def.powered_categories,
+    ) {
+        return false;
+    }
+    let resolvable = match &card_def.powered_effect {
+        // `conditions::is_resolvable_with_context` hardcodes `>= 2` assuming the card
+        // itself is still in hand; an offer AA played via Blood of Ancients only needs
+        // an eligible action card in hand other than `excluded_hand_index` (and `None`
+        // once Blood of Ancients has left hand).
+        CardEffect::Training { .. } => {
+            super::eligible_action_hand_indices(&state.players[player_idx].hand)
+                .into_iter()
+                .any(|idx| excluded_hand_index != Some(idx))
+        }
+        CardEffect::MaximalEffect { .. } => {
+            allow_nested_maximal
+                && super::eligible_action_hand_indices(&state.players[player_idx].hand)
+                    .into_iter()
+                    .any(|idx| {
+                        if excluded_hand_index == Some(idx) {
+                            return false;
+                        }
+                        let hand = &state.players[player_idx].hand;
+                        let hand_card = &hand[idx];
+                        let Some(hand_def) = mk_data::cards::get_card(hand_card.as_str()) else {
+                            return false;
+                        };
+                        let remaining_hand: Vec<CardId> = hand
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, id)| {
+                                (excluded_hand_index != Some(i) && i != idx).then_some(id.clone())
+                            })
+                            .collect();
+                        crate::legal_actions::cards::discard_costs_payable_with_hand(
+                            &hand_def.powered_effect,
+                            &remaining_hand,
+                        ) && is_card_powered_effect_combat_eligible(
+                            state,
+                            player_idx,
+                            phase,
+                            hand_card,
+                            excluded_hand_index,
+                            payment,
+                            false,
+                        )
+                    })
+        }
+        effect => super::conditions::is_resolvable_with_context(
+            state,
+            player_idx,
+            effect,
+            excluded_hand_index,
+            Some(card_id.as_str()),
+        ),
+    };
+    if !resolvable {
+        return false;
+    }
+    payment.is_none_or(|p| {
+        super::conditions::payment_preserves_effect_resources(
+            state,
+            player_idx,
+            &card_def.powered_effect,
+            p,
+        )
+    })
+}
+
+/// Whether `state.offers.advanced_actions[offer_index]` is selectable in `BloodPoweredAaSelect`.
+pub(crate) fn is_powered_offer_index_eligible(
+    state: &GameState,
+    player_idx: usize,
+    offer_index: usize,
+) -> bool {
+    state
+        .offers
+        .advanced_actions
+        .get(offer_index)
+        .is_some_and(|aa_id| {
+            is_powered_offer_aa_eligible_with_payment(state, player_idx, aa_id, None, None)
+        })
+}
+
+/// Playability gate for Blood of Ancients Powered: at least one offer AA must be eligible.
+pub(super) fn is_powered_resolvable(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+) -> bool {
+    state.offers.advanced_actions.iter().any(|aa_id| {
+        is_powered_offer_aa_eligible_with_payment(
+            state,
+            player_idx,
+            aa_id,
+            excluded_hand_index,
+            None,
+        )
+    })
+}
+
+/// Whether spending `payment` to power Blood of Ancients still leaves at least one eligible
+/// offer AA whose post-payment resources remain payable.
+pub(super) fn is_powered_resolvable_after_payment(
+    state: &GameState,
+    player_idx: usize,
+    excluded_hand_index: Option<usize>,
+    payment: &CardManaPayment,
+) -> bool {
+    state.offers.advanced_actions.iter().any(|aa_id| {
+        is_powered_offer_aa_eligible_with_payment(
+            state,
+            player_idx,
+            aa_id,
+            excluded_hand_index,
+            Some(payment),
+        )
+    })
 }
