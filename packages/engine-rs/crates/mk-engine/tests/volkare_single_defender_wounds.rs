@@ -210,9 +210,12 @@ fn assert_full_turn_rejected_without_mutation(
     player_idx: usize,
     can_flee: bool,
 ) {
-    // Save a reversible undo snapshot first so we verify rejection rolls back without checkpointing
-    // and leaves the enumerated action set (including Undo) identical.
+    // Reset any prior checkpoint from setup tactics and save a single reversible snapshot so we
+    // verify rejection rolls back without setting a checkpoint or altering the undo stack.
+    undo.clear();
     undo.save(state);
+    assert!(!undo.is_checkpoint_active());
+    assert_eq!(undo.depth(), 1);
     let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
     assert!(
         !legal.actions.contains(&FULL_TURN),
@@ -264,8 +267,17 @@ fn assert_full_turn_rejected_without_mutation(
         "rejected Full Turn must keep VolkareAttackPhase::AwaitingResponse"
     );
     assert!(
+        !undo.is_checkpoint_active(),
+        "rejected Full Turn must not activate an undo checkpoint"
+    );
+    assert_eq!(
+        undo.depth(),
+        1,
+        "rejected Full Turn must preserve the saved undo snapshot depth"
+    );
+    assert!(
         undo.can_undo(),
-        "rejected Full Turn must roll back undo transaction without setting a checkpoint"
+        "rejected Full Turn must keep undo available"
     );
     assert_eq!(
         enumerate_legal_actions_with_undo(state, player_idx, undo).actions,
@@ -369,6 +381,7 @@ fn single_defender_mixed_wounds_and_non_wound_allows_full_turn() {
 
 #[test]
 fn single_defender_flipped_round_order_token_blocks_full_turn_even_with_non_wound_hand() {
+    // 1. Token already flipped when VolkareAttack is initiated (choice.token_already_flipped == true).
     let (mut state, mut undo) = setup_single_defender_volkare_attack(
         vec![CardId::from(CARD_MARCH)],
         true,
@@ -377,8 +390,19 @@ fn single_defender_flipped_round_order_token_blocks_full_turn_even_with_non_woun
     assert!(state.players[1]
         .flags
         .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED));
-
     assert_full_turn_rejected_without_mutation(&mut state, &mut undo, 1, true);
+
+    // 2. Token flipped after initiation (choice.token_already_flipped == false): enumeration and
+    //    execution must still stay in parity via live validate_volkare_full_turn.
+    let (mut live_state, mut live_undo) = setup_single_defender_volkare_attack(
+        vec![CardId::from(CARD_MARCH)],
+        true,
+        false,
+    );
+    live_state.players[1]
+        .flags
+        .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    assert_full_turn_rejected_without_mutation(&mut live_state, &mut live_undo, 1, true);
 }
 
 #[test]

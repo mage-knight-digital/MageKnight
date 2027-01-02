@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mk_data::cards::CARD_WOUND;
 use mk_types::enums::{EnemyColor, RoundPhase};
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -444,14 +443,6 @@ pub(crate) fn entry_move_cost(
             crate::movement::evaluate_move_step(state, player_idx, origin, coop.volkare_coord).cost
         })
         .unwrap_or(u32::MAX)
-}
-
-/// True when `player_idx` holds at least one non-Wound card in hand.
-pub(crate) fn has_non_wound_cards(state: &GameState, player_idx: usize) -> bool {
-    state
-        .players
-        .get(player_idx)
-        .is_some_and(|p| p.hand.iter().any(|c| c.as_str() != CARD_WOUND))
 }
 
 /// Validate and apply a `ProposeVolkareCoop` action (Assault initiation or Defense split).
@@ -967,19 +958,7 @@ pub(crate) fn apply_attention_decision(
 
     let full = decision == VolkareAttackDecision::FaceVolkareFullTurn;
     if full {
-        if state.players[player_idx]
-            .flags
-            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-        {
-            return Err(ApplyError::InternalError(
-                "VolkareCoop: Round Order token already flipped".into(),
-            ));
-        }
-        if !has_non_wound_cards(state, player_idx) {
-            return Err(ApplyError::InternalError(
-                "VolkareCoop: cannot take Full Turn with only Wounds in hand".into(),
-            ));
-        }
+        crate::volkare::validate_volkare_full_turn(&state.players[player_idx])?;
     }
 
     let options = crate::combat::VolkareCombatOptions {

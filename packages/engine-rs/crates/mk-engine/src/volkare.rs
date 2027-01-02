@@ -565,17 +565,20 @@ pub(crate) fn volkare_attack_active_player(state: &GameState) -> Option<usize> {
 }
 
 /// Validate whether `player` may choose `FaceVolkareFullTurn` (requires an unflipped
-/// Round Order token and at least one non-Wound card in hand, matching PvP Full Attendance
-/// and Cooperative Volkare Defense).
-pub(crate) fn validate_volkare_full_turn(player: &PlayerState) -> Result<(), &'static str> {
+/// Round Order token and at least one non-Wound card in hand, matching PvP Full Attendance).
+pub(crate) fn validate_volkare_full_turn(player: &PlayerState) -> Result<(), ApplyError> {
     if player
         .flags
         .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
     {
-        return Err("Round Order token already flipped");
+        return Err(ApplyError::InternalError(
+            "Round Order token already flipped".into(),
+        ));
     }
     if !crate::pvp::defender_can_fully_attend(player) {
-        return Err("Full Turn requires at least one non-Wound card in hand");
+        return Err(ApplyError::InternalError(
+            "Full Turn requires at least one non-Wound card in hand".into(),
+        ));
     }
     Ok(())
 }
@@ -634,8 +637,7 @@ pub(crate) fn apply_resolve_volkare_attack(
 
     let full = decision == VolkareAttackDecision::FaceVolkareFullTurn;
     if full {
-        validate_volkare_full_turn(player)
-            .map_err(|msg| ApplyError::InternalError(msg.into()))?;
+        validate_volkare_full_turn(player)?;
     }
     let options = crate::combat::VolkareCombatOptions {
         troop_token_ids: attack.troop_token_ids.clone(),
