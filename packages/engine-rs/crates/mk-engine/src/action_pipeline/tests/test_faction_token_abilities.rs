@@ -15,8 +15,8 @@ use mk_data::faction_tokens::{
 };
 use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
 use mk_data::skills::{
-    SKILL_BRAEVALAR_FERAL_ALLIES, SKILL_BRAEVALAR_SECRET_WAYS, SKILL_NOROWAS_BONDS_OF_LOYALTY,
-    SKILL_NOROWAS_PRAYER_OF_WEATHER,
+    SKILL_BRAEVALAR_FERAL_ALLIES, SKILL_BRAEVALAR_SECRET_WAYS, SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_NOROWAS_BONDS_OF_LOYALTY, SKILL_NOROWAS_PRAYER_OF_WEATHER,
 };
 use mk_data::units::UNIT_PEASANTS;
 use mk_types::hex::HexCoord;
@@ -761,6 +761,50 @@ fn tome_of_relearning_removes_old_passives_guards_center_and_bonds_and_refreshes
             ModifierSource::Skill { skill_id, .. } if skill_id == &secret_ways
         )
     }));
+}
+
+#[test]
+fn tome_of_relearning_swap_into_master_of_chaos_remains_usable_same_turn() {
+    let mut state = setup_sot_game(42, vec![CARD_MARCH]);
+    let mut undo = UndoStack::new();
+    let feral = SkillId::from(SKILL_BRAEVALAR_FERAL_ALLIES);
+    let moc_skill = SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS);
+
+    state.players[0].skills = vec![feral.clone()];
+    crate::skills::activation::push_passive_skill_modifiers(&mut state, 0, &feral);
+    state.offers.common_skills = vec![moc_skill.clone()];
+
+    give_usable_token(&mut state, TOME_OF_RELEARNING);
+    use_token(&mut state, &mut undo, TOME_OF_RELEARNING);
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    assert!(state.players[0].skills.contains(&moc_skill));
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .contains(&moc_skill),
+        "Mid-turn Tome of Relearning swap must not mark Master of Chaos in used_this_turn"
+    );
+    let initial_pos = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized")
+        .position;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id == &moc_skill
+        )),
+        "Master of Chaos swapped in via Tome of Relearning must remain usable this turn"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
+    assert_eq!(
+        state.players[0].master_of_chaos_state.as_ref().unwrap().position,
+        crate::skills::skills_interactive::rotate_clockwise(initial_pos)
+    );
 }
 
 // =============================================================================

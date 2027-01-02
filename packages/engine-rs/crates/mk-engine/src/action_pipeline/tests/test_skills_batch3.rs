@@ -9,7 +9,8 @@ use mk_data::cards::{
 };
 use mk_data::enemies::{ENEMY_DIGGERS, ENEMY_PROWLERS};
 use mk_data::skills::{
-    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS,
+    SKILL_GOLDYX_SOURCE_OPENING, SKILL_KRANG_BATTLE_HARDENED, SKILL_KRANG_CURSE,
+    SKILL_KRANG_MANA_ENHANCEMENT, SKILL_KRANG_MASTER_OF_CHAOS, SKILL_KRANG_SPIRIT_GUIDES,
     SKILL_TOVAK_MANA_OVERLOAD,
 };
 use mk_data::units::{UNIT_ALTEM_GUARDIANS, UNIT_HERBALIST};
@@ -3015,6 +3016,508 @@ fn issue_1210_source_opening_skip_is_index_0_matching_labels() {
     assert_eq!(
         state.rng.counter, rng_before,
         "Choice index 0 (Skip) must not reroll a die"
+    );
+}
+
+#[test]
+fn master_of_chaos_level_up_drawn_pair_does_not_grant_next_turn_free_rotate() {
+    let mut state = create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+    state.players[0].remaining_hero_skills = vec![
+        SkillId::from(SKILL_KRANG_CURSE),
+        SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS),
+    ];
+    let mut undo = UndoStack::new();
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+    let moc_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::LevelUpReward(reward)) => reward
+            .drawn_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+            .expect("Master of Chaos should be in drawn pair"),
+        other => panic!("Expected LevelUpReward pending, got {:?}", other),
+    };
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index,
+                from_common_pool: false,
+            } if *skill_index == moc_idx
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    assert!(
+        state.players[0]
+            .skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+    );
+    let moc = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized");
+    assert!(
+        !moc.free_rotate_available,
+        "Master of Chaos acquired during LevelUpRewards must not grant free_rotate_available on the immediately following turn"
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        !legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree must not be offered immediately after acquiring Master of Chaos via LevelUpRewards"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS),
+        "Turn reset must clear the temporary used_this_turn marker after LevelUpRewards"
+    );
+}
+
+#[test]
+fn master_of_chaos_level_up_common_pool_does_not_grant_next_turn_free_rotate() {
+    let mut state = create_solo_game(42, Hero::Goldyx);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
+    let mut undo = UndoStack::new();
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: true,
+            }
+        )
+    });
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    assert!(
+        state.players[0]
+            .skills
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+    );
+    let moc = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized");
+    assert!(
+        !moc.free_rotate_available,
+        "Master of Chaos acquired from common pool during LevelUpRewards must not grant free_rotate_available next turn"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS
+    )));
+}
+
+#[test]
+fn master_of_chaos_multi_level_up_does_not_grant_next_turn_free_rotate() {
+    let mut state = create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[3] as i32;
+    state.players[0].remaining_hero_skills = vec![
+        SkillId::from(SKILL_KRANG_CURSE),
+        SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS),
+        SkillId::from(SKILL_KRANG_SPIRIT_GUIDES),
+        SkillId::from(SKILL_KRANG_BATTLE_HARDENED),
+    ];
+    let mut undo = UndoStack::new();
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+    // Pick Master of Chaos during whichever reward offers it (Level 2 or Level 4).
+    let mut picked_moc_on_level = None;
+    while state.players[0].end_turn_step == EndTurnStage::LevelUpRewards {
+        let (level, drawn_skills) = match state.players[0].pending.active.as_ref() {
+            Some(ActivePending::LevelUpReward(reward)) => {
+                (reward.level, reward.drawn_skills.clone())
+            }
+            other => panic!("Expected LevelUpReward pending, got {:?}", other),
+        };
+        let skill_index = if let Some(idx) = drawn_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+        {
+            picked_moc_on_level = Some(level);
+            idx
+        } else {
+            0
+        };
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(
+                a,
+                LegalAction::ChooseLevelUpSkill {
+                    skill_index: idx,
+                    from_common_pool: false,
+                } if *idx == skill_index
+            )
+        });
+        apply_enumerated(&mut state, &mut undo, |a| {
+            matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. })
+        });
+        if picked_moc_on_level == Some(level)
+            && state.players[0].end_turn_step == EndTurnStage::LevelUpRewards
+        {
+            assert!(
+                state.players[0]
+                    .skill_cooldowns
+                    .used_this_turn
+                    .iter()
+                    .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS),
+                "used_this_turn marker must persist until the remaining LevelUpRewards finish"
+            );
+        }
+    }
+
+    assert_eq!(
+        picked_moc_on_level,
+        Some(2),
+        "Seed 42 should exercise Master of Chaos picked on Level 2 before the Level 4 reward"
+    );
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    let moc = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized");
+    assert!(
+        !moc.free_rotate_available,
+        "Master of Chaos acquired during a multi-level-up must not grant free_rotate_available next turn"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+}
+
+#[test]
+fn master_of_chaos_level_up_with_time_bending_does_not_grant_extra_turn_free_rotate() {
+    use mk_data::cards::CARD_SPACE_BENDING;
+    use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+        RuleOverride,
+    };
+
+    const MOD_TIME_BENDING: &str = "mod_test_time_bending";
+
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Krang, Hero::Goldyx],
+        full_conquest_2p(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = 0;
+    let p0_id = state.players[0].id.clone();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+    state.players[0].remaining_hero_skills = vec![
+        SkillId::from(SKILL_KRANG_CURSE),
+        SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS),
+    ];
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(MOD_TIME_BENDING),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_SPACE_BENDING),
+            player_id: p0_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride {
+            rule: RuleOverride::TimeBendingActive,
+        },
+        created_at_round: state.round,
+        created_by_player_id: p0_id,
+    });
+    let mut undo = UndoStack::new();
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::LevelUpRewards);
+
+    let moc_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::LevelUpReward(reward)) => reward
+            .drawn_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+            .expect("Master of Chaos should be in drawn pair"),
+        other => panic!("Expected LevelUpReward pending, got {:?}", other),
+    };
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index,
+                from_common_pool: false,
+            } if *skill_index == moc_idx
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+
+    assert_eq!(
+        state.current_player_index, 0,
+        "Time Bending should grant Krang an immediate extra turn"
+    );
+    assert!(
+        !state.active_modifiers.iter().any(|m| matches!(
+            m.effect,
+            ModifierEffect::RuleOverride {
+                rule: RuleOverride::TimeBendingActive
+            }
+        )),
+        "Time Bending modifier should be consumed on transition to the extra turn"
+    );
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    let moc = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized");
+    assert!(
+        !moc.free_rotate_available,
+        "Master of Chaos acquired during LevelUpRewards must not grant free_rotate_available on the Time Bending extra turn"
+    );
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+    );
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS
+    )));
+}
+
+#[test]
+fn master_of_chaos_level_up_grants_free_rotate_on_turn_n_plus_2() {
+    let mut state = create_solo_game(42, Hero::Krang);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    state.players[0].fame = mk_data::levels::LEVEL_THRESHOLDS[1] as i32;
+    state.players[0].remaining_hero_skills = vec![
+        SkillId::from(SKILL_KRANG_CURSE),
+        SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS),
+    ];
+    let mut undo = UndoStack::new();
+
+    // Turn 1: cross Level 2 and pick Master of Chaos during LevelUpRewards.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+    let moc_idx = match state.players[0].pending.active.as_ref() {
+        Some(ActivePending::LevelUpReward(reward)) => reward
+            .drawn_skills
+            .iter()
+            .position(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS)
+            .expect("Master of Chaos should be in drawn pair"),
+        other => panic!("Expected LevelUpReward pending, got {:?}", other),
+    };
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index,
+                from_common_pool: false,
+            } if *skill_index == moc_idx
+        )
+    });
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::ChooseLevelUpAdvancedAction { .. })
+    });
+
+    // Turn 2: no free rotate yet, but skill is usable (used_this_turn was cleared).
+    assert!(
+        !state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available
+    );
+    let turn_2_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!turn_2_legal.actions.contains(&LegalAction::RotateMasterOfChaosFree));
+    assert!(turn_2_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS
+    )));
+
+    // End Turn 2 without using Master of Chaos.
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(a, LegalAction::PlayCardBasic { .. })
+    });
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::EndTurn));
+
+    // Turn 3 (N+2): free rotate window must now open.
+    assert!(
+        state.players[0]
+            .master_of_chaos_state
+            .as_ref()
+            .unwrap()
+            .free_rotate_available,
+        "After owning Master of Chaos for a full turn without using it, Turn N+2 must grant free_rotate_available"
+    );
+    let turn_3_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        turn_3_legal.actions.contains(&LegalAction::RotateMasterOfChaosFree),
+        "RotateMasterOfChaosFree must be offered at start of Turn N+2"
+    );
+}
+
+#[test]
+fn master_of_chaos_circlet_powered_remains_usable_same_turn() {
+    let mut state = setup_playing_game(vec![CARD_CIRCLET_OF_PROFICIENCY]);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
+    let mut undo = UndoStack::new();
+
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CIRCLET_OF_PROFICIENCY),
+            mana_color: None,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveCircletOfProficiency { selection_index: 0 },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS),
+        "Mid-turn Circlet acquisition must not mark Master of Chaos in used_this_turn"
+    );
+    let initial_pos = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized")
+        .position;
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(
+        legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_KRANG_MASTER_OF_CHAOS
+        )),
+        "Master of Chaos acquired via powered Circlet must remain usable this turn"
+    );
+
+    activate_skill(&mut state, &mut undo, SKILL_KRANG_MASTER_OF_CHAOS);
+    assert_eq!(
+        state.players[0].master_of_chaos_state.as_ref().unwrap().position,
+        rotate_clockwise(initial_pos)
+    );
+}
+
+#[test]
+fn master_of_chaos_higher_level_start_does_not_mark_used_or_grant_free_rotate() {
+    use mk_data::scenarios::{
+        apply_higher_level_variant, full_conquest_2p, SCENARIO_FULL_CONQUEST_2P,
+    };
+
+    let mut cfg = full_conquest_2p();
+    apply_higher_level_variant(&mut cfg, 2, None).unwrap();
+    let mut state = crate::setup::create_multiplayer_game(
+        42,
+        &[Hero::Goldyx, Hero::Krang],
+        cfg,
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    crate::setup::place_initial_tiles(&mut state);
+    assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    state.offers.common_skills = vec![SkillId::from(SKILL_KRANG_MASTER_OF_CHAOS)];
+    let mut undo = UndoStack::new();
+
+    apply_enumerated(&mut state, &mut undo, |a| {
+        matches!(
+            a,
+            LegalAction::ChooseLevelUpSkill {
+                skill_index: 0,
+                from_common_pool: true,
+            }
+        )
+    });
+
+    assert_eq!(state.players[0].end_turn_step, EndTurnStage::Start);
+    let moc = state.players[0]
+        .master_of_chaos_state
+        .as_ref()
+        .expect("Master of Chaos wheel state should be initialized");
+    assert!(!moc.free_rotate_available);
+    assert!(
+        !state.players[0]
+            .skill_cooldowns
+            .used_this_turn
+            .iter()
+            .any(|s| s.as_str() == SKILL_KRANG_MASTER_OF_CHAOS),
+        "Higher-Level Start acquisition during TacticsSelection must not mark Master of Chaos in used_this_turn"
     );
 }
 

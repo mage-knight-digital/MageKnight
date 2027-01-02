@@ -337,6 +337,24 @@ pub(crate) fn is_common_pool_skill_selectable_for_level_up(
     !mk_data::skills::get_hero_skill_ids(hero).contains(&skill_id.as_str())
 }
 
+/// Suppress Master of Chaos's next-turn free rotation when acquired during
+/// end-of-turn `LevelUpRewards`, without affecting mid-turn or setup acquisitions.
+fn mark_master_of_chaos_acquired_at_level_up(
+    state: &mut GameState,
+    player_idx: usize,
+    chosen_skill: &SkillId,
+) {
+    let player = &mut state.players[player_idx];
+    if chosen_skill.as_str() == mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS
+        && player.end_turn_step == EndTurnStage::LevelUpRewards
+    {
+        player
+            .skill_cooldowns
+            .used_this_turn
+            .push(chosen_skill.clone());
+    }
+}
+
 /// Step 1: Choose a skill from drawn pair or common pool.
 /// If from common pool, the AA is auto-resolved (forced lowest position).
 /// If from drawn pair, transitions to SelectAdvancedAction phase.
@@ -381,6 +399,7 @@ pub(super) fn apply_choose_level_up_skill(
         }
         let chosen_skill = state.offers.common_skills.remove(skill_index);
         on_skill_acquired(state, player_idx, &chosen_skill, None);
+        mark_master_of_chaos_acquired_at_level_up(state, player_idx, &chosen_skill);
         for skill in reward.drawn_skills.iter() {
             state.offers.common_skills.push(skill.clone());
         }
@@ -421,6 +440,7 @@ pub(super) fn apply_choose_level_up_skill(
         }
         let chosen_skill = reward.drawn_skills[skill_index].clone();
         on_skill_acquired(state, player_idx, &chosen_skill, None);
+        mark_master_of_chaos_acquired_at_level_up(state, player_idx, &chosen_skill);
         // Add unchosen drawn skills to common pool
         for (i, skill) in reward.drawn_skills.iter().enumerate() {
             if i != skill_index {
