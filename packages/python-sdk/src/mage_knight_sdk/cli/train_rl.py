@@ -748,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
                 critic_coefficient=args.critic_coef,
                 device_override=args.device,
                 use_bf16_override=bool(args.bf16),
-                use_compile_override=bool(args.compile),
+                use_compile_override=args.compile,
             )
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)

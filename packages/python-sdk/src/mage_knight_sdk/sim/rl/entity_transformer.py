@@ -796,6 +796,28 @@ class EntityTransformerNetwork(nn.Module):
         value_logits = self.value_head(tokens[:, 0, :])
         return tokens, token_mask, value_logits
 
+    def _build_action_raw(
+        self,
+        flat_ids: torch.Tensor,
+        flat_targets: torch.Tensor,
+        flat_scalars: torch.Tensor,
+        b: int,
+        max_m: int,
+    ) -> torch.Tensor:
+        return torch.cat(
+            [
+                self.action_type_emb(flat_ids[:, 0]),
+                self.source_emb(flat_ids[:, 1]),
+                self.card_emb(flat_ids[:, 2]),
+                self.unit_emb(flat_ids[:, 3]),
+                self.enemy_emb(flat_ids[:, 4]),
+                self.skill_emb(flat_ids[:, 5]),
+                flat_targets,
+                flat_scalars,
+            ],
+            dim=-1,
+        ).view(b, max_m, -1)
+
     def _forward_core_dense(
         self,
         state_scalars_t: torch.Tensor,
@@ -827,19 +849,7 @@ class EntityTransformerNetwork(nn.Module):
         flat_targets = torch.zeros(
             b * max_m, self.emb_dim, device=device, dtype=self.enemy_emb.weight.dtype,
         )
-        action_raw = torch.cat(
-            [
-                self.action_type_emb(flat_ids[:, 0]),
-                self.source_emb(flat_ids[:, 1]),
-                self.card_emb(flat_ids[:, 2]),
-                self.unit_emb(flat_ids[:, 3]),
-                self.enemy_emb(flat_ids[:, 4]),
-                self.skill_emb(flat_ids[:, 5]),
-                flat_targets,
-                flat_scalars,
-            ],
-            dim=-1,
-        ).view(b, max_m, -1)
+        action_raw = self._build_action_raw(flat_ids, flat_targets, flat_scalars, b, max_m)
 
         logits = self.action_head.forward_dense(
             action_raw=action_raw,
@@ -995,19 +1005,7 @@ class EntityTransformerNetwork(nn.Module):
                 b * max_m, self.emb_dim, device=device, dtype=self.enemy_emb.weight.dtype,
             )
 
-        action_raw = torch.cat(
-            [
-                self.action_type_emb(flat_ids[:, 0]),
-                self.source_emb(flat_ids[:, 1]),
-                self.card_emb(flat_ids[:, 2]),
-                self.unit_emb(flat_ids[:, 3]),
-                self.enemy_emb(flat_ids[:, 4]),
-                self.skill_emb(flat_ids[:, 5]),
-                flat_targets,
-                flat_scalars,
-            ],
-            dim=-1,
-        ).view(b, max_m, -1)
+        action_raw = self._build_action_raw(flat_ids, flat_targets, flat_scalars, b, max_m)
 
         target_entity_offsets = _to_long_tensor(raw_entity_offsets, device)
         logits = self.action_head(

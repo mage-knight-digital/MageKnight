@@ -2310,16 +2310,32 @@ class PerfQuickWinsParityTest(unittest.TestCase):
 
         torch.manual_seed(11)
         net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        # Value head projection defaults to zeros; initialize with deterministic nonzero
+        # weights so critic logits and value-bin ordering are genuinely tested.
+        with torch.no_grad():
+            torch.nn.init.normal_(net.value_head.proj.weight, mean=0.0, std=0.25)
+            net.value_head.proj.bias.copy_(
+                torch.linspace(-0.5, 0.5, net.value_head.num_bins),
+            )
         keys_before = list(net.state_dict().keys())
 
         env = PyVecEnv(num_envs=3, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
         batch = env.encode_batch()
         device = torch.device("cpu")
+        bin_weights = torch.linspace(-1.0, 2.0, net.value_head.num_bins, device=device)
+
+        def _bin_sensitive_loss(logits: torch.Tensor, val_logits: torch.Tensor) -> torch.Tensor:
+            action_weights = torch.arange(
+                1, logits.shape[1] + 1, device=logits.device, dtype=logits.dtype,
+            ).unsqueeze(0)
+            masked = logits.masked_fill(logits == float("-inf"), 0.0)
+            return (masked * action_weights).sum() + (val_logits * bin_weights).sum()
 
         # Unpadded baseline forward + backward.
         net.zero_grad()
         logits_ref, val_ref = net.forward_batch_raw(batch, device)
-        loss_ref = logits_ref.masked_fill(logits_ref == float("-inf"), 0.0).sum() + val_ref.sum()
+        self.assertGreater(float(val_ref.abs().max().item()), 1e-3)
+        loss_ref = _bin_sensitive_loss(logits_ref, val_ref)
         loss_ref.backward()
         grads_ref = {
             name: p.grad.detach().clone()
@@ -2327,18 +2343,29 @@ class PerfQuickWinsParityTest(unittest.TestCase):
             if p.grad is not None
         }
 
-        # Bucket-padded (multiple=16) must preserve exact output shapes, values, gradients,
-        # and checkpoint state_dict keys.
+        # Bucket-padded (multiple=16) must actually pad inputs to multiples of 16 while
+        # preserving exact output shapes, values, gradients, and checkpoint state_dict keys.
         net.enable_bucket_padding(16)
         self.assertEqual(list(net.state_dict().keys()), keys_before)
+        seen_shapes: list[tuple[int, int]] = []
+        orig_core = net._forward_core_dense
+
+        def _spy_core(*core_args: Any, **core_kwargs: Any) -> Any:
+            seen_shapes.append((int(core_args[2].shape[1]), int(core_args[6].shape[1])))
+            return orig_core(*core_args, **core_kwargs)
+
         net.zero_grad()
-        logits_pad, val_pad = net.forward_batch_raw(batch, device)
+        with unittest.mock.patch.object(net, "_forward_core_dense", side_effect=_spy_core):
+            logits_pad, val_pad = net.forward_batch_raw(batch, device)
+        expected_e = _bucket_pad_size(int(batch["max_entities"]), 16)
+        expected_m = _bucket_pad_size(int(batch["max_actions"]), 16)
+        self.assertEqual(seen_shapes, [(expected_e, expected_m)])
         self.assertEqual(logits_pad.shape, logits_ref.shape)
         self.assertEqual(val_pad.shape, val_ref.shape)
         torch.testing.assert_close(logits_pad, logits_ref, atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(val_pad, val_ref, atol=1e-5, rtol=1e-5)
 
-        loss_pad = logits_pad.masked_fill(logits_pad == float("-inf"), 0.0).sum() + val_pad.sum()
+        loss_pad = _bin_sensitive_loss(logits_pad, val_pad)
         loss_pad.backward()
         for name, ref_g in grads_ref.items():
             actual_g = dict(net.named_parameters())[name].grad
@@ -2365,14 +2392,35 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         torch.testing.assert_close(l_zero_pad, l_zero_ref, atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(v_zero_pad, v_zero_ref, atol=1e-5, rtol=1e-5)
 
-        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI)
-        # and verify compiled dense path matches unpadded eager output + preserves state_dict keys.
+        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI),
+        # verify _compiled_dense is installed and invoked, and verify both forward outputs
+        # AND backward gradients match the unpadded eager reference + preserve state_dict keys.
+        self.assertIsNone(net._compiled_dense)
         net.enable_compile(backend="eager", bucket_multiple=16)
+        self.assertIsNotNone(net._compiled_dense)
         self.assertEqual(list(net.state_dict().keys()), keys_before)
-        with torch.no_grad():
+        compiled_calls = 0
+        compiled_fn = net._compiled_dense
+        assert compiled_fn is not None
+
+        def _counting_compiled(*c_args: Any, **c_kwargs: Any) -> Any:
+            nonlocal compiled_calls
+            compiled_calls += 1
+            return compiled_fn(*c_args, **c_kwargs)
+
+        net.zero_grad()
+        with unittest.mock.patch.object(net, "_compiled_dense", side_effect=_counting_compiled):
             logits_compiled, val_compiled = net.forward_batch_raw(batch, device)
+        self.assertEqual(compiled_calls, 1)
         torch.testing.assert_close(logits_compiled, logits_ref, atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(val_compiled, val_ref, atol=1e-5, rtol=1e-5)
+        loss_compiled = _bin_sensitive_loss(logits_compiled, val_compiled)
+        loss_compiled.backward()
+        for name, ref_g in grads_ref.items():
+            actual_g = dict(net.named_parameters())[name].grad
+            self.assertIsNotNone(actual_g, f"missing compiled grad for {name}")
+            assert actual_g is not None
+            torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
 
         # Exercise the multi-target CSR branch (non-empty action_target_ids and
         # action_target_entity_indices) through forward_batch_raw and verify it strictly
@@ -2403,17 +2451,118 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         torch.testing.assert_close(logits_csr[1], logits_ref[1], atol=1e-5, rtol=1e-5)
 
     def test_use_compile_checkpoint_override_roundtrip(self) -> None:
-        policy = ReinforcePolicy(_small_config(use_compile=True))
-        self.assertFalse(policy._use_compile)  # CPU disables CUDA compile cleanly
+        policy_on = ReinforcePolicy(_small_config(use_compile=True))
+        policy_off = ReinforcePolicy(_small_config(use_compile=False))
+        self.assertFalse(policy_on._use_compile)  # CPU disables CUDA compile cleanly
         with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = Path(tmpdir) / "compile_cfg.pt"
-            policy.save_checkpoint(ckpt)
-            loaded_default, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
+            ckpt_on = Path(tmpdir) / "compile_on.pt"
+            ckpt_off = Path(tmpdir) / "compile_off.pt"
+            policy_on.save_checkpoint(ckpt_on)
+            policy_off.save_checkpoint(ckpt_off)
+
+            # load_checkpoint override semantics (None preserves, True/False override).
+            loaded_default, _ = ReinforcePolicy.load_checkpoint(ckpt_on, device_override="cpu")
             self.assertTrue(loaded_default.config.use_compile)
             loaded_off, _ = ReinforcePolicy.load_checkpoint(
-                ckpt, device_override="cpu", use_compile_override=False,
+                ckpt_on, device_override="cpu", use_compile_override=False,
             )
             self.assertFalse(loaded_off.config.use_compile)
+            loaded_on, _ = ReinforcePolicy.load_checkpoint(
+                ckpt_off, device_override="cpu", use_compile_override=True,
+            )
+            self.assertTrue(loaded_on.config.use_compile)
+
+            # load_weights override semantics (None preserves, True/False override).
+            w_default, _ = ReinforcePolicy.load_weights(ckpt_on, device_override="cpu")
+            self.assertTrue(w_default.config.use_compile)
+            w_off, _ = ReinforcePolicy.load_weights(
+                ckpt_on, device_override="cpu", use_compile_override=False,
+            )
+            self.assertFalse(w_off.config.use_compile)
+            w_on, _ = ReinforcePolicy.load_weights(
+                ckpt_off, device_override="cpu", use_compile_override=True,
+            )
+            self.assertTrue(w_on.config.use_compile)
+
+    def test_train_rl_cli_compile_flag_wiring(self) -> None:
+        from mage_knight_sdk.cli import train_rl
+
+        parser = train_rl._build_parser()
+        self.assertIsNone(parser.parse_args([]).compile)
+        self.assertTrue(parser.parse_args(["--compile"]).compile)
+        self.assertFalse(parser.parse_args(["--no-compile"]).compile)
+
+        base_args = [
+            "--ppo",
+            "--episodes", "1",
+            "--device", "cpu",
+            "--embedding-dim", "8",
+            "--d-model", "32",
+            "--n-heads", "2",
+            "--n-layers", "1",
+            "--ffn-mult", "2",
+        ]
+
+        captured: list[ReinforcePolicy] = []
+
+        def _capture_ppo(*_args: Any, **_kwargs: Any) -> int:
+            captured.append(_args[1])
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ckpt_on = tmp / "saved_compile_on.pt"
+            ReinforcePolicy(_small_config(use_compile=True)).save_checkpoint(ckpt_on)
+
+            with unittest.mock.patch.object(
+                train_rl, "_train_ppo_native", side_effect=_capture_ppo,
+            ):
+                # 1) Fresh run: default -> False, --compile -> True, --no-compile -> False
+                for idx, (extra, expected) in enumerate((
+                    ([], False),
+                    (["--compile"], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args + ["--checkpoint-dir", str(tmp / f"fresh_{idx}")] + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
+
+                # 2) --resume: omitted preserves saved True; --no-compile overrides to False
+                for idx, (extra, expected) in enumerate((
+                    ([], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args
+                        + ["--resume", str(ckpt_on), "--checkpoint-dir", str(tmp / f"res_{idx}")]
+                        + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
+
+                # 3) --init-weights: omitted preserves saved True; --no-compile overrides to False
+                for idx, (extra, expected) in enumerate((
+                    ([], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args
+                        + [
+                            "--init-weights", str(ckpt_on),
+                            "--checkpoint-dir", str(tmp / f"init_{idx}"),
+                        ]
+                        + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
 
 
 if __name__ == "__main__":

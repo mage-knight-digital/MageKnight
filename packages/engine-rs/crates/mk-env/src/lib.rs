@@ -3367,8 +3367,16 @@ mod tests {
             NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
         };
 
-        // 16 envs (>= PARALLEL_PACK_THRESHOLD=8) with varying entity/action counts and CSR spans.
+        // 16 envs (>= PARALLEL_PACK_THRESHOLD=8) with varying entity/action counts, non-zero
+        // entity types, valid secondary pointers, and CSR spans so omitted writes cannot pass.
         let n = 16usize;
+        let non_zero_types = [
+            EntityType::Frontier,
+            EntityType::HandCard,
+            EntityType::Unit,
+            EntityType::CombatEnemy,
+            EntityType::Offer,
+        ];
         let mut steps = Vec::with_capacity(n);
         let mut fames = Vec::with_capacity(n);
         for i in 0..n {
@@ -3379,7 +3387,7 @@ mod tests {
                 let mut sc = [0.0f32; ENTITY_SCALAR_DIM_V2];
                 sc[0] = (i * 10 + j) as f32;
                 entities.push(EntityTokenV2 {
-                    entity_type: EntityType::Hex,
+                    entity_type: non_zero_types[(i + j) % non_zero_types.len()],
                     vocab_ids: [(i + j) as u16, j as u16, 0],
                     scalars: sc,
                 });
@@ -3398,7 +3406,11 @@ mod tests {
                 asc[0] = (i * 100 + j) as f32;
                 action_scalars.push(asc);
                 target_entity_idx.push((j % ec) as i32);
-                secondary_entity_idx.push(-1);
+                secondary_entity_idx.push(if (i + j) % 2 == 0 {
+                    ((j + 1) % ec) as i32
+                } else {
+                    -1
+                });
                 if (i + j) % 3 == 0 {
                     v_ids.push((i + j + 1) as u16);
                     e_ids.push((j % ec) as i32);
@@ -3465,7 +3477,7 @@ mod tests {
             for j in 0..ec {
                 assert_eq!(
                     batch.entity_types[i * batch.max_entities + j],
-                    EntityType::Hex.as_i32()
+                    non_zero_types[(i + j) % non_zero_types.len()].as_i32()
                 );
                 let id_off = (i * batch.max_entities + j) * ENTITY_ID_COUNT_V2;
                 assert_eq!(
@@ -3497,14 +3509,23 @@ mod tests {
                     batch.action_target_entity_idx[i * batch.max_actions + j],
                     (j % ec) as i32
                 );
+                let expected_secondary = if (i + j) % 2 == 0 {
+                    ((j + 1) % ec) as i32
+                } else {
+                    -1
+                };
                 assert_eq!(
                     batch.action_secondary_entity_idx[i * batch.max_actions + j],
-                    -1
+                    expected_secondary
                 );
             }
             for j in ac..batch.max_actions {
                 assert_eq!(
                     batch.action_target_entity_idx[i * batch.max_actions + j],
+                    -1
+                );
+                assert_eq!(
+                    batch.action_secondary_entity_idx[i * batch.max_actions + j],
                     -1
                 );
             }
