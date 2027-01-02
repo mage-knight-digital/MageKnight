@@ -16,16 +16,18 @@
         "experiment::bug_interactive_combat_red_die_leaks_via_dodge_and_weave_legal_actions_oracle",
         "experiment::bug_interactive_combat_red_die_breaks_determinize_state_legal_action_invariance"
       ],
-      "claim": "The hidden red die affects choices before reveal",
-      "verdict": "pending",
+      "claim": "Interactive Combat leaks hidden overseer Red and Blue dice before their revealing phase boundaries because interactive_combat_attack_bonus and interactive_combat_armor_bonus omit a reveal_status == Revealed guard.",
+      "verdict": "confirmed",
       "issue": 1892,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-adversarial-verifier-batch4",
+      "rule": "docs/rules/rulebook.md:346 (cannot revert past revealed hidden information) and 1357-1366 (Interactive Combat #488: overseer secretly selects and hides a mana die; White reveals at start of Ranged/Siege, Red reveals at start of Block, Blue reveals at start of Attack; each bonus is hidden until its revealing phase boundary); determinize_state observer-invariance contract.",
+      "counterevidence": "Strongest defense of the engine: arguing that because Red's +1 Attack is a property of the enemy selected at combat start, Dodge and Weave played in RangedSiege should already see the enemy's true Attack value, and Blue's +1 Attack-phase Armor only affects combat_search lookahead (not direct ClientGameState). Disproved because (1) rulebook.md:1357-1366 explicitly mandates the overseer hides the die under their hand during RangedSiege ('They hide it with their hand, so the fighting player does not see the color... at the start of the Block phase they either reveal the red die or say It is not red'), so a tabletop player cannot possibly distinguish hidden Red from hidden Blue/Green during RangedSiege, nor peek reversibly via Undo (rulebook.md:346); (2) leaking Red alters pre-play legal actions, visible ClientGameState pending presence, choice semantics, and breaks determinize_state legal-action invariance; (3) the sibling bug in interactive_combat_armor_bonus (combat_resolution.rs:1169-1185) independently leaks hidden Blue before Attack reveal via combat_search::CombatScoreUpperBound::estimate (combat_search.rs:2375 calling effective_enemy_armor_for_phase with Some((CombatPhase::Attack, _))) during both RangedSiege (RuledOutWhite) and Block (RuledOutRed) against Elusive enemies (upper bound 45.0 under Blue vs 345.0 under Green).",
+      "setup": "legal_trace",
+      "replay": "Original 9agino13 replayed unchanged at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (4 known failures, 3 passing, exit 0): Hydra choice semantics (damage Some(3) vs Some(2) while undoable), Orc Skirmishers + Swift Reflexes pending branch (Some vs None in ClientGameState while undoable), Golems + Blood Ritual + Swift Reflexes pre-play Dodge and Weave legal-action oracle, and determinize_state resampling Green->Red breaking legal-action invariance. Upgraded to legal_trace + independent Blue verification via standalone probes at HEAD 6f084038f: (1) Red legal_trace (seed 1229, 2P Full Conquest + LostLegion + L3 Higher-Level Start + Interactive Combat, 100% apply_checked_action from setup: Wolfhawk drafts Dodge and Weave, walks adjacent to Orc Skirmishers at (2,-2), challenges -> under RuledOutWhite, choice semantics leaks damage Some(2) vs Some(1) and Swift Reflexes + Dodge and Weave leaks ClientGameState pending blue=false vs red=true while undo.can_undo()==true); (2) Blue passing control (seed 1, hex (3,-3), 100% legal_trace: Blue vs Green identical in ClientGameState, legal actions, effective_enemy_armor, and determinize_state during RangedSiege/RuledOutWhite and Block/RuledOutRed, with checkpoints on RangedSiege->Block and Block/AssignDamage->Attack, then diverges +1 armor/+1 fame on Attack reveal); (3) Blue leak witness (seed 707, Orc Tracker Elusive + 3x March: CombatScoreUpperBound::estimate leaks hidden Blue before reveal in both RangedSiege/RuledOutWhite and Block/RuledOutRed: blue=45.0 vs green=345.0).",
+      "controls": [
+        "experiment::control_interactive_combat_non_red_hidden_dice_invariance_and_block_reveal_checkpoint"
+      ],
+      "root_cause_search": "Tracked in open issue #1892 (combat_resolution.rs:1169-1185, 1188-1202; combat_search.rs:2375; choice_description.rs:1113; effect_queue/dodge_and_weave.rs:119); verified against #488."
     }
   ]
 }

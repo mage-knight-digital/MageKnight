@@ -15,16 +15,18 @@
         "experiment::bug_forced_payment_magic_talent_mind_read_leaks_mana_overload",
         "experiment::bug_two_player_forced_payment_magic_talent_leaks_mana_overload"
       ],
-      "claim": "Magic Talent leaks the pending Mana Overload continuation",
-      "verdict": "pending",
+      "claim": "Forced single-option Magic Talent casts inside Maximal Effect leak PendingManaOverload into subsequent queued copies via park_continuation",
+      "verdict": "confirmed",
       "issue": 1877,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "Antigravity independent verifier (batch3b-812caad2) at 6f084038f",
+      "rule": "docs/reference/skills.md:53 (Tovak Mana Overload grants +4 only to a Move, Influence, Attack, or Block effect of a card powered with the marked mana color; otherwise it remains unconsumed in center); docs/reference/advanced-actions.md:49-50 (Maximal Effect basic uses Magic Talent basic three times, each casting a Spell from the offer as if in hand, paid with that Spell's own color). In code, card_play.rs:226-246 creates PendingManaOverload::outer_continuation, effect_queue/magic_talent.rs:246-296 passes Vec::new() on the forced 1-discard/1-spell/1-payment path, and effect_queue/mod.rs:404-418 parks remaining outer copies via effect_queue/continuation.rs:148-160 onto inner choice.continuation instead of mana_overload.outer_continuation.",
+      "counterevidence": "Tested strongest rules counterargument: docs/rules/rulebook.md:301-303 states composite effects (Maximal Effect, Magic Talent) are evaluated as a single effect, which might suggest Red/White mana paid for copy #1 powers the entire composite play. Refuted by both rules and engine parity: (1) Magic Talent basic casts separate Spell cards from the offer, each paid with its own color (Offering Red / Mind Read White vs Mist Form Blue), and official FAQ clarifies indirect cards like Maximal Effect do not transfer Mana Overload across distinct colored spells; (2) toggling only an unused Red/White crystal in inventory (ManaSourceSelect) or an unused Red card in hand (MagicTalentDiscardSelect) without changing any spent mana or cast spell immediately produces Move 4 and keeps Mana Overload in center, proving an internal park_continuation bug rather than a rules interpretation.",
+      "setup": "legal_trace",
+      "replay": "Replayed dapptdcm/audit_experiment.rs at HEAD 6f084038f against 1d1db1751: No change flagged (3 known failures, 2 passing controls; Offering solo seed 42, Mind Read solo seed 43, and 2P Tovak+Arythea seed 44 all fail Move 8 vs expected 4 with center_len 0 vs 1). Independently proved 100% zero-injection legal reachability at HEAD 6f084038f: First Reconnaissance + Lost Legion + Starting at Level 10 (seed 2873, Hero::Tovak), all actions via apply_checked_action: Tovak legally picks SKILL_TOVAK_MANA_OVERLOAD, drafts Maximal Effect + Magic Talent, activates White Mana Overload on Turn 1 while spending his starting Blue crystal, then on Turn 2 plays Mana Draw basic + Crystal Mastery powered (draining Blue Source die) + Maximal Effect -> Magic Talent -> forced 1-payment White Mind Read (choosing Blue crystal) -> Blue Mist Form. Fails with Move 8 and center_len 0 (expected Move 4, center_len 1); matched legal-trace control buying 1 unused White crystal in Higher-Level Draft passes with Move 4, center_len 1, crystals.white == 1.",
+      "controls": [
+        "experiment::control_explicit_payment_and_discard_isolate_mana_overload"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1877 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR addresses #1877. Confirmed closed #1471 added PendingManaOverload::outer_continuation only for direct resolve_paid_card_with_continuation continuations, leaving ResolveResult::PendingSet -> park_continuation uncovered."
     }
   ]
 }

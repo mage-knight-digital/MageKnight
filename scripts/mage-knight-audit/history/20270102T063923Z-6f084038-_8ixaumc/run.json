@@ -1,0 +1,106 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T063923Z",
+  "tests": {
+    "experiment::bug_1876_01_pure_magic_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "97cc6562f94392cad594",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_02_mana_bolt_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "7f9ed8525008720fa857",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_03_crystal_joy_basic_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "fd7ae8cd1f7df00d7bcb",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_04_blood_of_ancients_basic_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "c4994c80a8d87b5236f1",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_05_universal_power_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "9dc19316fc93bd80e4de",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_06_regenerate_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "36dc81bfec436e37bd9c",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_07_altem_mages_coldfire_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "f08d2c958072f6cb3107",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_08_buy_spell_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "421d77d2fed69652a896",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_09_altar_tribute_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "c8f6b756c813e100d465",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_10_seal_graveyard_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "9fb2aa8a9815ac373f8f",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1876_11_remove_magical_seal_misses_mana_enhancement": {
+      "outcome": "FAILED",
+      "signature": "20beb5186a8f296b0ebe",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_krang_mana_enhancement_from_setup_crystallize": {
+      "outcome": "FAILED",
+      "signature": "6afa4fdeab030b7cd4b2",
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "unclassified failure"
+    },
+    "experiment::control_krang_mana_enhancement_existing_hooks_and_non_basic_exclusions": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "passing"
+    },
+    "experiment::control_krang_mana_enhancement_from_setup_powered_card": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "e8f85ed380de74ac14af64ae91cfb3a2184335734758f3aa8c6def3ed1046969",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 12,
+    "passing": 2
+  },
+  "exit": 1
+}

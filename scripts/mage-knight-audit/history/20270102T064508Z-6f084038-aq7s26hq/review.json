@@ -1,0 +1,17 @@
+{
+  "topic": "mana",
+  "disposition": "existing",
+  "checks": [
+    "experiment::control_1882_ordinary_basic_payment_triggers_mana_curse",
+    "experiment::bug_1882_from_setup_black_as_any_color_card_payment_skips_mana_curse"
+  ],
+  "rule": "docs/reference/spells.md:45 (Mana Claim Powered / Mana Curse: each time another player uses one or more mana of that color on their turn from any source, they take a Wound, max one per turn); docs/reference/advanced-actions.md:56 (Mana Storm Powered / BlackAsAnyColor: dice showing black or gold may be used as mana of any basic color); docs/rules/rulebook.md:285 (mana used as a basic color is considered the same as using mana of that color).",
+  "expected": "When an opponent pays a cursed basic-color card cost using a Black Source die substituted via Mana Storm Powered (RuleOverride::BlackAsAnyColor), the payment satisfies that cursed basic color and must trigger Mana Curse (+1 Wound), matching an ordinary basic-color payment.",
+  "observed": "At HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627, the ordinary basic-color Green payment control passes (+1 Wound), while the zero-injection from_setup trace (2P Full Conquest + Starting at Level 7, seed 76: P0 casts Mana Claim Powered on Red, P1 casts Mana Storm Powered and powers Improvisation Red using a Black Source die) fails with 0 Wounds instead of 1. Replaying against open PR #1901 (origin/fix/issue-1882 at bd0255a1) passes both checks (+1 Wound).",
+  "reachability": "Zero-injection from_setup legal trace via full_conquest_2p + apply_higher_level_variant(7) at seed 76 using strictly apply_checked_action: P0 drafts Mana Claim + Blue crystal, P1 drafts Mana Storm + White crystal, advances to Round 2 Night, P0 casts Mana Claim Powered on Red, P1 casts Mana Storm Powered and powers Improvisation (Red) with a Black Source die.",
+  "countercheck": "Paired passing control (control_1882_ordinary_basic_payment_triggers_mana_curse) verifies that paying a cursed basic-color card cost with a matching basic-color Source die deals +1 Wound under the exact same Mana Curse modifier. The only changed variable in the failing check is paying the cursed color via BlackAsAnyColor substitution, isolating the missing cursed-color check in card_play.rs.",
+  "tracker": "Checked live GitHub issue #1882 and open PR #1901 (origin/fix/issue-1882, commit bd0255a1) on 2027-01-02 UTC. This run supplies the isolated Mana Curse passing control and zero-injection from_setup witness missing from 20270102T040014Z-1d1db175-cjwdx_yb.",
+  "next_question": "Verify whether other mana substitution overrides (Day Gold as basic color, Mana Overload, Crystal substitution, or non-card spends like BuySpell/AltarTribute/unit abilities) consistently pass the required basic color to check_mana_curse_trigger.",
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "recorded": "2027-01-02T06:48:05.431888+00:00"
+}

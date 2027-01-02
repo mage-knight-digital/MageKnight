@@ -1,0 +1,46 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T070656Z",
+  "tests": {
+    "experiment::bug_veil_of_mist_pve_from_setup_dungeon_multi_wound": {
+      "outcome": "FAILED",
+      "signature": "dbc30b93cca402177ba2",
+      "source": "31f319c15987964ac1d56400b16ca02522fc67edee3c8d1a7fcd2746c789e264",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_veil_of_mist_pve_multi_wound_and_poison_survivor": {
+      "outcome": "FAILED",
+      "signature": "07b7ba47eaafc4dfa252",
+      "source": "31f319c15987964ac1d56400b16ca02522fc67edee3c8d1a7fcd2746c789e264",
+      "status": "unclassified failure"
+    },
+    "experiment::control_veil_of_mist_pve_from_setup_single_wound": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "31f319c15987964ac1d56400b16ca02522fc67edee3c8d1a7fcd2746c789e264",
+      "status": "passing"
+    },
+    "experiment::control_veil_of_mist_pve_ignores_single_wound_and_poison_rider": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "31f319c15987964ac1d56400b16ca02522fc67edee3c8d1a7fcd2746c789e264",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 2,
+    "passing": 2
+  },
+  "exit": 1
+}
