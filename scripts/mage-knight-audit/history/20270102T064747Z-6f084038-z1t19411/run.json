@@ -1,0 +1,112 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T064747Z",
+  "tests": {
+    "experiment::bug_crystal_roll_gold_at_max_crystals_awards_spurious_fame": {
+      "outcome": "FAILED",
+      "signature": "93dbce87d8e701482fbe",
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_magic_familiars_recruited_skips_round_start_maintenance": {
+      "outcome": "FAILED",
+      "signature": "c7546b9e35b36820a17c",
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_magic_familiars_recruits_with_zero_mana_from_setup": {
+      "outcome": "FAILED",
+      "signature": "b7852ba8d47c86c11c1e",
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_magic_familiars_white_mana_token_ignores_move_bonus": {
+      "outcome": "FAILED",
+      "signature": "521511735d8e893cbb22",
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_volkare_portal_elimination_orphans_mana_steal_source_die": {
+      "outcome": "FAILED",
+      "signature": "fe94e9ae1479b7d67bc7",
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "unclassified failure"
+    },
+    "experiment::control_crystal_mastery_powered_returns_crystals_across_consumers_and_excludes_sacrifice": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_crystal_roll_basic_at_max_crystals_awards_zero_fame_and_zero_tokens": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_crystal_roll_gold_below_max_prompts_color_with_zero_fame": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_day_dungeon_amulets_and_polarization_mana_rules": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_magic_familiars_red_mana_token_gives_base_move": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_magic_familiars_with_mana_token_triggers_maintenance": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_regular_unit_without_mana_cost_recruits_with_zero_mana": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_rejected_mana_payment_and_orb_of_twilight_end_turn_conservation": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_source_die_limit_across_non_card_consumers_and_mana_draw_budget": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    },
+    "experiment::control_volkare_portal_elimination_without_mana_steal_preserves_source_dice": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ab716bc09a8551ddc23d2566ef103c44ba2bcc33bb8672bb09dbe24911023a73",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 5,
+    "passing": 10
+  },
+  "exit": 1
+}

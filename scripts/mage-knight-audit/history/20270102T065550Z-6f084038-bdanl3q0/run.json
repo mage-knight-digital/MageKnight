@@ -1,0 +1,124 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T065550Z",
+  "tests": {
+    "experiment::conquer_and_hold_team_ally_mage_tower_grants_turn_start_mana": {
+      "outcome": "FAILED",
+      "signature": "59b89d29755ca409e54e",
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "unclassified failure"
+    },
+    "experiment::control_action_upgrades_dual_color_matching_and_deck_conservation": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_conquer_and_hold_team_ally_keep_grants_hand_limit_bonus": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_conquer_and_hold_team_own_mage_tower_grants_turn_start_mana": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_crystal_roll_basic_die_at_max_crystals_grants_no_fame": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_crystal_roll_black_die_at_max_crystals_grants_one_fame": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_crystal_roll_gold_die_with_open_slot_grants_crystal_no_fame": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_keep_and_city_hand_limit_uses_max_not_sum": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_mid_reward_black_crystal_roll_unlocks_command_slot_before_unit_reward": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_mountain_lore_hills_bonus_applies_on_non_final_turn": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_planning_tactic_checks_hand_after_glade_wound_removal": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_sparing_power_flipped_before_round_end_preserves_all_cards": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_temporal_portal_bonus_carries_over_on_final_turn_of_round": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::control_volkare_solo_two_even_level_ups_and_common_pool_auto_lowest_aa": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "passing"
+    },
+    "experiment::crystal_roll_gold_die_at_max_crystals_grants_no_fame": {
+      "outcome": "FAILED",
+      "signature": "d0a8248a7b55ec958cb9",
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "unclassified failure"
+    },
+    "experiment::mountain_lore_hills_bonus_carries_over_on_final_turn_of_round": {
+      "outcome": "FAILED",
+      "signature": "ffeb10da33f6beefa1d3",
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "unclassified failure"
+    },
+    "experiment::sparing_power_stashed_cards_preserved_across_round_end": {
+      "outcome": "FAILED",
+      "signature": "be674fae8ded6f7a3be1",
+      "source": "1e91224865c7bbc5545fe8293c2c298a74aae2c15da270b0075a931770dcee2f",
+      "status": "unclassified failure"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 4,
+    "passing": 13
+  },
+  "exit": 1
+}

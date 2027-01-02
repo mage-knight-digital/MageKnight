@@ -1,0 +1,70 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T070136Z",
+  "tests": {
+    "experiment::bug_conquer_and_hold_4p_disables_mandatory_2v2_team_scoring_and_concede": {
+      "outcome": "FAILED",
+      "signature": "a6b1a5a166d27e7a0439",
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_first_reconnaissance_multiplayer_omits_standard_achievements_scoring": {
+      "outcome": "FAILED",
+      "signature": "272b107dc7e20069b07c",
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_sparing_power_round_reset_permanently_deletes_stored_cards_from_deck_and_scoring": {
+      "outcome": "FAILED",
+      "signature": "84022bb0b0e19a9183e4",
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "unclassified failure"
+    },
+    "experiment::control_conquer_and_hold_2p_and_full_conquest_4p_teams_vp_scoring_and_concede": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "passing"
+    },
+    "experiment::control_expansion_scenarios_volkare_shades_and_live_terminal_parity": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "passing"
+    },
+    "experiment::control_first_reconnaissance_solo_scores_all_six_standard_achievements": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "passing"
+    },
+    "experiment::control_megapolis_maze_labyrinth_burned_monastery_wounded_units_and_odd_crystals": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "passing"
+    },
+    "experiment::control_sparing_power_take_and_final_round_preserve_cards_and_scores": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "4ceca6d2f10449322fb66f8fba92f03504c96223f915a7bea2dde0fff6cf50f2",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 3,
+    "passing": 5
+  },
+  "exit": 1
+}

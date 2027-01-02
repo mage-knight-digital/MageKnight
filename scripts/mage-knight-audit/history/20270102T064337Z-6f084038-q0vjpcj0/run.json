@@ -1,0 +1,100 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T064337Z",
+  "tests": {
+    "experiment::bug_counterattack_ignores_blocked_summoner_attack": {
+      "outcome": "FAILED",
+      "signature": "c75c501cff0a6a6440c8",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_cumbersome_spend_move_locks_to_first_attack_index": {
+      "outcome": "FAILED",
+      "signature": "a338e88f777d76333de8",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_defend_auto_assignment_depends_on_enemy_array_order": {
+      "outcome": "FAILED",
+      "signature": "5bb84f4841a58a817272",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_disease_in_block_phase_misses_cumbersome_zeroed_enemy": {
+      "outcome": "FAILED",
+      "signature": "e94e70942fe6192bec70",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_ice_shield_powered_legal_and_reduces_armor_in_ranged_siege": {
+      "outcome": "FAILED",
+      "signature": "68cc74cd4db2a08b17e4",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_ice_shield_powered_reduces_armor_of_attack_skipped_enemy_in_block": {
+      "outcome": "FAILED",
+      "signature": "15a1e9417b5b84ee494d",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_possess_on_summoned_enemy_allows_attacking_its_own_summoner": {
+      "outcome": "FAILED",
+      "signature": "161e4c4643955905c2c7",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_summon_green_does_not_chain_summoned_summoner": {
+      "outcome": "FAILED",
+      "signature": "c0742af22d6283ae4011",
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "unclassified failure"
+    },
+    "experiment::control_coldfire_vs_unit_resistances_and_order_invariance": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "passing"
+    },
+    "experiment::control_cumbersome_applies_before_brutal_and_swift": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "passing"
+    },
+    "experiment::control_elusive_cancellation_vs_zeroing_and_multi_attack": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "passing"
+    },
+    "experiment::control_summoner_ranged_defeat_and_zero_fame_defeat_hooks": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "passing"
+    },
+    "experiment::control_vampiric_unit_wounds_fortitude_poison_and_damage_reduction": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ac51f75cc61f1b4f9f97e45a6ba036a6cf241346c82a7522380ada041ff406b4",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 8,
+    "passing": 5
+  },
+  "exit": 1
+}
