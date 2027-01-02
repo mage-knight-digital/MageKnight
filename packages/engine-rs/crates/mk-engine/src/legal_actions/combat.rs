@@ -314,11 +314,9 @@ pub fn eligible_attack_targets(
 
 /// Enumerate damage assignment actions for the AssignDamage phase.
 ///
-/// Finds the first unassigned enemy attack and offers:
-/// - AssignDamageToHero (always available)
-/// - AssignDamageToUnit for each eligible unit (Ready or Spent, not destroyed)
-///
-/// Only enumerates for the FIRST unassigned attack (sequential assignment).
+/// Uses `selectable_unassigned_attacks` so partial carryover attacks must be
+/// finished first, order-sensitive hero damage setups offer each unblocked
+/// enemy, and commutative setups keep only the first unassigned attack.
 pub(super) fn enumerate_damage_assignments(
     state: &GameState,
     player_idx: usize,
@@ -334,32 +332,30 @@ pub(super) fn enumerate_damage_assignments(
     }
 
     let player = &state.players[player_idx];
-    let Some((enemy_index, attack_index, attack)) =
-        combat_resolution::unassigned_attacks(combat, &player.id, &state.active_modifiers)
-            .next()
-    else {
-        return;
-    };
-    let options = combat_resolution::damage_assignment_options(
-        combat,
-        player,
-        &combat.enemies[enemy_index],
-        &attack,
-        &state.active_modifiers,
-    );
-    if options.hero_allowed {
-        actions.push(LegalAction::AssignDamageToHero {
-            enemy_index,
-            attack_index,
-        });
-    }
+    for (enemy_index, attack_index, attack) in
+        combat_resolution::selectable_unassigned_attacks(combat, player, &state.active_modifiers)
+    {
+        let options = combat_resolution::damage_assignment_options(
+            combat,
+            player,
+            &combat.enemies[enemy_index],
+            &attack,
+            &state.active_modifiers,
+        );
+        if options.hero_allowed {
+            actions.push(LegalAction::AssignDamageToHero {
+                enemy_index,
+                attack_index,
+            });
+        }
 
-    for unit_instance_id in options.eligible_unit_ids {
-        actions.push(LegalAction::AssignDamageToUnit {
-            enemy_index,
-            attack_index,
-            unit_instance_id,
-        });
+        for unit_instance_id in options.eligible_unit_ids {
+            actions.push(LegalAction::AssignDamageToUnit {
+                enemy_index,
+                attack_index,
+                unit_instance_id,
+            });
+        }
     }
 }
 

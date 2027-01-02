@@ -1345,12 +1345,19 @@ fn to_client_combat(
     });
 
     let pending_damage_enemy_id = if combat.phase == CombatPhase::AssignDamage {
-        crate::combat_resolution::unassigned_attacks(
+        crate::combat_resolution::carryover_unassigned_attack(
             combat,
             current_player_id,
             &state.active_modifiers,
         )
-        .next()
+        .or_else(|| {
+            crate::combat_resolution::unassigned_attacks(
+                combat,
+                current_player_id,
+                &state.active_modifiers,
+            )
+            .next()
+        })
         .and_then(|(enemy_index, _, _)| combat.enemies.get(enemy_index))
         .map(|enemy| enemy.instance_id.clone())
     } else {

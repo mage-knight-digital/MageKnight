@@ -126,6 +126,54 @@ describe("enemies in a fight", () => {
     expect(getUnmatchedDamage(ambiguousCombat, actions2)?.heroAction).toEqual(heroHit2);
   });
 
+  it("lets the player pick any offered starting enemy when multiple enemyIndex options are legal", () => {
+    const diggers = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers" });
+    const prowlers = createCombatEnemy({ instanceId: "enemy_1", name: "Prowlers" });
+    const hags = createCombatEnemy({ instanceId: "enemy_2", name: "Cursed Hags" });
+    const heroHit0: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
+    const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [diggers, prowlers, hags],
+      pendingDamageEnemyId: "enemy_0",
+    });
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 0, attackIndex: 0, action: heroHit0 },
+        { enemyIndex: 1, attackIndex: 0, action: heroHit1 },
+      ],
+    };
+
+    expect(getEnemyMoves(diggers, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(prowlers, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(hags, combat, actions)).toEqual([]);
+    expect(getUnmatchedDamage(combat, actions)).toBeNull();
+  });
+
+  it("keeps multiple ambiguous unblocked summons unmatched when multiple enemyIndex options are legal", () => {
+    const summonA = createCombatEnemy({ instanceId: "summon_0", name: "Prowlers" });
+    const summonB = createCombatEnemy({ instanceId: "summon_1", name: "Wolf Riders" });
+    const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
+    const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [summonA, summonB],
+      pendingDamageEnemyId: "summon_0",
+    });
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 1, attackIndex: 0, action: heroHit1 },
+        { enemyIndex: 2, attackIndex: 0, action: heroHit2 },
+      ],
+    };
+
+    expect(getEnemyMoves(summonA, combat, actions)).toEqual([]);
+    expect(getEnemyMoves(summonB, combat, actions)).toEqual([]);
+    expect(getUnmatchedDamage(combat, actions)?.heroAction).toEqual(heroHit1);
+  });
+
   it("numbers attack targets from Rust's eligibleAttackTargets even after Expose removes Fortified", () => {
     const exposedDiggers = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers", abilities: [ABILITY_FORTIFIED] });
     const prowlers = createCombatEnemy({ instanceId: "enemy_1", name: "Prowlers" });

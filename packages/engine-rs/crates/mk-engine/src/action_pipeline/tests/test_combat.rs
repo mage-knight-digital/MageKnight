@@ -2,8 +2,8 @@ use super::*;
 use mk_data::cards::{
     CARD_AMBUSH, CARD_BURNING_SHIELD, CARD_CHILL, CARD_DEMOLISH, CARD_DIPLOMACY, CARD_EXPOSE,
     CARD_FORCE_OF_NATURE, CARD_GOLDEN_GRAIL, CARD_MANA_DRAW, CARD_MARCH, CARD_MIST_FORM,
-    CARD_RAGE, CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
-    CARD_TRANQUILITY, CARD_WHIRLWIND, CARD_WOUND,
+    CARD_RAGE, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS,
+    CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_WHIRLWIND, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYPT_WORM, ENEMY_CRYSTAL_SPRITES,
@@ -15,7 +15,10 @@ use mk_data::enemies::{
     ENEMY_THUGS_GRAY, ENEMY_VAMPIRE, ENEMY_WOLF_RIDERS, ENEMY_ZOMBIE_HORDE,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
-use mk_data::skills::{SKILL_KRANG_CURSE, SKILL_WOLFHAWK_DUELING};
+use mk_data::faction_tokens::CLOAK_OF_SHIELDING;
+use mk_data::skills::{
+    SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE, SKILL_KRANG_CURSE, SKILL_WOLFHAWK_DUELING,
+};
 use mk_data::units::{
     UNIT_ALTEM_GUARDIANS, UNIT_ALTEM_MAGES, UNIT_HERBALIST, UNIT_ILLUSIONISTS, UNIT_PEASANTS,
     UNIT_SHOCKTROOPS, UNIT_UTEM_SWORDSMEN,
@@ -4451,6 +4454,20 @@ fn issue_1209_one_unit_resistance_scoped_and_survives_earlier_unit_destruction()
         Some(3),
     );
 
+    // Finish Medusa's remaining 3 carryover damage on hero before switching to enemy 1.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
     // 2) Shifted unit_1 retains its OneUnit Physical resistance
     let epoch = state.action_epoch;
     apply_legal_action(
@@ -4533,6 +4550,20 @@ fn issue_1209_destroyed_one_unit_modifier_does_not_transfer_to_next_unit() {
     .unwrap();
     assert_eq!(state.players[0].units.len(), 1);
     assert_eq!(state.players[0].units[0].instance_id.as_str(), "unit_1");
+
+    // Finish Medusa's remaining 3 carryover damage on hero before switching to enemy 1.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
 
     // Prowlers (4 Physical) vs unit_1 (Peasants armor 3) must wound unit_1 (no inherited resistance)
     let epoch = state.action_epoch;
@@ -9389,4 +9420,694 @@ fn veil_of_mist_riders_on_two_wound_attacks_and_zeroed_one_wound_controls() {
     let vamp_1_combat = vamp_1.combat.as_ref().unwrap();
     let vamp_1_id = vamp_1_combat.enemies[0].instance_id.as_str();
     assert_eq!(vamp_1_combat.vampiric_armor_bonus.get(vamp_1_id).copied().unwrap_or(0), 0);
+}
+
+// =========================================================================
+// Issue #1878: Order-sensitive unblocked enemy selection in AssignDamage
+// =========================================================================
+
+#[test]
+fn issue_1878_elemental_resistance_allows_choosing_enemy_order_with_zero_units() {
+    let (mut state, mut undo) =
+        setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
+    state.players[0].armor = 2;
+    state.players[0].units.clear();
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    // Activate Elemental Resistance and choose Physical/ColdFire -1 (option index 1).
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+
+    // Transition Block -> AssignDamage; must enter interactive phase instead of auto-assigning.
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::AssignDamage);
+    assert!(!combat.enemies[0].damage_assigned);
+    assert!(!combat.enemies[1].damage_assigned);
+
+    // Choose Diggers (enemy_index: 1, 3-1=2 -> 1 wound) before Prowlers (enemy_index: 0, 4 -> 2 wounds).
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 3);
+    assert_eq!(state.combat.as_ref().unwrap().wounds_this_combat, 3);
+}
+
+#[test]
+fn issue_1878_cloak_of_shielding_allows_choosing_cursed_hags_first() {
+    use mk_types::modifier::{ModifierDuration, ModifierEffect, ModifierScope, ModifierSource};
+
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_CURSED_HAGS]);
+    state.players[0].armor = 3;
+    state.players[0].units.clear();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let player_id = state.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut state,
+        0,
+        CLOAK_OF_SHIELDING,
+        ModifierSource::Card {
+            card_id: CardId::from(CLOAK_OF_SHIELDING),
+            player_id,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::IgnoreNextWound,
+    );
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::AssignDamage);
+    assert!(!combat.enemies[0].damage_assigned);
+    assert!(!combat.enemies[1].damage_assigned);
+
+    // Choose Cursed Hags (enemy_index: 1, 1 wound ignored -> 0 hand, 0 poison discard) before Diggers.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+    assert_eq!(state.players[0].wounds_received_this_turn.discard, 0);
+}
+
+#[test]
+fn issue_1878_rush_of_adrenaline_with_paralyze_allows_choosing_medusa_first() {
+    let mut state = setup_playing_game(vec![CARD_RUSH_OF_ADRENALINE]);
+    state.players[0].armor = 3;
+    state.players[0].units.clear();
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::AssignDamage);
+    assert!(!combat.enemies[0].damage_assigned);
+    assert!(!combat.enemies[1].damage_assigned);
+
+    // Choose Medusa (enemy_index: 1, 2 wounds + Paralyze discard THEN draw 2) before Diggers (1 wound, draw 1).
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let non_wounds_in_hand = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .count();
+    assert_eq!(non_wounds_in_hand, 3);
+    assert_eq!(state.players[0].deck.len(), 0);
+}
+
+#[test]
+fn issue_1878_rush_of_adrenaline_with_knockout_threshold_allows_choosing_order() {
+    let mut state = setup_playing_game(vec![CARD_RUSH_OF_ADRENALINE]);
+    state.players[0].armor = 2; // Diggers (3) = 2 wounds, Swordsmen (6) = 3 wounds, total 5 == printed hand limit 5
+    state.players[0].units.clear();
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_SWORDSMEN, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::AssignDamage);
+    assert!(!combat.enemies[0].damage_assigned);
+    assert!(!combat.enemies[1].damage_assigned);
+
+    // Choose Swordsmen (enemy_index: 1, 3 wounds, Rush draws 3) before Diggers (2 wounds -> KO discards those 3)
+    // vs Diggers first (2 wounds, draws 2, Swordsmen KO discards those 2, draws 1). Verify enemy_index: 1 is selectable.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert!(state.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    let non_wounds_in_hand = state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .count();
+    assert_eq!(non_wounds_in_hand, 0);
+
+    // Opposite order (Diggers 2w -> draw 2, Swordsmen 3w -> KO discards those 2, draw 1 remaining)
+    // keeps 1 non-wound, proving enemy order genuinely changes surviving cards.
+    let mut state_diggers_first = setup_playing_game(vec![CARD_RUSH_OF_ADRENALINE]);
+    state_diggers_first.players[0].armor = 2;
+    // Boosted hand_limit (6) exceeds total 5 wounds, but printed hand limit (5) still triggers KO.
+    state_diggers_first.players[0].hand_limit = 6;
+    state_diggers_first.players[0].units.clear();
+    state_diggers_first.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo_df = UndoStack::new();
+    let epoch = state_diggers_first.action_epoch;
+    apply_checked_action(
+        &mut state_diggers_first,
+        &mut undo_df,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        },
+        epoch,
+    )
+    .unwrap();
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_SWORDSMEN, 1)),
+    ];
+    crate::combat::execute_enter_combat(
+        &mut state_diggers_first,
+        0,
+        &tokens,
+        false,
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    state_diggers_first.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let epoch = state_diggers_first.action_epoch;
+    apply_checked_action(
+        &mut state_diggers_first,
+        &mut undo_df,
+        0,
+        &LegalAction::EndCombatPhase,
+        epoch,
+    )
+    .unwrap();
+    assert!(!state_diggers_first.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    let epoch = state_diggers_first.action_epoch;
+    apply_checked_action(
+        &mut state_diggers_first,
+        &mut undo_df,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state_diggers_first.action_epoch;
+    apply_checked_action(
+        &mut state_diggers_first,
+        &mut undo_df,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(state_diggers_first.players[0].flags.contains(PlayerFlags::KNOCKED_OUT));
+    let non_wounds_df = state_diggers_first.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() != CARD_WOUND)
+        .count();
+    assert_eq!(non_wounds_df, 1);
+}
+
+#[test]
+fn issue_1878_wound_immunity_active_allows_choosing_enemy_order() {
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    state.players[0].armor = 3; // Diggers = 1 wound, Prowlers = 2 wounds
+    state.players[0].units.clear();
+    state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    let combat = state.combat.as_ref().unwrap();
+    assert_eq!(combat.phase, CombatPhase::AssignDamage);
+    assert!(!combat.enemies[0].damage_assigned);
+    assert!(!combat.enemies[1].damage_assigned);
+
+    // Choose Prowlers (enemy_index: 1, 2 wounds ignored) before Diggers (enemy_index: 0, 1 wound taken).
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+    assert!(!state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
+}
+
+#[test]
+fn issue_1878_carryover_lock_enforced_in_enumeration_execution_and_client_state() {
+    const PEASANTS_INST: &str = "unit_peasants_1878";
+    let (mut state, mut undo) =
+        setup_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE);
+    state.players[0].armor = 2;
+    state.players[0]
+        .units
+        .push(crate::make_unit(PEASANTS_INST, UNIT_PEASANTS, 1, false));
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice { choice_index: 1 },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Both enemies are offered before any partial absorption occurs.
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 0,
+    }));
+    assert!(legal.actions.contains(&LegalAction::AssignDamageToUnit {
+        enemy_index: 1,
+        attack_index: 0,
+        unit_instance_id: mk_types::ids::UnitInstanceId::from(PEASANTS_INST),
+    }));
+
+    // Peasants (armor 3) absorb 3 of Prowlers' 4 damage, leaving 1 carryover damage on enemy_index: 1.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToUnit {
+            enemy_index: 1,
+            attack_index: 0,
+            unit_instance_id: mk_types::ids::UnitInstanceId::from(PEASANTS_INST),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let locked_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(!locked_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToHero { enemy_index: 0, .. }
+            | LegalAction::AssignDamageToUnit { enemy_index: 0, .. }
+    )));
+    assert!(locked_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 1,
+        attack_index: 0,
+    }));
+
+    let player_id = state.players[0].id.clone();
+    let enemy_1_id = state.combat.as_ref().unwrap().enemies[1].instance_id.clone();
+    let client = crate::client_state::to_client_state(&state, &player_id);
+    assert_eq!(
+        client.combat.as_ref().unwrap().pending_damage_enemy_id.as_ref(),
+        Some(&enemy_1_id)
+    );
+
+    // Direct apply_legal_action bypassing enumeration must also reject switching to enemy_index: 0.
+    let epoch = state.action_epoch;
+    assert!(apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .is_err());
+
+    // Finishing enemy_index: 1 unlocks enemy_index: 0.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    let unlocked_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(unlocked_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 0,
+    }));
+}
+
+#[test]
+fn issue_1878_commutative_attacks_auto_assign_without_branching() {
+    use mk_types::modifier::{
+        ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RushOfAdrenalineMode,
+    };
+
+    // 1. Plain attacks with 0 units auto-assign.
+    let mut plain = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    plain.players[0].armor = 2;
+    plain.players[0].units.clear();
+    plain.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = plain.action_epoch;
+    apply_checked_action(&mut plain, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(plain.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert!(plain.combat.as_ref().unwrap().enemies[1].damage_assigned);
+    assert_eq!(plain.players[0].wounds_received_this_turn.hand, 4);
+
+    // 2. Rush of Adrenaline below KO threshold (2 + 2 = 4 < 5) with no Paralyze auto-assigns.
+    let mut rush_safe = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    rush_safe.players[0].armor = 2;
+    rush_safe.players[0].units.clear();
+    let pid = rush_safe.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut rush_safe,
+        0,
+        CARD_RUSH_OF_ADRENALINE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            player_id: pid,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode: RushOfAdrenalineMode::Basic,
+            remaining_draws: 3,
+            thrown_first_wound: false,
+        },
+    );
+    rush_safe.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = rush_safe.action_epoch;
+    apply_checked_action(&mut rush_safe, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+    assert!(rush_safe.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert!(rush_safe.combat.as_ref().unwrap().enemies[1].damage_assigned);
+
+    // 3. HeroDamageReduction matching only 1 enemy (Physical vs Diggers + Fire Golems) auto-assigns.
+    let mut single_match = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_FIRE_GOLEMS]);
+    single_match.players[0].armor = 2;
+    single_match.players[0].units.clear();
+    let pid = single_match.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut single_match,
+        0,
+        SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::HeroDamageReduction {
+            amount: 1,
+            elements: vec![Element::Physical],
+        },
+    );
+    single_match.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = single_match.action_epoch;
+    apply_checked_action(&mut single_match, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    assert!(single_match.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert!(single_match.combat.as_ref().unwrap().enemies[1].damage_assigned);
+
+    // 4. Rush of Adrenaline when hero is already KNOCKED_OUT auto-assigns.
+    let mut already_ko = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_SWORDSMEN]);
+    already_ko.players[0].armor = 2;
+    already_ko.players[0].units.clear();
+    already_ko.players[0].flags.insert(PlayerFlags::KNOCKED_OUT);
+    let pid = already_ko.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut already_ko,
+        0,
+        CARD_RUSH_OF_ADRENALINE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            player_id: pid,
+        },
+        ModifierDuration::Turn,
+        ModifierScope::SelfScope,
+        ModifierEffect::RushOfAdrenalineActive {
+            mode: RushOfAdrenalineMode::Basic,
+            remaining_draws: 3,
+            thrown_first_wound: false,
+        },
+    );
+    already_ko.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = already_ko.action_epoch;
+    apply_checked_action(&mut already_ko, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    assert!(already_ko.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert!(already_ko.combat.as_ref().unwrap().enemies[1].damage_assigned);
+
+    // 5. Single multi-attack enemy (Heroes) with HeroDamageReduction auto-assigns without intra-enemy branching.
+    let mut single_multi = setup_combat_game(&[ENEMY_HEROES]);
+    single_multi.players[0].armor = 4;
+    single_multi.players[0].units.clear();
+    let pid = single_multi.players[0].id.clone();
+    crate::modifiers::push_modifier(
+        &mut single_multi,
+        0,
+        SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
+        ModifierSource::Card {
+            card_id: CardId::from(CARD_MARCH),
+            player_id: pid,
+        },
+        ModifierDuration::Combat,
+        ModifierScope::SelfScope,
+        ModifierEffect::HeroDamageReduction {
+            amount: 1,
+            elements: vec![Element::Physical],
+        },
+    );
+    single_multi.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = single_multi.action_epoch;
+    apply_checked_action(&mut single_multi, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    assert!(single_multi.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert_eq!(single_multi.players[0].wounds_received_this_turn.hand, 2);
+
+    // 6. With a unit present and no order-sensitive modifier, only enemy_index: 0 is enumerated.
+    const PEASANTS_INST: &str = "unit_peasants_comm";
+    let mut with_unit = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
+    with_unit.players[0].armor = 2;
+    with_unit.players[0]
+        .units
+        .push(crate::make_unit(PEASANTS_INST, UNIT_PEASANTS, 1, false));
+    with_unit.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    let mut undo = UndoStack::new();
+    let epoch = with_unit.action_epoch;
+    apply_checked_action(&mut with_unit, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
+        .unwrap();
+    let legal = enumerate_legal_actions_with_undo(&with_unit, 0, &undo);
+    assert!(legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 0,
+    }));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToHero { enemy_index: 1, .. }
+            | LegalAction::AssignDamageToUnit { enemy_index: 1, .. }
+    )));
 }

@@ -147,6 +147,29 @@ export function nameDamageMove(attackDamage: ClientEnemyAttackDamage | undefined
   return attackDamage ? `Take ${formatDamageAmount(attackDamage)}` : "Take the damage";
 }
 
+function getOfferedDamageEnemyIndices(actions: CombatActions): number[] {
+  const indices: number[] = [];
+  for (const option of actions.damageToHeroOptions) {
+    if (!indices.includes(option.enemyIndex)) indices.push(option.enemyIndex);
+  }
+  for (const option of actions.damageToUnitOptions) {
+    if (!indices.includes(option.enemyIndex)) indices.push(option.enemyIndex);
+  }
+  return indices;
+}
+
+function resolveEnemyForDamageIndex(
+  combat: ClientCombatState,
+  engineIndex: number,
+  usePendingDamageEnemyId: boolean,
+): ClientCombatEnemy | undefined {
+  return findEnemyDealingDamage(
+    combat.enemies,
+    engineIndex,
+    usePendingDamageEnemyId ? combat.pendingDamageEnemyId : undefined,
+  );
+}
+
 /**
  * The damage this enemy is dealing now, with who may take it. With `expectedAttackIndex`, only
  * while that attack is still the one awaiting assignment.
@@ -157,11 +180,12 @@ export function getEnemyDamage(
   actions: CombatActions,
   expectedAttackIndex?: number,
 ) {
-  const engineIndex = (actions.damageToHeroOptions[0] ?? actions.damageToUnitOptions[0])?.enemyIndex;
-  if (
-    engineIndex === undefined ||
-    findEnemyDealingDamage(combat.enemies, engineIndex, combat.pendingDamageEnemyId) !== enemy
-  ) {
+  const offeredIndices = getOfferedDamageEnemyIndices(actions);
+  const usePendingDamageEnemyId = offeredIndices.length === 1;
+  const engineIndex = offeredIndices.find(
+    (index) => resolveEnemyForDamageIndex(combat, index, usePendingDamageEnemyId) === enemy,
+  );
+  if (engineIndex === undefined) {
     return null;
   }
   return getEnemyDamageAssignment(
@@ -174,8 +198,15 @@ export function getEnemyDamage(
 
 /** Pending damage that could not be tied to one visible enemy card. */
 export function getUnmatchedDamage(combat: ClientCombatState, actions: CombatActions) {
-  const engineIndex = (actions.damageToHeroOptions[0] ?? actions.damageToUnitOptions[0])?.enemyIndex;
-  if (engineIndex === undefined) return null;
-  if (findEnemyDealingDamage(combat.enemies, engineIndex, combat.pendingDamageEnemyId)) return null;
-  return getEnemyDamageAssignment(engineIndex, actions.damageToHeroOptions, actions.damageToUnitOptions);
+  const offeredIndices = getOfferedDamageEnemyIndices(actions);
+  const usePendingDamageEnemyId = offeredIndices.length === 1;
+  const unmatchedIndex = offeredIndices.find(
+    (index) => !resolveEnemyForDamageIndex(combat, index, usePendingDamageEnemyId),
+  );
+  if (unmatchedIndex === undefined) return null;
+  return getEnemyDamageAssignment(
+    unmatchedIndex,
+    actions.damageToHeroOptions,
+    actions.damageToUnitOptions,
+  );
 }
