@@ -1917,8 +1917,8 @@ pub(crate) fn promote_site_reward(state: &mut GameState, player_idx: usize) {
             if let Some(reward) = pop_next_deferred_reward(&mut state.players[player_idx]) {
                 activate_or_resolve_site_reward(state, player_idx, reward);
                 // Process level-ups immediately after each deferred reward so an automatic
-                // CrystalRoll black die (or all-capped gold die) unlocks Command tokens before
-                // a subsequent Unit reward activates, or queues LevelUpRewards before draw-up.
+                // CrystalRoll black die unlocks Command tokens before a subsequent Unit
+                // reward activates, or queues LevelUpRewards before draw-up.
                 crate::end_turn::process_level_ups_pub(state, player_idx);
                 continue;
             }
@@ -1987,7 +1987,8 @@ fn grant_all_basic_crystals(state: &mut GameState, player_idx: usize) {
 }
 
 /// Roll crystal dice one at a time. Basic color → auto-grant crystal.
-/// Gold → create CrystalRollColorChoice pending (player picks).
+/// Gold → create CrystalRollColorChoice pending if any color is below cap;
+/// if all 4 crystal colors are maxed, nothing happens (rulebook End of Turn step 5a).
 /// Black → +1 fame.
 pub(crate) fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, count: u32) {
     let colors = [
@@ -2002,7 +2003,7 @@ pub(crate) fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, co
             // Basic color → gain crystal of that color
             crate::mana::gain_crystal(&mut state.players[player_idx], colors[roll]);
         } else if roll == 4 {
-            // Gold → player chooses color (if any color has room)
+            // Gold → player chooses color (if any color has room; otherwise nothing happens)
             let c = &state.players[player_idx].crystals;
             let max = crate::mana::MAX_CRYSTALS_PER_COLOR;
             if c.red < max || c.blue < max || c.green < max || c.white < max {
@@ -2012,9 +2013,6 @@ pub(crate) fn resolve_crystal_rolls(state: &mut GameState, player_idx: usize, co
                     }
                 );
                 return; // Remaining rolls resume after choice
-            } else {
-                // All colors at max → fame +1 instead
-                crate::fame::award_fame(state, player_idx, 1);
             }
         } else {
             // Black → +1 fame
