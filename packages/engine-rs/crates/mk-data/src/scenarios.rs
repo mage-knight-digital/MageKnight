@@ -371,6 +371,18 @@ pub fn first_reconnaissance() -> ScenarioConfig {
     }
 }
 
+fn first_reconnaissance_competitive_scoring() -> ScenarioScoringConfig {
+    ScenarioScoringConfig {
+        base_score_mode: BaseScoreMode::IndividualFame,
+        achievements: AchievementsConfig {
+            enabled: true,
+            mode: AchievementMode::Competitive,
+            overrides: BTreeMap::new(),
+        },
+        modules: vec![],
+    }
+}
+
 /// First Reconnaissance — 2-player variant.
 ///
 /// Map: Open 3 shape, 8 countryside + 2 core + 1 city tile.
@@ -469,7 +481,7 @@ pub fn first_reconnaissance_2p() -> ScenarioConfig {
         tactic_removal_mode: TacticRemovalMode::RemoveTwo,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
-        scoring_config: None,
+        scoring_config: Some(first_reconnaissance_competitive_scoring()),
     }
 }
 
@@ -571,7 +583,7 @@ pub fn first_reconnaissance_3p() -> ScenarioConfig {
         tactic_removal_mode: TacticRemovalMode::RemoveOne,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
-        scoring_config: None,
+        scoring_config: Some(first_reconnaissance_competitive_scoring()),
     }
 }
 
@@ -673,7 +685,7 @@ pub fn first_reconnaissance_4p() -> ScenarioConfig {
         tactic_removal_mode: TacticRemovalMode::None,
         dummy_tactic_order: DummyTacticOrder::None,
         end_trigger: ScenarioEndTrigger::CityRevealed,
-        scoring_config: None,
+        scoring_config: Some(first_reconnaissance_competitive_scoring()),
     }
 }
 
@@ -4016,7 +4028,41 @@ mod tests {
         assert_eq!(config.total_rounds, 3);
         assert_eq!(config.dummy_tactic_order, DummyTacticOrder::None);
         assert_eq!(config.tactic_removal_mode, TacticRemovalMode::RemoveTwo);
-        assert!(config.scoring_config.is_none());
+
+        let scoring = config
+            .scoring_config
+            .as_ref()
+            .expect("2p First Reconnaissance must enable Standard Achievements scoring");
+        assert_eq!(scoring.base_score_mode, BaseScoreMode::IndividualFame);
+        assert!(scoring.achievements.enabled);
+        assert_eq!(scoring.achievements.mode, AchievementMode::Competitive);
+        assert!(scoring.achievements.overrides.is_empty());
+        assert!(scoring.modules.is_empty());
+    }
+
+    #[test]
+    fn first_recon_multiplayer_configs_enable_competitive_standard_achievements() {
+        for (id, expected_players) in [
+            (SCENARIO_FIRST_RECONNAISSANCE_2P, 2),
+            (SCENARIO_FIRST_RECONNAISSANCE_3P, 3),
+            (SCENARIO_FIRST_RECONNAISSANCE_4P, 4),
+            (SCENARIO_FIRST_RECONNAISSANCE_5P, 5),
+        ] {
+            let config = get_scenario(id).expect("First Reconnaissance scenario must resolve");
+            assert_eq!(config.min_players, expected_players, "{id}: min_players");
+            assert_eq!(config.max_players, expected_players, "{id}: max_players");
+            assert!(!is_cooperative_scenario(&config), "{id}: must not be classified as coop");
+
+            let scoring = config
+                .scoring_config
+                .as_ref()
+                .unwrap_or_else(|| panic!("{id}: scoring_config must be Some"));
+            assert_eq!(scoring.base_score_mode, BaseScoreMode::IndividualFame, "{id}");
+            assert!(scoring.achievements.enabled, "{id}");
+            assert_eq!(scoring.achievements.mode, AchievementMode::Competitive, "{id}");
+            assert!(scoring.achievements.overrides.is_empty(), "{id}");
+            assert!(scoring.modules.is_empty(), "{id}");
+        }
     }
 
     #[test]
