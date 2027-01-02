@@ -1606,8 +1606,28 @@ pub(crate) fn is_pending_option_dominated(
     allow_influence_outside_interaction: bool,
     combat_ctx: Option<&CombatPlayabilityContext>,
 ) -> bool {
+    is_pending_option_dominated_with_categories(
+        option,
+        &[],
+        is_interacting,
+        allow_influence_outside_interaction,
+        combat_ctx,
+    )
+}
+
+/// Category-aware pending-option pruning helper for choices whose options represent
+/// whole card effects (e.g. `ChoiceResolution::BoostTarget`), preserving
+/// `CombatPlayabilityContext::is_card_effect_dominated`'s `CardCategory::Combat`
+/// `Choice` relaxation.
+pub(super) fn is_pending_option_dominated_with_categories(
+    option: &CardEffect,
+    categories: &[CardCategory],
+    is_interacting: bool,
+    allow_influence_outside_interaction: bool,
+    combat_ctx: Option<&CombatPlayabilityContext>,
+) -> bool {
     if let Some(ctx) = combat_ctx {
-        contains_combat_forbidden_effect(option) || is_dominated_in_combat(ctx, option)
+        ctx.is_card_effect_dominated(option, categories)
     } else {
         (!is_interacting && !allow_influence_outside_interaction && is_influence_only(option))
             || (is_interacting && is_move_only(option))
@@ -1685,5 +1705,113 @@ mod tests {
         };
         assert!(!ctx.is_card_effect_dominated(&owtl, &combat_cats));
         assert!(ctx.is_card_effect_dominated(&owtl, &[CardCategory::Healing]));
+    }
+
+    #[test]
+    fn pending_option_domination_preserves_combat_category_choice_relaxation() {
+        let state = crate::setup::create_solo_game(1, mk_types::enums::Hero::Braevalar);
+        let block_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Block);
+        let attack_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::Attack);
+        let ranged_ctx = CombatPlayabilityContext::from_state(&state, 0, CombatPhase::RangedSiege);
+
+        let owtl_def = get_card(mk_data::cards::CARD_BRAEVALAR_ONE_WITH_THE_LAND).unwrap();
+        let owtl_boosted = CardEffect::Choice {
+            options: vec![
+                CardEffect::GainMove { amount: 6 },
+                CardEffect::GainHealing { amount: 2 },
+                CardEffect::TerrainBasedBlock { bonus: 2 },
+            ],
+        };
+
+        // BoostTarget carries One With The Land's powered_categories (includes Combat):
+        // allowed in Block, still dominated in Attack and RangedSiege.
+        assert!(!is_pending_option_dominated_with_categories(
+            &owtl_boosted,
+            owtl_def.powered_categories,
+            false,
+            false,
+            Some(&block_ctx),
+        ));
+        assert!(is_pending_option_dominated_with_categories(
+            &owtl_boosted,
+            owtl_def.powered_categories,
+            false,
+            false,
+            Some(&attack_ctx),
+        ));
+        assert!(is_pending_option_dominated_with_categories(
+            &owtl_boosted,
+            owtl_def.powered_categories,
+            false,
+            false,
+            Some(&ranged_ctx),
+        ));
+
+        // Without CardCategory::Combat (e.g. Standard choices or Healing-only cards like
+        // Tranquility / Rejuvenate), Choices containing GainHealing stay forbidden in combat.
+        assert!(is_pending_option_dominated(
+            &owtl_boosted,
+            false,
+            false,
+            Some(&block_ctx),
+        ));
+        for healing_card_id in [
+            mk_data::cards::CARD_TRANQUILITY,
+            mk_data::cards::CARD_NOROWAS_REJUVENATE,
+        ] {
+            let def = get_card(healing_card_id).unwrap();
+            assert!(
+                is_pending_option_dominated_with_categories(
+                    &def.powered_effect,
+                    def.powered_categories,
+                    false,
+                    false,
+                    Some(&block_ctx),
+                ),
+                "{healing_card_id} must remain dominated in combat"
+            );
+        }
+
+        // An inner GainHealing branch is always dominated in combat, even with Combat category.
+        let heal_leaf = CardEffect::GainHealing { amount: 2 };
+        assert!(is_pending_option_dominated_with_categories(
+            &heal_leaf,
+            owtl_def.powered_categories,
+            false,
+            false,
+            Some(&block_ctx),
+        ));
+
+        // Outside combat: interaction-state pruning for Move vs Influence still applies.
+        let move_opt = CardEffect::GainMove { amount: 6 };
+        let inf_opt = CardEffect::GainInfluence { amount: 6 };
+        assert!(is_pending_option_dominated_with_categories(
+            &inf_opt,
+            &[CardCategory::Influence],
+            false,
+            false,
+            None,
+        ));
+        assert!(!is_pending_option_dominated_with_categories(
+            &move_opt,
+            &[CardCategory::Movement],
+            false,
+            false,
+            None,
+        ));
+        assert!(is_pending_option_dominated_with_categories(
+            &move_opt,
+            &[CardCategory::Movement],
+            true,
+            false,
+            None,
+        ));
+        assert!(!is_pending_option_dominated_with_categories(
+            &inf_opt,
+            &[CardCategory::Influence],
+            true,
+            false,
+            None,
+        ));
     }
 }
