@@ -477,7 +477,7 @@ fn try_setup_full_game(
     if state.scenario_config.higher_level_draft {
         auto_resolve_higher_level_setup(&mut state)?;
     }
-    let undo_stack = UndoStack::new();
+    let undo_stack = UndoStack::new_checkpoint_tracker();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
     Ok(ScenarioSetupResult {
         state,
@@ -490,7 +490,7 @@ fn try_setup_full_game(
 /// purchases using `state.rng` so the RL agent begins at Round 1 `TacticsSelection`
 /// with a varied, official-rules loadout and zero Turn-0 reward leakage.
 fn auto_resolve_higher_level_setup(state: &mut GameState) -> Result<(), String> {
-    let mut scratch_undo = UndoStack::new();
+    let mut scratch_undo = UndoStack::new_checkpoint_tracker();
     for _ in 0..MAX_AUTO_DRAFT_STEPS {
         match &state.players[0].pending.active {
             None => {
@@ -790,7 +790,7 @@ fn try_setup_combat_drill(
         }
     }
 
-    let undo_stack = UndoStack::new();
+    let undo_stack = UndoStack::new_checkpoint_tracker();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
     Ok(ScenarioSetupResult {
         state,
@@ -897,7 +897,7 @@ fn try_setup_exploration_drill(
         }
     }
 
-    let undo_stack = UndoStack::new();
+    let undo_stack = UndoStack::new_checkpoint_tracker();
     let action_set = filter_undo(enumerate_legal_actions_with_undo(&state, 0, &undo_stack));
     Ok(ScenarioSetupResult {
         state,

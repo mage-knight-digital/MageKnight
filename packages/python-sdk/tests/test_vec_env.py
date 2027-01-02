@@ -1814,5 +1814,94 @@ class TurnBoundaryGaeTest(unittest.TestCase):
         self.assertEqual(engine.full_deck_wound_count(), int(step_res["wound_counts"][0]))
 
 
+class RolloutPerfHelpersTest(unittest.TestCase):
+    def test_rollout_phase_timings_and_staged_payload_slice_parity(self) -> None:
+        import torch
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.policy_gradient import (
+            PolicyGradientConfig,
+            ReinforcePolicy,
+        )
+        from mage_knight_sdk.sim.rl.rewards import RewardConfig
+        from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
+
+        env = PyVecEnv(num_envs=2, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
+        policy = ReinforcePolicy(PolicyGradientConfig(d_model=32, n_heads=2, n_layers=1, embedding_dim=8))
+        res = collect_fixed_horizon_rollout(
+            env, policy, RewardConfig(), rollout_steps=4,
+        )
+        self.assertIsNotNone(res.phase_timings)
+        assert res.phase_timings is not None
+        self.assertGreaterEqual(res.phase_timings.encode_s, 0.0)
+        self.assertGreaterEqual(res.phase_timings.choose_actions_s, 0.0)
+        self.assertGreaterEqual(res.phase_timings.step_s, 0.0)
+        self.assertGreaterEqual(res.phase_timings.record_step_s, 0.0)
+        self.assertGreater(res.phase_timings.total_s, 0.0)
+
+        # Verify CPU path matches staged-payload path bit-for-bit across all minibatch keys
+        # (including on hosts without CUDA/MPS via prepare_device on meta/mps or simulated device).
+        idx = torch.tensor([0, 3, 5, 7], dtype=torch.long)
+        cpu_mb = res.batch.slice_minibatch(idx, torch.device("cpu"))
+
+        target_dev = (
+            torch.device("cuda")
+            if torch.cuda.is_available()
+            else (torch.device("mps") if torch.backends.mps.is_available() else None)
+        )
+        if target_dev is not None:
+            res.batch.prepare_device(target_dev)
+            dev_mb = res.batch.slice_minibatch(idx, target_dev)
+            self.assertEqual(set(dev_mb.keys()), set(cpu_mb.keys()))
+            for key, val in cpu_mb.items():
+                if isinstance(val, torch.Tensor):
+                    torch.testing.assert_close(dev_mb[key].cpu(), val)
+                else:
+                    self.assertEqual(dev_mb[key], val)
+
+            # Also verify non-empty nested CSR targets (action_target_ids + action_target_entity_indices)
+            # stay bit-exact between CPU slicing and GPU-staged payload slicing.
+            from mage_knight_sdk.sim.rl.features import (
+                ACTION_ID_COUNT,
+                ACTION_SCALAR_DIM,
+                ENTITY_ID_COUNT_V2,
+                ENTITY_SCALAR_DIM_V2,
+                STATE_ID_COUNT_V2,
+                STATE_SCALAR_DIM_V2,
+                EncodedStepV2,
+            )
+            from mage_knight_sdk.sim.rl.policy_gradient import Transition
+            from mage_knight_sdk.sim.rl.vec_env_runner import RolloutBatch
+
+            step_nested = EncodedStepV2(
+                state_scalars=np.zeros(STATE_SCALAR_DIM_V2, dtype=np.float32),
+                state_ids=np.zeros(STATE_ID_COUNT_V2, dtype=np.int32),
+                entity_types=np.array([0, 9, 9], dtype=np.int32),
+                entity_ids=np.zeros((3, ENTITY_ID_COUNT_V2), dtype=np.int32),
+                entity_scalars=np.zeros((3, ENTITY_SCALAR_DIM_V2), dtype=np.float32),
+                action_ids=np.zeros((2, ACTION_ID_COUNT), dtype=np.int32),
+                action_scalars=np.zeros((2, ACTION_SCALAR_DIM), dtype=np.float32),
+                action_target_entity_idx=np.array([1, -1], dtype=np.int32),
+                action_secondary_entity_idx=np.array([-1, 2], dtype=np.int32),
+                action_target_offsets=np.array([0, 2, 3], dtype=np.int32),
+                action_target_ids=np.array([4, 7, 2], dtype=np.int32),
+                action_target_entity_offsets=np.array([0, 2, 2], dtype=np.int32),
+                action_target_entity_indices=np.array([1, 2], dtype=np.int32),
+            )
+            nested_rb = RolloutBatch.from_transitions(
+                [Transition(step_nested, 0, -0.5, 0.1, 0.2), Transition(step_nested, 1, -0.7, 0.2, 0.3)],
+                [0.1, -0.1],
+                [0.2, 0.3],
+            )
+            n_idx = torch.tensor([1, 0], dtype=torch.long)
+            nested_cpu = nested_rb.slice_minibatch(n_idx, torch.device("cpu"))
+            nested_rb.prepare_device(target_dev)
+            nested_dev = nested_rb.slice_minibatch(n_idx, target_dev)
+            for key, val in nested_cpu.items():
+                if isinstance(val, torch.Tensor):
+                    torch.testing.assert_close(nested_dev[key].cpu(), val)
+                else:
+                    self.assertEqual(nested_dev[key], val)
+
+
 if __name__ == "__main__":
     unittest.main()

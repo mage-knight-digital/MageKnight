@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+import time
 from typing import Any
 
 import numpy as np
@@ -96,7 +97,11 @@ def _gather_nested_action_csr(
     max_m: int,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Gather a nested per-action CSR list (target vocab IDs or target entity indices)."""
+    """Gather a nested per-action CSR list (target vocab IDs or target entity indices).
+
+    ``offsets_t``, ``a_gather``, and ``a_valid`` stay on CPU so ``total_mb`` requires
+    zero CUDA syncs; ``flat_values_t`` may reside on CPU or ``device``.
+    """
     if flat_values_t.numel() == 0:
         return (
             torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device),
@@ -118,11 +123,16 @@ def _gather_nested_action_csr(
     end_2d = cum_flat.view(bs, max_m)
     mb_offsets_2d = torch.cat([start_2d, end_2d[:, -1:]], dim=1)
 
-    _, gather_idx = expand_csr_gather_indices(t_starts.reshape(-1), t_counts_flat)
-    mb_values_cpu = flat_values_t[gather_idx].to(dtype=torch.long)
+    _, gather_idx = expand_csr_gather_indices(
+        t_starts.reshape(-1), t_counts_flat, output_size=total_mb,
+    )
+    if flat_values_t.device == device:
+        mb_values = flat_values_t[gather_idx.to(device=device)].to(dtype=torch.long)
+    else:
+        mb_values = flat_values_t[gather_idx].to(device=device, dtype=torch.long)
     return (
-        mb_offsets_2d.reshape(-1).to(device=device, non_blocking=True),
-        mb_values_cpu.to(device=device, non_blocking=True),
+        mb_offsets_2d.reshape(-1).to(device=device),
+        mb_values,
     )
 
 
@@ -157,6 +167,7 @@ def _compact_nested_action_csr(
         _, gather_idx = expand_csr_gather_indices(
             torch.as_tensor(t_starts, dtype=torch.long),
             torch.as_tensor(compact_counts, dtype=torch.long),
+            output_size=total_t,
         )
         value_chunks.append(values_step[gather_idx.numpy()].astype(np.int32, copy=False))
 
@@ -223,6 +234,20 @@ class RolloutBatch:
     _action_target_offsets_t: torch.Tensor = field(init=False, repr=False)
     _action_target_entity_indices_t: torch.Tensor = field(init=False, repr=False)
     _action_target_entity_offsets_t: torch.Tensor = field(init=False, repr=False)
+
+    # Optional one-shot GPU payload cache (small CSR offset arrays stay on CPU for zero-sync shapes)
+    _payload_device: torch.device | None = field(init=False, default=None, repr=False)
+    _state_scalars_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _state_ids_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _entity_types_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _entity_ids_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _entity_scalars_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_ids_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_scalars_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_target_entity_idx_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_secondary_entity_idx_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_target_ids_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
+    _action_target_entity_indices_dev: torch.Tensor | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.state_scalars = np.ascontiguousarray(self.state_scalars, dtype=np.float32)
@@ -346,6 +371,28 @@ class RolloutBatch:
             total += self.returns.nbytes
         return total
 
+    def prepare_device(self, device: torch.device) -> None:
+        """Stage large CSR payload tensors onto ``device`` once per rollout.
+
+        Small CSR offset arrays remain on CPU so ``slice_minibatch`` derives ``max_e``,
+        ``max_m``, and ``total_mb`` with zero GPU→CPU synchronizations while performing
+        all heavy gathers and masking directly on ``device``.
+        """
+        if device.type == "cpu" or self._payload_device == device:
+            return
+        self._state_scalars_dev = self._state_scalars_t.to(device=device, dtype=torch.float32)
+        self._state_ids_dev = self._state_ids_t.to(device=device)
+        self._entity_types_dev = self._entity_types_t.to(device=device)
+        self._entity_ids_dev = self._entity_ids_t.to(device=device)
+        self._entity_scalars_dev = self._entity_scalars_t.to(device=device, dtype=torch.float32)
+        self._action_ids_dev = self._action_ids_t.to(device=device)
+        self._action_scalars_dev = self._action_scalars_t.to(device=device, dtype=torch.float32)
+        self._action_target_entity_idx_dev = self._action_target_entity_idx_t.to(device=device)
+        self._action_secondary_entity_idx_dev = self._action_secondary_entity_idx_t.to(device=device)
+        self._action_target_ids_dev = self._action_target_ids_t.to(device=device)
+        self._action_target_entity_indices_dev = self._action_target_entity_indices_t.to(device=device)
+        self._payload_device = device
+
     def slice_minibatch(
         self,
         indices: torch.Tensor,
@@ -354,17 +401,30 @@ class RolloutBatch:
         """Gather a dense mini-batch dict matching ``BatchOutputV2`` / ``forward_batch``."""
         idx = indices.detach().to(device="cpu", dtype=torch.long)
         bs = int(idx.shape[0])
+        if device.type != "cpu" and self._payload_device != device:
+            self.prepare_device(device)
+        on_dev = self._payload_device == device and device.type != "cpu"
 
-        batch: dict[str, Any] = {
-            "state_scalars": self._state_scalars_t[idx].to(
-                device=device, dtype=torch.float32, non_blocking=True,
-            ),
-            "state_ids": self._state_ids_t[idx].to(
-                device=device, dtype=torch.long, non_blocking=True,
-            ),
-        }
+        if on_dev:
+            assert self._state_scalars_dev is not None
+            assert self._state_ids_dev is not None
+            idx_dev = idx.to(device=device)
+            batch: dict[str, Any] = {
+                "state_scalars": self._state_scalars_dev[idx_dev],
+                "state_ids": self._state_ids_dev[idx_dev].to(dtype=torch.long),
+            }
+        else:
+            batch = {
+                "state_scalars": self._state_scalars_t[idx].to(
+                    device=device, dtype=torch.float32,
+                ),
+                "state_ids": self._state_ids_t[idx].to(
+                    device=device, dtype=torch.long,
+                ),
+            }
 
-        # Gather unified entity pool (tail-padded at E_b..max_e, so pointers stay exact)
+        # Gather unified entity pool (tail-padded at E_b..max_e, so pointers stay exact).
+        # Offset math stays on CPU -> zero CUDA syncs for max_e.
         e_starts = self._entity_offsets_t[idx]
         e_ends = self._entity_offsets_t[idx + 1]
         e_counts = e_ends - e_starts
@@ -380,6 +440,33 @@ class RolloutBatch:
             )
             batch["entity_counts"] = torch.zeros((bs,), dtype=torch.long, device=device)
             batch["max_entities"] = 0
+        elif on_dev:
+            assert self._entity_types_dev is not None
+            assert self._entity_ids_dev is not None
+            assert self._entity_scalars_dev is not None
+            e_starts_dev = e_starts.to(device=device)
+            e_counts_dev = e_counts.to(device=device)
+            col_e = torch.arange(max_e, dtype=torch.long, device=device)
+            e_valid = col_e.unsqueeze(0) < e_counts_dev.unsqueeze(1)
+            e_gather = (e_starts_dev.unsqueeze(1) + col_e.unsqueeze(0)).clamp(
+                max=self._entity_types_dev.shape[0] - 1,
+            )
+            batch["entity_types"] = (
+                self._entity_types_dev[e_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~e_valid, 0)
+            )
+            batch["entity_ids"] = (
+                self._entity_ids_dev[e_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~e_valid.unsqueeze(-1), 0)
+            )
+            batch["entity_scalars"] = (
+                self._entity_scalars_dev[e_gather]
+                .masked_fill(~e_valid.unsqueeze(-1), 0.0)
+            )
+            batch["entity_counts"] = e_counts_dev
+            batch["max_entities"] = max_e
         else:
             col_e = torch.arange(max_e, dtype=torch.long)
             e_valid = col_e.unsqueeze(0) < e_counts.unsqueeze(1)
@@ -390,20 +477,20 @@ class RolloutBatch:
                 self._entity_types_t[e_gather]
                 .to(dtype=torch.long)
                 .masked_fill(~e_valid, 0)
-                .to(device=device, non_blocking=True)
+                .to(device=device)
             )
             batch["entity_ids"] = (
                 self._entity_ids_t[e_gather]
                 .to(dtype=torch.long)
                 .masked_fill(~e_valid.unsqueeze(-1), 0)
-                .to(device=device, non_blocking=True)
+                .to(device=device)
             )
             batch["entity_scalars"] = (
                 self._entity_scalars_t[e_gather]
                 .masked_fill(~e_valid.unsqueeze(-1), 0.0)
-                .to(device=device, non_blocking=True)
+                .to(device=device)
             )
-            batch["entity_counts"] = e_counts.to(device=device, non_blocking=True)
+            batch["entity_counts"] = e_counts.to(device=device)
             batch["max_entities"] = max_e
 
         # Gather legal actions + pointers + nested CSR targets
@@ -431,60 +518,132 @@ class RolloutBatch:
             batch["max_actions"] = 0
             return batch
 
-        col = torch.arange(max_m, dtype=torch.long)
-        a_valid = col.unsqueeze(0) < a_counts.unsqueeze(1)
-        a_gather = (a_starts.unsqueeze(1) + col.unsqueeze(0)).clamp(
-            max=self._action_ids_t.shape[0] - 1,
-        )
+        if on_dev:
+            assert self._action_ids_dev is not None
+            assert self._action_scalars_dev is not None
+            assert self._action_target_entity_idx_dev is not None
+            assert self._action_secondary_entity_idx_dev is not None
+            assert self._action_target_ids_dev is not None
+            assert self._action_target_entity_indices_dev is not None
+            a_starts_dev = a_starts.to(device=device)
+            a_counts_dev = a_counts.to(device=device)
+            col_dev = torch.arange(max_m, dtype=torch.long, device=device)
+            a_valid_dev = col_dev.unsqueeze(0) < a_counts_dev.unsqueeze(1)
+            a_gather_dev = (a_starts_dev.unsqueeze(1) + col_dev.unsqueeze(0)).clamp(
+                max=self._action_ids_dev.shape[0] - 1,
+            )
+            batch["action_ids"] = (
+                self._action_ids_dev[a_gather_dev]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid_dev.unsqueeze(-1), 0)
+                .reshape(bs * max_m, ACTION_ID_COUNT)
+            )
+            batch["action_scalars"] = (
+                self._action_scalars_dev[a_gather_dev]
+                .masked_fill(~a_valid_dev.unsqueeze(-1), 0.0)
+                .reshape(bs * max_m, ACTION_SCALAR_DIM)
+            )
+            batch["action_target_entity_idx"] = (
+                self._action_target_entity_idx_dev[a_gather_dev]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid_dev, -1)
+                .reshape(bs * max_m)
+            )
+            batch["action_secondary_entity_idx"] = (
+                self._action_secondary_entity_idx_dev[a_gather_dev]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid_dev, -1)
+                .reshape(bs * max_m)
+            )
+            batch["action_counts"] = a_counts_dev
 
-        mb_action_ids = (
-            self._action_ids_t[a_gather]
-            .to(dtype=torch.long)
-            .masked_fill(~a_valid.unsqueeze(-1), 0)
-            .reshape(bs * max_m, ACTION_ID_COUNT)
-        )
-        mb_action_scalars = (
-            self._action_scalars_t[a_gather]
-            .masked_fill(~a_valid.unsqueeze(-1), 0.0)
-            .reshape(bs * max_m, ACTION_SCALAR_DIM)
-        )
-        mb_primary_ptr = (
-            self._action_target_entity_idx_t[a_gather]
-            .to(dtype=torch.long)
-            .masked_fill(~a_valid, -1)
-            .reshape(bs * max_m)
-        )
-        mb_secondary_ptr = (
-            self._action_secondary_entity_idx_t[a_gather]
-            .to(dtype=torch.long)
-            .masked_fill(~a_valid, -1)
-            .reshape(bs * max_m)
-        )
+            has_nested_vocab = self._action_target_ids_dev.numel() > 0
+            has_nested_ent = self._action_target_entity_indices_dev.numel() > 0
+            if has_nested_vocab or has_nested_ent:
+                col_cpu = torch.arange(max_m, dtype=torch.long)
+                a_valid_cpu = col_cpu.unsqueeze(0) < a_counts.unsqueeze(1)
+                a_gather_cpu = (a_starts.unsqueeze(1) + col_cpu.unsqueeze(0)).clamp(
+                    max=self._action_ids_t.shape[0] - 1,
+                )
+                mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
+                    self._action_target_ids_dev,
+                    self._action_target_offsets_t,
+                    a_gather_cpu,
+                    a_valid_cpu,
+                    bs,
+                    max_m,
+                    device,
+                )
+                mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
+                    self._action_target_entity_indices_dev,
+                    self._action_target_entity_offsets_t,
+                    a_gather_cpu,
+                    a_valid_cpu,
+                    bs,
+                    max_m,
+                    device,
+                )
+            else:
+                mb_target_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
+                mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
+                mb_ent_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
+                mb_ent_indices = torch.empty((0,), dtype=torch.long, device=device)
+        else:
+            col = torch.arange(max_m, dtype=torch.long)
+            a_valid = col.unsqueeze(0) < a_counts.unsqueeze(1)
+            a_gather = (a_starts.unsqueeze(1) + col.unsqueeze(0)).clamp(
+                max=self._action_ids_t.shape[0] - 1,
+            )
 
-        mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
-            self._action_target_ids_t,
-            self._action_target_offsets_t,
-            a_gather,
-            a_valid,
-            bs,
-            max_m,
-            device,
-        )
-        mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
-            self._action_target_entity_indices_t,
-            self._action_target_entity_offsets_t,
-            a_gather,
-            a_valid,
-            bs,
-            max_m,
-            device,
-        )
+            mb_action_ids = (
+                self._action_ids_t[a_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid.unsqueeze(-1), 0)
+                .reshape(bs * max_m, ACTION_ID_COUNT)
+            )
+            mb_action_scalars = (
+                self._action_scalars_t[a_gather]
+                .masked_fill(~a_valid.unsqueeze(-1), 0.0)
+                .reshape(bs * max_m, ACTION_SCALAR_DIM)
+            )
+            mb_primary_ptr = (
+                self._action_target_entity_idx_t[a_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid, -1)
+                .reshape(bs * max_m)
+            )
+            mb_secondary_ptr = (
+                self._action_secondary_entity_idx_t[a_gather]
+                .to(dtype=torch.long)
+                .masked_fill(~a_valid, -1)
+                .reshape(bs * max_m)
+            )
 
-        batch["action_ids"] = mb_action_ids.to(device=device, non_blocking=True)
-        batch["action_scalars"] = mb_action_scalars.to(device=device, non_blocking=True)
-        batch["action_target_entity_idx"] = mb_primary_ptr.to(device=device, non_blocking=True)
-        batch["action_secondary_entity_idx"] = mb_secondary_ptr.to(device=device, non_blocking=True)
-        batch["action_counts"] = a_counts.to(device=device, non_blocking=True)
+            mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
+                self._action_target_ids_t,
+                self._action_target_offsets_t,
+                a_gather,
+                a_valid,
+                bs,
+                max_m,
+                device,
+            )
+            mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
+                self._action_target_entity_indices_t,
+                self._action_target_entity_offsets_t,
+                a_gather,
+                a_valid,
+                bs,
+                max_m,
+                device,
+            )
+
+            batch["action_ids"] = mb_action_ids.to(device=device)
+            batch["action_scalars"] = mb_action_scalars.to(device=device)
+            batch["action_target_entity_idx"] = mb_primary_ptr.to(device=device)
+            batch["action_secondary_entity_idx"] = mb_secondary_ptr.to(device=device)
+            batch["action_counts"] = a_counts.to(device=device)
+
         batch["action_target_offsets"] = mb_target_offsets
         batch["action_target_ids"] = mb_target_ids
         batch["action_target_entity_offsets"] = mb_ent_offsets
@@ -998,6 +1157,20 @@ class EpisodeTracker:
         self.turns_resting[env_idx] = 0
 
 
+@dataclass(frozen=True)
+class RolloutPhaseTimings:
+    """Wall-clock phase breakdown (in seconds) for a fixed-horizon rollout."""
+
+    encode_s: float = 0.0
+    choose_actions_s: float = 0.0
+    step_s: float = 0.0
+    bootstrap_s: float = 0.0
+    reward_loop_s: float = 0.0
+    record_step_s: float = 0.0
+    final_value_s: float = 0.0
+    total_s: float = 0.0
+
+
 @dataclass
 class CollectionResult:
     """Result from collect_fixed_horizon_rollout."""
@@ -1008,6 +1181,7 @@ class CollectionResult:
     panicked_episodes: int
     episode_metas: list[CompletedEpisodeMeta] = field(default_factory=list)
     failed_episode_metas: list[CompletedEpisodeMeta] = field(default_factory=list)
+    phase_timings: RolloutPhaseTimings | None = None
 
 
 def collect_fixed_horizon_rollout(
@@ -1041,12 +1215,22 @@ def collect_fixed_horizon_rollout(
     ep_start_in_rollout = [0] * num_envs
     builder: _RolloutBuilder | None = None
 
+    rollout_t0 = time.perf_counter()
+    encode_s = 0.0
+    choose_actions_s = 0.0
+    step_s = 0.0
+    bootstrap_s = 0.0
+    reward_loop_s = 0.0
+    record_step_s = 0.0
+
     for t in range(rollout_steps):
         if t == 0 and tracker.cached_batch is not None:
             batch_dict = tracker.cached_batch
             tracker.cached_batch = None
         else:
+            t_enc = time.perf_counter()
             batch_dict = vec_env.encode_batch()
+            encode_s += time.perf_counter() - t_enc
 
         if builder is None:
             state_scalar_dim = int(batch_dict["state_scalars"].shape[1])
@@ -1064,13 +1248,19 @@ def collect_fixed_horizon_rollout(
                     f"for the full LegalAction replay sequence."
                 )
 
+        t_act = time.perf_counter()
         actions, log_probs, values = policy.choose_actions_batch(batch_dict)
+        choose_actions_s += time.perf_counter() - t_act
+
+        t_step = time.perf_counter()
         step_result = vec_env.step_batch(actions)
+        step_s += time.perf_counter() - t_step
 
         dones = step_result["dones"]
         panicked = step_result["panicked"]
         truncated_flags = step_result["truncated"]
 
+        t_boot = time.perf_counter()
         bootstrap_batch = step_result["bootstrap_batch"]
         expected_bootstrap = set(
             int(idx) for idx in np.flatnonzero(dones & truncated_flags & ~panicked)
@@ -1090,6 +1280,9 @@ def collect_fixed_horizon_rollout(
                 "truncated episode is missing its post-step bootstrap value for env(s): "
                 f"{sorted(expected_bootstrap)}"
             )
+        bootstrap_s += time.perf_counter() - t_boot
+
+        t_rew = time.perf_counter()
 
         fame_deltas = step_result["fame_deltas"]
         final_fames = step_result["fames"]
@@ -1236,7 +1429,9 @@ def collect_fixed_horizon_rollout(
                 )
             else:
                 step_rewards[i] = reward
+        reward_loop_s += time.perf_counter() - t_rew
 
+        t_rec = time.perf_counter()
         builder.record_step(
             t,
             batch_dict,
@@ -1249,13 +1444,23 @@ def collect_fixed_horizon_rollout(
             panicked=panicked,
             is_turn_boundary=is_turn_boundary,
         )
+        record_step_s += time.perf_counter() - t_rec
 
     assert builder is not None
+    t_enc = time.perf_counter()
     final_batch = vec_env.encode_batch()
+    encode_s += time.perf_counter() - t_enc
+
+    t_fv = time.perf_counter()
     final_values = policy.evaluate_values_batch(final_batch)
+    final_value_s = time.perf_counter() - t_fv
     tracker.cached_batch = final_batch
 
+    t_rec = time.perf_counter()
     rollout_batch = builder.build(final_values)
+    record_step_s += time.perf_counter() - t_rec
+
+    total_s = time.perf_counter() - rollout_t0
     return CollectionResult(
         batch=rollout_batch,
         total_steps=rollout_steps * num_envs,
@@ -1263,6 +1468,16 @@ def collect_fixed_horizon_rollout(
         panicked_episodes=panicked_count,
         episode_metas=completed_metas,
         failed_episode_metas=failed_metas,
+        phase_timings=RolloutPhaseTimings(
+            encode_s=encode_s,
+            choose_actions_s=choose_actions_s,
+            step_s=step_s,
+            bootstrap_s=bootstrap_s,
+            reward_loop_s=reward_loop_s,
+            record_step_s=record_step_s,
+            final_value_s=final_value_s,
+            total_s=total_s,
+        ),
     )
 
 

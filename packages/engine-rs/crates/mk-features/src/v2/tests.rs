@@ -1450,3 +1450,59 @@ fn pooled_healing_and_site_healing_emit_distinct_v1_and_v2_tokens() {
     );
 }
 
+#[test]
+fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tokens() {
+    use std::borrow::Cow;
+
+    use mk_data::enemies::ENEMY_GUARDSMEN;
+    use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+    use mk_engine::setup::create_solo_game_with_scenario;
+    use mk_types::enums::RampagingEnemyType;
+    use mk_types::ids::EnemyTokenId;
+    use mk_types::state::{HexEnemy, RuinsToken};
+
+    use super::state_encoder::redact_hidden_info_for_viewer;
+
+    let mut state = create_solo_game_with_scenario(
+        7,
+        Hero::Arythea,
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    place_initial_tiles(&mut state);
+
+    // Ensure at least one non-rampaging hex has both an unrevealed enemy and unrevealed ruins token.
+    let target_key = state
+        .map
+        .hexes
+        .iter()
+        .find(|(_, h)| h.rampaging_enemies.is_empty())
+        .map(|(k, _)| k.clone())
+        .expect("map must contain a non-rampaging hex");
+    {
+        let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.enemies.push(HexEnemy {
+            token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 0)),
+            color: EnemyColor::Gray,
+            is_revealed: false,
+        });
+        hex.ruins_token = Some(RuinsToken {
+            token_id: sample_altar_ruins_id(),
+            is_revealed: false,
+        });
+    }
+
+    assert!(
+        matches!(redact_hidden_info_for_viewer(&state, 0), Cow::Borrowed(_)),
+        "unrevealed non-rampaging enemies and ruins tokens must not trigger full GameState::clone()"
+    );
+
+    // Adding an unrevealed enemy to a rampaging hex MUST trigger redaction (Cow::Owned).
+    let hex = state.map.hexes.get_mut(&target_key).unwrap();
+    hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);
+    assert!(
+        matches!(redact_hidden_info_for_viewer(&state, 0), Cow::Owned(_)),
+        "unrevealed rampaging enemies must still trigger redaction clone"
+    );
+}
+

@@ -14,6 +14,7 @@ from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 from mage_knight_sdk.sim.hero_selection import ALL_HEROES, resolve_hero
@@ -209,6 +210,28 @@ class _TBWriter:
         self._writer.add_scalar("wounds/turns_resting_per_episode", turns_resting, episode)
         self._writer.add_scalar("wounds/per_combat", wounds_per_combat, episode)
 
+    def log_perf_metrics(
+        self,
+        episode: int,
+        *,
+        total_steps: int,
+        rollout_s: float,
+        ppo_s: float,
+        timings: Any | None = None,
+    ) -> None:
+        if self._writer is None:
+            return
+        iter_s = rollout_s + ppo_s
+        if iter_s > 0.0:
+            self._writer.add_scalar("perf/steps_per_sec", total_steps / iter_s, episode)
+        self._writer.add_scalar("perf/rollout_ms", rollout_s * 1000.0, episode)
+        self._writer.add_scalar("perf/ppo_ms", ppo_s * 1000.0, episode)
+        if timings is not None:
+            self._writer.add_scalar("perf/encode_ms", timings.encode_s * 1000.0, episode)
+            self._writer.add_scalar("perf/choose_actions_ms", timings.choose_actions_s * 1000.0, episode)
+            self._writer.add_scalar("perf/step_ms", timings.step_s * 1000.0, episode)
+            self._writer.add_scalar("perf/record_step_ms", timings.record_step_s * 1000.0, episode)
+
     def close(self) -> None:
         if self._writer is not None:
             self._writer.close()
@@ -298,6 +321,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Early termination
     parser.add_argument("--early-term-fame-step", type=int, default=60, help="Fallback zero-fame cutoff for curriculum phases without their own setting (0 to disable)")
+    parser.add_argument("--profile-phases", action="store_true", help="Print per-rollout phase timing breakdown (encode, choose_actions, step, PPO) to stdout")
     return parser
 
 
@@ -1513,6 +1537,7 @@ def _train_curriculum(
 
         while phase_episodes_done < phase.episodes:
             prev_global_ep = global_ep
+            rollout_t0 = time.perf_counter()
             result = collect_fixed_horizon_rollout(
                 vec_env,
                 policy,
@@ -1521,6 +1546,7 @@ def _train_curriculum(
                 tracker=tracker,
                 gamma_intra=policy.config.gamma_intra,
             )
+            rollout_s = time.perf_counter() - rollout_t0
 
             for failed_meta in result.failed_episode_metas:
                 global_ep += 1
@@ -1586,6 +1612,7 @@ def _train_curriculum(
                         schedule=str(getattr(args, "lr_schedule", "linear")),
                     )
 
+                ppo_t0 = time.perf_counter()
                 opt_stats = policy.optimize_ppo_batch(
                     rollout_batch,
                     advantages=advantages,
@@ -1597,8 +1624,10 @@ def _train_curriculum(
                     target_kl=getattr(args, "target_kl", None),
                     entropy_floor=getattr(args, "entropy_floor", 0.0),
                 )
+                ppo_s = time.perf_counter() - ppo_t0
                 has_unsaved_updates = True
             else:
+                ppo_s = 0.0
                 opt_stats = OptimizationStats(
                     loss=0.0, total_reward=0.0, mean_reward=0.0,
                     entropy=0.0, action_count=0,
@@ -1688,6 +1717,35 @@ def _train_curriculum(
                     returns[valid_mask].tolist(),
                     rollout_batch.values[valid_mask].tolist(),
                 )
+            if tb is not None and global_ep > prev_global_ep:
+                tb.log_perf_metrics(
+                    global_ep,
+                    total_steps=result.total_steps,
+                    rollout_s=rollout_s,
+                    ppo_s=ppo_s,
+                    timings=result.phase_timings,
+                )
+            if getattr(args, "profile_phases", False):
+                iter_s = rollout_s + ppo_s
+                sps = (result.total_steps / iter_s) if iter_s > 0.0 else 0.0
+                pt = result.phase_timings
+                if pt is not None:
+                    print(
+                        f"[perf ep={global_ep}] {sps:.0f} steps/s | "
+                        f"total={iter_s * 1000:.0f}ms rollout={rollout_s * 1000:.0f}ms "
+                        f"(enc={pt.encode_s * 1000:.0f}ms act={pt.choose_actions_s * 1000:.0f}ms "
+                        f"step={pt.step_s * 1000:.0f}ms rew={pt.reward_loop_s * 1000:.0f}ms "
+                        f"rec={pt.record_step_s * 1000:.0f}ms) ppo={ppo_s * 1000:.0f}ms "
+                        f"(epochs={opt_stats.epochs_used})",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[perf ep={global_ep}] {sps:.0f} steps/s | "
+                        f"total={iter_s * 1000:.0f}ms rollout={rollout_s * 1000:.0f}ms "
+                        f"ppo={ppo_s * 1000:.0f}ms (epochs={opt_stats.epochs_used})",
+                        flush=True,
+                    )
 
             # Checkpoint at interval
             if (

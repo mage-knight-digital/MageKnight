@@ -1523,7 +1523,7 @@ fn is_combat_terminal(state: &GameState, num_actions: usize) -> bool {
 
 fn step(state: &GameState, action: &LegalAction) -> Option<(GameState, LegalActionSet)> {
     let mut child = state.clone();
-    let mut undo = UndoStack::new();
+    let mut undo = UndoStack::new_checkpoint_tracker();
     let epoch = child.action_epoch;
     match apply_legal_action(&mut child, &mut undo, 0, action, epoch) {
         Ok(ApplyResult { .. }) => {
@@ -1539,7 +1539,7 @@ fn step_checked(
     action: &LegalAction,
 ) -> Result<(GameState, LegalActionSet), GreedyCombatError> {
     let mut child = state.clone();
-    let mut undo = UndoStack::new();
+    let mut undo = UndoStack::new_checkpoint_tracker();
     let epoch = child.action_epoch;
     apply_legal_action(&mut child, &mut undo, 0, action, epoch).map_err(|error| {
         GreedyCombatError::ActionFailed {

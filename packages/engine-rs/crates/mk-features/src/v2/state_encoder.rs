@@ -108,9 +108,14 @@ pub(crate) fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize
         .combat
         .as_deref()
         .is_some_and(|c| c.enemies.iter().any(|e| e.is_summoner_hidden));
+    // Only `find_provoked_rampaging_enemies` (invoked via `evaluate_move_step` and
+    // Move action encoding) reads `hex.enemies[*].token_id` without checking
+    // `is_revealed`, and only on hexes with active `rampaging_enemies`. All direct
+    // state/action encoder reads of hex enemies and ruins tokens already gate on
+    // `is_revealed`, so non-rampaging unrevealed tokens (Keeps, Towers, Ruins, etc.)
+    // do not require cloning the entire `GameState`.
     let needs_hex_token_redaction = state.map.hexes.values().any(|h| {
-        h.enemies.iter().any(|e| !e.is_revealed)
-            || h.ruins_token.as_ref().is_some_and(|rt| !rt.is_revealed)
+        !h.rampaging_enemies.is_empty() && h.enemies.iter().any(|e| !e.is_revealed)
     });
 
     if !needs_ic_redaction && !needs_summoner_redaction && !needs_hex_token_redaction {

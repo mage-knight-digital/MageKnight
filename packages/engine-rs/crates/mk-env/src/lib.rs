@@ -30,6 +30,7 @@ use mk_engine::legal_actions::enumerate_legal_actions_with_undo;
 use mk_engine::scoring::{
     calculate_final_scores, calculate_solo_live_score, conquered_city_count,
     count_player_cards_and_wounds, count_player_deed_card_types, count_player_wounds,
+    SoloLiveScore,
 };
 use mk_engine::undo::UndoStack;
 use mk_features::{EncodedStep, EncodedStepV2};
@@ -354,6 +355,8 @@ struct SingleEnv {
     early_term_fame_step: u64,
     /// History of actual LegalActions applied (for crash reproduction).
     action_history: Vec<LegalAction>,
+    /// Cached post-step live score so `step_batch` computes `calculate_solo_live_score` once per step.
+    last_live_score: SoloLiveScore,
 }
 
 impl SingleEnv {
@@ -375,6 +378,7 @@ impl SingleEnv {
             visited_hexes.insert((pos.q, pos.r));
             turn_hexes.insert((pos.q, pos.r));
         }
+        let last_live_score = calculate_solo_live_score(&result.state);
         Ok(Self {
             state: result.state,
             undo_stack: result.undo_stack,
@@ -393,6 +397,7 @@ impl SingleEnv {
             commerce_oracle: config.commerce_oracle,
             early_term_fame_step: config.early_term_fame_step,
             action_history: Vec::new(),
+            last_live_score,
         })
     }
 
@@ -420,6 +425,7 @@ impl SingleEnv {
             self.turn_hexes.insert((pos.q, pos.r));
         }
         self.action_history.clear();
+        self.last_live_score = calculate_solo_live_score(&self.state);
     }
 
     fn fame(&self) -> i32 {
@@ -864,8 +870,8 @@ fn step_search_state(
     let epoch = parent.action_set.epoch;
 
     let result = catch_unwind(AssertUnwindSafe(|| {
-        // Match combat_search.rs branching: clone state, then use a clean undo history.
-        let mut undo_stack = UndoStack::new();
+        // Match combat_search.rs branching: clone state once, then track checkpoints without redundant snapshots.
+        let mut undo_stack = UndoStack::new_checkpoint_tracker();
         apply_legal_action(&mut child_state, &mut undo_stack, 0, &action, epoch)
             .map_err(|error| SearchStateError::ApplyFailed {
                 handle, message: format!("{error:?}"),
@@ -1349,7 +1355,12 @@ impl VecEnv {
                     let turn_before = env.state.turn_number;
                     let round_before = env.state.round;
                     let ended_before = env.state.game_ended;
-                    let live_before = calculate_solo_live_score(&env.state);
+                    let live_before = env.last_live_score;
+                    debug_assert_eq!(
+                        live_before,
+                        calculate_solo_live_score(&env.state),
+                        "SingleEnv.last_live_score drifted from env.state (refresh after direct state mutation in tests)"
+                    );
                     let (game_ended, did_panic, clamped_idx) = env.step(action as usize);
                     // WHY: Derive turn boundaries from post-step state deltas rather than matching
                     // `LegalAction::EndTurn` pre-step, because turns also conclude via ForfeitTurn,
@@ -1363,6 +1374,7 @@ impl VecEnv {
                         (0, 0, 0)
                     } else {
                         let live_after = calculate_solo_live_score(&env.state);
+                        env.last_live_score = live_after;
                         (
                             live_after.achievement_points_no_wounds
                                 - live_before.achievement_points_no_wounds,
@@ -2630,6 +2642,7 @@ mod tests {
 
         // Grant enough fame to cross into level 2 so EndTurn pauses on AwaitingLevelUpRewards.
         env.envs[0].state.players[0].fame = 3;
+        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
         let end_idx = env.envs[0]
             .action_set
             .actions
@@ -2766,6 +2779,7 @@ mod tests {
                 0,
                 &env.envs[0].undo_stack,
             ));
+            env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
             let move_idx = env.envs[0]
                 .action_set
                 .actions
@@ -2843,6 +2857,7 @@ mod tests {
         env.envs[0].state.players[0].hand.push(mk_types::ids::CardId::from(CARD_FIREBALL));
         env.envs[0].state.players[0].deck.push(mk_types::ids::CardId::from(CARD_INTIMIDATE));
         env.envs[0].state.players[0].discard.push(mk_types::ids::CardId::from(CARD_HORN_OF_WRATH));
+        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
 
         let step1 = env.step_batch(&[0]);
         assert!(!step1.dones[0]);
@@ -3155,6 +3170,7 @@ mod tests {
             .players[0]
             .hand
             .push(mk_types::ids::CardId::from(CARD_WOUND));
+        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
         let expected_total = initial_total + 1;
         let expected_wounds = 1;
 
