@@ -693,21 +693,24 @@ pub(crate) fn is_die_usable_for_any_color(
 /// deterministic priority order rather than adding a payment choice to
 /// `LegalAction::ActivateUnit` / `BuySpell` or introducing a nested pending choice:
 ///
-/// 1. Matching-color endless mana (from a powered Ring artifact; consumes nothing)
-/// 2. Matching-color token (restricted `cannot_power_spells` tokens first)
-/// 3. Gold wild token (basic colors only, when Gold is allowed; restricted first)
-/// 4. Matching-color shared Source die (in the common Source pool)
-/// 5. Matching-color reserved Mana Steal die
-/// 6. Gold wild shared Source die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
-/// 7. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
-/// 8. Black wild shared Source die (basic colors only, when `BlackAsAnyColor` is active)
-/// 9. Black wild reserved Mana Steal die (basic colors only, when `BlackAsAnyColor` is active)
-/// 10. Matching-color crystal (permanent inventory preserved last)
+/// 1. Immediate-spend matching-color token (restricted `cannot_power_spells` tokens first)
+/// 2. Immediate-spend Gold wild token (basic colors only, when Gold is allowed; restricted first)
+/// 3. Matching-color endless mana (from a powered Ring artifact; consumes nothing)
+/// 4. Matching-color non-immediate token (restricted `cannot_power_spells` tokens first)
+/// 5. Gold wild non-immediate token (basic colors only, when Gold is allowed; restricted first)
+/// 6. Matching-color shared Source die (in the common Source pool)
+/// 7. Matching-color reserved Mana Steal die
+/// 8. Gold wild shared Source die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
+/// 9. Gold wild reserved Mana Steal die (basic colors only, when Gold is allowed or `GoldAsAnyColor`)
+/// 10. Black wild shared Source die (basic colors only, when `BlackAsAnyColor` is active)
+/// 11. Black wild reserved Mana Steal die (basic colors only, when `BlackAsAnyColor` is active)
+/// 12. Matching-color crystal (permanent inventory preserved last)
 ///
 /// Keeping payment automatic avoids changing `LegalAction` / WebSocket schemas,
 /// preserves RL action encoding and trained checkpoints, and avoids multiplying
-/// the combat-search branching factor while still preferring ephemeral turn
-/// resources (endless mana, tokens, then free Source dice) over permanent crystals.
+/// the combat-search branching factor while still clearing immediate-spend locks
+/// and preferring ephemeral turn resources (endless mana, tokens, then free
+/// Source dice) over permanent crystals.
 ///
 /// For multi-mana costs (Altem Mages Blue+Red, Altars), [`plan_mana_payment`]
 /// performs an exact search over these priority categories so a greedy pick on
@@ -898,6 +901,8 @@ impl PaymentSearchState {
 /// One step of the automatic payment priority (see [`ManaPaymentSource`]).
 #[derive(Clone, Copy)]
 enum PaymentCategory {
+    ImmediateMatchingToken,
+    ImmediateGoldToken,
     Endless,
     MatchingToken,
     GoldToken,
@@ -911,7 +916,9 @@ enum PaymentCategory {
 }
 
 /// The single source of truth for automatic mana payment priority.
-const PAYMENT_PRIORITY: [PaymentCategory; 10] = [
+const PAYMENT_PRIORITY: [PaymentCategory; 12] = [
+    PaymentCategory::ImmediateMatchingToken,
+    PaymentCategory::ImmediateGoldToken,
     PaymentCategory::Endless,
     PaymentCategory::MatchingToken,
     PaymentCategory::GoldToken,
@@ -974,9 +981,11 @@ fn payment_candidates<'a, 's>(
         allow_wild && needed.is_basic() && is_black_die_wild(state, player_idx);
     let shared_budget = search.shared_dice_budget;
 
-    let token = move |color: ManaColor| {
-        find_unused_token(&player.pure_mana, color, &search.used_token_indices)
-            .map(|index| (BorrowedManaPayment::Token { index, color }, false))
+    let token = move |color: ManaColor, immediate: bool| {
+        find_preferred_token_index(&player.pure_mana, color, |idx, t| {
+            t.is_immediate_spend() == immediate && !search.used_token_indices.contains(&idx)
+        })
+        .map(|index| (BorrowedManaPayment::Token { index, color }, false))
     };
     let die = move |color: ManaColor, shared: bool| {
         if shared && !shared_budget.can_spend(color) {
@@ -1003,11 +1012,15 @@ fn payment_candidates<'a, 's>(
     PAYMENT_PRIORITY
         .into_iter()
         .filter_map(move |category| match category {
+            PaymentCategory::ImmediateMatchingToken => token(needed, true),
+            PaymentCategory::ImmediateGoldToken => allow_gold_token_wild
+                .then(|| token(ManaColor::Gold, true))
+                .flatten(),
             PaymentCategory::Endless => has_endless_mana(state, player_idx, needed)
                 .then_some((BorrowedManaPayment::Endless(needed), false)),
-            PaymentCategory::MatchingToken => token(needed),
+            PaymentCategory::MatchingToken => token(needed, false),
             PaymentCategory::GoldToken => allow_gold_token_wild
-                .then(|| token(ManaColor::Gold))
+                .then(|| token(ManaColor::Gold, false))
                 .flatten(),
             PaymentCategory::MatchingSharedDie => die(needed, true),
             PaymentCategory::MatchingStolenDie => die(needed, false),
@@ -1738,24 +1751,32 @@ pub(crate) fn validate_mana_sources_for_costs(
 
         match source.source_type {
             ManaSourceType::Token => {
-                if has_endless_mana(state, player_idx, source.color) {
-                    if source.color == ManaColor::Gold {
-                        gold_tokens_used += 1;
+                let payment = if let Some(index) = find_preferred_token_index(
+                    &player.pure_mana,
+                    source.color,
+                    |idx, t| t.is_immediate_spend() && !used_token_indices.contains(&idx),
+                ) {
+                    used_token_indices.push(index);
+                    ManaPaymentSource::Token {
+                        index,
+                        color: source.color,
                     }
-                    plan.push(ManaPaymentSource::Endless(source.color));
+                } else if has_endless_mana(state, player_idx, source.color) {
+                    ManaPaymentSource::Endless(source.color)
                 } else {
                     let index =
                         find_unused_token(&player.pure_mana, source.color, &used_token_indices)
                             .ok_or_else(|| format!("missing {:?} mana token", source.color))?;
                     used_token_indices.push(index);
-                    if source.color == ManaColor::Gold {
-                        gold_tokens_used += 1;
-                    }
-                    plan.push(ManaPaymentSource::Token {
+                    ManaPaymentSource::Token {
                         index,
                         color: source.color,
-                    });
+                    }
+                };
+                if source.color == ManaColor::Gold {
+                    gold_tokens_used += 1;
                 }
+                plan.push(payment);
             }
             ManaSourceType::Crystal => {
                 let basic = to_basic_mana_color(source.color)
@@ -2484,5 +2505,253 @@ mod tests {
             &[die_info(DIE_GOLD_1, ManaColor::Gold)],
         )
         .is_ok());
+    }
+
+    #[test]
+    fn immediate_matching_and_gold_tokens_precede_endless_without_duplicate_candidates() {
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.time_of_day = TimeOfDay::Day;
+        state.source.dice.clear();
+        state.players[0].crystals = Crystals::default();
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("mod_endless_green"),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_ARYTHEA_INVOCATION),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: ModifierEffect::EndlessMana {
+                colors: vec![ManaColor::Green, ManaColor::Black],
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: true,
+            },
+            ManaToken {
+                color: ManaColor::Gold,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Immediate,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Gold,
+                source: ManaTokenSource::Immediate,
+                cannot_power_spells: false,
+            },
+        ];
+
+        let opts = mana_payment_options(&state, 0, ManaColor::Green);
+        assert_eq!(
+            opts,
+            vec![
+                ManaPaymentSource::Token {
+                    index: 3,
+                    color: ManaColor::Green,
+                },
+                ManaPaymentSource::Token {
+                    index: 4,
+                    color: ManaColor::Gold,
+                },
+                ManaPaymentSource::Endless(ManaColor::Green),
+                ManaPaymentSource::Token {
+                    index: 1,
+                    color: ManaColor::Green,
+                },
+                ManaPaymentSource::Token {
+                    index: 2,
+                    color: ManaColor::Gold,
+                },
+            ],
+            "Immediate tokens must precede Endless, fallback tokens must follow Endless, and no token index may repeat"
+        );
+        assert_eq!(
+            select_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Token {
+                index: 3,
+                color: ManaColor::Green,
+            })
+        );
+        assert_eq!(
+            select_direct_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Token {
+                index: 3,
+                color: ManaColor::Green,
+            })
+        );
+
+        // Removing Immediate Green leaves Immediate Gold ahead of Endless for wild payment,
+        // while direct payment skips wild Gold and picks Endless.
+        state.players[0].pure_mana.remove(3);
+        assert_eq!(
+            select_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Token {
+                index: 3,
+                color: ManaColor::Gold,
+            })
+        );
+        assert_eq!(
+            select_direct_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Endless(ManaColor::Green))
+        );
+
+        // At Night without AllowGoldAtNight, Immediate Gold is unusable and Endless wins.
+        state.time_of_day = TimeOfDay::Night;
+        assert_eq!(
+            select_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Endless(ManaColor::Green))
+        );
+
+        // Back to Day with no Immediate tokens at all: Endless stays ahead of normal and restricted tokens.
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].pure_mana.remove(3);
+        assert_eq!(
+            select_mana_payment(&state, 0, ManaColor::Green),
+            Some(ManaPaymentSource::Endless(ManaColor::Green))
+        );
+        assert_eq!(
+            mana_payment_options(&state, 0, ManaColor::Green),
+            vec![
+                ManaPaymentSource::Endless(ManaColor::Green),
+                ManaPaymentSource::Token {
+                    index: 1,
+                    color: ManaColor::Green,
+                },
+                ManaPaymentSource::Token {
+                    index: 2,
+                    color: ManaColor::Gold,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_mana_sources_consumes_immediate_before_endless_and_tracks_gold_used() {
+        const DIE_RED: &str = "die_red_source";
+        const DIE_GOLD: &str = "die_gold_source";
+
+        let mut state = create_solo_game(42, Hero::Arythea);
+        state.time_of_day = TimeOfDay::Day;
+        state.players[0].crystals = Crystals::default();
+        let player_id = state.players[0].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("mod_endless_green_gold"),
+            source: ModifierSource::Skill {
+                skill_id: mk_types::ids::SkillId::from(mk_data::skills::SKILL_ARYTHEA_INVOCATION),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Turn,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: ModifierEffect::EndlessMana {
+                colors: vec![ManaColor::Green, ManaColor::Gold],
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+        state.players[0].pure_mana = vec![
+            ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Green,
+                source: ManaTokenSource::Immediate,
+                cannot_power_spells: false,
+            },
+            ManaToken {
+                color: ManaColor::Gold,
+                source: ManaTokenSource::Immediate,
+                cannot_power_spells: false,
+            },
+        ];
+
+        // Duplicate-color [Green, Green] consumes the single Immediate Green first, then falls back to Endless.
+        let green_token = ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Green,
+            die_id: None,
+        };
+        let plan = validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Green, ManaColor::Green],
+            &[green_token.clone(), green_token],
+        )
+        .expect("duplicate-color payment should succeed");
+        assert_eq!(
+            plan,
+            vec![
+                ManaPaymentSource::Token {
+                    index: 1,
+                    color: ManaColor::Green,
+                },
+                ManaPaymentSource::Endless(ManaColor::Green),
+            ]
+        );
+
+        // Friendly Mana: blocked Red shortfall of 1 must be offset by gold_tokens_used incremented
+        // when Immediate Gold is chosen ahead of Endless Gold.
+        state.scenario_config.friendly_mana = true;
+        state.source.dice = vec![
+            SourceDie {
+                id: SourceDieId::from(DIE_RED),
+                color: ManaColor::Red,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+            SourceDie {
+                id: SourceDieId::from(DIE_GOLD),
+                color: ManaColor::Gold,
+                is_depleted: false,
+                taken_by_player_id: None,
+            },
+        ];
+        let plan = validate_mana_sources_for_costs(
+            &state,
+            0,
+            &[ManaColor::Red, ManaColor::Blue],
+            &[
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Token,
+                    color: ManaColor::Gold,
+                    die_id: None,
+                },
+                ManaSourceInfo {
+                    source_type: ManaSourceType::Die,
+                    color: ManaColor::Gold,
+                    die_id: Some(DIE_GOLD.into()),
+                },
+            ],
+        )
+        .expect("Immediate Gold token must satisfy gold_tokens_used accounting for Friendly Mana");
+        assert_eq!(
+            plan,
+            vec![
+                ManaPaymentSource::Token {
+                    index: 2,
+                    color: ManaColor::Gold,
+                },
+                ManaPaymentSource::Die {
+                    die_id: SourceDieId::from(DIE_GOLD),
+                    color: ManaColor::Gold,
+                },
+            ]
+        );
     }
 }
