@@ -125,12 +125,19 @@ pub(crate) fn play_card_with_undo(
     };
     let effect = card_payment::card_mode_effect(&card_def, mode).clone();
 
+    let is_mysterious_box = matches!(effect, CardEffect::MysteriousBox);
+
     let player = &mut state.players[player_idx];
     player.flags.remove(PlayerFlags::CARD_BOOST_COMBO_ACTIVE);
     player.hand.remove(hand_index);
     player.play_area.push(card_id.clone());
-    player.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-    player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
+    // WHY: Defer card-play accounting for Mysterious Box until `ChoiceResolution::MysteriousBoxUse`
+    // so `apply_mysterious_box` snapshots the true pre-play flag and returning the Box unused
+    // does not satisfy Rulebook §5a / UE FAQ S4's one-card minimum turn requirement.
+    if !is_mysterious_box {
+        player.flags.insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
+    }
 
     let target_color = match (mode, card_def.powered_by) {
         (EffectMode::Powered, PoweredBy::AnyBasic | PoweredBy::Either(..)) => override_mana_color,

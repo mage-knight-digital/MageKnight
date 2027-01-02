@@ -826,8 +826,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 box_state.used_as = used_as;
             }
 
-            if is_skip {
-                // Don't use: Noop chosen, no fame. Fall through to normal queue drain.
+            if !is_skip {
+                // Rulebook §5a / UE FAQ S4: Mysterious Box only satisfies the one-card
+                // minimum turn requirement when actually used (Basic/Powered), not when
+                // returned unused (`card_play.rs` defers this accounting until here).
+                let player = &mut state.players[player_idx];
+                player
+                    .flags
+                    .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
             }
             // For basic/powered, fall through to normal queue drain which handles
             // the Compound { [effect, GainFame(1)] }.
