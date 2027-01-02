@@ -609,6 +609,45 @@ pub(super) fn resolve_cure(
     heal_result
 }
 
+/// Whether `enemy` is already recorded as blocked or has every attack blocked/reduced
+/// to 0 during `CombatPhase::Block` before `record_zeroed_attacks_as_blocked` runs at
+/// `EndCombatPhase` (Block -> AssignDamage).
+fn is_enemy_blocked_for_disease(
+    combat: &CombatState,
+    enemy: &CombatEnemy,
+    player_id: &mk_types::ids::PlayerId,
+    modifiers: &[ActiveModifier],
+) -> bool {
+    if enemy.is_blocked {
+        return true;
+    }
+    if combat.phase != CombatPhase::Block
+        || !crate::combat_resolution::can_attack_player(combat, enemy, player_id, modifiers)
+    {
+        return false;
+    }
+    let Some(def) = crate::combat_resolution::enemy_definition(enemy) else {
+        return false;
+    };
+    let num_attacks = mk_data::enemies::attack_count(def);
+    if enemy.attacks_blocked.is_empty() || enemy.attacks_blocked.len() != num_attacks {
+        return false;
+    }
+    (0..num_attacks).all(|attack_index| {
+        enemy.attacks_blocked[attack_index]
+            || (!crate::combat_resolution::attack_is_prevented(enemy, attack_index)
+                && crate::combat_resolution::effective_enemy_attack(
+                    combat,
+                    enemy,
+                    def,
+                    attack_index,
+                    modifiers,
+                    player_id,
+                )
+                .reduced_to_zero)
+    })
+}
+
 /// Disease: for each fully-blocked enemy (or blocked opponent unit in PvP), set armor to 1 for rest of combat.
 pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> ResolveResult {
     use mk_types::modifier::{
@@ -628,7 +667,8 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
             Some(c) => c,
             None => return ResolveResult::Skipped,
         };
-        // Find all non-Volkare enemies assigned to player where ALL attacks are blocked
+        // Find all non-Volkare, non-Arcane-Immune enemies assigned to player
+        // where ALL attacks are blocked (or reduced to 0 during Block phase).
         combat
             .enemies
             .iter()
@@ -636,8 +676,19 @@ pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> Resol
                 !e.is_defeated
                     && !e.is_summoner_hidden
                     && !e.is_volkare()
-                    && e.is_blocked
+                    && !crate::combat_resolution::enemy_definition(e).is_some_and(|def| {
+                        crate::combat_resolution::has_ability(
+                            def,
+                            EnemyAbilityType::ArcaneImmunity,
+                        )
+                    })
                     && crate::combat_resolution::player_faces_enemy(combat, player_id.as_str(), e)
+                    && is_enemy_blocked_for_disease(
+                        combat,
+                        e,
+                        &player_id,
+                        &state.active_modifiers,
+                    )
             })
             .map(|e| e.instance_id.as_str().to_string())
             .collect()
