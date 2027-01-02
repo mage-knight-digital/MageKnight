@@ -292,7 +292,17 @@ impl CombatPlayabilityContext {
         }
     }
 
-    fn is_card_effect_dominated(&self, effect: &CardEffect, categories: &[CardCategory]) -> bool {
+    pub(crate) fn for_card(mut self, card_def: &CardDefinition, card_id: &CardId) -> Self {
+        self.allow_single_card_ranged =
+            self.has_single_card_ranged && is_ghostly_elixir_card(card_def, card_id);
+        self
+    }
+
+    pub(crate) fn is_card_effect_dominated(
+        &self,
+        effect: &CardEffect,
+        categories: &[CardCategory],
+    ) -> bool {
         // Healing and non-combat artifact effects cannot be played face-up in any combat phase,
         // except Choice cards carrying CardCategory::Combat (e.g. One With The Land), whose
         // GainHealing option is filtered out during choice resolution.
@@ -347,11 +357,7 @@ impl CardEnumerationMode {
     fn for_card(self, card_def: &CardDefinition, card_id: &CardId) -> Self {
         match self {
             Self::Normal(ctx) => Self::Normal(ctx),
-            Self::Combat(mut ctx) => {
-                ctx.allow_single_card_ranged =
-                    ctx.has_single_card_ranged && is_ghostly_elixir_card(card_def, card_id);
-                Self::Combat(ctx)
-            }
+            Self::Combat(ctx) => Self::Combat(ctx.for_card(card_def, card_id)),
         }
     }
 
@@ -770,7 +776,7 @@ fn has_playable_card_boost_target(
         })
 }
 
-pub(super) fn discard_costs_payable_with_hand(
+pub(crate) fn discard_costs_payable_with_hand(
     effect: &CardEffect,
     remaining_hand: &[CardId],
 ) -> bool {
