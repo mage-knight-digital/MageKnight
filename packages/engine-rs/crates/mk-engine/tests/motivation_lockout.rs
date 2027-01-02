@@ -9,7 +9,9 @@ use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action};
 use mk_engine::legal_actions::{enumerate_legal_actions_with_undo, interactive_player_id};
 use mk_engine::setup::create_multiplayer_game;
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{Hero, PvpCombatPhase, PvpDefenderAttendance, RoundPhase, SidewaysAs, TimeOfDay};
+use mk_types::enums::{
+    Hero, PvpCombatPhase, PvpDefenderAttendance, RoundPhase, SidewaysAs, TimeOfDay,
+};
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CardId, SkillId, TacticId};
 use mk_types::legal_action::LegalAction;

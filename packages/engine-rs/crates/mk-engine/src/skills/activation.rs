@@ -181,7 +181,7 @@ fn is_custom_skill_precondition_met(
 }
 
 /// Whether `player` is currently locked out of activating or borrowing another
-/// Motivation skill until the end of their current/next turn.
+/// Motivation skill (FAQ S5 per-player lockout; cleared by turn reset or round end).
 pub(crate) fn has_motivation_lockout(player: &PlayerState) -> bool {
     player
         .skill_cooldowns
@@ -216,8 +216,8 @@ pub(crate) fn is_skill_usable_in_context(
         return false;
     }
 
-    // Motivation per-player lockout ("cannot use another Motivation skill until
-    // the end of your next turn" — scoped strictly to this player, never other players).
+    // Motivation per-player lockout (FAQ S5): prevents this player from chaining
+    // another Motivation skill before their turn resets, without blocking other players.
     if def.is_motivation && has_motivation_lockout(player) {
         return false;
     }
@@ -521,9 +521,8 @@ pub(crate) fn apply_use_skill(
         _ => {}
     }
 
-    // Motivation per-player lockout: block activating or borrowing another Motivation
-    // skill for this player until the end of their turn (or next turn if used out of
-    // turn, e.g. during PvP DefenderAttendance).
+    // Motivation per-player lockout (FAQ S5): prevent this player from activating or
+    // borrowing another Motivation skill until their turn resets (or Round end).
     if def.is_motivation {
         state.players[player_idx]
             .skill_cooldowns
