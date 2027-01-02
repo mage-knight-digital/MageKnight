@@ -157,6 +157,18 @@ fn assert_song_of_wind_powered_terrain_mods(state: &GameState, expect_lake: bool
     );
 }
 
+fn assert_song_of_wind_lake_pending(state: &GameState) {
+    assert!(
+        matches!(
+            state.players[0].pending.active,
+            Some(ActivePending::Choice(ref pc))
+                if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
+        ),
+        "expected SongOfWindLake pending, got {:?}",
+        state.players[0].pending.active
+    );
+}
+
 #[test]
 fn concentration_boosts_song_of_wind_powered_move_by_2() {
     let (mut state, mut undo) = setup_solo_turn(310, Hero::Arythea);
@@ -298,18 +310,7 @@ fn boosted_song_of_wind_lake_choice_accept_decline_and_undo() {
         });
         checked(&mut state, &mut undo, &play_conc);
 
-        assert!(
-            matches!(
-                state.players[0].pending.active,
-                Some(ActivePending::Choice(ref pc))
-                    if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-            ),
-            "expected SongOfWindLake pending, got {:?}, move_points={}, center={:?}, pure_mana={:?}",
-            state.players[0].pending.active,
-            state.players[0].move_points,
-            state.interactive_skill_center,
-            state.players[0].pure_mana
-        );
+        assert_song_of_wind_lake_pending(&state);
         assert_eq!(state.players[0].move_points, 4);
         assert_song_of_wind_powered_terrain_mods(&state, false);
 
@@ -339,18 +340,7 @@ fn boosted_song_of_wind_lake_choice_accept_decline_and_undo() {
         });
         checked(&mut state, &mut undo, &play_wf);
 
-        assert!(
-            matches!(
-                state.players[0].pending.active,
-                Some(ActivePending::Choice(ref pc))
-                    if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-            ),
-            "expected SongOfWindLake pending, got {:?}, move_points={}, center={:?}, pure_mana={:?}",
-            state.players[0].pending.active,
-            state.players[0].move_points,
-            state.interactive_skill_center,
-            state.players[0].pure_mana
-        );
+        assert_song_of_wind_lake_pending(&state);
         assert_eq!(state.players[0].move_points, 5);
 
         checked(&mut state, &mut undo, &A::ResolveChoice { choice_index: 1 });
@@ -360,18 +350,7 @@ fn boosted_song_of_wind_lake_choice_accept_decline_and_undo() {
         assert_song_of_wind_powered_terrain_mods(&state, true);
 
         checked(&mut state, &mut undo, &A::Undo);
-        assert!(
-            matches!(
-                state.players[0].pending.active,
-                Some(ActivePending::Choice(ref pc))
-                    if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-            ),
-            "expected SongOfWindLake pending, got {:?}, move_points={}, center={:?}, pure_mana={:?}",
-            state.players[0].pending.active,
-            state.players[0].move_points,
-            state.interactive_skill_center,
-            state.players[0].pure_mana
-        );
+        assert_song_of_wind_lake_pending(&state);
         assert_eq!(state.players[0].move_points, 5);
         assert_eq!(state.players[0].pure_mana.len(), 1);
         assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Blue);
@@ -407,18 +386,7 @@ fn boosted_song_of_wind_stacks_with_tirelessness_once_and_with_mana_overload() {
         });
         checked(&mut state, &mut undo, &play_conc);
         assert_eq!(state.players[0].move_points, 9);
-        assert!(
-            matches!(
-                state.players[0].pending.active,
-                Some(ActivePending::Choice(ref pc))
-                    if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-            ),
-            "expected SongOfWindLake pending, got {:?}, move_points={}, center={:?}, pure_mana={:?}",
-            state.players[0].pending.active,
-            state.players[0].move_points,
-            state.interactive_skill_center,
-            state.players[0].pure_mana
-        );
+        assert_song_of_wind_lake_pending(&state);
 
         checked(&mut state, &mut undo, &A::ResolveChoice { choice_index: 1 });
         assert!(state.players[0].pending.active.is_none());
@@ -472,18 +440,7 @@ fn boosted_song_of_wind_stacks_with_tirelessness_once_and_with_mana_overload() {
             matches!(a, A::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
         });
         checked(&mut state, &mut undo, &play_conc);
-        assert!(
-            matches!(
-                state.players[0].pending.active,
-                Some(ActivePending::Choice(ref pc))
-                    if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-            ),
-            "expected SongOfWindLake pending, got {:?}, move_points={}, center={:?}, pure_mana={:?}",
-            state.players[0].pending.active,
-            state.players[0].move_points,
-            state.interactive_skill_center,
-            state.players[0].pure_mana
-        );
+        assert_song_of_wind_lake_pending(&state);
         assert_eq!(state.players[0].move_points, 4);
 
         checked(&mut state, &mut undo, &A::ResolveChoice { choice_index: 1 });
@@ -512,11 +469,7 @@ fn control_unboosted_song_of_wind_powered_still_grants_move_2_and_terrain_and_la
     checked(&mut state, &mut undo, &play_sow);
 
     assert_eq!(state.players[0].move_points, 2);
-    assert!(matches!(
-        state.players[0].pending.active,
-        Some(ActivePending::Choice(ref pc))
-            if matches!(pc.resolution, ChoiceResolution::SongOfWindLake)
-    ));
+    assert_song_of_wind_lake_pending(&state);
     assert_song_of_wind_powered_terrain_mods(&state, false);
 
     checked(&mut state, &mut undo, &A::ResolveChoice { choice_index: 1 });
@@ -559,7 +512,7 @@ fn control_maximal_effect_powered_song_of_wind_stays_unboosted() {
 fn control_concentration_boosts_frost_bridge_power_of_crystals_and_rage() {
     // 1. Frost Bridge powered (Move 4 + lake/swamp cost 1) + Concentration (+2) = Move 6.
     {
-        let (mut state, mut undo) = setup_solo_turn(310, Hero::Arythea);
+        let (mut state, mut undo) = setup_solo_turn(320, Hero::Arythea);
         state.source.dice.clear();
         state.players[0].pure_mana.clear();
         push_token(&mut state, ManaColor::Green);
@@ -576,7 +529,7 @@ fn control_concentration_boosts_frost_bridge_power_of_crystals_and_rage() {
 
     // 2. Power of Crystals powered (Move 4 choice) + Concentration (+2) = Move 6.
     {
-        let (mut state, mut undo) = setup_solo_turn(310, Hero::Arythea);
+        let (mut state, mut undo) = setup_solo_turn(321, Hero::Arythea);
         state.source.dice.clear();
         state.players[0].pure_mana.clear();
         push_token(&mut state, ManaColor::Green);
@@ -594,7 +547,7 @@ fn control_concentration_boosts_frost_bridge_power_of_crystals_and_rage() {
 
     // 3. Rage powered (Attack 4) + Concentration (+2) in Attack phase = Attack 6.
     {
-        let (mut state, mut undo) = setup_solo_combat_attack_after_clean_block(312, Hero::Arythea);
+        let (mut state, mut undo) = setup_solo_combat_attack_after_clean_block(322, Hero::Arythea);
         state.source.dice.clear();
         state.players[0].pure_mana.clear();
         push_token(&mut state, ManaColor::Green);
