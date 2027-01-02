@@ -625,41 +625,59 @@ pub(crate) fn finish_forfeit_turn_after_banner(
     Ok(advance_turn(state, player_idx, false))
 }
 
+/// Award any uncollected Blitz `fame_per_level_crossed` bonus Fame (including cascades)
+/// without advancing `player.level`, stats, or skill rewards.
+///
+/// Tracks the highest processed level in `player.blitz_bonus_level` (floored by `player.level`)
+/// so subsequent flushes and `process_level_ups` never double-award, including when a
+/// Magical Seal clamps the awarded Fame.
+pub(crate) fn flush_blitz_level_bonus(state: &mut GameState, player_idx: usize) {
+    let bonus_per_line = state.scenario_config.fame_per_level_crossed;
+    if bonus_per_line == 0 {
+        return;
+    }
+    loop {
+        let player = &state.players[player_idx];
+        let old_bonus_level = player.level.max(player.blitz_bonus_level);
+        let new_level = get_level_from_fame(player.fame);
+        if new_level <= old_bonus_level {
+            break;
+        }
+        let lines_crossed = new_level - old_bonus_level;
+        state.players[player_idx].blitz_bonus_level = new_level;
+        crate::fame::award_fame(state, player_idx, bonus_per_line * lines_crossed);
+    }
+}
+
 /// Process any level-ups earned by the player based on current fame.
 ///
 /// Updates level, armor, hand_limit, and command_tokens from the level stats table.
 /// For even levels (2, 4, 6, 8, 10), draws hero skills and queues level-up rewards
 /// as deferred pending entries.
 fn process_level_ups(state: &mut GameState, player_idx: usize) {
-    let bonus_per_line = state.scenario_config.fame_per_level_crossed;
-    loop {
-        let old_level = state.players[player_idx].level;
-        let new_level = get_level_from_fame(state.players[player_idx].fame);
+    flush_blitz_level_bonus(state, player_idx);
 
-        if new_level <= old_level {
-            break;
+    let old_level = state.players[player_idx].level;
+    let new_level = get_level_from_fame(state.players[player_idx].fame);
+    if new_level <= old_level {
+        if state.players[player_idx].blitz_bonus_level <= old_level {
+            state.players[player_idx].blitz_bonus_level = 0;
         }
-
-        let lines_crossed = new_level - old_level;
-
-        // Use the final level's stats
-        let stats = get_level_stats(new_level);
-        let player = &mut state.players[player_idx];
-        player.level = new_level;
-        player.armor = stats.armor;
-        player.hand_limit = stats.hand_limit;
-        player.command_tokens = stats.command_slots;
-
-        queue_level_up_rewards(player, old_level, new_level, &mut state.rng);
-        crate::ghostly_attacks::record_level_up_trigger(state, player_idx, new_level);
-
-        // Blitz: grant bonus fame per line crossed, then loop to catch cascading level-ups
-        if bonus_per_line > 0 {
-            crate::fame::award_fame(state, player_idx, bonus_per_line * lines_crossed);
-        } else {
-            break;
-        }
+        return;
     }
+
+    let stats = get_level_stats(new_level);
+    let player = &mut state.players[player_idx];
+    player.level = new_level;
+    if player.blitz_bonus_level <= new_level {
+        player.blitz_bonus_level = 0;
+    }
+    player.armor = stats.armor;
+    player.hand_limit = stats.hand_limit;
+    player.command_tokens = stats.command_slots;
+
+    queue_level_up_rewards(player, old_level, new_level, &mut state.rng);
+    crate::ghostly_attacks::record_level_up_trigger(state, player_idx, new_level);
 }
 
 /// Draw after scenario skill exclusions, using the same order at setup and during play.
@@ -1065,6 +1083,7 @@ fn cleanup_turn_without_draw(state: &mut GameState, player_idx: usize) {
         .pending_source_opening_returns
         .retain(|r| r.returning_player_id != player_id);
     crate::modifiers::expire_modifiers_turn_end(&mut state.active_modifiers, &player_id);
+    flush_blitz_level_bonus(state, player_idx);
     let player = &mut state.players[player_idx];
     reset_player_turn_mana(player);
     reset_player_turn_inner(player, &mut state.enemy_tokens, false, false);
@@ -1908,6 +1927,10 @@ fn finalize_game_end(state: &mut GameState) {
         return;
     }
 
+    for player_idx in 0..state.players.len() {
+        flush_blitz_level_bonus(state, player_idx);
+    }
+
     // Calculate full scoring result
     let result = crate::scoring::calculate_final_scores(state);
 
@@ -2486,6 +2509,10 @@ pub(crate) fn end_round_with_offer_choices(
     if let Some(ref mut volkare) = state.volkare {
         volkare.selected_tactic = None;
         volkare.round_order_token_flipped = false;
+    }
+
+    for player_idx in 0..state.players.len() {
+        flush_blitz_level_bonus(state, player_idx);
     }
 
     state.round_phase = RoundPhase::TacticsSelection;
@@ -3339,6 +3366,246 @@ mod tests {
 
         assert_eq!(state.players[0].level, 2);
         assert_eq!(state.players[0].fame, 6); // No bonus
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_flush_cascades_without_level_up() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.fame_per_level_crossed = 1;
+        state.players[0].fame = 2;
+        state.players[0].level = 1;
+        state.players[0].blitz_bonus_level = 0;
+
+        // 2 -> 7 crosses L2 (3); flush cascades +1 -> 8 (crosses L3 at 8) -> +1 -> 9.
+        crate::fame::award_fame(&mut state, 0, 5);
+        assert_eq!(state.players[0].fame, 7);
+
+        flush_blitz_level_bonus(&mut state, 0);
+        assert_eq!(state.players[0].fame, 9);
+        assert_eq!(state.players[0].blitz_bonus_level, 3);
+        assert_eq!(state.players[0].level, 1);
+        assert_eq!(state.players[0].armor, 2);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 1);
+        assert!(state.players[0].pending.deferred.is_empty());
+
+        // Subsequent flush is idempotent; subsequent process_level_ups advances stats/skills without double-awarding.
+        flush_blitz_level_bonus(&mut state, 0);
+        assert_eq!(state.players[0].fame, 9);
+
+        process_level_ups_pub(&mut state, 0);
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
+        assert_eq!(state.players[0].armor, 3);
+        assert_eq!(state.players[0].hand_limit, 5);
+        assert_eq!(state.players[0].command_tokens, 2);
+        assert_eq!(state.players[0].fame, 9);
+        assert!(state.players[0]
+            .pending
+            .deferred
+            .iter()
+            .any(|d| matches!(d, DeferredPending::LevelUpRewards(_))));
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_mid_game_round_sorts_tactics_and_no_double_award() {
+        let mut state = crate::setup::create_multiplayer_game(
+            7,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.round = 1;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![p0_id.clone(), p1_id.clone()];
+        for p in &mut state.players {
+            p.pending = Default::default();
+        }
+
+        // P0 is already processed at L3 (Fame 8). P1 is unprocessed at L1 (Fame 7):
+        // pre-sort flush cascades P1 to 7 -> 8 -> 9, so P0 (8) MUST pick Tactics before P1 (9).
+        state.players[0].fame = 8;
+        state.players[0].level = 3;
+        state.players[0].blitz_bonus_level = 0;
+        state.players[1].fame = 7;
+        state.players[1].level = 1;
+        state.players[1].blitz_bonus_level = 0;
+
+        end_round(&mut state);
+        assert_eq!(state.round, 2);
+        assert_eq!(state.round_phase, RoundPhase::TacticsSelection);
+        assert_eq!(state.players[1].fame, 9);
+        assert_eq!(state.players[1].level, 1);
+        assert_eq!(state.tactics_selection_order, vec![p0_id, p1_id]);
+
+        // Subsequent normal EndTurn grants P1's level-up stats/skills WITHOUT double-awarding Blitz bonus.
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 1;
+        state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[1].deck = vec![CardId::from(CARD_RAGE)];
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let res = end_turn(&mut state, 1).unwrap();
+        assert!(matches!(res, EndTurnResult::AwaitingLevelUpRewards));
+        assert_eq!(state.players[1].level, 3);
+        assert_eq!(state.players[1].blitz_bonus_level, 0);
+        assert_eq!(state.players[1].armor, 3);
+        assert_eq!(state.players[1].command_tokens, 2);
+        assert_eq!(state.players[1].fame, 9);
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_limited_combat_turn_and_non_player_actors() {
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            13,
+            Hero::Arythea,
+            mk_data::scenarios::volkares_return_blitz_1p(),
+            mk_data::scenarios::SCENARIO_VOLKARES_RETURN_BLITZ_1P,
+        );
+        crate::setup::place_initial_tiles(&mut state);
+        assert!(state.dummy_player.is_none());
+        assert!(state
+            .turn_order
+            .iter()
+            .any(|id| crate::volkare::is_volkare_actor(id.as_str())));
+        state.players[0].pending = Default::default();
+        state.players[0].fame = 9;
+        state.players[0].level = 1;
+        state.players[0].blitz_bonus_level = 0;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+
+        cleanup_limited_combat_turn(&mut state, 0);
+        assert_eq!(state.players[0].fame, 11);
+        assert_eq!(state.players[0].level, 1);
+        assert_eq!(state.players[0].blitz_bonus_level, 3);
+
+        // Round transition skips Volkare safely and does not double-award player_0.
+        state.round = 1;
+        end_round(&mut state);
+        assert_eq!(state.players[0].fame, 11);
+
+        // Game end flushes a new crossing (14 = L4 -> +1 = 15) while skipping Volkare.
+        state.players[0].fame = 14;
+        finalize_game_end(&mut state);
+        assert_eq!(state.players[0].fame, 15);
+        let score = state.final_score_result.as_ref().unwrap();
+        assert_eq!(score.player_results[0].base_score, 15);
+
+        // Solo Blitz with DummyPlayer in turn_order skips DummyPlayer cleanly too.
+        let mut dummy_state = crate::setup::create_solo_game_with_scenario(
+            17,
+            Hero::Arythea,
+            mk_data::scenarios::lost_relic_solo(),
+            mk_data::scenarios::SCENARIO_LOST_RELIC_SOLO,
+        );
+        crate::setup::place_initial_tiles(&mut dummy_state);
+        assert_eq!(dummy_state.scenario_config.fame_per_level_crossed, 1);
+        assert!(dummy_state
+            .turn_order
+            .iter()
+            .any(|id| crate::dummy_player::is_dummy_player(id.as_str())));
+        dummy_state.players[0].pending = Default::default();
+        dummy_state.players[0].fame = 14; // L4 from Lost Relic L3 start
+        dummy_state.players[0]
+            .flags
+            .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
+
+        cleanup_limited_combat_turn(&mut dummy_state, 0);
+        assert_eq!(dummy_state.players[0].fame, 15);
+        assert_eq!(dummy_state.players[0].level, 3);
+        assert_eq!(dummy_state.players[0].blitz_bonus_level, 4);
+
+        dummy_state.round = 1;
+        end_round(&mut dummy_state);
+        assert_eq!(dummy_state.players[0].fame, 15);
+        finalize_game_end(&mut dummy_state);
+        assert_eq!(dummy_state.players[0].fame, 15);
+        assert_eq!(
+            dummy_state.final_score_result.as_ref().unwrap().player_results[0].base_score,
+            15
+        );
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_lost_relic_start_and_legacy_zero_no_spurious_bonus() {
+        let mut state = crate::setup::create_multiplayer_game(
+            23,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::lost_relic_competitive_2p(),
+            mk_data::scenarios::SCENARIO_LOST_RELIC_COMPETITIVE_2P,
+        );
+        assert_eq!(state.scenario_config.fame_per_level_crossed, 1);
+        assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
+        assert_eq!(state.players[0].fame, 9);
+
+        flush_blitz_level_bonus(&mut state, 0);
+        assert_eq!(state.players[0].fame, 9);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_seal_clamp_prevents_re_award_after_removal() {
+        let mut state = setup_playing_game(vec![CARD_MARCH]);
+        state.scenario_config.fame_per_level_crossed = 4;
+        state.magical_seals = vec![mk_types::state::MagicalSeal {
+            row: 3,
+            threshold: mk_data::levels::LEVEL_THRESHOLDS[2], // 8 -> cap 7
+            color: ManaColor::White,
+        }];
+        state.players[0].fame = 2;
+        state.players[0].level = 1;
+        state.players[0].blitz_bonus_level = 0;
+
+        crate::fame::award_fame(&mut state, 0, 3); // 2 -> 5 (crosses L2 at 3)
+        flush_blitz_level_bonus(&mut state, 0); // +4 clamped at 7, blitz_bonus_level advances to 2
+        assert_eq!(state.players[0].fame, 7);
+        assert_eq!(state.players[0].blitz_bonus_level, 2);
+        assert_eq!(state.players[0].level, 1);
+
+        // Removing the seal must NOT allow the clamped bonus to be re-awarded.
+        state.magical_seals.clear();
+        flush_blitz_level_bonus(&mut state, 0);
+        assert_eq!(state.players[0].fame, 7);
+        process_level_ups_pub(&mut state, 0);
+        assert_eq!(state.players[0].fame, 7);
+        assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
+    }
+
+    #[test]
+    fn blitz_fame_per_level_crossed_forfeit_turn_flushes_without_level_up() {
+        let mut state = crate::setup::create_multiplayer_game(
+            31,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::blitz_conquest_2p(),
+            mk_data::scenarios::SCENARIO_BLITZ_CONQUEST_2P,
+        );
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![p0_id.clone(), p1_id.clone()];
+        state.current_player_index = 1;
+        state.end_of_round_announced_by = Some(p0_id);
+        state.players_with_final_turn = vec![p1_id];
+        state.players[1].hand.clear();
+        state.players[1].deck.clear();
+        state.players[1].pending = Default::default();
+        state.players[1].fame = 9;
+        state.players[1].level = 1;
+        state.players[1].blitz_bonus_level = 0;
+
+        forfeit_turn(&mut state, 1).unwrap();
+        assert_eq!(state.players[1].fame, 11);
+        assert_eq!(state.players[1].level, 1);
+        assert_eq!(state.players[1].blitz_bonus_level, 3);
     }
 
     #[test]

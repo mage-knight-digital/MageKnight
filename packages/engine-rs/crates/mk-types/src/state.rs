@@ -470,6 +470,11 @@ pub struct PlayerState {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub relic_pieces: u32,
     pub level: u32,
+    /// Highest level whose Blitz `fame_per_level_crossed` bonus has already been processed
+    /// when ahead of `level`. Kept `0` whenever caught up with `level` so serde omits it
+    /// via `skip_serializing_if = "is_zero_u32"`.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub blitz_bonus_level: u32,
     pub reputation: i8,
 
     // Combat stats (derived from level, cached)

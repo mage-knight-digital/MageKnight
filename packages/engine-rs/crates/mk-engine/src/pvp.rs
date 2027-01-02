@@ -3706,6 +3706,9 @@ fn cleanup_partial_defender_on_combat_end(
     // 3. Clean up Mysterious Box if borrowed during Partial combat.
     end_turn::apply_mysterious_box_cleanup(state, defender_idx);
 
+    // 3b. Flush any Blitz line-crossing bonus Fame without advancing level/stats/skills.
+    end_turn::flush_blitz_level_bonus(state, defender_idx);
+
     // 4-6. Discard play area (no draw/level-up), reset turn mana (preserving crystals and
     //      stored Mana Steal die), and clear transient combat/turn flags while preserving
     //      round/pre-attendance flags and cooldowns.

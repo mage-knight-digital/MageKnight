@@ -8,7 +8,9 @@ use mk_data::cards::{
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::enemy_piles::format_enemy_token_id;
-use mk_data::scenarios::{full_conquest_2p, SCENARIO_FULL_CONQUEST_2P};
+use mk_data::scenarios::{
+    blitz_conquest_2p, full_conquest_2p, SCENARIO_BLITZ_CONQUEST_2P, SCENARIO_FULL_CONQUEST_2P,
+};
 use mk_data::skills::SKILL_KRANG_BATTLE_FRENZY;
 use mk_data::units::{
     UNIT_ALTEM_MAGES, UNIT_FIRE_MAGES, UNIT_GUARDIAN_GOLEMS, UNIT_PEASANTS, UNIT_SCOUTS,
@@ -1382,4 +1384,156 @@ fn pvp_attacker_can_assign_damage_to_defender_unit_under_units_cannot_absorb_dam
     )
     .unwrap();
     assert!(state.players[1].units[0].wounded);
+}
+
+#[test]
+fn blitz_fame_per_level_crossed_partial_pvp_defender_final_round_scores_bonus() {
+    let mut state = create_multiplayer_game(
+        19,
+        &[Hero::Arythea, Hero::Tovak],
+        blitz_conquest_2p(),
+        SCENARIO_BLITZ_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round = state.scenario_config.total_rounds;
+    state.time_of_day = TimeOfDay::Night;
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.current_player_index = state
+        .turn_order
+        .iter()
+        .position(|id| id.as_str() == "player_0")
+        .unwrap() as u32;
+    for p in &mut state.players {
+        p.pending = Default::default();
+    }
+
+    let origin = HexCoord::new(0, 0);
+    let combat_hex = HexCoord::new(1, 0);
+    state
+        .map
+        .hexes
+        .insert(origin.key(), make_hex(origin, Terrain::Plains, None));
+    state
+        .map
+        .hexes
+        .insert(combat_hex.key(), make_hex(combat_hex, Terrain::Plains, None));
+
+    // P0: Level 4 (Fame 14), moves onto combat_hex to initiate PvP.
+    state.players[0].position = Some(combat_hex);
+    state.players[0].last_move_from = Some(origin);
+    state.players[0].turn_move_history = vec![origin, combat_hex];
+    state.players[0].fame = 14;
+    state.players[0].level = 4;
+    state.players[0].armor = 3;
+    state.players[0].hand_limit = 5;
+    state.players[0].command_tokens = 2;
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH)];
+
+    // P1: Level 1 (Fame 2), last card in hand and empty deck.
+    state.players[1].position = Some(combat_hex);
+    state.players[1].fame = 2;
+    state.players[1].level = 1;
+    state.players[1].armor = 2;
+    state.players[1].hand_limit = 5;
+    state.players[1].command_tokens = 1;
+    state.players[1].hand = vec![CardId::from(CARD_RAGE)];
+    state.players[1].deck.clear();
+
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::InitiatePvp {
+            target_player_id: PlayerId::from("player_1"),
+        },
+        epoch,
+    )
+    .unwrap();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ChoosePvpAttendance {
+            attendance: PvpDefenderAttendance::Partial,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // P1 spends their last card during Partial Attendance and forces P0 to retreat (+7 PvP Fame: 2 -> 9).
+    let last_card = state.players[1].hand.pop().unwrap();
+    state.players[1].play_area.push(last_card);
+    enter_assign_damage(
+        &mut state,
+        PvpCombatPhase::Melee,
+        1,
+        ElementalValues {
+            physical: 4,
+            ..Default::default()
+        },
+    );
+    let epoch = state.action_epoch;
+    let retreat_res = apply_checked_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ForcePvpRetreat {
+            destination: origin,
+            cost: 2,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(retreat_res.events.iter().any(|e| matches!(
+        e,
+        GameEvent::PvpCombatEnded {
+            outcome: PvpCombatOutcome::VictoryByRetreat,
+            fame_gained: 7,
+            ..
+        }
+    )));
+    assert_eq!(
+        state.players[1].fame, 11,
+        "Partial-Attendance PvP cleanup must flush +2 Blitz bonus Fame immediately"
+    );
+    assert_eq!(
+        state.players[1].level, 1,
+        "Partial Attendance must not trigger premature stat/skill level-up"
+    );
+    assert_eq!(state.players[1].armor, 2);
+    assert_eq!(state.players[1].hand_limit, 5);
+    assert_eq!(state.players[1].command_tokens, 1);
+    assert!(state.players[1].skills.is_empty());
+    assert!(state.players[1].pending.active.is_none());
+    assert!(state.players[1].pending.deferred.is_empty());
+
+    // P0 ends turn -> P1 has empty hand & deck so must AnnounceEndOfRound -> P0 takes final turn -> Game Ends.
+    end_turn(&mut state, 0).unwrap();
+    let legal_p1 = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert_eq!(legal_p1.actions, vec![LegalAction::AnnounceEndOfRound]);
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 1, &LegalAction::AnnounceEndOfRound, epoch)
+        .unwrap();
+
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+    end_turn(&mut state, 0).unwrap();
+    assert!(state.game_ended, "Final round must end the game");
+
+    let score = state.final_score_result.as_ref().unwrap();
+    let p1_score = score
+        .player_results
+        .iter()
+        .find(|r| r.player_id == "player_1")
+        .unwrap();
+    assert_eq!(
+        p1_score.base_score, 11,
+        "Blitz crossing L2 (3) and L3 (8) from 2 -> 9 must award +2 bonus Fame for base score 11"
+    );
+    assert_eq!(state.players[1].fame, 11);
 }
