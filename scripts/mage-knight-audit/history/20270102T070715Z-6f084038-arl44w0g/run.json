@@ -1,0 +1,64 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T070715Z",
+  "tests": {
+    "experiment::bug_1880_energy_flow_basic_pruned_in_combat_with_spent_unit": {
+      "outcome": "FAILED",
+      "signature": "845f7a1602cd60f08bd6",
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1880_force_of_nature_basic_pruned_in_ranged_and_block": {
+      "outcome": "FAILED",
+      "signature": "d7735115eba604764318",
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1880_from_setup_rush_of_adrenaline_pruned_in_combat": {
+      "outcome": "FAILED",
+      "signature": "91f7a351f2b4f8fcca05",
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1880_rush_of_adrenaline_pruned_in_combat_phases": {
+      "outcome": "FAILED",
+      "signature": "304590ecba1ffd28b67f",
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "unclassified failure"
+    },
+    "experiment::control_1880_energy_flow_pruned_without_spent_unit_and_energy_steal_pruned_in_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "passing"
+    },
+    "experiment::control_1880_force_of_nature_pruned_outside_combat_without_units_and_in_attack": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "passing"
+    },
+    "experiment::control_1880_rush_outside_combat_and_healing_pruned_in_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "7223a77d2026b7f5064d3506e24266808250435dac8de3d93ac37fc9cec29263",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 4,
+    "passing": 3
+  },
+  "exit": 1
+}

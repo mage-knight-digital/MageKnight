@@ -1,0 +1,34 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T064508Z",
+  "tests": {
+    "experiment::bug_1882_from_setup_black_as_any_color_card_payment_skips_mana_curse": {
+      "outcome": "FAILED",
+      "signature": "261ccd9524045ea27d6e",
+      "source": "ddd561e303bc46e5ad2368d0170310385a0cba48cf3e70b69bca8df857c163d2",
+      "status": "unclassified failure"
+    },
+    "experiment::control_1882_ordinary_basic_payment_triggers_mana_curse": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ddd561e303bc46e5ad2368d0170310385a0cba48cf3e70b69bca8df857c163d2",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 1,
+    "passing": 1
+  },
+  "exit": 1
+}

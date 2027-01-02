@@ -13,60 +13,68 @@
       "checks": [
         "experiment::bug_zero_tie_achievements_award_free_title_bonus_in_loot_leader_conqueror_adventurer"
       ],
-      "claim": "Greatest Loot awards a tied title when both players score zero",
-      "verdict": "ambiguous",
+      "claim": "Zero-point ties in Greatest Loot, Leader, Conqueror, Adventurer, and Dungeon Lords Greatest Dungeon Crawler illegally award tied title bonuses",
+      "verdict": "confirmed",
       "issue": 1893,
-      "independent_reviewer": "Codex review of PR 1897 at a7edb13aa",
-      "rule": "docs/rules/rulebook.md lines 1245–1262 explicitly exclude zero ties for Knowledge and Beating. The other four headings give 1 for a tie.",
-      "counterevidence": "A universal exception would require an additional rule or clarification. The saved loop stops at Loot. Separate Leader, Conqueror, Adventurer and Dungeon Lords before counting those results.",
-      "setup": "injected",
-      "replay": "1d1db1751, seed 201, Full Conquest 2P. Cleared both scoring zones, called calculate_final_scores. Reproduced Loot (0, 1, true, true) vs (0, 0, false, false) at audit_experiment.rs:484. No legal prefix established.",
-      "controls": [],
+      "independent_reviewer": "Antigravity independent audit verification at 6f084038f (superseding Codex PR 1897 ambiguity note)",
+      "rule": "docs/rules/rulebook.md:1246-1263 (Standard Achievements: Greatest Knowledge defines the tie rule as '+1 Fame (except if the tie is between players who scored no Fame in this category)'; Leader, Adventurer, Loot ('Again, ...'), and Conqueror abbreviate this as '(1 if tied)'; Beating restates the exception because polarity reverses to 'no Wounds'); docs/rules/rulebook.md:1796 (Dungeon Lords Greatest Dungeon Crawler replaces Greatest Adventurer with +5/+2); docs/rules/rulebook.md:1538 (Lost Relic requires positive collection). All module titles in scoring.rs:869,1027,1043 already require max > 0.",
+      "counterevidence": "Strongest defense of current engine: docs/rules/rulebook.md:1250-1259 literally prints '(1 if tied)' without repeating the zero-tie parenthetical under Leader/Adventurer/Loot/Conqueror, and the original TS port transcribed that literally into zero_tie_exception=false for those four. Resolved against the engine because Greatest Knowledge introduces the section's tie rule in full, Loot explicitly cross-references it ('Again, ... (1 if tied)'), Greatest Beating repeats it only to switch 'no Fame' to 'no Wounds', official tabletop scoring guides apply the zero-tie exclusion across all achievement titles, and awarding +1/+2 titles for 0 units/loot/sites/dungeons contradicts the rule intent. Original loop stopped at Loot; independent replay checked all 4 categories and Dungeon Lords separately.",
+      "setup": "legal_trace",
+      "replay": "Replayed original ao9zojat at HEAD 6f084038f (4 known failures, 5 passing). Independently verified via zero-injection legal traces from setup at 6f084038f: (1) 2P Full Conquest seed 701 (432 checked actions to round limit) gave Knowledge=(0,0,false,false), Beating=(0,0,false,false), but Loot=(0,1,true,true), Leader=(0,1,true,true), Conqueror=(0,1,true,true), Adventurer=(0,1,true,true); (2) 2P Dungeon Lords seed 702 (361 checked actions to round limit) gave GreatestDungeonCrawler=(0,2,true,true) for both seats. Also verified PR #1903 (477bc27b) makes both legal-trace tests pass with (0,0,false,false) across all 6 categories and Dungeon Lords.",
+      "controls": [
+        "experiment::control_nonzero_achievement_ties_and_knowledge_beating_zero_ties"
+      ],
       "root_cause_search": ""
     },
     {
       "checks": [
         "experiment::bug_first_reconnaissance_city_reveal_robs_revealing_player_of_final_turn"
       ],
-      "claim": "The city revealer loses the last turn",
-      "verdict": "pending",
+      "claim": "First Reconnaissance CityRevealed sets final_turns_remaining to players.len() instead of players.len() + 1, robbing the revealing player of their final turn",
+      "verdict": "confirmed",
       "issue": 1894,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
+      "independent_reviewer": "Antigravity independent audit verification at 6f084038f",
+      "rule": "docs/rules/rulebook.md:1449-1450 (First Reconnaissance Scenario End: 'When a player reveals a city, all players (including themselves) have one last turn. If the Round ends during this, the game ends immediately.'); lines 1455-1460 (Solo Variant inherits Scenario End, Dummy takes no turn after trigger).",
+      "counterevidence": "Checked whether consume_final_turn skips decrementing on the revealing turn itself (it does not: end_turn.rs:1485-1496 decrements on the revealing turn, which is why CityConquered, MinesLiberation, DungeonLords, and faction scenarios all use final_turns_after_scenario_objective = players.len() + 1). No rulebook exception excludes the revealing player in First Reconnaissance; movement.rs:3077 is a straightforward off-by-one bug.",
+      "setup": "legal_trace",
+      "replay": "Replayed original ao9zojat at HEAD 6f084038f (matched failure). Independently verified via zero-injection legal traces from setup at 6f084038f: (1) 2P First Reconnaissance seed 2 (450 checked actions, round 3, eor=None): P0 legally revealed City, setting final_turns_remaining=Some(2); subsequent turns_after_reveal=[0, 1] (P1 got 1 turn, revealer P0 got 0 turns); (2) Solo First Reconnaissance seed 3 (122 checked actions, round 4, eor=None): P0 legally revealed City, setting final_turns_remaining=Some(1); finishing the revealing turn immediately set game_ended=true (0 final turns). Full Conquest control confirms players.len()+1 and immediate stop when an announced round ends.",
+      "controls": [
+        "experiment::control_full_conquest_last_player_capture_grants_final_turn_and_stops_at_round_end"
+      ],
       "root_cause_search": ""
     },
     {
       "checks": [
         "experiment::bug_coop_final_turn_announce_end_of_round_strips_unannounced_time_efficiency_bonus"
       ],
-      "claim": "A required final-turn announcement removes five points in Full Cooperation",
+      "claim": "Starting the final scenario turn with empty hand and deck in Full Cooperation forces AnnounceEndOfRound and strips the +5 Time Efficiency bonus, contradicting Solo Conquest's final-turn carve-out",
       "verdict": "ambiguous",
       "issue": 1895,
-      "independent_reviewer": "Codex review of PR 1897 at a7edb13aa",
-      "rule": "docs/rules/rulebook.md lines 380–388 require an announcement on an empty hand and deck at turn start when none was made. Lines 1665–1668 award +5 only if unannounced.",
-      "counterevidence": "The Solo Conquest control forfeits instead of announcing. Its behavior cannot establish an exception in Full Cooperation. The engine may be right. Find authority for an exception and compare exhausting the deck during play with starting empty.",
+      "independent_reviewer": "Antigravity independent audit verification at 6f084038f (confirming Codex PR 1897 ambiguity hold)",
+      "rule": "docs/rules/rulebook.md:380-388 (Rule 3b: 'You must announce End of the Round if your Deed deck is empty and you have no cards in your hand at the start of your turn'; Rule 3d allows forfeiting without announcing only when EoR was already announced); line 174 (Round Flow 4d); lines 1621 & 1668 ('If the End of the Round was not announced yet in your last Round, score an additional 5 points').",
+      "counterevidence": "Strongest defense of current Full Cooperation behavior: neither docs/rules/rulebook.md nor Mage Knight FAQs state an exception to Rule 3b on the final scenario turn (final_turns_remaining == 1). Furthermore, an independent check at 6f084038f confirmed that emptying hand+deck DURING the final turn in 2P Full Cooperation (starting with 1 card in hand, empty deck, playing it, EndTurn) ALREADY keeps end_of_round_announced_by=None and awards +5 (81). The Solo Conquest control only keeps +5 when starting empty because PR #1802 (#1746) added an uncited carve-out `!(scenario_end_triggered && final_turns_remaining == Some(1))` in end_turn.rs:588. Hold #1895 for an explicit rules/policy decision: either strictly follow Rule 3b (removing Solo's end_turn.rs:588 carve-out) or standardize the final-turn carve-out across Solo and Coop.",
       "setup": "injected",
-      "replay": "1d1db1751, seed 204, Full Cooperation 2P. Forced round 4, 1 final turn, empty P0 hand and deck and 3 conquered cities. Applied AnnounceEndOfRound at audit_experiment.rs:625. Reproduced 76 vs expected 81 at line 628. No legal prefix established.",
-      "controls": [],
+      "replay": "Replayed original ao9zojat at HEAD 6f084038f (seed 204, Full Cooperation 2P injected round 4 / final_turns_remaining=Some(1) / empty hand+deck: AnnounceEndOfRound gave TimeEfficiency=76 vs expected 81). Paired comparison at 6f084038f (seed 705, identical state except 1 card in hand at turn start): PlayCardBasic(March) + EndTurn ended with end_of_round_announced_by=None and TimeEfficiency=81 (+5 preserved).",
+      "controls": [
+        "experiment::control_solo_conquest_final_turn_forfeit_preserves_unannounced_time_efficiency_and_live_parity"
+      ],
       "root_cause_search": ""
     },
     {
       "checks": [
         "experiment::bug_solo_first_reconnaissance_round_limit_defeat_declares_player_winner"
       ],
-      "claim": "A failed solo First Reconnaissance game names a winner",
-      "verdict": "pending",
+      "claim": "Solo First Reconnaissance reaching the round limit without revealing a city sets objective_completed=Some(false) yet still assigns winning_player_id=Some(player_0)",
+      "verdict": "confirmed",
       "issue": 1896,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
+      "independent_reviewer": "Antigravity independent audit verification at 6f084038f",
+      "rule": "docs/rules/rulebook.md:1449-1462 (First Reconnaissance mission objective is to locate the Capital within 4 rounds solo); engine solo victory contract in scoring.rs:607 & scoring.rs:2583 (CityRevealed sets objective_completed=Some(scenario_end_triggered)), GameOverOverlay.tsx:297 (isSoloFailure = players.len()==1 && objectiveCompleted===false), and end_turn.rs:1915-1934 (solo/coop objective_failed clears winning_player_id).",
+      "counterevidence": "Strongest defense of current engine: docs/rules/rulebook.md:1452-1462 does not print explicit 'you have failed' prose for Solo First Reconnaissance (unlike Solo Conquest line 1612), and legacy unit test end_turn.rs:4426 (round_limit_game_end_sets_scores) asserts winning_player_id.is_some() on default solo First Reconnaissance. Resolved against the engine because the engine's own contract already classifies unrevealed Solo First Reconnaissance as objective_completed=Some(false) and UI isSoloFailure=true, yet end_turn.rs:1917-1925 hardcodes a partial ScenarioEndTrigger whitelist omitting CityRevealed, producing contradictory GameEnded output ('Tovak wins' via narrateRustEvent.ts:607 on a failed solo mission).",
+      "setup": "legal_trace",
+      "replay": "Replayed original ao9zojat at HEAD 6f084038f (matched failure). Independently verified via zero-injection legal trace at 6f084038f: Solo First Reconnaissance seed 706 played passively for 85 legal checked actions to Round 4 end -> game_ended=true, objective_completed=Some(false), winning_player_id=Some('player_0') (expected None); contrasted against legal city-reveal trace seed 3 (122 actions -> objective_completed=Some(true), winning_player_id=Some('player_0')) and Solo Conquest defeat control (objective_completed=Some(false), winning_player_id=None).",
+      "controls": [
+        "experiment::control_solo_conquest_round_limit_failure_sets_no_winner"
+      ],
       "root_cause_search": ""
     }
   ]

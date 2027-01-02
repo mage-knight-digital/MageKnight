@@ -1,0 +1,29 @@
+{
+  "topic": "nested-choice",
+  "disposition": "existing",
+  "checks": [
+    "experiment::control_krang_mana_enhancement_from_setup_powered_card",
+    "experiment::control_krang_mana_enhancement_existing_hooks_and_non_basic_exclusions",
+    "experiment::bug_krang_mana_enhancement_from_setup_crystallize",
+    "experiment::bug_1876_01_pure_magic_misses_mana_enhancement",
+    "experiment::bug_1876_02_mana_bolt_misses_mana_enhancement",
+    "experiment::bug_1876_03_crystal_joy_basic_misses_mana_enhancement",
+    "experiment::bug_1876_04_blood_of_ancients_basic_misses_mana_enhancement",
+    "experiment::bug_1876_05_universal_power_misses_mana_enhancement",
+    "experiment::bug_1876_06_regenerate_misses_mana_enhancement",
+    "experiment::bug_1876_07_altem_mages_coldfire_misses_mana_enhancement",
+    "experiment::bug_1876_08_buy_spell_misses_mana_enhancement",
+    "experiment::bug_1876_09_altar_tribute_misses_mana_enhancement",
+    "experiment::bug_1876_10_seal_graveyard_misses_mana_enhancement",
+    "experiment::bug_1876_11_remove_magical_seal_misses_mana_enhancement"
+  ],
+  "rule": "docs/reference/skills.md:129 (Krang Mana Enhancement: 'Once per round, when you spend red/blue/green/white mana, gain a crystal of that color and place this skill token in the center until the start of your next turn. Other players may return it to gain the marked mana token.'); exact Krang expansion Skill Description Card wording ('When you spend a mana of a basic color').",
+  "expected": "Whenever Krang (with Mana Enhancement face up and unused this round) spends a basic-color mana (Red, Blue, Green, or White) via any card effect, skill, unit ability, site service, or scenario cost, Mana Enhancement triggers once per round: Krang gains 1 crystal of that basic color and places SKILL_KRANG_MANA_ENHANCEMENT in interactive_skill_center marked with that color. Spending Gold or Black does not trigger it under existing engine convention (test_skills_batch3.rs:198, magic_talent_rules.rs:961).",
+  "observed": "At HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627, all 6 existing hooks pass (from_setup March powered at seed 28, Fire Mages slot cost, Arcane Disguise flip-back, Song of Wind lake, Secret Ways lake, Magic Talent powered) and Gold-only powering passes as non-trigger. However, all 11 claimed missing basic-mana spend mechanics fail independently (returning None for interactive_skill_center ManaEnhancement instead of Some(color)): Pure Magic basic, Mana Bolt, Crystallize (pure from_setup at seed 28) / Crystal Joy basic, Blood of Ancients basic, Universal Power, Regenerate, Altem Mages ColdFire Blue, BuySpell, AltarTribute, SealGraveyard, and RemoveMagicalSeal. Note Blood Ritual powered also routes through CardEffect::ConvertManaToCrystal (effect_queue/multi_step.rs:268-302).",
+  "reachability": "Seed 28 (First Reconnaissance + Lost Legion + Starting at Level 2, Hero::Krang) reproduces both the passing March powered control and the failing Crystallize basic check from seeded setup using strictly apply_checked_action with zero direct state mutation (from_setup). The 11 per-mechanic checks use apply_checked_action from seeded create_solo_game with isolated mana/site/card state to confirm each spend site individually.",
+  "countercheck": "On the exact same from_setup Turn 1 state (seed 28, Krang with Mana Enhancement, Green Source die, March and Crystallize in hand), playing March powered triggers Mana Enhancement (crystals.green 1->2, center marked Green), whereas playing Crystallize basic spending the same Green Source die does not trigger Mana Enhancement (crystals.green 1->2 from Crystallize only, center empty). All 11 missing mechanics already trigger Mana Curse via mana::consume_mana_payment_plan_for_costs / skills_complex.rs:1434 and satisfy Arythea Invocation's immediate-spend rules (tests/invocation_immediate_spend.rs), confirming the engine treats every one of them as a basic-mana spend.",
+  "tracker": "Checked live GitHub issue #1876 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR fixes #1876. This experiment supplies the missing dedicated reproduction and per-path verification requested in first-rotation.md for #1876.",
+  "next_question": "Should Day-round Gold mana spent as a basic color trigger Krang Mana Enhancement per docs/rules/rulebook.md:285 ('gold mana can be used as mana of any basic color (for all purposes, it is considered exactly the same as using mana of the desired color)'), or stay excluded per #1876 Non-Goals and existing tests (test_skills_batch3.rs:198, magic_talent_rules.rs:961)?",
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "recorded": "2027-01-02T06:41:20.334288+00:00"
+}

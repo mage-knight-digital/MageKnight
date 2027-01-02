@@ -1,0 +1,30 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "evidence_sha256": "579262175dd31f17de6d3c7ba41f3ad4e8f8c53f205c95845cb82ffbba46e677",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_1882_from_setup_black_as_any_color_card_payment_skips_mana_curse"
+      ],
+      "claim": "Paying a cursed basic-color card cost with a Black Source die substituted via Mana Storm Powered (BlackAsAnyColor) skips Mana Curse",
+      "verdict": "confirmed",
+      "issue": 1882,
+      "independent_reviewer": "independent-verifier-batch2",
+      "rule": "docs/reference/spells.md:45 (Mana Claim Powered / Mana Curse: each time another player uses one or more mana of that color on their turn from any source, they take a Wound, max one per turn); docs/reference/advanced-actions.md:56 (Mana Storm Powered / BlackAsAnyColor: dice showing black or gold may be used as mana of any basic color); docs/rules/rulebook.md:285 (mana substituted as a basic color is considered the same as using mana of that color).",
+      "counterevidence": "Strongest defense of current engine: a Black die is not literally a basic color, so maybe Mana Curse only checks literal basic colors. Refuted because: (1) Mana Storm Powered lets black dice be used as mana of any basic color on the same footing as Day Gold, which Rulebook p.6 (docs/rules/rulebook.md:285) treats identically to using the substituted basic color; (2) the engine itself already maps ManaColor::Gold => target_color in card_payment.rs:226-231 and already triggers Mana Curse on BlackAsAnyColor in non-card spend paths (e.g. AltarTribute in 20270102T040014Z-1d1db175-cjwdx_yb). Dropping ManaColor::Black in card_payment.rs via to_basic() => None is an unambiguous omission.",
+      "setup": "from_setup",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T064508Z-6f084038-aq7s26hq): baseline control (ordinary Green Source die powering March under Green Mana Curse) deals +1 Wound, while zero-injection from_setup trace (full_conquest_2p + apply_higher_level_variant(7) seed 76: P0 legally drafts Mana Claim + Blue crystal, P1 drafts Mana Storm + White crystal, Round 2 Night P0 casts Mana Claim Powered on Red, P1 casts Mana Storm Powered and powers Improvisation Red using a Black Source die) fails with 0 Wounds instead of 1. Also replayed 20270102T040014Z-1d1db175-cjwdx_yb at HEAD (failed 0 vs 1) and verified both this from_setup seed-76 trace and cjwdx_yb against open PR #1901 (origin/fix/issue-1882, commit bd0255a1): both pass (+1 Wound).",
+      "controls": [
+        "experiment::control_1882_ordinary_basic_payment_triggers_mana_curse"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1882 and open PR #1901 (origin/fix/issue-1882 at bd0255a1) on 2027-01-02 UTC; PR #1901 fixes the BlackAsAnyColor Mana Curse attribution cleanly."
+    }
+  ]
+}

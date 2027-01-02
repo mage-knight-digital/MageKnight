@@ -1,0 +1,70 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T071334Z",
+  "tests": {
+    "experiment::bug_1883_proposer_0_blocked_from_move_cards_in_coop_pre_move": {
+      "outcome": "FAILED",
+      "signature": "b0955ad69fd140d9c395",
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1883_proposer_1_blocked_from_move_cards_in_coop_pre_move": {
+      "outcome": "FAILED",
+      "signature": "64b8201aff157b878fa6",
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1884a_proposer_0_invitee_misses_turn_start_effects": {
+      "outcome": "FAILED",
+      "signature": "22d0bb6e0fcb9849f25a",
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1884a_proposer_1_invitee_misses_turn_start_effects": {
+      "outcome": "FAILED",
+      "signature": "be5e2c5df40b8366a45c",
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_1886_city_coop_pre_move_omits_mana_search_and_activate_tactic": {
+      "outcome": "FAILED",
+      "signature": "f1f12dbb76656138cc4a",
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "unclassified failure"
+    },
+    "experiment::control_1883_invitee_can_play_move_cards_in_city_and_volkare_coop_pre_move_both_initiatives": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "passing"
+    },
+    "experiment::control_1884a_volkare_defense_full_turn_grants_turn_start_glade_and_mana_claim_mana": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "passing"
+    },
+    "experiment::control_1886_volkare_coop_pre_move_enumerates_and_executes_mana_search_and_tactics_with_guards": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "2811c5736530b8dc6891a005286f217663b640150a18adb48f1f36c34a81ee13",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 5,
+    "passing": 3
+  },
+  "exit": 1
+}

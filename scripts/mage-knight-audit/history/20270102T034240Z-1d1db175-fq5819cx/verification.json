@@ -15,31 +15,33 @@
         "experiment::bug_assign_damage_forbids_enemy_order_choice_for_poison_with_cloak",
         "experiment::bug_assign_damage_forbids_enemy_order_choice_for_rush_and_paralyze"
       ],
-      "claim": "Enemy order can affect wounds during Assign Damage",
-      "verdict": "pending",
+      "claim": "AssignDamage locks combat.enemies index order and skips interactive order choice when enemy order changes Hero wounds, Poison discard wounds, or Rush-drawn cards",
+      "verdict": "confirmed",
       "issue": 1878,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "Antigravity independent verifier (batch3b-812caad2) at 6f084038f",
+      "rule": "docs/rules/rulebook.md:729 (Assign Damage Phase §1b: 'Otherwise, process all unblocked enemies one by one in whatever order you choose.'); docs/rules/rulebook.md:755-762 (Poison adds 1 discard wound per hand wound; Paralyze immediately discards non-wound cards from hand); docs/reference/skills.md:139 (Braevalar Elemental Resistance reduces next damage by 1 for non-Fire/Ice); docs/reference/faction-tokens.md:30 (Cloak of Shielding ignores one Wound and its additional effects); docs/reference/advanced-actions.md:97 (Rush of Adrenaline basic draws a card for each of the first three hand wounds). In code, legal_actions/combat.rs:337-339 and action_pipeline/combat_actions.rs:1179-1220,1582 hardcode unassigned_attacks(...).next().",
+      "counterevidence": "Tested strongest defense of current engine: fixing enemy assignment order avoids N! permutation branching in RL/search when enemy attacks are commutative, as confirmed by control_independent_unit_assignments_are_order_invariant (two-unit ordinary, Poison+resistance, and Paralyze+OneUnit resistance reindexing are all order-invariant). Refuted because commutativity fails whenever one-shot Hero modifiers or wound triggers are active (HeroDamageReduction, IgnoreNextWound/Veil of Mist + Poison/Paralyze/Vampiric, Rush of Adrenaline + Paralyze/Knockout): reversing [A, B] to [B, A] alone changes final Hero wounds (4 vs 3), Poison discard wounds (1 vs 0), and surviving Rush-drawn cards (2 vs 3), violating rulebook.md:729.",
+      "setup": "legal_trace",
+      "replay": "Replayed fq5819cx/audit_experiment.rs at HEAD 6f084038f against 1d1db1751: No change flagged (4 known failures, 1 passing control; Elemental Resistance seed 210 omits AssignDamageToHero{enemy_index:1}, Cloak+Poison seed 211 inflicts 1 Poison discard wound instead of 0, Rush+Paralyze seed 212 keeps 2 non-wound cards instead of 3). Independently proved 100% zero-injection legal reachability at HEAD 6f084038f: Mine Liberation 2P + Shades of Tezla + Starting at Level 2 (seed 5, Braevalar Armor 2 + Tovak), all actions via apply_checked_action: Braevalar picks Elemental Resistance (-1 Physical), moves to occupied Crystal Mine (2,-1), enters combat vs [prowlers(4 Phys), werewolf(7 Phys)], activates Elemental Resistance (-1 Phys), and enters AssignDamage. Fails both with 0 units (auto-damage inflicts 6 wounds instead of pausing for werewolf-first 5 wounds) and with a legally drafted unit (interactive menu omits AssignDamageToHero{enemy_index:1,attack_index:0}); matched control without Elemental Resistance passes with 6 wounds.",
+      "controls": [
+        "experiment::control_independent_unit_assignments_are_order_invariant"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1878 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR addresses #1878. Distinct from open #1643 (deferred interactive Paralyze discard; Rush+Paralyze here fails on immediate Paralyze discard in apply_auto_damage)."
     },
     {
       "checks": [
         "experiment::bug_veil_of_mist_pve_ignores_all_wounds_of_multi_wound_attack"
       ],
-      "claim": "Veil of Mist negates too many wounds in PvE",
+      "claim": "PvE Veil of Mist (WOUND_IMMUNITY_ACTIVE) ignores all wounds of a multi-wound enemy attack instead of strictly the first Wound (confirmed in dedicated shared run 20270102T071158Z-6f084038-z2u_e0sg)",
       "verdict": "pending",
       "issue": 1879,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
+      "independent_reviewer": "Antigravity independent verifier (batch3b-812caad2) at 6f084038f",
+      "rule": "docs/reference/spells.md:47 (Veil of Mist, powered Mist Form: 'All your Units gain all resistances. Your hero ignores the first Wound from enemies this turn. Also ignore any additional effects of that wound.'); docs/rules/rulebook.md:747-750 (Hero damage assigns one Wound at a time per Armor value). In PvE, combat_resolution.rs:546-557 early-returns hand_wounds=0, discard_wounds=0, total_wounds=0 whenever hand_wounds > 0 && WOUND_IMMUNITY_ACTIVE, contradicting PvP (pvp.rs:2671-2692) and Cloak of Shielding (combat_resolution.rs:559-567) which subtract strictly 1 wound.",
+      "counterevidence": "Tested strongest defense: 4 legacy engine tests (combat_resolution.rs:3873, test_faction_token_abilities.rs:686, test_combat.rs:6351, combat_search.rs:5132) assert total_wounds == 0 under WOUND_IMMUNITY_ACTIVE on multi-wound attacks. Refuted by exact singular card wording ('the first Wound ... that wound'), rulebook.md:747-750 one-wound-per-Armor assignment, official Mage Knight FAQ, and the engine's own PvP implementation (pvp.rs:2671-2692). Substantively CONFIRMED in dedicated shared run scripts/mage-knight-audit/history/20270102T071158Z-6f084038-z2u_e0sg/; kept pending in fq5819cx solely because fq5819cx/run.json contains no separate passing control check isolating Veil of Mist (per evidence.md step 3, the fresh paired run is linked here).",
+      "setup": "legal_trace",
+      "replay": "Replayed fq5819cx/audit_experiment.rs at HEAD 6f084038f against 1d1db1751: bug_veil_of_mist_pve_ignores_all_wounds_of_multi_wound_attack failed with left=0, right=1 (Armor 2 vs Prowlers 4). Confirmed with isolated 1-wound passing controls and zero-injection from_setup Dungeon traces in shared run 20270102T071158Z-6f084038-z2u_e0sg (seed 1834 Level 7 Armor 4 vs 1-wound mummy passes with 0 wounds; seed 720 Level 4 Armor 3 vs 2-wound manticore fails with 0 wounds instead of 1).",
       "controls": [],
-      "root_cause_search": ""
+      "root_cause_search": "Checked live GitHub issue #1879 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR addresses #1879."
     }
   ]
 }

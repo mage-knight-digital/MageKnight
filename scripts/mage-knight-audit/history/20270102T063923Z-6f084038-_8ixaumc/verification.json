@@ -1,0 +1,42 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "evidence_sha256": "d4edcaffdbf8654635e70aeb95902afe098aa667a4b6e7f034854399880db14f",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_krang_mana_enhancement_from_setup_crystallize",
+        "experiment::bug_1876_01_pure_magic_misses_mana_enhancement",
+        "experiment::bug_1876_02_mana_bolt_misses_mana_enhancement",
+        "experiment::bug_1876_03_crystal_joy_basic_misses_mana_enhancement",
+        "experiment::bug_1876_04_blood_of_ancients_basic_misses_mana_enhancement",
+        "experiment::bug_1876_05_universal_power_misses_mana_enhancement",
+        "experiment::bug_1876_06_regenerate_misses_mana_enhancement",
+        "experiment::bug_1876_07_altem_mages_coldfire_misses_mana_enhancement",
+        "experiment::bug_1876_08_buy_spell_misses_mana_enhancement",
+        "experiment::bug_1876_09_altar_tribute_misses_mana_enhancement",
+        "experiment::bug_1876_10_seal_graveyard_misses_mana_enhancement",
+        "experiment::bug_1876_11_remove_magical_seal_misses_mana_enhancement"
+      ],
+      "claim": "Krang's Mana Enhancement fails to trigger on 11 basic-mana spend mechanics because check_mana_enhancement_trigger is wired manually at only 6 sites",
+      "verdict": "confirmed",
+      "issue": 1876,
+      "independent_reviewer": "independent-verifier-batch3b-812caad2",
+      "rule": "docs/reference/skills.md:129 (Krang Mana Enhancement: 'Once per round, when you spend red/blue/green/white mana, gain a crystal of that color and place this skill token in the center until the start of your next turn.'); printed Krang Skill Description Card ('Once a Round: When you spend a mana of a basic color...'). Unlike check_mana_curse_trigger (centralized in mana::consume_mana_payment_plan_for_costs), check_mana_enhancement_trigger (card_play.rs:783-825) is omitted in effect_queue/multi_step.rs:197,268-302 (Pure Magic, Crystallize/Crystal Joy/Blood Ritual powered), effect_queue/choice_resolution.rs:110,219,414, effect_queue/spells.rs:210 (Mana Bolt), effect_queue/blood_of_ancients.rs:83-104, skills/activation.rs:1289 & skills/choices.rs:33 (Universal Power), skills/skills_complex.rs:1380-1436 (Regenerate), action_pipeline/units.rs:572-598 (Altem Mages ColdFire), action_pipeline/sites.rs:648,839,921 (BuySpell, AltarTribute, SealGraveyard), and fame.rs:254 (RemoveMagicalSeal).",
+      "counterevidence": "Tested strongest counterarguments: (1) Could Mana Enhancement apply only to powering cards? Refuted by wording ('when you spend a mana of a basic color', with no card-powering restriction unlike Tovak's Mana Overload) and by the engine itself already calling check_mana_enhancement_trigger on non-card-powering spends (unit ability slots, Song of Wind lake, Secret Ways lake, Arcane Disguise flip-back, Magic Talent powered). (2) Could 'pay a mana' (Crystallize/Regenerate/BuySpell/AltarTribute/etc.) differ from 'spend a mana'? Refuted by Mage Knight rules/FAQ and engine consistency: all 11 mechanics already trigger Mana Curse and satisfy Arythea Invocation's immediate-spend requirement (tests/invocation_immediate_spend.rs). Note separate scope question: docs/rules/rulebook.md:285 states Day Gold mana counts as the chosen basic color for all purposes, whereas #1876 Non-Goals and existing tests (test_skills_batch3.rs:198, magic_talent_rules.rs:961) exclude Gold; this confirmation strictly covers basic red/blue/green/white mana spends.",
+      "setup": "from_setup",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T063923Z-6f084038-_8ixaumc): 2 passing controls + 12 failing checks. Pure from_setup pair (seed 28, First Reconnaissance + Lost Legion + Starting at Level 2, Hero::Krang, zero state injection): playing March powered with the Green Source die passes (crystals.green 1->2, center marked Green), while on the identical Turn 1 state playing Crystallize basic with the same Green Source die fails (crystals.green 1->2 from Crystallize alone instead of 3, center None). All 11 claimed missing spend mechanics (Pure Magic, Mana Bolt, Crystal Joy basic, Blood of Ancients basic, Universal Power, Regenerate, Altem Mages ColdFire Blue, BuySpell, AltarTribute, SealGraveyard, RemoveMagicalSeal) fail independently with center None instead of Some(color), while all 6 existing hooks and Gold-only non-trigger pass.",
+      "controls": [
+        "experiment::control_krang_mana_enhancement_from_setup_powered_card",
+        "experiment::control_krang_mana_enhancement_existing_hooks_and_non_basic_exclusions"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1876 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR fixes #1876. Verified all 11 mechanics (15 sites) plus Blood Ritual powered sharing ConvertManaToCrystal."
+    }
+  ]
+}

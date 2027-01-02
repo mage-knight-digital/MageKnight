@@ -16,31 +16,33 @@
         "experiment::bug_invocation_plus_endless_mana_crystallize_allows_respend_of_immediate_token",
         "experiment::bug_invocation_plus_endless_mana_blood_of_ancients_softlocks_without_consuming_immediate"
       ],
-      "claim": "Endless Mana leaves an immediate Invocation token unspent",
-      "verdict": "pending",
+      "claim": "When a Ring artifact's EndlessMana overlaps with Arythea's Invocation immediate token of the same color, generic mana payment prioritizes EndlessMana and leaves the Immediate token unspent (causing permanent softlocks after checkpointed actions or allowing reuse)",
+      "verdict": "confirmed",
       "issue": 1881,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-verifier-batch2",
+      "rule": "docs/reference/skills.md:88 (Arythea Invocation: gained mana token must be spent immediately); docs/reference/artifacts.md:30-33 (Ring artifacts: endless supply of one basic color + black mana this turn); docs/rules/rulebook.md:274-302 (Using Mana). Any action gated on consuming an Invocation Immediate token must actually consume that Immediate token rather than bypassing it via EndlessMana.",
+      "counterevidence": "Strongest defense of current engine: EndlessMana is normally preferred over finite tokens to preserve player resources (mana.rs:942 PAYMENT_PRIORITY). Completely refuted for Invocation Immediate tokens because: (1) Immediate tokens cannot be saved — they exist exclusively to be spent on the immediately following action; (2) leaving the Immediate token in pure_mana after a checkpointed action (BuySpell, AltarTribute, Blood of Ancients) wipes Undo and permanently softlocks the turn with zero legal actions; (3) execute_regenerate (skills_complex.rs:1384-1391) and card_payment.rs:163 already prioritize Immediate tokens ahead of EndlessMana, proving the omission in mana.rs:942/1751 is an internal engine bug.",
+      "setup": "legal_trace",
+      "replay": "Replayed 20270102T040014Z-1d1db175-cjwdx_yb at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627: both passing controls succeed and all 4 #1881 checks fail (BuySpell, AltarTribute, Blood of Ancients softlock with Immediate token unspent; Crystallize leaves Immediate token unspent for respend). Independently verified zero-injection legal trace at HEAD 6f084038f via solo_conquest + apply_higher_level_variant(5) seed 30 (Hero::Arythea legally drafts Diamond Ring + Invocation + Crystallize, plays Diamond Ring, activates Invocation White, plays Crystallize Basic -> leaves [ManaToken { White, Immediate }] unspent). Verified both cjwdx_yb (4/4) and seed 30 zero-injection trace against open PR #1902 (origin/fix/issue-1881, commit 5a95d1fa): all pass cleanly.",
+      "controls": [
+        "experiment::control_invocation_without_endless_mana_consumes_immediate_token"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1881 and open PR #1902 (origin/fix/issue-1881 at 5a95d1fa) on 2027-01-02 UTC; PR #1902 resolves all 4 reproductions and the zero-injection seed 30 trace cleanly."
     },
     {
       "checks": [
         "experiment::bug_black_as_any_color_card_payment_skips_mana_curse_trigger"
       ],
-      "claim": "A black substitution can bypass Mana Curse",
+      "claim": "A Black Source die substituted via Mana Storm Powered (BlackAsAnyColor) bypasses Mana Curse when powering a basic-color card (substantively confirmed with isolated passing control and zero-injection from_setup trace in 20270102T064508Z-6f084038-aq7s26hq)",
       "verdict": "pending",
       "issue": 1882,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
+      "independent_reviewer": "independent-verifier-batch2",
+      "rule": "docs/reference/spells.md:45 (Mana Curse: wound when another player uses mana of the claimed color from any source); docs/reference/advanced-actions.md:56 (Mana Storm Powered / BlackAsAnyColor); docs/rules/rulebook.md:285 (substituted mana counts as mana of the desired basic color).",
+      "counterevidence": "Substantively CONFIRMED (and verified fixed on open PR #1901, origin/fix/issue-1882 at bd0255a1). Kept pending in this original run solely per evidence.md step 3 because 20270102T040014Z-1d1db175-cjwdx_yb contains no separate passing control check isolating Mana Curse (its AltarTribute control ran inline inside the failing test). See the paired confirmed run 20270102T064508Z-6f084038-aq7s26hq, which pairs control_1882_ordinary_basic_payment_triggers_mana_curse with the zero-injection from_setup seed-76 failure.",
+      "setup": "legal_trace",
+      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (failed 0 vs 1 wound) and on PR #1901 (origin/fix/issue-1882 at bd0255a1: passed +1 wound). Confirmed with isolated passing control and zero-injection full_conquest_2p Level-7 seed-76 trace in shared run 20270102T064508Z-6f084038-aq7s26hq.",
       "controls": [],
-      "root_cause_search": ""
+      "root_cause_search": "Checked live GitHub issue #1882 and open PR #1901 (origin/fix/issue-1882 at bd0255a1) on 2027-01-02 UTC; confirmed in 20270102T064508Z-6f084038-aq7s26hq."
     }
   ]
 }

@@ -13,63 +13,79 @@
       "checks": [
         "experiment::bug_coop_proposer_blocked_from_move_cards_in_pre_move_while_invitee_allowed"
       ],
-      "claim": "The proposer loses Move cards during cooperative pre-move",
+      "claim": "Cooperative Assault proposers cannot play Move-only cards (Basic or Powered) during Pre-Move because execute_agreement sets HAS_TAKEN_ACTION_THIS_TURN while legal_actions/cards.rs only exempts in_maze_entry (substantively confirmed with isolated invitee-vs-proposer control and legal_trace in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1883,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
+      "independent_reviewer": "independent-verifier-batch3a",
+      "rule": "docs/rules/rulebook.md:1086, 1112-1117, 1134, 1150 (Cooperative City Assault §§2b, 6b-6c, Digital Engine Notes S10/S18, Cooperative Faction Leader Assault); docs/rules/rulebook.md:467 (City entry costs 2 Move); docs/reference/volkare.md:77 (Volkare Cooperative Assault PreMove entry).",
+      "counterevidence": "Substantively CONFIRMED across both City and Volkare Cooperative Assaults in both initiatives (proposer=0 and proposer=1). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no standalone passing control isolating proposer-vs-invitee Move cards (its invitee Move control ran inline inside the failing test). See confirmed paired run 20270102T071334Z-6f084038-o7s98js_ (pairing control_1883_invitee_can_play_move_cards_in_city_and_volkare_coop_pre_move_both_initiatives with bug_1883_proposer_blocked_from_move_cards_in_coop_pre_move_both_initiatives).",
+      "setup": "legal_trace",
+      "replay": "Replayed 20270102T041123Z-1d1db175-yjtgblr0 at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated invitee passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 22 (265 checked actions, Round 5: proposer PlayCardBasic(March)=false vs invitee=true) and Volkare's Return Blitz 2P seed 1 (36 checked actions, Round 1: proposer PlayCardBasic(March)=false vs invitee Stamina=true).",
       "controls": [],
-      "root_cause_search": ""
+      "root_cause_search": "Checked live GitHub issue #1883 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
     },
     {
       "checks": [
-        "experiment::bug_coop_invitee_misses_turn_start_glade_and_mana_claim_mana",
-        "experiment::bug_coop_invitee_center_skill_wiped_immediately_on_skipped_slot_both_initiatives"
+        "experiment::bug_coop_invitee_misses_turn_start_glade_and_mana_claim_mana"
       ],
-      "claim": "The invitee loses turn-start effects or loses a center skill early",
+      "claim": "Cooperative Assault invitees never receive turn-start effects (Magical Glade mana, Mana Claim Sustained mana, Sparing Power) when entering Pre-Move (substantively confirmed with isolated passing control and legal_trace in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1884,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
+      "independent_reviewer": "independent-verifier-batch3a",
+      "rule": "docs/rules/rulebook.md:1104-1113, 1150 (Cooperative City Assault §§4 & 6b: invitees flip Round Order token to give up their next turn and may use 'all effects they could use before, at the start of, or during their turns'; Faction Leader Assault inherits); docs/rules/rulebook.md:953-963 (PvP Full Attendance parallel: Magical Glade start-of-turn mana); docs/reference/tactics.md:40 (Sparing Power). Compare pvp.rs:526, volkare.rs:649, and volkare_coop.rs:1012.",
+      "counterevidence": "Substantively CONFIRMED and deliberately split from #1884's second check (interactive skill expiration on skipped Round Order slot, held as ambiguous below). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 lacks a passing control isolating turn-start effects on in-advance full turns. See confirmed paired run 20270102T071334Z-6f084038-o7s98js_ (pairing control_1884a_volkare_defense_full_turn_grants_turn_start_glade_and_mana_claim_mana with bug_1884a_coop_assault_invitee_misses_turn_start_glade_mana_claim_and_sparing_power).",
+      "setup": "legal_trace",
+      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Defense passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 28 (310 checked actions, Round 5 Day, Magical Glade: invitee pure_mana=[] instead of Gold) and seed 22 (314 checked actions, Round 6 Night: invitee Sparing Power not offered).",
       "controls": [],
-      "root_cause_search": ""
+      "root_cause_search": "Checked live GitHub issue #1884 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
+    },
+    {
+      "checks": [
+        "experiment::bug_coop_invitee_center_skill_wiped_immediately_on_skipped_slot_both_initiatives"
+      ],
+      "claim": "Interactive/cooperative skills placed by a Cooperative Assault invitee during the assault expire immediately on their skipped flipped Round Order slot rather than surviving until their next actual turn",
+      "verdict": "ambiguous",
+      "issue": 1884,
+      "independent_reviewer": "independent-verifier-batch3a",
+      "rule": "Conflicting authorities: (1) Literal Rulebook Turn §2c (docs/rules/rulebook.md:370-378): 'If your round order token is flipped then flip it back and miss your turn... c. Whether your round order token was flipped or not, any of your cooperative or interactive skill tokens that are still in effect will now expire'; Official Mage Knight Compendium Q&A (Lost Legion Interactive Skills): competitive and cooperative skills in the center always expire on your normal turn order regardless of whether your Round Order token is flipped (including after Cooperative Assault); (2) Counter-rule / engine precedent: docs/rules/rulebook.md:270 & docs/reference/skills.md:15, 34 ('persist until the start of your next turn... affect other players during their turns'), plus engine's TOOK_TURN_IN_ADVANCE carve-out in end_turn.rs:1719-1736 used by pvp.rs:522-526, volkare.rs:645-649 (tested by volkare_attack.rs:549), and volkare_coop.rs:1010-1012.",
+      "counterevidence": "Strongest defense of current engine: Rulebook Turn §2c (docs/rules/rulebook.md:376) and the Official Lost Legion Compendium Q&A expressly state that center interactive/cooperative skills always expire on the owner's normal Round Order slot even when flipped from a Cooperative Assault; test_multiplayer.rs:517 enforces Turn §2c when TOOK_TURN_IN_ADVANCE is unset, and in 3P [P0, P2, P1] an uninvited P2 between Step 8 and P1's flipped slot can still return P1's Prayer of Weather before P1's flipped slot expires it. Conversely, in 2P (both initiatives) P1's flipped slot occurs immediately after Step 8 so any skill placed by the invitee during the assault vanishes before P0 gets a turn, and the engine already overrides literal §2c via TOOK_TURN_IN_ADVANCE in PvP Full Attendance, Volkare Solo Full Turn, and Volkare Coop Defense Full Turn. Hold this half of #1884 for an explicit policy ruling: follow literal Turn §2c across all in-advance full turns, or standardize TOOK_TURN_IN_ADVANCE across Cooperative City/Volkare Assault.",
+      "setup": "injected",
+      "replay": "Replayed 20270102T041123Z-1d1db175-yjtgblr0 at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Independently checked at HEAD 6f084038f in both 2P initiatives (proposer=0 and proposer=1, seed 42 with injected Norowas Prayer of Weather: skipped flipped slot wipes interactive_skill_center=[] before proposer's next turn) and 3P [P0, P2, P1] (uninvited P2 can return P1's Prayer of Weather after Step 8; if P2 declines, P1's flipped slot expires it before P0's turn).",
+      "controls": [],
+      "root_cause_search": "Checked live GitHub issue #1884 and open PRs (#1899-#1903) on 2027-01-02 UTC; held as ambiguous rules/policy conflict independent of the confirmed turn-start effects half (#1884-A)."
     },
     {
       "checks": [
         "experiment::bug_natures_vengeance_return_offered_to_non_active_seat_in_coop_combat_burns_token",
         "experiment::bug_natures_vengeance_return_hands_enemy_choice_to_bystander_in_3p_normal_combat"
       ],
-      "claim": "A nonparticipant can return Nature’s Vengeance",
-      "verdict": "pending",
+      "claim": "is_center_placement_returnable_by omits Nature's Vengeance from active-combat-seat gating, allowing a non-fighting seat to return Braevalar's Nature's Vengeance (burning the token in coop combat or stealing the NaturesVengeanceTarget pending choice from the fighter in 3P normal combat)",
+      "verdict": "confirmed",
       "issue": 1885,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-verifier-batch2",
+      "rule": "docs/reference/skills.md:135-146 (Braevalar Nature's Vengeance: interactive combat return targets an enemy you are fighting, reducing its attack or armor during your combat); docs/rules/rulebook.md:270 (interactive skills are returned by another player during their turn/combat when eligible). Non-fighting seats cannot target an enemy in another player's active combat.",
+      "counterevidence": "Strongest defense of current engine: perhaps interactive center skills are always returnable by any other player while combat is active. Completely refuted because: (1) Nature's Vengeance specifically modifies an enemy the returning player is fighting; (2) executing ReturnInteractiveSkill(NaturesVengeance) from a waiting seat in 2P coop combat burns the center token while applying 0 modifiers, and in 3P normal combat steals the NaturesVengeanceTarget pending choice to the bystander while locking out the actual fighter (legal_actions=[]); (3) the paired passing control proves the engine already blocks Howl of the Pack (WolfsHowl) for non-active combat seats via can_return_wolfs_howl_in_combat in skills_interactive.rs:117-118, confirming the omission of NaturesVengeance is an unambiguous defect.",
+      "setup": "legal_trace",
+      "replay": "Replayed 20270102T041123Z-1d1db175-yjtgblr0 at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627: control_wolfs_howl_return_is_blocked_for_non_active_seat_in_coop_combat passes and both #1885 checks fail. Independently verified zero-injection 3P legal trace at HEAD 6f084038f via lost_relic_coop_3p seed 11 (Braevalar, Arythea, Tovak): Braevalar legally drafts and activates Nature's Vengeance, seat 2 legally enters combat, and bystander seat 1 is offered ReturnInteractiveSkill(NaturesVengeance)=true. Verified both yjtgblr0 (2/2) and the 3P seed-11 zero-injection trace against open PR #1900 (origin/fix/issue-1885, commit ff9fa18f): all pass (bystander seat 1 gets false while fighter seat 2 still gets true).",
+      "controls": [
+        "experiment::control_wolfs_howl_return_is_blocked_for_non_active_seat_in_coop_combat"
+      ],
+      "root_cause_search": "Checked live GitHub issue #1885 and open PR #1900 (origin/fix/issue-1885 at ff9fa18f) on 2027-01-02 UTC; PR #1900 fixes both checks and the 3P zero-injection trace cleanly."
     },
     {
       "checks": [
         "experiment::bug_coop_pre_move_omits_mana_search_and_activate_tactic"
       ],
-      "claim": "Cooperative pre-move omits Mana Search and Activate Tactic",
+      "claim": "Cooperative City Assault Pre-Move omits InitiateManaSearch and eligible ActivateTactic actions (Long Night, proposer The Right Moment, invitee Midnight Meditation) (substantively confirmed with isolated Volkare Coop control and scope caveat in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1886,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
+      "independent_reviewer": "independent-verifier-batch3a",
+      "rule": "docs/rules/rulebook.md:1112, 1150 (Cooperative City Assault §6b: before-turn, start-of-turn, and during-turn effects + Source die); docs/reference/tactics.md:23, 36-38 (The Right Moment, Long Night, Mana Search, Midnight Meditation); compare legal_actions/cooperative.rs:214-219 (Volkare Coop Pre-Move).",
+      "counterevidence": "Substantively CONFIRMED with tactic-by-tactic scope caveat: Invitee + The Right Moment is rightly blocked (flipped token), and Proposer + Midnight Meditation is defensibly blocked after agreement (Volkare Coop Pre-Move also blocks it via HAS_TAKEN_ACTION_THIS_TURN — fix implementers should not bypass HAS_TAKEN_ACTION_THIS_TURN for proposer Midnight Meditation). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no passing control isolating Mana Search or ActivateTactic. See confirmed paired run 20270102T071334Z-6f084038-o7s98js_.",
+      "setup": "legal_trace",
+      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Coop Pre-Move passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 23 (309 checked actions, Round 6 Night: proposer Mana Search) and seed 22 (319 checked actions, Round 6 Night: invitee Midnight Meditation).",
       "controls": [],
-      "root_cause_search": ""
+      "root_cause_search": "Checked live GitHub issue #1886 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
     }
   ]
 }

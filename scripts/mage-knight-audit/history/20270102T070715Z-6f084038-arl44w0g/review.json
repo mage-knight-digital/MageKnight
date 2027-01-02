@@ -1,0 +1,22 @@
+{
+  "topic": "combat-order",
+  "disposition": "existing",
+  "checks": [
+    "experiment::control_1880_force_of_nature_pruned_outside_combat_without_units_and_in_attack",
+    "experiment::control_1880_rush_outside_combat_and_healing_pruned_in_combat",
+    "experiment::control_1880_energy_flow_pruned_without_spent_unit_and_energy_steal_pruned_in_combat",
+    "experiment::bug_1880_force_of_nature_basic_pruned_in_ranged_and_block",
+    "experiment::bug_1880_rush_of_adrenaline_pruned_in_combat_phases",
+    "experiment::bug_1880_energy_flow_basic_pruned_in_combat_with_spent_unit",
+    "experiment::bug_1880_from_setup_rush_of_adrenaline_pruned_in_combat"
+  ],
+  "rule": "docs/rules/rulebook.md:396, 639, 928 (players may play any number of special effects during any combat phase, except healing effects); docs/reference/advanced-actions.md:86 (Force of Nature Basic: chosen Unit gains Physical resistance this combat); docs/reference/advanced-actions.md:97 (Rush of Adrenaline Basic/Powered: non-healing wound-to-draw/discard trigger); docs/reference/spells.md:19 (Energy Flow Basic: ready a Unit without healing; Energy Steal Powered heals that Unit and stays forbidden in combat).",
+  "expected": "In combat, legal_actions/cards.rs must enumerate Force of Nature Basic in RangedSiege and Block when the player has an eligible unit (while pruning outside combat, with 0 units, and in Attack); Rush of Adrenaline Basic and Powered across RangedSiege, Block, and Attack (while keeping healing cards like Cure pruned); and Energy Flow Basic in RangedSiege, Block, and Attack when a spent unit exists (while pruning with 0 spent units and keeping Energy Steal Powered pruned because it heals).",
+  "observed": "At HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627, all 3 justified-pruning controls pass, while all 4 failing checks fail: Force of Nature Basic is pruned in RangedSiege and Block despite an eligible unit, Rush of Adrenaline Basic/Powered is pruned across RangedSiege/Block/Attack (including from_setup seed 15 in Lost Relic Solo), and Energy Flow Basic is pruned across RangedSiege/Block/Attack despite a spent unit. Replaying the exact same tests against open PR #1899 (origin/fix/issue-1880 at 9d92a641) passes all 7/7 checks cleanly.",
+  "reachability": "Zero-injection from_setup trace in lost_relic_solo seed 15 (Hero::Tovak): legally drafts Rush of Adrenaline from the initial AA offer, draws it, moves to challenge an initial rampaging enemy via apply_checked_action, and confirms Rush of Adrenaline Basic is omitted in RangedSiege. Per-card checks isolate Force of Nature, Rush of Adrenaline, and Energy Flow individually with matched passing controls.",
+  "countercheck": "Tested every pruning justification in legal_actions/cards.rs (Combat-only CardCategory, zero eligible units, post-damage Attack phase for Force of Nature, Cure healing in combat, Energy Flow with 0 spent units, and Energy Steal Powered heal:true in combat): all 3 controls pass, proving pruning is justified only for true no-ops and healing effects, not for Force of Nature Basic (before AssignDamage), Rush of Adrenaline, or Energy Flow Basic.",
+  "tracker": "Checked live GitHub issue #1880 and open PR #1899 (origin/fix/issue-1880, commit 9d92a641) on 2027-01-02 UTC. This experiment supplies the dedicated failing reproduction and isolated passing controls requested in first-rotation.md for #1880.",
+  "next_question": "Audit remaining CardEffect variants in legal_actions/cards.rs combat-neutral pruning for any other non-healing, non-Move/Influence combat-relevant effects (such as unit readying, resistance modifiers, or wound-triggered card draws).",
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "recorded": "2027-01-02T07:15:06.789825+00:00"
+}

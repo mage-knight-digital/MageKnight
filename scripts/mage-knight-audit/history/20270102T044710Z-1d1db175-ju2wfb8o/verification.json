@@ -13,62 +13,71 @@
       "checks": [
         "experiment::bug_other_player_keep_two_attacks_garrison_first_under_seal_loses_fame"
       ],
-      "claim": "Splitting a keep attack changes Fame under Magical Seals",
-      "verdict": "pending",
+      "claim": "Defeating another player's Keep/Mage Tower garrison in an earlier attack than a provoked/challenged rampaging enemy under a Magical Seal permanently loses non-garrison Fame because half-Fame reduction is subtracted at combat end after mid-combat un-halved clamping.",
+      "verdict": "confirmed",
       "issue": 1888,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-adversarial-verifier-batch4",
+      "rule": "docs/rules/rulebook.md:595 (other player's Keep garrison is worth half Fame), 664, 671, 770 (defeated enemies award Fame immediately; attacks may be combined or split); docs/reference/sites.md:78, 94 (half Fame rounded up for defeating rival Keep/Mage Tower defenders; provoked rampaging Fame stays unhalved); Lost Legion Magical Seals (#503, mk-engine/src/fame.rs:116: Fame clamped at seal threshold - 1, excess permanently discarded).",
+      "counterevidence": "Strongest defense of the engine: reading sites.md:78 ('If successful, you get half Fame (rounded up)') as applying the half-Fame adjustment only at combat end while awarding printed Fame mid-combat. Disproved because (1) on tabletop a rival Keep garrison is worth half Fame (ceil(5/2)=3) and a player never advances +5 into a seal cap, discards +2 non-garrison Fame, and then backs their shield up -2 at combat end; even literal combat-end deferral of garrison Fame would award rampaging +2 first (2->4) and halved garrison +3 at combat end (4->7); (2) the engine itself already protects non-garrison Fame when combined in one attack (fame.rs:124 split_capped_fame_non_garrison_first) or when the rampager is killed first (tests/magical_seals_variant.rs:772-819), proving the loss on garrison-first split attacks is purely a mid-combat vs combat-end accounting artifact in combat.rs:975-989 and combat_end.rs:803-814.",
+      "setup": "legal_trace",
+      "replay": "Original ju2wfb8o replayed unchanged at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (5 known failures, 6 passing, exit 0): seed 42 2P Full Conquest + Mild Seals (injected Keep/Diggers from Fame 2 under Row 3 cap 7 -> combined attack yields Fame 7, split garrison-first yields 5). Upgraded to legal_trace via independent verification probe at HEAD 6f084038f: seed 3346 2P Conquer & Hold Revealed + Mild Seals (Arythea, Tovak), 100% apply_checked_action from setup (P0 recruits Village unit, P1 conquers and vacates site at (2,1), P0 assaults (2,1) adding adjacent 3-Fame rampager at (2,2), clones in Attack phase) -> combined attack yields Fame 6 vs split garrison-first yields Fame 5 (assertion failed: left 5 != right 6).",
+      "controls": [
+        "experiment::control_other_player_keep_single_attack_under_seal_preserves_full_fame"
+      ],
+      "root_cause_search": "Tracked in open issue #1888 (combat.rs:975-989, 537-549; action_pipeline/combat_end.rs:803-814); verified against #503."
     },
     {
       "checks": [
         "experiment::bug_blitz_partial_pvp_defender_final_turn_loses_line_crossing_bonus_fame"
       ],
-      "claim": "The Blitz defender misses a final line-crossing bonus",
-      "verdict": "pending",
+      "claim": "In Blitz scenarios, a Partial-Attendance PvP defender who crosses one or more Fame track lines and takes no subsequent normal EndTurn permanently loses the +1 Blitz Fame per line crossed.",
+      "verdict": "confirmed",
       "issue": 1889,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-adversarial-verifier-batch4",
+      "rule": "docs/rules/rulebook.md:1512 (Blitz Conquest) and 1691 (Blitz Cooperation): 'You start with 1 Fame. Whenever you cross a line on the Fame track, you get 1 extra Fame.'; rulebook.md:664-665, 872 (Shield token moves on the Fame track immediately when Fame is gained; only stat/skill Level ups are deferred to End of Turn step 6); rulebook.md:965-974, 1040-1046 (Partial-Attendance PvP defender earns victory Fame on forced retreat without running End of Turn).",
+      "counterevidence": "Strongest defense of the engine: treating Blitz's +1 Fame bonus as tied to End of Turn step 6 ('Level up', end_turn.rs:658), so a Partial-Attendance defender who never completes another normal EndTurn never triggers step 6. Disproved because rulebook.md:872 explicitly distinguishes crossing a line on the Fame track ('If your Shield token crossed one or more lines on the Fame track this turn') from gaining a level, and Blitz (lines 1512, 1691) triggers on crossing a line on the Fame track ('Whenever you cross a line on the Fame track, you get 1 extra Fame'), not on leveling up; furthermore, withholding the bonus until a later normal EndTurn also corrupts mid-game next-round Tactics Selection order (rulebook.md:157, end_turn.rs:2502-2531) if the defender forfeits/announces EoR.",
+      "setup": "legal_trace",
+      "replay": "Original ju2wfb8o replayed unchanged at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (5 known failures, 6 passing, exit 0): seed 42 2P Blitz Conquest final round (injected PvP state; P1 Fame 2->9 crossing Levels 2 & 3 then forced AnnounceEndOfRound -> final base_score 9 vs expected 11; own-turn control scores 11). Upgraded to legal_trace via independent verification probe at HEAD 6f084038f: seed 8 2P Blitz Conquest (Arythea, Tovak), 100% apply_checked_action from setup across Rounds 1-4 (P0 reaches Level 2 in Round 1; in Round 4 on (0,-1) P1 wins Partial-Attendance PvP for +3 Fame 1->4 crossing Level 2@3). Cloned at identical pre-PvP state: WITH a subsequent normal EndTurn P1 finishes at base_score 5 (1+3+1 Blitz); WITHOUT a subsequent turn (empty hand+deck forces AnnounceEndOfRound) P1 finishes at base_score 4 (assertion failed: left 4 != right 5).",
+      "controls": [
+        "experiment::control_blitz_own_turn_fame_grants_line_crossing_bonus_before_game_end",
+        "experiment::control_blitz_cascading_single_vs_split_matches"
+      ],
+      "root_cause_search": "Tracked in open issue #1889 (end_turn.rs:656-661; pvp.rs:1290, 3660-3745; end_turn.rs:1061-1071, 1885-1938, 2502-2531)."
     },
     {
       "checks": [
         "experiment::bug_higher_level_start_with_heavy_magical_seals_strips_all_entitlements",
         "experiment::bug_higher_level_start_with_mild_magical_seals_desyncs_draft_level_and_command_tokens"
       ],
-      "claim": "Higher-level starts lose entitlements under Magical Seals",
-      "verdict": "pending",
+      "claim": "Combining Starting at a Higher Level (starting_level > 1) with Magical Seals in raw mk-engine::setup strips Level 3 entitlements under Heavy seals and desyncs player level/Command tokens from HigherLevelDraft level under Mild seals, but legal coexistence conflicts with existing server/client mutual-exclusivity rules.",
+      "verdict": "ambiguous",
       "issue": 1890,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-adversarial-verifier-batch4",
+      "rule": "docs/rules/rulebook.md:1876-1900 (Shades of Tezla Starting at a Higher Level: start with Fame >= Level L threshold, Level L stats/Command tokens, 2 crystals, even-level skills, and Level L personal draft); Lost Legion Magical Seals (#503: Mild places seals on rows 3,5,7,9; Heavy places Gold on row 2 and basic seals on rows 3-10; no player may enter a sealed row). Neither tabletop rulebook defines how these two cross-expansion variants interact.",
+      "counterevidence": "Both mk-server (tools/mk-server/src/lobby.rs:269-274 apply_competitive_variants, called by local_sessions.rs:335,496,629 and lobby.rs:884,1164; tested at tools/mk-server/src/main.rs:9289-9299) and packages/client (SetupScreen.tsx:1166-1171; magicalSealsSetup.test.tsx:110-150) already explicitly forbid combining Magical Seals with starting_level > 1 (both Higher-Level Start and Lost Relic), rejecting it as LobbyError::InvalidScenario. Thus the combination is unreachable via any user-facing UI/server path, and ju2wfb8o's assertions (expecting level == 3 under Heavy seals) assume coexistence (Option B), contradicting the repo's existing mutual-exclusivity policy (Option A). Conversely, mk-engine::setup itself lacks a SetupError guard and silently constructs corrupted internal state (under Mild L3, player is Level 2 with 1 Command token while begin_higher_level_draft grants a Level 3 draft with 18 Influence and 1 free AA; under Heavy L3/L2, player silently drops to Level 1 with fame 2 and no draft; under Mild L2, fame 3 <= cap 7 does not clamp). Issue #1890 explicitly remains open pending a product decision between Option A (enforce SetupError rejection in mk-engine) and Option B (discard seals on rows <= starting_level and lift server/client guards).",
+      "setup": "from_setup",
+      "replay": "Original ju2wfb8o replayed unchanged at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (5 known failures, 6 passing, exit 0): seed 42 2P Full Conquest with apply_higher_level_variant(&mut cfg, 3, None) + Heavy seals -> level 1, fame 2, pending None (assert_eq!(level, 3) failed); + Mild seals -> level 2, fame 7, command_tokens 1, HigherLevelDraft.starting_level 3 (assert_eq!(level, draft_level) failed). Independent verification probe verified all 6 combos at HEAD (L3+Heavy->L1/fame 2; L3+Mild->L2/fame 7 + L3 draft; L2+Heavy->L1/fame 2; L2+Mild->L2/fame 3 unclamped; Lost Relic L3+Mild->L2/fame 7; Lost Relic L3+Heavy->L1/fame 2). Direct mk-engine call only; blocked by server/client validation.",
+      "controls": [
+        "experiment::control_higher_level_start_without_seals_grants_level_3_entitlements"
+      ],
+      "root_cause_search": "Tracked in open issue #1890 (with explicit maintainer comment halting for Option A vs Option B decision; setup.rs:250-284, 542-554, 995-1026; higher_level_draft.rs:35-68; lobby.rs:269-274; SetupScreen.tsx:1166-1171)."
     },
     {
       "checks": [
         "experiment::bug_master_of_chaos_acquired_at_level_up_grants_immediate_free_rotate_next_turn"
       ],
-      "claim": "Master of Chaos may grant a rotation too early",
-      "verdict": "pending",
+      "claim": "Acquiring Krang's Master of Chaos during end-of-turn LevelUpRewards immediately sets free_rotate_available=true during the same turn's cleanup, offering RotateMasterOfChaosFree on the immediately following turn before Krang ever had a turn owning the skill.",
+      "verdict": "confirmed",
       "issue": 1891,
-      "independent_reviewer": "",
-      "rule": "",
-      "counterevidence": "",
-      "setup": "unknown",
-      "replay": "",
-      "controls": [],
-      "root_cause_search": ""
+      "independent_reviewer": "independent-adversarial-verifier-batch4",
+      "rule": "Krang Character Expansion / Ultimate Edition Master of Chaos skill text ('When you get this Skill, roll a mana die and mark it with a Shield token on the color rolled. Once a turn, you may move the Shield token to the next color clockwise to gain... If you don't use it during your turn, then any time before your next turn you may move the Shield token to the next color clockwise.'); docs/rules/rulebook.md:850-900 (End of Turn step 6 Level up occurs after play/action/clear-play-area, preparing for the next turn); #1474 (free_rotate_available only opens after an actual turn where the skill was owned and unused, never on setup/forfeit/skip).",
+      "counterevidence": "Strongest defense of the engine: reading End of Turn step 6 as still part of Turn N, so after rolling the initial position at step 6 Krang literally 'didn't use it during Turn N' and gets a free advance before Turn N+1. Disproved because (1) during End of Turn step 6 movement/combat/interaction are already over and newly gained level-up skills cannot be activated on Turn N; (2) granting a free rotation immediately after rolling the initial position on every normal level-up acquisition would defeat rolling a random starting position (letting Krang always pick between two colors before ever playing a turn with the skill) and contradicts the passing Higher-Level Start setup control (free_rotate_available=false on Turn 1); (3) the code itself proves this is an accidental regression: init_master_of_chaos_if_needed (skills_interactive.rs:671) explicitly initializes free_rotate_available: false, only to be immediately overwritten to true by finish_end_turn_after_level_ups -> reset_player_turn_inner(..., true) (end_turn.rs:293-298, 1164-1171) because LevelUpRewards runs before reset_player_turn_inner.",
+      "setup": "legal_trace",
+      "replay": "Original ju2wfb8o replayed unchanged at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (5 known failures, 6 passing, exit 0): seed 42 Solo Conquest Krang (injected remaining_hero_skills + award_fame -> Turn 2 has free_rotate_available=true and RotateMasterOfChaosFree offered; setup control has false). Upgraded to legal_trace via independent verification probe at HEAD 6f084038f: seed 81 Solo Conquest Krang, 100% apply_checked_action from setup (moves adjacent to 3-Fame rampager at (1,-4), defeats it, ends turn, naturally draws SKILL_KRANG_MASTER_OF_CHAOS at Level 2, picks it + AA -> immediately on next turn MasterOfChaosState { position: Green, free_rotate_available: true } and LegalAction::RotateMasterOfChaosFree is in enumerate_legal_actions_with_undo).",
+      "controls": [
+        "experiment::control_master_of_chaos_acquired_at_setup_has_no_turn_1_free_rotate"
+      ],
+      "root_cause_search": "Tracked in open issue #1891 (action_pipeline/choices.rs:292, 383, 423; skills/skills_interactive.rs:664-678; end_turn.rs:293-298, 1164-1171); verified against #1474."
     }
   ]
 }
