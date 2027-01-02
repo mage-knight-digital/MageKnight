@@ -1626,6 +1626,7 @@ fn encode_player_state(
         active: pending_active_opt,
         deferred: pending_deferred_arr,
         continuation: pending_continuation,
+        movement_bonus_applied: pending_movement_bonus_applied,
         stashed_turn_start_pending,
         mana_overload: pending_mana_overload,
     } = pending;
@@ -2004,6 +2005,7 @@ fn encode_player_state(
             .expect("pending continuation serialization must be infallible");
         enc.write_bytes(&bytes);
     }
+    enc.write_bool(*pending_movement_bonus_applied);
     enc.write_option_json(stashed_turn_start_pending, "stashed_turn_start_pending");
     enc.write_option_json(pending_mana_overload, "pending mana overload");
 

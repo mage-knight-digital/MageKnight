@@ -145,9 +145,22 @@ pub(crate) fn run_continuation(
 /// Keep `continuation` behind the pending that just paused resolution: inside
 /// a choice or combat enemy selection, otherwise ahead of the sequence a custom
 /// pending already saved in `PendingQueue::continuation`.
-pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Vec<ContinuationEntry>) {
+pub(crate) fn park_continuation(pending: &mut PendingQueue, continuation: Vec<ContinuationEntry>) {
+    park_continuation_with_movement_bonus(pending, continuation, false);
+}
+
+/// Like [`park_continuation`], also preserving whether a `MovementCardBonus`
+/// modifier has already been applied during the paused card resolution.
+pub(crate) fn park_continuation_with_movement_bonus(
+    pending: &mut PendingQueue,
+    mut continuation: Vec<ContinuationEntry>,
+    movement_bonus_applied: bool,
+) {
     match &mut pending.active {
-        Some(ActivePending::Choice(choice)) => choice.continuation.append(&mut continuation),
+        Some(ActivePending::Choice(choice)) => {
+            choice.continuation.append(&mut continuation);
+            choice.movement_bonus_applied |= movement_bonus_applied;
+        }
         Some(ActivePending::SelectCombatEnemy {
             continuation: enemy_continuation,
             ..
@@ -155,6 +168,7 @@ pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Ve
         _ => {
             continuation.append(&mut pending.continuation);
             pending.continuation = continuation;
+            pending.movement_bonus_applied |= movement_bonus_applied;
         }
     }
 }
@@ -164,11 +178,13 @@ pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Ve
 pub(crate) fn park_outer_continuation(
     pending: &mut PendingQueue,
     mut continuation: Vec<ContinuationEntry>,
+    movement_bonus_applied: bool,
 ) {
     if let Some(mo) = pending.mana_overload.as_mut() {
         mo.outer_continuation.append(&mut continuation);
+        pending.movement_bonus_applied |= movement_bonus_applied;
     } else {
-        park_continuation(pending, continuation);
+        park_continuation_with_movement_bonus(pending, continuation, movement_bonus_applied);
     }
 }
 
@@ -181,15 +197,16 @@ pub(crate) fn resume_custom_pending(
 ) {
     let pending = &mut state.players[player_idx].pending;
     let continuation = std::mem::take(&mut pending.continuation);
+    let movement_bonus_applied = std::mem::take(&mut pending.movement_bonus_applied);
     if pending.has_active() {
-        // A multi-phase custom pending gets its own sequence back unchanged.
-        park_continuation(pending, continuation);
+        // A multi-phase custom pending gets its own sequence and bonus state back unchanged.
+        park_continuation_with_movement_bonus(pending, continuation, movement_bonus_applied);
     } else {
         run_continuation(
             state,
             player_idx,
             continuation,
-            PendingChoiceAttribution::none(),
+            PendingChoiceAttribution::none().with_movement_bonus_applied(movement_bonus_applied),
             undo,
         );
     }
@@ -228,6 +245,7 @@ fn mana_overload_target_effect(target: mk_types::pending::ManaOverloadTarget) ->
 fn finalize_mana_overload(
     state: &mut GameState,
     player_idx: usize,
+    movement_bonus_applied: bool,
     undo: Option<&mut UndoStack>,
     defer_mana_enhancement: bool,
     deferred_colors: &mut Vec<mk_types::enums::ManaColor>,
@@ -235,6 +253,8 @@ fn finalize_mana_overload(
     let Some(mo) = state.players[player_idx].pending.mana_overload.take() else {
         return ContinuationOutcome::Complete;
     };
+    let outer_movement_bonus_applied = movement_bonus_applied
+        || std::mem::take(&mut state.players[player_idx].pending.movement_bonus_applied);
 
     if mo.targets.len() >= 2
         && crate::skills::skills_interactive::has_usable_mana_overload_for_player(
@@ -244,13 +264,14 @@ fn finalize_mana_overload(
         )
     {
         let options = mo.targets.iter().copied().map(mana_overload_target_effect).collect();
+        let has_outer_continuation = !mo.outer_continuation.is_empty();
         state.players[player_idx].pending.active = Some(ActivePending::Choice(PendingChoice {
             card_id: mo.source_card_id,
             skill_id: None,
             unit_instance_id: None,
             options,
             continuation: mo.outer_continuation,
-            movement_bonus_applied: false,
+            movement_bonus_applied: has_outer_continuation && outer_movement_bonus_applied,
             resolution: ChoiceResolution::ManaOverloadBonusSelect {
                 marked_color: mo.marked_color,
                 targets: mo.targets,
@@ -285,7 +306,7 @@ fn finalize_mana_overload(
         state,
         player_idx,
         outer_effects,
-        PendingChoiceAttribution::none(),
+        PendingChoiceAttribution::none().with_movement_bonus_applied(outer_movement_bonus_applied),
         undo,
         defer_mana_enhancement,
     );
@@ -314,7 +335,10 @@ fn run_effects_internal(
 
     let outcome = match drain_result {
         DrainResult::Complete => {
-            let pending = &state.players[player_idx].pending;
+            let pending = &mut state.players[player_idx].pending;
+            if queue.movement_bonus_applied() && !pending.continuation.is_empty() {
+                pending.movement_bonus_applied = true;
+            }
             if pending.active.is_none()
                 && pending.continuation.is_empty()
                 && pending.mana_overload.is_some()
@@ -322,6 +346,7 @@ fn run_effects_internal(
                 finalize_mana_overload(
                     state,
                     player_idx,
+                    queue.movement_bonus_applied(),
                     undo,
                     defer_mana_enhancement,
                     &mut deferred_colors,
@@ -829,6 +854,7 @@ mod tests {
                     source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
                 },
             ],
+            false,
         );
 
         let mo = pending.mana_overload.expect("mana overload kept");

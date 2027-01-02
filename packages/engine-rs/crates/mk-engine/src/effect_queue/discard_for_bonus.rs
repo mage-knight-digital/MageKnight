@@ -87,6 +87,8 @@ pub(crate) fn resolve_discard_for_bonus_with_undo(
     }
 
     let chosen_base = dfb.choice_options[choice_index].clone();
+    let movement_bonus_applied =
+        std::mem::take(&mut state.players[player_idx].pending.movement_bonus_applied);
 
     // Discard eligible cards from hand and derive bonus from actual discards.
     let actual_discarded =
@@ -113,7 +115,8 @@ pub(crate) fn resolve_discard_for_bonus_with_undo(
             source_card_id: source_card_id.clone(),
         },
         Vec::new(),
-        super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+        super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+            .with_movement_bonus_applied(movement_bonus_applied),
         undo,
     );
     Ok(())

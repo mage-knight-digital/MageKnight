@@ -740,6 +740,8 @@ pub(super) fn finalize_subset_selection(
             }
 
             let continuation = std::mem::take(&mut state.players[player_idx].pending.continuation);
+            let movement_bonus_applied =
+                std::mem::take(&mut state.players[player_idx].pending.movement_bonus_applied);
             let mut entries = Vec::with_capacity(continuation.len() + usize::from(discarded_count > 0));
             if discarded_count > 0 {
                 entries.push(mk_types::pending::ContinuationEntry {
@@ -760,7 +762,8 @@ pub(super) fn finalize_subset_selection(
                     entries,
                     crate::effect_queue::continuation::PendingChoiceAttribution::optional_card(
                         source_card_id,
-                    ),
+                    )
+                    .with_movement_bonus_applied(movement_bonus_applied),
                     Some(undo_stack),
                 );
             }

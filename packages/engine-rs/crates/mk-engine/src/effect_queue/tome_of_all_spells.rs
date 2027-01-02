@@ -147,6 +147,8 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
             // Look up the spell and resolve its effect through the queue
             let spell_def = mk_data::cards::get_spell_card(spell_id.as_str());
             if let Some(def) = spell_def {
+                let movement_bonus_applied =
+                    std::mem::take(&mut state.players[player_idx].pending.movement_bonus_applied);
                 let effect = crate::card_payment::card_mode_effect(&def, pending.mode).clone();
                 // Resolve the spell's effect through the effect queue
                 // The spell stays in the offer (not consumed)
@@ -165,7 +167,8 @@ pub(crate) fn apply_resolve_tome_of_all_spells(
                         source_card_id: Some(modifier_source_card_id),
                     },
                     Vec::new(),
-                    super::continuation::PendingChoiceAttribution::card(spell_id.clone()),
+                    super::continuation::PendingChoiceAttribution::card(spell_id.clone())
+                        .with_movement_bonus_applied(movement_bonus_applied),
                     Some(undo_stack),
                 );
             }
