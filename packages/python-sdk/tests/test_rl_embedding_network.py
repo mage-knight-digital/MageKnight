@@ -2296,6 +2296,315 @@ class PerfQuickWinsParityTest(unittest.TestCase):
                     p.grad = torch.zeros_like(p)
                 loaded_cuda._optimizer.step()
 
+    def test_bucket_padding_matches_unpadded_forward_gradients_and_state_dict(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            EntityTransformerNetwork,
+            _bucket_pad_size,
+        )
+
+        self.assertEqual(_bucket_pad_size(0, 16), 16)
+        self.assertEqual(_bucket_pad_size(1, 16), 16)
+        self.assertEqual(_bucket_pad_size(16, 16), 16)
+        self.assertEqual(_bucket_pad_size(17, 16), 32)
+
+        torch.manual_seed(11)
+        net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        # Value head projection defaults to zeros; initialize with deterministic nonzero
+        # weights so critic logits and value-bin ordering are genuinely tested.
+        with torch.no_grad():
+            torch.nn.init.normal_(net.value_head.proj.weight, mean=0.0, std=0.25)
+            net.value_head.proj.bias.copy_(
+                torch.linspace(-0.5, 0.5, net.value_head.num_bins),
+            )
+        keys_before = list(net.state_dict().keys())
+
+        env = PyVecEnv(num_envs=3, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
+        batch = env.encode_batch()
+        device = torch.device("cpu")
+        bin_weights = torch.linspace(-1.0, 2.0, net.value_head.num_bins, device=device)
+
+        def _bin_sensitive_loss(logits: torch.Tensor, val_logits: torch.Tensor) -> torch.Tensor:
+            action_weights = torch.arange(
+                1, logits.shape[1] + 1, device=logits.device, dtype=logits.dtype,
+            ).unsqueeze(0)
+            masked = logits.masked_fill(logits == float("-inf"), 0.0)
+            return (masked * action_weights).sum() + (val_logits * bin_weights).sum()
+
+        # Unpadded baseline forward + backward.
+        net.zero_grad()
+        logits_ref, val_ref = net.forward_batch_raw(batch, device)
+        self.assertGreater(float(val_ref.abs().max().item()), 1e-3)
+        loss_ref = _bin_sensitive_loss(logits_ref, val_ref)
+        loss_ref.backward()
+        grads_ref = {
+            name: p.grad.detach().clone()
+            for name, p in net.named_parameters()
+            if p.grad is not None
+        }
+
+        # Bucket-padded (multiple=16) must actually pad inputs to multiples of 16 while
+        # preserving exact output shapes, values, gradients, and checkpoint state_dict keys.
+        net.enable_bucket_padding(16)
+        self.assertEqual(list(net.state_dict().keys()), keys_before)
+        seen_e: list[int] = []
+        seen_m: list[int] = []
+        orig_enc = net._encode_tokens
+        orig_score = net._score_actions_dense
+
+        def _spy_enc(*enc_args: Any, **enc_kwargs: Any) -> Any:
+            seen_e.append(int(enc_args[2].shape[1]))
+            return orig_enc(*enc_args, **enc_kwargs)
+
+        def _spy_score(*sc_args: Any, **sc_kwargs: Any) -> Any:
+            seen_m.append(int(sc_args[2].shape[1]))
+            return orig_score(*sc_args, **sc_kwargs)
+
+        net.zero_grad()
+        with (
+            unittest.mock.patch.object(net, "_encode_tokens", side_effect=_spy_enc),
+            unittest.mock.patch.object(net, "_score_actions_dense", side_effect=_spy_score),
+        ):
+            logits_pad, val_pad = net.forward_batch_raw(batch, device)
+        expected_e = _bucket_pad_size(int(batch["max_entities"]), 16)
+        expected_m = _bucket_pad_size(int(batch["max_actions"]), 16)
+        self.assertEqual(seen_e, [expected_e])
+        self.assertEqual(seen_m, [expected_m])
+        self.assertEqual(logits_pad.shape, logits_ref.shape)
+        self.assertEqual(val_pad.shape, val_ref.shape)
+        torch.testing.assert_close(logits_pad, logits_ref, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(val_pad, val_ref, atol=1e-5, rtol=1e-5)
+
+        loss_pad = _bin_sensitive_loss(logits_pad, val_pad)
+        loss_pad.backward()
+        for name, ref_g in grads_ref.items():
+            actual_g = dict(net.named_parameters())[name].grad
+            self.assertIsNotNone(actual_g, f"missing grad for {name}")
+            assert actual_g is not None
+            torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+        # Also verify zero-entity batch (max_e=0 -> padded to 16) matches unpadded.
+        zero_e_batch = {
+            **batch,
+            "entity_counts": np.zeros(3, dtype=np.int32),
+            "entity_types": np.zeros((3, 0), dtype=np.int32),
+            "entity_ids": np.zeros((3, 0, 3), dtype=np.int32),
+            "entity_scalars": np.zeros((3, 0, batch["entity_scalars"].shape[-1]), dtype=np.float32),
+            "max_entities": 0,
+            "action_target_entity_idx": np.full_like(batch["action_target_entity_idx"], -1),
+            "action_secondary_entity_idx": np.full_like(batch["action_secondary_entity_idx"], -1),
+        }
+        with torch.no_grad():
+            net.enable_bucket_padding(0)
+            l_zero_ref, v_zero_ref = net.forward_batch_raw(zero_e_batch, device)
+            net.enable_bucket_padding(16)
+            l_zero_pad, v_zero_pad = net.forward_batch_raw(zero_e_batch, device)
+        torch.testing.assert_close(l_zero_pad, l_zero_ref, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(v_zero_pad, v_zero_ref, atol=1e-5, rtol=1e-5)
+
+        # Build a multi-target CSR batch (non-empty action_target_ids and
+        # action_target_entity_indices) and capture its unpadded eager reference first.
+        b_size = int(batch["action_counts"].shape[0])
+        max_m = int(batch["max_actions"])
+        v_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
+        e_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
+        v_offs[1 : max_m + 1] = 2
+        v_offs[max_m + 1 :] = 2
+        e_offs[1 : max_m + 1] = 2
+        e_offs[max_m + 1 :] = 2
+        csr_batch = {
+            **batch,
+            "action_target_offsets": v_offs,
+            "action_target_ids": np.array([1, 2], dtype=np.int32),
+            "action_target_entity_offsets": e_offs,
+            "action_target_entity_indices": np.array([0, 1], dtype=np.int32),
+        }
+        net.enable_bucket_padding(0)
+        net.zero_grad()
+        logits_csr_ref, val_csr_ref = net.forward_batch_raw(csr_batch, device)
+        _bin_sensitive_loss(logits_csr_ref, val_csr_ref).backward()
+        grads_csr_ref = {
+            name: p.grad.detach().clone()
+            for name, p in net.named_parameters()
+            if p.grad is not None
+        }
+        # Env 0 action 0 pools multi-target embeddings + tokens -> distinct from dense logits,
+        # while env 1 (no multi-targets) stays bit-exact with logits_ref[1].
+        self.assertFalse(torch.allclose(logits_csr_ref[0, 0], logits_ref[0, 0], atol=1e-5))
+        torch.testing.assert_close(logits_csr_ref[1], logits_ref[1], atol=1e-5, rtol=1e-5)
+
+        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI),
+        # verify BOTH _compiled_encode and _compiled_score are installed and invoked on BOTH
+        # dense batches AND multi-target CSR batches (shuffled PPO minibatches almost always
+        # contain multi-target actions), and verify forward + backward gradient parity.
+        self.assertIsNone(net._compiled_encode)
+        self.assertIsNone(net._compiled_score)
+        net.enable_compile(backend="eager", bucket_multiple=16)
+        self.assertIsNotNone(net._compiled_encode)
+        self.assertIsNotNone(net._compiled_score)
+        self.assertEqual(list(net.state_dict().keys()), keys_before)
+        enc_calls = 0
+        score_calls = 0
+        compiled_enc_fn = net._compiled_encode
+        compiled_score_fn = net._compiled_score
+        assert compiled_enc_fn is not None and compiled_score_fn is not None
+
+        def _counting_enc(*c_args: Any, **c_kwargs: Any) -> Any:
+            nonlocal enc_calls
+            enc_calls += 1
+            return compiled_enc_fn(*c_args, **c_kwargs)
+
+        def _counting_score(*c_args: Any, **c_kwargs: Any) -> Any:
+            nonlocal score_calls
+            score_calls += 1
+            return compiled_score_fn(*c_args, **c_kwargs)
+
+        with (
+            unittest.mock.patch.object(net, "_compiled_encode", side_effect=_counting_enc),
+            unittest.mock.patch.object(net, "_compiled_score", side_effect=_counting_score),
+        ):
+            # 1) Dense batch compiled forward + backward
+            net.zero_grad()
+            logits_compiled, val_compiled = net.forward_batch_raw(batch, device)
+            torch.testing.assert_close(logits_compiled, logits_ref, atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(val_compiled, val_ref, atol=1e-5, rtol=1e-5)
+            _bin_sensitive_loss(logits_compiled, val_compiled).backward()
+            for name, ref_g in grads_ref.items():
+                actual_g = dict(net.named_parameters())[name].grad
+                self.assertIsNotNone(actual_g, f"missing compiled grad for {name}")
+                assert actual_g is not None
+                torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+            # 2) Multi-target CSR batch compiled forward + backward (must STILL hit compiled!)
+            net.zero_grad()
+            logits_csr_c, val_csr_c = net.forward_batch_raw(csr_batch, device)
+            self.assertEqual(logits_csr_c.shape, logits_csr_ref.shape)
+            torch.testing.assert_close(logits_csr_c, logits_csr_ref, atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(val_csr_c, val_csr_ref, atol=1e-5, rtol=1e-5)
+            _bin_sensitive_loss(logits_csr_c, val_csr_c).backward()
+            for name, ref_g in grads_csr_ref.items():
+                actual_g = dict(net.named_parameters())[name].grad
+                self.assertIsNotNone(actual_g, f"missing compiled CSR grad for {name}")
+                assert actual_g is not None
+                torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+        self.assertEqual(enc_calls, 2)
+        self.assertEqual(score_calls, 2)
+
+    def test_use_compile_checkpoint_override_roundtrip(self) -> None:
+        policy_on = ReinforcePolicy(_small_config(use_compile=True))
+        policy_off = ReinforcePolicy(_small_config(use_compile=False))
+        self.assertFalse(policy_on._use_compile)  # CPU disables CUDA compile cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt_on = Path(tmpdir) / "compile_on.pt"
+            ckpt_off = Path(tmpdir) / "compile_off.pt"
+            policy_on.save_checkpoint(ckpt_on)
+            policy_off.save_checkpoint(ckpt_off)
+
+            # load_checkpoint override semantics (None preserves, True/False override).
+            loaded_default, _ = ReinforcePolicy.load_checkpoint(ckpt_on, device_override="cpu")
+            self.assertTrue(loaded_default.config.use_compile)
+            loaded_off, _ = ReinforcePolicy.load_checkpoint(
+                ckpt_on, device_override="cpu", use_compile_override=False,
+            )
+            self.assertFalse(loaded_off.config.use_compile)
+            loaded_on, _ = ReinforcePolicy.load_checkpoint(
+                ckpt_off, device_override="cpu", use_compile_override=True,
+            )
+            self.assertTrue(loaded_on.config.use_compile)
+
+            # load_weights override semantics (None preserves, True/False override).
+            w_default, _ = ReinforcePolicy.load_weights(ckpt_on, device_override="cpu")
+            self.assertTrue(w_default.config.use_compile)
+            w_off, _ = ReinforcePolicy.load_weights(
+                ckpt_on, device_override="cpu", use_compile_override=False,
+            )
+            self.assertFalse(w_off.config.use_compile)
+            w_on, _ = ReinforcePolicy.load_weights(
+                ckpt_off, device_override="cpu", use_compile_override=True,
+            )
+            self.assertTrue(w_on.config.use_compile)
+
+    def test_train_rl_cli_compile_flag_wiring(self) -> None:
+        from mage_knight_sdk.cli import train_rl
+
+        parser = train_rl._build_parser()
+        self.assertIsNone(parser.parse_args([]).compile)
+        self.assertTrue(parser.parse_args(["--compile"]).compile)
+        self.assertFalse(parser.parse_args(["--no-compile"]).compile)
+
+        base_args = [
+            "--ppo",
+            "--episodes", "1",
+            "--device", "cpu",
+            "--embedding-dim", "8",
+            "--d-model", "32",
+            "--n-heads", "2",
+            "--n-layers", "1",
+            "--ffn-mult", "2",
+        ]
+
+        captured: list[ReinforcePolicy] = []
+
+        def _capture_ppo(*_args: Any, **_kwargs: Any) -> int:
+            captured.append(_args[1])
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            ckpt_on = tmp / "saved_compile_on.pt"
+            ReinforcePolicy(_small_config(use_compile=True)).save_checkpoint(ckpt_on)
+
+            with unittest.mock.patch.object(
+                train_rl, "_train_ppo_native", side_effect=_capture_ppo,
+            ):
+                # 1) Fresh run: default -> False, --compile -> True, --no-compile -> False
+                for idx, (extra, expected) in enumerate((
+                    ([], False),
+                    (["--compile"], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args + ["--checkpoint-dir", str(tmp / f"fresh_{idx}")] + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
+
+                # 2) --resume: omitted preserves saved True; --no-compile overrides to False
+                for idx, (extra, expected) in enumerate((
+                    ([], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args
+                        + ["--resume", str(ckpt_on), "--checkpoint-dir", str(tmp / f"res_{idx}")]
+                        + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
+
+                # 3) --init-weights: omitted preserves saved True; --no-compile overrides to False
+                for idx, (extra, expected) in enumerate((
+                    ([], True),
+                    (["--no-compile"], False),
+                )):
+                    captured.clear()
+                    rc = train_rl.main(
+                        base_args
+                        + [
+                            "--init-weights", str(ckpt_on),
+                            "--checkpoint-dir", str(tmp / f"init_{idx}"),
+                        ]
+                        + extra,
+                    )
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(len(captured), 1)
+                    self.assertIs(captured[0].config.use_compile, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

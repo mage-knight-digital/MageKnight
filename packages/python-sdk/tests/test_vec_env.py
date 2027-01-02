@@ -1930,6 +1930,63 @@ class RolloutPerfHelpersTest(unittest.TestCase):
         policy.optimize_ppo_batch(nested_rb, ppo_epochs=1, mini_batch_size=2)
         self.assertIsNone(nested_rb._payload_device)
 
+    def test_step_batch_include_eval_stats_false_omits_eval_keys_and_preserves_rl_signals(
+        self,
+    ) -> None:
+        from mk_python import PyVecEnv
+
+        env_full = PyVecEnv(
+            num_envs=2, base_seed=42, hero="arythea", max_steps=2, encoder_version=2,
+        )
+        env_compact = PyVecEnv(
+            num_envs=2, base_seed=42, hero="arythea", max_steps=2, encoder_version=2,
+        )
+        eval_only_keys = {
+            "player_levels",
+            "reputations",
+            "rounds",
+            "hand_sizes",
+            "deck_sizes",
+            "discard_sizes",
+            "crystal_counts",
+            "unit_counts",
+            "ready_unit_counts",
+            "wounded_unit_counts",
+            "skill_counts",
+            "spell_counts",
+            "advanced_action_counts",
+            "artifact_counts",
+            "total_rounds",
+        }
+
+        # Step 1 (non-terminal): eval-only keys omitted and achievement_categories deferred to None.
+        r_full_1 = env_full.step_batch([0, 0])
+        r_comp_1 = env_compact.step_batch([0, 0], include_eval_stats=False)
+        self.assertTrue(eval_only_keys.issubset(r_full_1.keys()))
+        self.assertTrue(eval_only_keys.isdisjoint(r_comp_1.keys()))
+        self.assertFalse(bool(np.any(r_comp_1["dones"])))
+        self.assertIsNone(r_comp_1["achievement_categories"])
+        for key in (
+            "fame_deltas",
+            "dones",
+            "fames",
+            "is_turn_boundary",
+            "game_score_deltas",
+            "objective_score_deltas",
+            "wound_counts",
+            "total_card_counts",
+        ):
+            np.testing.assert_array_equal(r_comp_1[key], r_full_1[key])
+
+        # Step 2 (terminal at max_steps=2): achievement_categories IS materialized for done envs.
+        r_full_2 = env_full.step_batch([0, 0])
+        r_comp_2 = env_compact.step_batch([0, 0], include_eval_stats=False)
+        self.assertTrue(bool(np.any(r_comp_2["dones"])))
+        self.assertIsNotNone(r_comp_2["achievement_categories"])
+        np.testing.assert_array_equal(
+            r_comp_2["achievement_categories"], r_full_2["achievement_categories"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

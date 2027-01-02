@@ -25,7 +25,7 @@ use crate::action_encoder::encode_single_action;
 use crate::types::ACTION_SCALAR_DIM;
 
 use super::state_encoder::{encode_state_v2_from_view, redact_hidden_info_for_viewer};
-use super::types::{ActionFeaturesV2, EncodedStepV2, EntityIndexMap, OfferKind};
+use super::types::{ActionFeaturesV2, EncodedStepV2, EntityIndexMap, EntityLookup, OfferKind};
 
 /// Resolved `0..E_i` entity pointers for one `LegalAction` (`-1` when absent).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,11 +96,11 @@ pub fn encode_actions_v2(
     encode_actions_v2_from_view(view_cow.as_ref(), player_idx, actions, index_map)
 }
 
-pub(crate) fn encode_actions_v2_from_view(
+pub(crate) fn encode_actions_v2_from_view<L: EntityLookup>(
     state: &GameState,
     player_idx: usize,
     actions: &[LegalAction],
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> ActionFeaturesV2 {
     let num_actions = actions.len();
     let mut action_ids = Vec::with_capacity(num_actions);
@@ -133,7 +133,7 @@ pub(crate) fn encode_actions_v2_from_view(
         action_target_ids.extend_from_slice(&af.target_enemy_ids);
         action_target_offsets.push(action_target_ids.len() as u32);
 
-        let ptrs = resolve_action_entity_pointers(action, state, player_idx, index_map);
+        let ptrs = resolve_action_entity_pointers_with(action, state, player_idx, index_map);
         target_entity_idx.push(ptrs.primary);
         secondary_entity_idx.push(ptrs.secondary);
         target_entity_indices.extend_from_slice(&ptrs.targets);
@@ -173,6 +173,15 @@ pub fn resolve_action_entity_pointers(
     player_idx: usize,
     index_map: &EntityIndexMap,
 ) -> ActionEntityPointers {
+    resolve_action_entity_pointers_with(action, state, player_idx, index_map)
+}
+
+fn resolve_action_entity_pointers_with<L: EntityLookup>(
+    action: &LegalAction,
+    state: &GameState,
+    player_idx: usize,
+    index_map: &L,
+) -> ActionEntityPointers {
     let player = &state.players[player_idx];
 
     match action {
@@ -182,11 +191,11 @@ pub fn resolve_action_entity_pointers(
         | LegalAction::PlayCardSideways { hand_index, .. }
         | LegalAction::ResolveDecompose { hand_index }
         | LegalAction::ResolveMaximalEffect { hand_index } => {
-            ActionEntityPointers::primary_only(index_map.hand_by_index.get(*hand_index).copied())
+            ActionEntityPointers::primary_only(index_map.hand(*hand_index))
         }
         LegalAction::CompleteRest { discard_hand_index } => {
             ActionEntityPointers::primary_only(
-                discard_hand_index.and_then(|idx| index_map.hand_by_index.get(idx).copied()),
+                discard_hand_index.and_then(|idx| index_map.hand(idx)),
             )
         }
 
@@ -194,14 +203,14 @@ pub fn resolve_action_entity_pointers(
         LegalAction::Move { target, .. }
         | LegalAction::UndergroundTravel { target, .. }
         | LegalAction::ResolvePursuitMove { target } => {
-            ActionEntityPointers::primary_only(index_map.hex_by_coord.get(target).copied())
+            ActionEntityPointers::primary_only(index_map.hex(target))
         }
         LegalAction::SelectSecretSiteHex { coord }
         | LegalAction::ResolveHexCostReduction { coordinate: coord } => {
-            ActionEntityPointers::primary_only(index_map.hex_by_coord.get(coord).copied())
+            ActionEntityPointers::primary_only(index_map.hex(coord))
         }
         LegalAction::ChallengeRampaging { hex } | LegalAction::AddRampagingHex { hex } => {
-            ActionEntityPointers::primary_only(index_map.hex_by_coord.get(hex).copied())
+            ActionEntityPointers::primary_only(index_map.hex(hex))
         }
         LegalAction::ConfirmRampagingChallenge => {
             if let Some(ActivePending::ChallengeRampagingSelection(ref pending)) =
@@ -210,7 +219,7 @@ pub fn resolve_action_entity_pointers(
                 let targets: Vec<i32> = pending
                     .selected_hexes
                     .iter()
-                    .filter_map(|hex| index_map.hex_by_coord.get(hex).copied().and_then(ptr_some))
+                    .filter_map(|hex| index_map.hex(hex).and_then(ptr_some))
                     .collect();
                 ActionEntityPointers::multi(targets)
             } else {
@@ -218,7 +227,7 @@ pub fn resolve_action_entity_pointers(
             }
         }
         LegalAction::Explore { target_center } => ActionEntityPointers::primary_only(
-            index_map.frontier_by_coord.get(target_center).copied(),
+            index_map.frontier(target_center),
         ),
         LegalAction::EnterSite
         | LegalAction::BeginInteraction
@@ -236,7 +245,7 @@ pub fn resolve_action_entity_pointers(
             current_hex_entity_idx(player.position, index_map),
             replace_player
                 .as_ref()
-                .and_then(|pid| index_map.other_player_by_id.get(pid.as_str()).copied()),
+                .and_then(|pid| index_map.other_player(pid.as_str())),
         ),
 
         // === Units & banners ===
@@ -250,36 +259,24 @@ pub fn resolve_action_entity_pointers(
         | LegalAction::ResolveUnitMaintenance {
             unit_instance_id, ..
         } => ActionEntityPointers::primary_only(
-            index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied(),
+            index_map.unit(unit_instance_id.as_str()),
         ),
         LegalAction::AssignBanner {
             hand_index,
             unit_instance_id,
             ..
         } => ActionEntityPointers::paired(
-            index_map.hand_by_index.get(*hand_index).copied(),
-            index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied(),
+            index_map.hand(*hand_index),
+            index_map.unit(unit_instance_id.as_str()),
         ),
         LegalAction::UseBannerFear {
             unit_instance_id,
             enemy_instance_id,
             ..
         } => {
-            let unit_ptr = index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied();
+            let unit_ptr = index_map.unit(unit_instance_id.as_str());
             let target_ptr = if state.combat.is_some() {
-                index_map
-                    .combat_enemy_by_instance_id
-                    .get(enemy_instance_id.as_str())
-                    .copied()
+                index_map.combat_enemy(enemy_instance_id.as_str())
             } else if let Some(pvp) = state.pvp_combat.as_deref() {
                 pvp_opponent_entity_idx(pvp, state, player_idx, index_map)
             } else {
@@ -291,20 +288,14 @@ pub fn resolve_action_entity_pointers(
             unit_instance_id,
             reward_unit_id,
         } => {
-            let unit_ptr = index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied();
+            let unit_ptr = index_map.unit(unit_instance_id.as_str());
             let offer_ptr = state
                 .offers
                 .units
                 .iter()
                 .position(|u| u == reward_unit_id)
                 .and_then(|idx| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::Unit, idx))
-                        .copied()
+                    index_map.offer(OfferKind::Unit, idx)
                 });
             ActionEntityPointers::paired(unit_ptr, offer_ptr)
         }
@@ -312,18 +303,12 @@ pub fn resolve_action_entity_pointers(
         // === Skills ===
         LegalAction::UseSkill { skill_id } | LegalAction::FlipSkillBack { skill_id } => {
             ActionEntityPointers::primary_only(
-                index_map
-                    .own_skill_by_id
-                    .get(skill_id.as_str())
-                    .copied()
-                    .or_else(|| index_map.skill_by_id.get(skill_id.as_str()).copied()),
+                index_map.own_skill(skill_id.as_str())
+                    .or_else(|| index_map.skill(skill_id.as_str())),
             )
         }
         LegalAction::RotateMasterOfChaosFree => ActionEntityPointers::primary_only(
-            index_map
-                .own_skill_by_id
-                .get(SKILL_KRANG_MASTER_OF_CHAOS)
-                .copied(),
+            index_map.own_skill(SKILL_KRANG_MASTER_OF_CHAOS),
         ),
         LegalAction::ReturnInteractiveSkill { skill_id } => {
             let placement = if state.players.len() > 1 {
@@ -345,41 +330,26 @@ pub fn resolve_action_entity_pointers(
             };
             let idx = placement
                 .and_then(|p| {
-                    index_map
-                        .interactive_skill_by_owner_and_id
-                        .get(&(p.owner_id.as_str().to_string(), p.skill_id.as_str().to_string()))
-                        .copied()
+                    index_map.interactive_skill(p.owner_id.as_str(), p.skill_id.as_str())
                 })
-                .or_else(|| index_map.skill_by_id.get(skill_id.as_str()).copied());
+                .or_else(|| index_map.skill(skill_id.as_str()));
             ActionEntityPointers::primary_only(idx)
         }
 
         // === Offers ===
         LegalAction::RecruitUnit { offer_index, .. } => ActionEntityPointers::primary_only(
-            index_map
-                .offer_by_kind_and_index
-                .get(&(OfferKind::Unit, *offer_index))
-                .copied(),
+            index_map.offer(OfferKind::Unit, *offer_index),
         ),
         LegalAction::BuySpell { offer_index, .. } => ActionEntityPointers::primary_only(
-            index_map
-                .offer_by_kind_and_index
-                .get(&(OfferKind::Spell, *offer_index))
-                .copied(),
+            index_map.offer(OfferKind::Spell, *offer_index),
         ),
         LegalAction::LearnAdvancedAction { offer_index, .. } => ActionEntityPointers::primary_only(
-            index_map
-                .offer_by_kind_and_index
-                .get(&(OfferKind::MonasteryAdvancedAction, *offer_index))
-                .copied(),
+            index_map.offer(OfferKind::MonasteryAdvancedAction, *offer_index),
         ),
         LegalAction::BuyCityAdvancedAction { offer_index, .. }
         | LegalAction::BuyLearningAdvancedAction { offer_index, .. } => {
             ActionEntityPointers::primary_only(
-                index_map
-                    .offer_by_kind_and_index
-                    .get(&(OfferKind::AdvancedAction, *offer_index))
-                    .copied(),
+                index_map.offer(OfferKind::AdvancedAction, *offer_index),
             )
         }
         LegalAction::ChooseLevelUpSkill {
@@ -388,10 +358,7 @@ pub fn resolve_action_entity_pointers(
         } => {
             if *from_common_pool {
                 ActionEntityPointers::primary_only(
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::CommonSkill, *skill_index))
-                        .copied(),
+                    index_map.offer(OfferKind::CommonSkill, *skill_index),
                 )
             } else {
                 ActionEntityPointers::none()
@@ -404,10 +371,7 @@ pub fn resolve_action_entity_pointers(
                 .iter()
                 .position(|aa| aa == advanced_action_id)
                 .and_then(|offer_idx| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::AdvancedAction, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::AdvancedAction, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
@@ -450,10 +414,7 @@ pub fn resolve_action_entity_pointers(
                 }
             };
             ActionEntityPointers::primary_only(
-                index_map
-                    .offer_by_kind_and_index
-                    .get(&(kind, *reward_index))
-                    .copied(),
+                index_map.offer(kind, *reward_index),
             )
         }
         LegalAction::SelectArtifact { card_id } => {
@@ -463,10 +424,7 @@ pub fn resolve_action_entity_pointers(
                 .iter()
                 .position(|c| c == card_id)
                 .and_then(|offer_idx| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::Artifact, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::Artifact, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
@@ -477,33 +435,19 @@ pub fn resolve_action_entity_pointers(
         }
         | LegalAction::SpendMoveOnCumbersome { enemy_instance_id } => {
             ActionEntityPointers::primary_only(
-                index_map
-                    .combat_enemy_by_instance_id
-                    .get(enemy_instance_id.as_str())
-                    .copied(),
+                index_map.combat_enemy(enemy_instance_id.as_str()),
             )
         }
         LegalAction::AssignDamageToHero { enemy_index, .. } => ActionEntityPointers::primary_only(
-            index_map
-                .combat_enemy_by_raw_idx
-                .get(*enemy_index)
-                .copied()
-                .flatten(),
+            index_map.combat_enemy_raw(*enemy_index),
         ),
         LegalAction::AssignDamageToUnit {
             enemy_index,
             unit_instance_id,
             ..
         } => ActionEntityPointers::paired(
-            index_map
-                .combat_enemy_by_raw_idx
-                .get(*enemy_index)
-                .copied()
-                .flatten(),
-            index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied(),
+            index_map.combat_enemy_raw(*enemy_index),
+            index_map.unit(unit_instance_id.as_str()),
         ),
         LegalAction::ResolveAttack => {
             let targets: Vec<i32> = state
@@ -513,10 +457,7 @@ pub fn resolve_action_entity_pointers(
                 .map(|ids| {
                     ids.iter()
                         .filter_map(|iid| {
-                            index_map
-                                .combat_enemy_by_instance_id
-                                .get(iid.as_str())
-                                .copied()
+                            index_map.combat_enemy(iid.as_str())
                                 .and_then(ptr_some)
                         })
                         .collect()
@@ -542,7 +483,7 @@ pub fn resolve_action_entity_pointers(
                         deck_snapshot,
                     })) => deck_snapshot
                         .get(*deck_card_index)
-                        .and_then(|cid| index_map.deck_by_card_id.get(cid.as_str()).copied()),
+                        .and_then(|cid| index_map.deck_card(cid.as_str())),
                     _ => None,
                 };
                 ActionEntityPointers::primary_only(idx)
@@ -559,18 +500,18 @@ pub fn resolve_action_entity_pointers(
                     .hand
                     .iter()
                     .position(|c| c.as_str() == CARD_WOUND)
-                    .and_then(|i| index_map.hand_by_index.get(i).copied());
+                    .and_then(|i| index_map.hand(i));
                 ActionEntityPointers::primary_only(hand_idx)
             }
             GladeWoundChoice::Discard => ActionEntityPointers::primary_only(
-                index_map.discard_by_card_id.get(CARD_WOUND).copied(),
+                index_map.discard_card(CARD_WOUND),
             ),
             GladeWoundChoice::Skip => ActionEntityPointers::none(),
         },
         LegalAction::ResolvePityWound { remove_wound } => {
             if *remove_wound {
                 ActionEntityPointers::primary_only(
-                    index_map.deck_by_card_id.get(CARD_WOUND).copied(),
+                    index_map.deck_card(CARD_WOUND),
                 )
             } else {
                 ActionEntityPointers::none()
@@ -580,7 +521,7 @@ pub fn resolve_action_entity_pointers(
             if let Some(ActivePending::Training(ref tr)) = player.pending.active {
                 match tr.phase {
                     BookOfWisdomPhase::SelectCard => ActionEntityPointers::primary_only(
-                        index_map.hand_by_index.get(*selection_index).copied(),
+                        index_map.hand(*selection_index),
                     ),
                     BookOfWisdomPhase::SelectFromOffer => {
                         let idx = tr
@@ -605,7 +546,7 @@ pub fn resolve_action_entity_pointers(
             if let Some(ActivePending::BookOfWisdom(ref bow)) = player.pending.active {
                 match bow.phase {
                     BookOfWisdomPhase::SelectCard => ActionEntityPointers::primary_only(
-                        index_map.hand_by_index.get(*selection_index).copied(),
+                        index_map.hand(*selection_index),
                     ),
                     BookOfWisdomPhase::SelectFromOffer => {
                         let idx = bow.available_offer_cards.get(*selection_index).and_then(
@@ -635,7 +576,7 @@ pub fn resolve_action_entity_pointers(
             if let Some(ActivePending::TomeOfAllSpells(ref tome)) = player.pending.active {
                 match tome.phase {
                     TomeOfAllSpellsPhase::SelectCard => ActionEntityPointers::primary_only(
-                        index_map.hand_by_index.get(*selection_index).copied(),
+                        index_map.hand(*selection_index),
                     ),
                     TomeOfAllSpellsPhase::SelectSpell => {
                         let idx = tome.available_spells.get(*selection_index).and_then(|cid| {
@@ -662,13 +603,10 @@ pub fn resolve_action_entity_pointers(
                         .iter()
                         .position(|s| s == sid)
                         .and_then(|offer_idx| {
-                            index_map
-                                .offer_by_kind_and_index
-                                .get(&(OfferKind::CommonSkill, offer_idx))
-                                .copied()
+                            index_map.offer(OfferKind::CommonSkill, offer_idx)
                         })
-                        .or_else(|| index_map.own_skill_by_id.get(sid.as_str()).copied())
-                        .or_else(|| index_map.skill_by_id.get(sid.as_str()).copied())
+                        .or_else(|| index_map.own_skill(sid.as_str()))
+                        .or_else(|| index_map.skill(sid.as_str()))
                 });
                 ActionEntityPointers::primary_only(idx)
             } else {
@@ -690,14 +628,14 @@ pub fn resolve_action_entity_pointers(
                 player.discard.get(*selection_index)
             };
             ActionEntityPointers::primary_only(
-                cid_opt.and_then(|cid| index_map.discard_by_card_id.get(cid.as_str()).copied()),
+                cid_opt.and_then(|cid| index_map.discard_card(cid.as_str())),
             )
         }
         LegalAction::ResolveCardEndTurnEffect { decision } => match decision {
             CardEndTurnDecision::SelectDiscard {
                 discard_index: Some(idx),
             } => ActionEntityPointers::primary_only(
-                index_map.hand_by_index.get(*idx).copied(),
+                index_map.hand(*idx),
             ),
             CardEndTurnDecision::Accept
             | CardEndTurnDecision::Skip
@@ -731,7 +669,7 @@ pub fn resolve_action_entity_pointers(
                 .faction_tokens
                 .iter()
                 .position(|ft| ft.token_id == *token_id)
-                .and_then(|pos| index_map.faction_token_by_index.get(pos).copied());
+                .and_then(|pos| index_map.faction_token(pos));
             ActionEntityPointers::primary_only(idx)
         }
 
@@ -741,14 +679,14 @@ pub fn resolve_action_entity_pointers(
             invited_player_idxs,
             ..
         } => {
-            let hex_ptr = index_map.hex_by_coord.get(hex_coord).copied();
+            let hex_ptr = index_map.hex(hex_coord);
             let invited: Vec<i32> = invited_player_idxs
                 .iter()
                 .filter_map(|&p_idx| {
                     state
                         .players
                         .get(p_idx)
-                        .and_then(|p| index_map.other_player_by_id.get(p.id.as_str()).copied())
+                        .and_then(|p| index_map.other_player(p.id.as_str()))
                         .and_then(ptr_some)
                 })
                 .collect();
@@ -768,14 +706,14 @@ pub fn resolve_action_entity_pointers(
                 .as_ref()
                 .map(|c| c.volkare_coord)
                 .or_else(|| state.volkare.as_ref().and_then(|v| v.position));
-            let hex_ptr = volkare_coord.and_then(|c| index_map.hex_by_coord.get(&c).copied());
+            let hex_ptr = volkare_coord.and_then(|c| index_map.hex(&c));
             let invited: Vec<i32> = invited_player_idxs
                 .iter()
                 .filter_map(|&p_idx| {
                     state
                         .players
                         .get(p_idx)
-                        .and_then(|p| index_map.other_player_by_id.get(p.id.as_str()).copied())
+                        .and_then(|p| index_map.other_player(p.id.as_str()))
                         .and_then(ptr_some)
                 })
                 .collect();
@@ -787,10 +725,7 @@ pub fn resolve_action_entity_pointers(
             }
         }
         LegalAction::InitiatePvp { target_player_id } => ActionEntityPointers::primary_only(
-            index_map
-                .other_player_by_id
-                .get(target_player_id.as_str())
-                .copied(),
+            index_map.other_player(target_player_id.as_str()),
         ),
         LegalAction::ChoosePvpAttendance { .. }
         | LegalAction::AssignPvpDamageToHero
@@ -802,7 +737,7 @@ pub fn resolve_action_entity_pointers(
                 .and_then(|pvp| pvp_opponent_entity_idx(pvp, state, player_idx, index_map)),
         ),
         LegalAction::ForcePvpRetreat { destination, .. } => ActionEntityPointers::paired(
-            index_map.hex_by_coord.get(destination).copied(),
+            index_map.hex(destination),
             state
                 .pvp_combat
                 .as_deref()
@@ -860,64 +795,61 @@ pub fn resolve_action_entity_pointers(
     }
 }
 
-fn current_hex_entity_idx(
+fn current_hex_entity_idx<L: EntityLookup>(
     pos_opt: Option<mk_types::hex::HexCoord>,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> Option<usize> {
-    pos_opt.and_then(|pos| index_map.hex_by_coord.get(&pos).copied())
+    pos_opt.and_then(|pos| index_map.hex(&pos))
 }
 
-fn find_offer_card_idx(
+fn find_offer_card_idx<L: EntityLookup>(
     offer: &[CardId],
     target: &CardId,
     kind: OfferKind,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> Option<usize> {
     offer.iter().position(|c| c == target).and_then(|idx| {
-        index_map
-            .offer_by_kind_and_index
-            .get(&(kind, idx))
-            .copied()
+        index_map.offer(kind, idx)
     })
 }
 
-fn resolve_owned_card_in_pools(
+fn resolve_owned_card_in_pools<L: EntityLookup>(
     player: &mk_types::state::PlayerState,
     card_id: &CardId,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> Option<usize> {
     if let Some(hand_pos) = player.hand.iter().position(|c| c == card_id) {
-        if let Some(&idx) = index_map.hand_by_index.get(hand_pos) {
+        if let Some(idx) = index_map.hand(hand_pos) {
             return Some(idx);
         }
     }
     if let Some(pa_pos) = player.play_area.iter().position(|c| c == card_id) {
-        if let Some(&idx) = index_map.play_area_by_index.get(pa_pos) {
+        if let Some(idx) = index_map.play_area(pa_pos) {
             return Some(idx);
         }
     }
-    if let Some(&idx) = index_map.discard_by_card_id.get(card_id.as_str()) {
+    if let Some(idx) = index_map.discard_card(card_id.as_str()) {
         return Some(idx);
     }
-    index_map.deck_by_card_id.get(card_id.as_str()).copied()
+    index_map.deck_card(card_id.as_str())
 }
 
-fn pvp_opponent_entity_idx(
+fn pvp_opponent_entity_idx<L: EntityLookup>(
     pvp: &PvpCombatState,
     state: &GameState,
     player_idx: usize,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> Option<usize> {
     pvp_opponent_idx(pvp, player_idx)
         .and_then(|opp_idx| state.players.get(opp_idx))
-        .and_then(|opp| index_map.other_player_by_id.get(opp.id.as_str()).copied())
+        .and_then(|opp| index_map.other_player(opp.id.as_str()))
 }
 
-fn resolve_subset_select_pointers(
+fn resolve_subset_select_pointers<L: EntityLookup>(
     state: &GameState,
     player_idx: usize,
     index: usize,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> ActionEntityPointers {
     let player = &state.players[player_idx];
     if let Some(ActivePending::SubsetSelection(ref ss)) = player.pending.active {
@@ -927,15 +859,12 @@ fn resolve_subset_select_pointers(
                 ..
             } => {
                 let idx = eligible_instance_ids.get(index).and_then(|iid| {
-                    index_map
-                        .combat_enemy_by_instance_id
-                        .get(iid.as_str())
-                        .copied()
+                    index_map.combat_enemy(iid.as_str())
                 });
                 ActionEntityPointers::primary_only(idx)
             }
             SubsetSelectionKind::Rethink | SubsetSelectionKind::MidnightMeditation => {
-                ActionEntityPointers::primary_only(index_map.hand_by_index.get(index).copied())
+                ActionEntityPointers::primary_only(index_map.hand(index))
             }
             SubsetSelectionKind::RestWoundDiscard {
                 wound_hand_indices: hand_indices,
@@ -946,7 +875,7 @@ fn resolve_subset_select_pointers(
             } => {
                 let idx = hand_indices
                     .get(index)
-                    .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied());
+                    .and_then(|&hand_idx| index_map.hand(hand_idx));
                 ActionEntityPointers::primary_only(idx)
             }
             SubsetSelectionKind::ManaSearch { .. } => ActionEntityPointers::none(),
@@ -963,10 +892,7 @@ fn resolve_subset_select_pointers(
             Some(player.id.as_str()),
         );
         let idx = eligible.get(index).and_then(|iid| {
-            index_map
-                .combat_enemy_by_instance_id
-                .get(iid.as_str())
-                .copied()
+            index_map.combat_enemy(iid.as_str())
         });
         ActionEntityPointers::primary_only(idx)
     } else {
@@ -974,10 +900,10 @@ fn resolve_subset_select_pointers(
     }
 }
 
-fn resolve_subset_confirm_pointers(
+fn resolve_subset_confirm_pointers<L: EntityLookup>(
     state: &GameState,
     player_idx: usize,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> ActionEntityPointers {
     let player = &state.players[player_idx];
     let Some(ActivePending::SubsetSelection(ref ss)) = player.pending.active else {
@@ -993,10 +919,7 @@ fn resolve_subset_confirm_pointers(
                 .iter()
                 .filter_map(|&sel_idx| {
                     eligible_instance_ids.get(sel_idx).and_then(|iid| {
-                        index_map
-                            .combat_enemy_by_instance_id
-                            .get(iid.as_str())
-                            .copied()
+                        index_map.combat_enemy(iid.as_str())
                             .and_then(ptr_some)
                     })
                 })
@@ -1008,10 +931,7 @@ fn resolve_subset_confirm_pointers(
                 .selected
                 .iter()
                 .filter_map(|&hand_idx| {
-                    index_map
-                        .hand_by_index
-                        .get(hand_idx)
-                        .copied()
+                    index_map.hand(hand_idx)
                         .and_then(ptr_some)
                 })
                 .collect();
@@ -1030,7 +950,7 @@ fn resolve_subset_confirm_pointers(
                 .filter_map(|&sel_idx| {
                     hand_indices
                         .get(sel_idx)
-                        .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied())
+                        .and_then(|&hand_idx| index_map.hand(hand_idx))
                         .and_then(ptr_some)
                 })
                 .collect();
@@ -1040,11 +960,11 @@ fn resolve_subset_confirm_pointers(
     }
 }
 
-fn resolve_choice_pointers(
+fn resolve_choice_pointers<L: EntityLookup>(
     state: &GameState,
     player_idx: usize,
     choice_index: usize,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> ActionEntityPointers {
     let player = &state.players[player_idx];
     let Some(ref active) = player.pending.active else {
@@ -1060,14 +980,11 @@ fn resolve_choice_pointers(
             options,
             ..
         } => {
-            let unit_ptr = index_map
-                .unit_by_instance_id
-                .get(unit_instance_id.as_str())
-                .copied();
+            let unit_ptr = index_map.unit(unit_instance_id.as_str());
             match options.get(choice_index) {
                 Some(UnitAbilityChoiceOption::ScoutPeekHex { coord, .. }) => {
                     ActionEntityPointers::paired(
-                        index_map.hex_by_coord.get(coord).copied(),
+                        index_map.hex(coord),
                         unit_ptr,
                     )
                 }
@@ -1092,10 +1009,7 @@ fn resolve_choice_pointers(
             ..
         } => {
             let target_ptr = eligible_enemy_ids.get(choice_index).and_then(|id| {
-                index_map
-                    .combat_enemy_by_instance_id
-                    .get(id.as_str())
-                    .copied()
+                index_map.combat_enemy(id.as_str())
                     .or_else(|| {
                         state
                             .pvp_combat
@@ -1105,7 +1019,7 @@ fn resolve_choice_pointers(
             });
             let unit_ptr = unit_instance_id
                 .as_ref()
-                .and_then(|uid| index_map.unit_by_instance_id.get(uid.as_str()).copied());
+                .and_then(|uid| index_map.unit(uid.as_str()));
             ActionEntityPointers::paired(target_ptr, unit_ptr)
         }
         ActivePending::DeepMineChoice { .. }
@@ -1147,12 +1061,12 @@ fn resolve_choice_pointers(
     }
 }
 
-fn resolve_choice_resolution_pointers(
+fn resolve_choice_resolution_pointers<L: EntityLookup>(
     state: &GameState,
     player_idx: usize,
     resolution: &ChoiceResolution,
     choice_index: usize,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> ActionEntityPointers {
     let player = &state.players[player_idx];
 
@@ -1173,17 +1087,17 @@ fn resolve_choice_resolution_pointers(
         } => {
             let idx = eligible_indices
                 .get(choice_index)
-                .and_then(|&hand_idx| index_map.hand_by_index.get(hand_idx).copied());
+                .and_then(|&hand_idx| index_map.hand(hand_idx));
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::ShapeshiftCardSelect { options } => {
             let idx = options
                 .get(choice_index)
-                .and_then(|opt| index_map.hand_by_index.get(opt.hand_index).copied());
+                .and_then(|opt| index_map.hand(opt.hand_index));
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::ShapeshiftTypeSelect { hand_index, .. } => {
-            ActionEntityPointers::primary_only(index_map.hand_by_index.get(*hand_index).copied())
+            ActionEntityPointers::primary_only(index_map.hand(*hand_index))
         }
         ChoiceResolution::InvocationDiscard { options } => {
             let idx = options.get(choice_index).and_then(|opt| {
@@ -1191,7 +1105,7 @@ fn resolve_choice_resolution_pointers(
                     .hand
                     .iter()
                     .position(|c| *c == opt.card_id)
-                    .and_then(|hand_idx| index_map.hand_by_index.get(hand_idx).copied())
+                    .and_then(|hand_idx| index_map.hand(hand_idx))
             });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1211,7 +1125,7 @@ fn resolve_choice_resolution_pointers(
                             .hand
                             .iter()
                             .position(|c| c == cid)
-                            .and_then(|hand_idx| index_map.hand_by_index.get(hand_idx).copied())
+                            .and_then(|hand_idx| index_map.hand(hand_idx))
                     });
                 ActionEntityPointers::primary_only(idx)
             }
@@ -1243,7 +1157,7 @@ fn resolve_choice_resolution_pointers(
         } => ActionEntityPointers::primary_only(
             eligible_unit_instance_ids
                 .get(choice_index)
-                .and_then(|iid| index_map.unit_by_instance_id.get(iid.as_str()).copied()),
+                .and_then(|iid| index_map.unit(iid.as_str())),
         ),
         ChoiceResolution::EnergyFlowSpendRivalUnit {
             rival_player_id, ..
@@ -1252,10 +1166,7 @@ fn resolve_choice_resolution_pointers(
                 ActionEntityPointers::none()
             } else {
                 ActionEntityPointers::primary_only(
-                    index_map
-                        .other_player_by_id
-                        .get(rival_player_id.as_str())
-                        .copied(),
+                    index_map.other_player(rival_player_id.as_str()),
                 )
             }
         }
@@ -1297,7 +1208,7 @@ fn resolve_choice_resolution_pointers(
             eligible_unit_indices,
             ..
         } => {
-            let hex_idx = index_map.hex_by_coord.get(hex_coord).copied();
+            let hex_idx = index_map.hex(hex_coord);
             match eligible_unit_indices.get(choice_index).copied().flatten() {
                 Some(unit_idx) => ActionEntityPointers::paired(
                     unit_ptr_by_player_idx(player, Some(unit_idx), index_map),
@@ -1317,10 +1228,7 @@ fn resolve_choice_resolution_pointers(
             let idx = eligible_unit_indices
                 .get(choice_index)
                 .and_then(|&offer_idx| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::Unit, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::Unit, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1331,10 +1239,7 @@ fn resolve_choice_resolution_pointers(
                 .iter()
                 .position(|u| u == unit_id)
                 .and_then(|offer_idx| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::Unit, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::Unit, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1347,34 +1252,22 @@ fn resolve_choice_resolution_pointers(
                 .filter(|(_, cid)| card_has_color(cid.as_str(), *color))
                 .nth(choice_index)
                 .and_then(|(offer_idx, _)| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::AdvancedAction, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::AdvancedAction, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::BloodPoweredAaSelect => ActionEntityPointers::primary_only(
-            index_map
-                .offer_by_kind_and_index
-                .get(&(OfferKind::AdvancedAction, choice_index))
-                .copied(),
+            index_map.offer(OfferKind::AdvancedAction, choice_index),
         ),
         ChoiceResolution::MagicTalentSpellSelect { spell_entries } => {
             let idx = spell_entries.get(choice_index).and_then(|entry| {
-                index_map
-                    .offer_by_kind_and_index
-                    .get(&(OfferKind::Spell, entry.offer_index))
-                    .copied()
+                index_map.offer(OfferKind::Spell, entry.offer_index)
             });
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::MagicTalentGainSelect { gain_entries } => {
             let idx = gain_entries.get(choice_index).and_then(|&(offer_idx, ..)| {
-                index_map
-                    .offer_by_kind_and_index
-                    .get(&(OfferKind::Spell, offer_idx))
-                    .copied()
+                index_map.offer(OfferKind::Spell, offer_idx)
             });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1382,10 +1275,7 @@ fn resolve_choice_resolution_pointers(
             let idx = spell_entries
                 .get(choice_index)
                 .and_then(|&(offer_idx, _)| {
-                    index_map
-                        .offer_by_kind_and_index
-                        .get(&(OfferKind::Spell, offer_idx))
-                        .copied()
+                    index_map.offer(OfferKind::Spell, offer_idx)
                 });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1399,10 +1289,7 @@ fn resolve_choice_resolution_pointers(
                     .iter()
                     .position(|s| s == sid)
                     .and_then(|offer_idx| {
-                        index_map
-                            .offer_by_kind_and_index
-                            .get(&(OfferKind::CommonSkill, offer_idx))
-                            .copied()
+                        index_map.offer(OfferKind::CommonSkill, offer_idx)
                     })
             });
             ActionEntityPointers::primary_only(idx)
@@ -1412,7 +1299,7 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::TomeOfRelearningGiveSkill { eligible_skill_ids } => {
             let idx = eligible_skill_ids
                 .get(choice_index)
-                .and_then(|sid| index_map.own_skill_by_id.get(sid.as_str()).copied());
+                .and_then(|sid| index_map.own_skill(sid.as_str()));
             ActionEntityPointers::primary_only(idx)
         }
 
@@ -1427,10 +1314,7 @@ fn resolve_choice_resolution_pointers(
         | ChoiceResolution::WolfsHowlAttackTarget { eligible_enemy_ids }
         | ChoiceResolution::PossessEnemyTarget { eligible_enemy_ids } => {
             let idx = eligible_enemy_ids.get(choice_index).and_then(|id| {
-                index_map
-                    .combat_enemy_by_instance_id
-                    .get(id.as_str())
-                    .copied()
+                index_map.combat_enemy(id.as_str())
             });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1450,20 +1334,14 @@ fn resolve_choice_resolution_pointers(
                 let idx = eligible_enemy_ids
                     .get(choice_index.saturating_sub(offset))
                     .and_then(|id| {
-                        index_map
-                            .combat_enemy_by_instance_id
-                            .get(id.as_str())
-                            .copied()
+                        index_map.combat_enemy(id.as_str())
                     });
                 ActionEntityPointers::primary_only(idx)
             }
         }
         ChoiceResolution::DodgeAndWeaveAttackTarget { targets, .. } => {
             let idx = targets.get(choice_index).and_then(|(id, _)| {
-                index_map
-                    .combat_enemy_by_instance_id
-                    .get(id.as_str())
-                    .copied()
+                index_map.combat_enemy(id.as_str())
             });
             ActionEntityPointers::primary_only(idx)
         }
@@ -1475,10 +1353,7 @@ fn resolve_choice_resolution_pointers(
                 player_idx,
             )
             .and_then(|sem| match sem {
-                ChoiceResolutionOptionSemantics::EnemyTarget { instance_id, .. } => index_map
-                    .combat_enemy_by_instance_id
-                    .get(instance_id.as_str())
-                    .copied(),
+                ChoiceResolutionOptionSemantics::EnemyTarget { instance_id, .. } => index_map.combat_enemy(instance_id.as_str()),
                 _ => None,
             });
             ActionEntityPointers::primary_only(idx)
@@ -1492,22 +1367,19 @@ fn resolve_choice_resolution_pointers(
         | ChoiceResolution::EnemyAttackIndex {
             enemy_instance_id, ..
         } => ActionEntityPointers::primary_only(
-            index_map
-                .combat_enemy_by_instance_id
-                .get(enemy_instance_id.as_str())
-                .copied(),
+            index_map.combat_enemy(enemy_instance_id.as_str()),
         ),
 
         // === Kept enemy tokens (PlayAreaOrModifier) ===
         ChoiceResolution::PuppetMasterSelectToken { token_indices } => {
             let idx = token_indices
                 .get(choice_index)
-                .and_then(|&tok_idx| index_map.kept_enemy_by_index.get(tok_idx).copied());
+                .and_then(|&tok_idx| index_map.kept_enemy(tok_idx));
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::PuppetMasterUseMode { token_index, .. } => {
             ActionEntityPointers::primary_only(
-                index_map.kept_enemy_by_index.get(*token_index).copied(),
+                index_map.kept_enemy(*token_index),
             )
         }
 
@@ -1515,13 +1387,13 @@ fn resolve_choice_resolution_pointers(
         ChoiceResolution::FlightDestination { options } => {
             let idx = options
                 .get(choice_index)
-                .and_then(|opt| index_map.hex_by_coord.get(&opt.coord).copied());
+                .and_then(|opt| index_map.hex(&opt.coord));
             ActionEntityPointers::primary_only(idx)
         }
         ChoiceResolution::MysticalMapSlot { slots } => {
             let idx = slots
                 .get(choice_index)
-                .and_then(|coord| index_map.frontier_by_coord.get(coord).copied());
+                .and_then(|coord| index_map.frontier(coord));
             ActionEntityPointers::primary_only(idx)
         }
 
@@ -1571,12 +1443,12 @@ fn resolve_choice_resolution_pointers(
     }
 }
 
-fn unit_ptr_by_player_idx(
+fn unit_ptr_by_player_idx<L: EntityLookup>(
     player: &mk_types::state::PlayerState,
     unit_idx: Option<usize>,
-    index_map: &EntityIndexMap,
+    index_map: &L,
 ) -> Option<usize> {
     unit_idx
         .and_then(|idx| player.units.get(idx))
-        .and_then(|u| index_map.unit_by_instance_id.get(u.instance_id.as_str()).copied())
+        .and_then(|u| index_map.unit(u.instance_id.as_str()))
 }

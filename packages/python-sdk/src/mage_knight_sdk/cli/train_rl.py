@@ -256,6 +256,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--critic-coef", type=float, default=None, help="Critic (value) loss coefficient (default: 0.5; preserved on --resume unless explicitly overridden)")
     parser.add_argument("--device", default="auto", help="Torch device (auto, cpu, cuda, mps)")
     parser.add_argument("--bf16", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable bfloat16 mixed precision autocast on CUDA (fails fast if unsupported; --no-bf16 disables on --resume)")
+    parser.add_argument("--compile", action=argparse.BooleanOptionalAction, default=None, help="Enable/disable torch.compile(dynamic=True) + bucket padding on CUDA (--no-compile disables on --resume)")
     parser.add_argument("--embedding-dim", type=int, default=32, help="Embedding dimension for entity IDs (default: 32)")
     parser.add_argument("--d-model", type=int, default=192, help="Transformer model width (default: 192)")
     parser.add_argument("--n-heads", type=int, default=6, help="Number of attention heads in Transformer trunk and cross-attention (default: 6)")
@@ -643,6 +644,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.resume,
                 device_override=args.device,
                 use_bf16_override=args.bf16,
+                use_compile_override=args.compile,
             )
             resume_curriculum_state = _extract_resume_curriculum_state(resume_meta)
             if resume_curriculum_state is not None and resolved_schedule is not None:
@@ -746,6 +748,7 @@ def main(argv: list[str] | None = None) -> int:
                 critic_coefficient=args.critic_coef,
                 device_override=args.device,
                 use_bf16_override=bool(args.bf16),
+                use_compile_override=args.compile,
             )
         except (FileNotFoundError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
@@ -780,6 +783,7 @@ def main(argv: list[str] | None = None) -> int:
                 n_layers=args.n_layers,
                 ffn_mult=args.ffn_mult,
                 use_bf16=bool(args.bf16),
+                use_compile=bool(args.compile),
                 num_value_bins=args.num_value_bins,
                 value_symlog_max=args.value_symlog_max,
             )

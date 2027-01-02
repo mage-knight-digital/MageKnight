@@ -123,6 +123,300 @@ pub struct EntityIndexMap {
     pub other_player_by_id: BTreeMap<String, usize>,
 }
 
+/// Zero-allocation borrowed entity index map used on the hot `encode_step_v2` path.
+///
+/// Avoids all heap `String` and `BTreeMap` node allocations per env per step:
+/// - `hex_by_coord` and `frontier_by_coord` are pushed in sorted `(q, r)` order for O(log n) lookup.
+/// - Small string/offer tables (typically 0–15 entries) use contiguous `Vec`s in L1 cache.
+#[derive(Debug, Default)]
+pub(crate) struct BorrowedEntityIndexMap<'a> {
+    pub hex_by_coord: Vec<(HexCoord, usize)>,
+    pub frontier_by_coord: Vec<(HexCoord, usize)>,
+    pub hand_by_index: Vec<usize>,
+    pub deck_by_card_id: Vec<(&'a str, usize)>,
+    pub discard_by_card_id: Vec<(&'a str, usize)>,
+    pub play_area_by_index: Vec<usize>,
+    pub modifier_by_id: Vec<(&'a str, usize)>,
+    pub faction_token_by_index: Vec<usize>,
+    pub kept_enemy_by_index: Vec<usize>,
+    pub unit_by_instance_id: Vec<(&'a str, usize)>,
+    pub own_skill_by_id: Vec<(&'a str, usize)>,
+    pub interactive_skill_by_owner_and_id: Vec<((&'a str, &'a str), usize)>,
+    pub skill_by_id: Vec<(&'a str, usize)>,
+    pub offer_by_kind_and_index: Vec<((OfferKind, usize), usize)>,
+    pub combat_enemy_by_raw_idx: Vec<Option<usize>>,
+    pub combat_enemy_by_instance_id: Vec<(&'a str, usize)>,
+    pub other_player_by_id: Vec<(&'a str, usize)>,
+}
+
+impl<'a> BorrowedEntityIndexMap<'a> {
+    #[inline]
+    pub fn insert_skill_if_absent(&mut self, skill_id: &'a str, idx: usize) {
+        if !self.skill_by_id.iter().any(|(k, _)| *k == skill_id) {
+            self.skill_by_id.push((skill_id, idx));
+        }
+    }
+
+    pub fn into_owned(self) -> EntityIndexMap {
+        EntityIndexMap {
+            hex_by_coord: self.hex_by_coord.into_iter().collect(),
+            frontier_by_coord: self.frontier_by_coord.into_iter().collect(),
+            hand_by_index: self.hand_by_index,
+            deck_by_card_id: self
+                .deck_by_card_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            discard_by_card_id: self
+                .discard_by_card_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            play_area_by_index: self.play_area_by_index,
+            modifier_by_id: self
+                .modifier_by_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            faction_token_by_index: self.faction_token_by_index,
+            kept_enemy_by_index: self.kept_enemy_by_index,
+            unit_by_instance_id: self
+                .unit_by_instance_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            own_skill_by_id: self
+                .own_skill_by_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            interactive_skill_by_owner_and_id: self
+                .interactive_skill_by_owner_and_id
+                .into_iter()
+                .map(|((o, s), v)| ((o.to_string(), s.to_string()), v))
+                .collect(),
+            skill_by_id: self
+                .skill_by_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            offer_by_kind_and_index: self.offer_by_kind_and_index.into_iter().collect(),
+            combat_enemy_by_raw_idx: self.combat_enemy_by_raw_idx,
+            combat_enemy_by_instance_id: self
+                .combat_enemy_by_instance_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            other_player_by_id: self
+                .other_player_by_id
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        }
+    }
+}
+
+/// Read-only entity index lookup shared by the public owned `EntityIndexMap` API
+/// (`encode_state_v2` / `resolve_action_entity_pointers`) and the zero-allocation
+/// `BorrowedEntityIndexMap` hot path (`encode_step_v2`).
+pub(crate) trait EntityLookup {
+    fn hex(&self, coord: &HexCoord) -> Option<usize>;
+    fn frontier(&self, coord: &HexCoord) -> Option<usize>;
+    fn hand(&self, idx: usize) -> Option<usize>;
+    fn deck_card(&self, card_id: &str) -> Option<usize>;
+    fn discard_card(&self, card_id: &str) -> Option<usize>;
+    fn play_area(&self, idx: usize) -> Option<usize>;
+    fn faction_token(&self, idx: usize) -> Option<usize>;
+    fn kept_enemy(&self, idx: usize) -> Option<usize>;
+    fn unit(&self, instance_id: &str) -> Option<usize>;
+    fn own_skill(&self, skill_id: &str) -> Option<usize>;
+    fn interactive_skill(&self, owner_id: &str, skill_id: &str) -> Option<usize>;
+    fn skill(&self, skill_id: &str) -> Option<usize>;
+    fn offer(&self, kind: OfferKind, idx: usize) -> Option<usize>;
+    fn combat_enemy_raw(&self, raw_idx: usize) -> Option<usize>;
+    fn combat_enemy(&self, instance_id: &str) -> Option<usize>;
+    fn other_player(&self, player_id: &str) -> Option<usize>;
+}
+
+impl EntityLookup for EntityIndexMap {
+    #[inline]
+    fn hex(&self, coord: &HexCoord) -> Option<usize> {
+        self.hex_by_coord.get(coord).copied()
+    }
+    #[inline]
+    fn frontier(&self, coord: &HexCoord) -> Option<usize> {
+        self.frontier_by_coord.get(coord).copied()
+    }
+    #[inline]
+    fn hand(&self, idx: usize) -> Option<usize> {
+        self.hand_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn deck_card(&self, card_id: &str) -> Option<usize> {
+        self.deck_by_card_id.get(card_id).copied()
+    }
+    #[inline]
+    fn discard_card(&self, card_id: &str) -> Option<usize> {
+        self.discard_by_card_id.get(card_id).copied()
+    }
+    #[inline]
+    fn play_area(&self, idx: usize) -> Option<usize> {
+        self.play_area_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn faction_token(&self, idx: usize) -> Option<usize> {
+        self.faction_token_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn kept_enemy(&self, idx: usize) -> Option<usize> {
+        self.kept_enemy_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn unit(&self, instance_id: &str) -> Option<usize> {
+        self.unit_by_instance_id.get(instance_id).copied()
+    }
+    #[inline]
+    fn own_skill(&self, skill_id: &str) -> Option<usize> {
+        self.own_skill_by_id.get(skill_id).copied()
+    }
+    #[inline]
+    fn interactive_skill(&self, owner_id: &str, skill_id: &str) -> Option<usize> {
+        self.interactive_skill_by_owner_and_id
+            .iter()
+            .find(|((o, s), _)| o.as_str() == owner_id && s.as_str() == skill_id)
+            .map(|(_, &v)| v)
+    }
+    #[inline]
+    fn skill(&self, skill_id: &str) -> Option<usize> {
+        self.skill_by_id.get(skill_id).copied()
+    }
+    #[inline]
+    fn offer(&self, kind: OfferKind, idx: usize) -> Option<usize> {
+        self.offer_by_kind_and_index.get(&(kind, idx)).copied()
+    }
+    #[inline]
+    fn combat_enemy_raw(&self, raw_idx: usize) -> Option<usize> {
+        self.combat_enemy_by_raw_idx.get(raw_idx).copied().flatten()
+    }
+    #[inline]
+    fn combat_enemy(&self, instance_id: &str) -> Option<usize> {
+        self.combat_enemy_by_instance_id.get(instance_id).copied()
+    }
+    #[inline]
+    fn other_player(&self, player_id: &str) -> Option<usize> {
+        self.other_player_by_id.get(player_id).copied()
+    }
+}
+
+impl EntityLookup for BorrowedEntityIndexMap<'_> {
+    #[inline]
+    fn hex(&self, coord: &HexCoord) -> Option<usize> {
+        self.hex_by_coord
+            .binary_search_by_key(&(coord.q, coord.r), |(c, _)| (c.q, c.r))
+            .ok()
+            .map(|i| self.hex_by_coord[i].1)
+    }
+    #[inline]
+    fn frontier(&self, coord: &HexCoord) -> Option<usize> {
+        self.frontier_by_coord
+            .binary_search_by_key(&(coord.q, coord.r), |(c, _)| (c.q, c.r))
+            .ok()
+            .map(|i| self.frontier_by_coord[i].1)
+    }
+    #[inline]
+    fn hand(&self, idx: usize) -> Option<usize> {
+        self.hand_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn deck_card(&self, card_id: &str) -> Option<usize> {
+        self.deck_by_card_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == card_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn discard_card(&self, card_id: &str) -> Option<usize> {
+        self.discard_by_card_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == card_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn play_area(&self, idx: usize) -> Option<usize> {
+        self.play_area_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn faction_token(&self, idx: usize) -> Option<usize> {
+        self.faction_token_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn kept_enemy(&self, idx: usize) -> Option<usize> {
+        self.kept_enemy_by_index.get(idx).copied()
+    }
+    #[inline]
+    fn unit(&self, instance_id: &str) -> Option<usize> {
+        self.unit_by_instance_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == instance_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn own_skill(&self, skill_id: &str) -> Option<usize> {
+        self.own_skill_by_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == skill_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn interactive_skill(&self, owner_id: &str, skill_id: &str) -> Option<usize> {
+        self.interactive_skill_by_owner_and_id
+            .iter()
+            .rev()
+            .find(|((o, s), _)| *o == owner_id && *s == skill_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn skill(&self, skill_id: &str) -> Option<usize> {
+        self.skill_by_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == skill_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn offer(&self, kind: OfferKind, idx: usize) -> Option<usize> {
+        self.offer_by_kind_and_index
+            .iter()
+            .rev()
+            .find(|((k, i), _)| *k == kind && *i == idx)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn combat_enemy_raw(&self, raw_idx: usize) -> Option<usize> {
+        self.combat_enemy_by_raw_idx.get(raw_idx).copied().flatten()
+    }
+    #[inline]
+    fn combat_enemy(&self, instance_id: &str) -> Option<usize> {
+        self.combat_enemy_by_instance_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == instance_id)
+            .map(|(_, v)| *v)
+    }
+    #[inline]
+    fn other_player(&self, player_id: &str) -> Option<usize> {
+        self.other_player_by_id
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == player_id)
+            .map(|(_, v)| *v)
+    }
+}
+
 /// Encoded action features and entity pointers for v2 observations (#1702).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActionFeaturesV2 {

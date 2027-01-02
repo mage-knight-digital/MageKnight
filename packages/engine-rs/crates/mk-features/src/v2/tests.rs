@@ -1553,3 +1553,90 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
     );
 }
 
+#[test]
+fn borrowed_and_owned_entity_index_maps_produce_identical_step_encodings() {
+    use crate::CARD_VOCAB;
+    use mk_data::cards::{CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND};
+    use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+    use mk_engine::setup::create_solo_game_with_scenario;
+    use mk_types::ids::CardId;
+
+    let mut state = create_solo_game_with_scenario(
+        19,
+        Hero::Arythea,
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone()];
+    state.players[0].move_points = 6;
+    // Populate deck and discard in deliberately non-canonical order with duplicates so
+    // the independent oracle below catches any pile-ordering or deduplication regression.
+    state.players[0].deck = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+    ];
+    state.players[0].discard = vec![
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_STAMINA),
+    ];
+
+    let actions = enumerate_legal_actions(&state, 0);
+    // Hot path: uses BorrowedEntityIndexMap<'_>
+    let fast_step = encode_step_v2(&state, 0, &actions.actions);
+    // Public API path: converts to owned EntityIndexMap
+    let (owned_state, owned_map) = encode_state_v2(&state, 0);
+    let owned_actions = encode_actions_v2(&state, 0, &actions.actions, &owned_map);
+
+    assert_eq!(fast_step.state, owned_state);
+    assert_eq!(fast_step.actions, owned_actions);
+
+    // Independent oracle for canonical pile token order: sorted ascending by
+    // (CARD_VOCAB.encode(card_id), card_id) with deduplicated counts scaled by 1/20.
+    let expected_pile = |cards: &[(&str, u32)]| -> Vec<(u16, f32)> {
+        let mut entries: Vec<(u16, &str, u32)> = cards
+            .iter()
+            .map(|&(cid, count)| (CARD_VOCAB.encode(cid), cid, count))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        entries
+            .into_iter()
+            .map(|(vid, _, count)| (vid, (count as f32 / 20.0).min(1.0)))
+            .collect()
+    };
+    let actual_deck: Vec<(u16, f32)> = fast_step
+        .state
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::DeckCard)
+        .map(|e| (e.vocab_ids[0], e.scalars[59]))
+        .collect();
+    let actual_discard: Vec<(u16, f32)> = fast_step
+        .state
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::DiscardCard)
+        .map(|e| (e.vocab_ids[0], e.scalars[59]))
+        .collect();
+    assert_eq!(
+        actual_deck,
+        expected_pile(&[
+            (CARD_MARCH, 2),
+            (CARD_RAGE, 1),
+            (CARD_SWIFTNESS, 1),
+            (CARD_WOUND, 1),
+        ]),
+        "deck pile tokens must preserve canonical (vocab_id, card_id) order and counts"
+    );
+    assert_eq!(
+        actual_discard,
+        expected_pile(&[(CARD_STAMINA, 2), (CARD_WOUND, 1)]),
+        "discard pile tokens must preserve canonical (vocab_id, card_id) order and counts"
+    );
+}
+

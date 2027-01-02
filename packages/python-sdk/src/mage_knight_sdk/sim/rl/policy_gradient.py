@@ -240,6 +240,7 @@ class PolicyGradientConfig:
     n_layers: int = 3
     ffn_mult: int = 4
     use_bf16: bool = False
+    use_compile: bool = False
     num_value_bins: int = 65
     value_symlog_max: float = 6.5
 
@@ -392,6 +393,7 @@ class ReinforcePolicy:
                         "does not support bfloat16"
                     )
         self._use_bf16 = bool(self.config.use_bf16 and self._device.type == "cuda")
+        self._use_compile = bool(self.config.use_compile and self._device.type == "cuda")
 
         self._network = EntityTransformerNetwork(
             emb_dim=self.config.embedding_dim,
@@ -402,6 +404,8 @@ class ReinforcePolicy:
             num_value_bins=self.config.num_value_bins,
             value_symlog_max=self.config.value_symlog_max,
         ).to(self._device)
+        if self._use_compile:
+            self._network.enable_compile()
         adam_kwargs: dict[str, Any] = {"lr": self.config.learning_rate}
         if self._device.type == "cuda":
             adam_kwargs["fused"] = True
@@ -1037,6 +1041,7 @@ class ReinforcePolicy:
         critic_coefficient: float | None = None,
         device_override: str | None = None,
         use_bf16_override: bool | None = None,
+        use_compile_override: bool | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load model weights only with a fresh optimizer for cross-stage transfer.
 
@@ -1053,6 +1058,7 @@ class ReinforcePolicy:
             ("critic_coefficient", critic_coefficient),
             ("device", device_override),
             ("use_bf16", use_bf16_override),
+            ("use_compile", use_compile_override),
         ):
             if value is not None:
                 merged[key] = value
@@ -1068,14 +1074,23 @@ class ReinforcePolicy:
         path: str | Path,
         device_override: str | None = None,
         use_bf16_override: bool | None = None,
+        use_compile_override: bool | None = None,
     ) -> tuple[ReinforcePolicy, dict[str, Any]]:
         """Load policy and optimizer from checkpoint. Returns (policy, metadata dict)."""
         payload, config = _load_and_validate_checkpoint_payload(path)
         device = device_override if device_override is not None else config.device
         use_bf16 = use_bf16_override if use_bf16_override is not None else config.use_bf16
+        use_compile = (
+            use_compile_override if use_compile_override is not None else config.use_compile
+        )
         policy = cls(
             config=PolicyGradientConfig(
-                **{**asdict(config), "device": device, "use_bf16": use_bf16},
+                **{
+                    **asdict(config),
+                    "device": device,
+                    "use_bf16": use_bf16,
+                    "use_compile": use_compile,
+                },
             )
         )
         policy._network.load_state_dict(payload["model_state_dict"])

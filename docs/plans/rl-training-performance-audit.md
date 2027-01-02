@@ -39,6 +39,28 @@
 
 ---
 
+## 2b. Live NVIDIA A100-SXM4-80GB Verification Benchmarks (`colabq-a100-345ea92b`)
+
+Apples-to-apples benchmark on the same Colab **NVIDIA A100-SXM4-80GB** (12 vCPUs / 6 Xeon cores @ 2.20 GHz, PyTorch `2.14.1+cu130`, `first_reconnaissance`, `arythea`, `T=128`, BF16, fixed 4 PPO epochs, `target_kl=None`, steady-state average of iters 1–5 after iter 0 warmup):
+
+| Build / Config (`T=128`, BF16, 4 PPO epochs) | Steps/s | vs. A100 Base | Total ms | Rollout ms | PPO ms | `encode` | `choose` | `step` | `slice_mb` | `fwd_bwd` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Baseline (`d46713966`)** `N=64, mb=256` | 1,168.9 | 1.00× | 7,008 | 2,595 | 4,411 | 740 | 1,329 | 256 | 701 | 3,710 |
+| **Phase 1 (`5a5943911`)** `N=64, mb=256` | 1,285.7 | +10.0% | 6,372 | 2,622 | 3,747 | 741 | 1,430 | 170 | **322** | 3,425 |
+| **Phase 2 eager (`7524697cf`)** `N=64, mb=256` | 1,389.7 | +18.9% | 5,895 | 2,409 | 3,484 | 698 | 1,302 | 155 | 302 | 3,182 |
+| **Baseline (`d46713966`)** `N=128, mb=512` | 1,894.3 | 1.00× | 8,649 | 3,614 | 5,032 | 1,263 | 1,452 | 461 | 1,155 | 3,877 |
+| **Phase 1 (`5a5943911`)** `N=128, mb=512` | 2,308.1 | +21.8% | 7,099 | 3,276 | 3,819 | 1,162 | 1,447 | **254** | **350** | 3,469 |
+| **Phase 2 eager (`7524697cf`)** `N=128, mb=512` | 2,326.8 | +22.8% | 7,041 | 3,255 | 3,784 | 1,167 | 1,425 | 244 | 351 | 3,434 |
+| **Phase 2 universal `--compile`** `N=128, mb=512` | **2,999.9** | **+58.4%** | **5,462** | **2,788** | **2,670** | — | — | — | — | — |
+
+**Key A100 discoveries that shaped the final Phase 2 `--compile` design:**
+1. **Why naive dense-only `torch.compile` failed on PPO:** In shuffled `mb=512` PPO minibatches, **32/32 minibatches (100%)** contained at least one multi-target CSR action (`(1 - 0.02)^512 ≈ 0.003%` chance of zero), so the original `if num_vocab_targets == 0 and num_multi_targets == 0:` gate bypassed `torch.compile` on 100% of PPO updates (`dynamo frames: {}`).
+2. **Universal split-graph fix (`_compiled_encode` + `_compiled_score` + `maybe_mark_dynamic`):** Keeping sparse CSR pre-pooling (`flat_targets`, `multi_ctx`, `has_multi_mask`) outside the compiled graphs routes **100% of rollout steps and 100% of shuffled PPO minibatches** through Inductor with zero mid-training recompiles after iter 0 (`iter 0` warmup: `81.9s` one-time; `iters 1–5`: `3,052 / 2,961 / 3,077 / 2,972 / 2,941 sps`; `unique_graphs=5`).
+3. **Standalone `_encode_tokens` A100 microbenchmark (`B=512, E=59`, BF16, fwd+bwd):** Eager `12.63 ms` (`5.27 + 7.36`) → `compile(default, dynamic=True)` **`7.60 ms` (1.66×)** → `compile(reduce-overhead, static)` **`6.43 ms` (1.97×)**.
+4. **A100 batch scaling:** On A100, `N=64, mb=256` is launch-bound (`fwd_bwd` takes `3,425 ms` vs. `3,469 ms` at `N=128, mb=512` — 2× the transitions for +1.3% GPU time). Pairing `--num-envs 128 --mini-batch-size 512 --bf16 --compile` reaches **3,000 steps/s** (**+58.4%** over A100 baseline, **2.38×** over L4 `N=64` baseline).
+
+---
+
 ## 3. Root-Cause Findings & Safety Constraints
 
 ### Rust Engine & PyO3 (`packages/engine-rs/`)
@@ -88,9 +110,9 @@
 - [x] **Observability:** Lightweight phase-timing logging (`--profile-phases` + TensorBoard `perf/*` scalars in `train_rl.py` / `vec_env_runner.py`)
 
 ### Phase 2 — Medium Refactors
-- Bucket-pad `max_entities` & `max_actions` (multiples of 16/32) + `torch.compile` the pure-tensor GPU core (after separating H2D from `forward_batch_raw`)
-- Replace `EntityIndexMap`'s `BTreeMap<String, usize>` with integer/slot maps & parallelize `BatchOutputV2::pack`
-- Skip exporting ~15 eval-only NumPy arrays from `PyVecEnv::step_batch` during RL training
+- [x] Bucket-pad `max_entities` & `max_actions` (multiples of 16) + opt-in `torch.compile(dynamic=True)` over the pure-tensor GPU dense core (`--compile` / `--no-compile` in `train_rl.py`)
+- [x] Replace `EntityIndexMap`'s `BTreeMap<String, usize>` on the hot `encode_step_v2` path with zero-allocation `BorrowedEntityIndexMap` & parallelize `BatchOutputV2::pack` with Rayon
+- [x] Skip exporting ~15 eval-only NumPy arrays from `PyVecEnv::step_batch(..., include_eval_stats=False)` during RL training rollouts
 
 ### Phase 3 — Bigger Refactors
 - 2-pool double-buffered rollout pipelining (overlap CPU Rust `encode_batch`/`step_batch` for pool A with GPU `choose_actions` for pool B — zero policy lag)
