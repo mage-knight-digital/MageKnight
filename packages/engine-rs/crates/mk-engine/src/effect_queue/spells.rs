@@ -611,7 +611,8 @@ pub(super) fn resolve_cure(
 
 /// Whether `enemy` is already recorded as blocked or has every attack blocked/reduced
 /// to 0 during `CombatPhase::Block` before `record_zeroed_attacks_as_blocked` runs at
-/// `EndCombatPhase` (Block -> AssignDamage).
+/// `EndCombatPhase` (Block -> AssignDamage). Mirrors `record_zeroed_attacks_as_blocked`
+/// so zeroed attacks remain declarable for Burning Shield / Shield Bash during Block.
 fn is_enemy_blocked_for_disease(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -648,7 +649,9 @@ fn is_enemy_blocked_for_disease(
     })
 }
 
-/// Disease: for each fully-blocked enemy (or blocked opponent unit in PvP), set armor to 1 for rest of combat.
+/// Disease: for each fully-blocked non-Volkare, non-Arcane-Immune enemy (including
+/// enemies whose attacks are all blocked/zeroed during `CombatPhase::Block`) or blocked
+/// opponent unit in PvP, reduce armor to 1 for the rest of combat.
 pub(super) fn resolve_disease(state: &mut GameState, player_idx: usize) -> ResolveResult {
     use mk_types::modifier::{
         EnemyStat as ModEnemyStat, ModifierDuration, ModifierEffect,

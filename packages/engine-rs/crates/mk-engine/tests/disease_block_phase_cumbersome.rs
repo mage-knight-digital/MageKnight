@@ -102,6 +102,14 @@ fn count_disease_armor_modifiers(state: &GameState) -> usize {
         .count()
 }
 
+fn hand_wound_count(state: &GameState) -> usize {
+    state.players[0]
+        .hand
+        .iter()
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count()
+}
+
 fn advance_to_phase(state: &mut GameState, undo: &mut UndoStack, target: CombatPhase) {
     while let Some(phase) = state.combat.as_ref().map(|c| c.phase) {
         if phase == target {
@@ -447,6 +455,8 @@ fn disease_in_block_phase_skips_partial_cumbersome_and_unblocked_paralyze_enemy(
             "Partially reduced Cumbersome enemy (attack > 0) must keep full Armor 5"
         );
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 1, "1 remaining damage deals 1 wound to Armor-2 hero");
         assert_eq!(current_enemy_armor(&state, 0), 5);
     }
 
@@ -477,14 +487,21 @@ fn disease_in_block_phase_skips_partial_cumbersome_and_unblocked_paralyze_enemy(
         assert_eq!(current_enemy_armor(&state, 1), 4);
 
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
-        // Medusa inflicted wounds and Paralyze discarded the remaining non-wound card (March).
+        // Medusa (6 Phys vs Hero Armor 2) deals 3 wounds and Paralyze discards March.
+        assert_eq!(
+            state.players[0].hand,
+            vec![CardId::from(CARD_WOUND); 3],
+            "Unblocked Medusa must deal 3 wounds and Paralyze must discard March from hand"
+        );
         assert!(
             state.players[0]
-                .hand
+                .discard
                 .iter()
-                .all(|c| c.as_str() == CARD_WOUND),
-            "Unblocked Medusa Paralyze must discard remaining non-wound cards from hand"
+                .any(|c| c.as_str() == CARD_MARCH),
+            "Paralyze must move March into discard pile"
         );
+        assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert!(!state.combat.as_ref().unwrap().enemies[1].is_blocked);
         assert_eq!(
             current_enemy_armor(&state, 0),
             1,
@@ -520,6 +537,8 @@ fn disease_in_block_phase_ignores_whirlwind_skipped_enemy() {
         assert_eq!(count_disease_armor_modifiers(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 5);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 5);
     }
 
@@ -557,6 +576,7 @@ fn disease_in_block_phase_ignores_whirlwind_skipped_enemy() {
         assert_eq!(current_enemy_armor(&state, 0), 5);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
         assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 5);
     }
 }
@@ -582,8 +602,11 @@ fn disease_in_block_phase_multi_attack_cumbersome_partial_full_mixed_and_banner_
             );
         }
         cast_disease(&mut state, &mut undo);
+        assert_eq!(count_disease_armor_modifiers(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 5);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 1);
         assert_eq!(current_enemy_armor(&state, 0), 5);
     }
 
@@ -607,6 +630,7 @@ fn disease_in_block_phase_multi_attack_cumbersome_partial_full_mixed_and_banner_
         assert_eq!(current_enemy_armor(&state, 0), 1);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
         assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 1);
     }
 
@@ -645,6 +669,7 @@ fn disease_in_block_phase_multi_attack_cumbersome_partial_full_mixed_and_banner_
         assert_eq!(current_enemy_armor(&state, 0), 1);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
         assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 1);
     }
 
@@ -698,6 +723,7 @@ fn disease_in_block_phase_multi_attack_cumbersome_partial_full_mixed_and_banner_
         assert_eq!(current_enemy_armor(&state, 0), 5);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
         assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 5);
     }
 }
@@ -724,6 +750,7 @@ fn disease_in_block_phase_applies_to_dodge_and_weave_zeroed_enemy_not_partial() 
         assert_eq!(current_enemy_armor(&state, 0), 1);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
         assert!(state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 1);
     }
 
@@ -746,6 +773,8 @@ fn disease_in_block_phase_applies_to_dodge_and_weave_zeroed_enemy_not_partial() 
         assert_eq!(count_disease_armor_modifiers(&state), 0);
         assert_eq!(current_enemy_armor(&state, 0), 3);
         advance_to_phase(&mut state, &mut undo, CombatPhase::Attack);
+        assert!(!state.combat.as_ref().unwrap().enemies[0].is_blocked);
+        assert_eq!(hand_wound_count(&state), 1);
         assert_eq!(current_enemy_armor(&state, 0), 3);
     }
 }
@@ -967,6 +996,7 @@ fn disease_in_block_phase_cooperative_assault_scopes_to_acting_players_cumbersom
     }
 
     cast_disease(&mut state, &mut undo);
+    assert_eq!(count_disease_armor_modifiers(&state), 1);
     assert_eq!(
         enemy_armor_for_player(&state, 0, 0),
         1,
