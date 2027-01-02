@@ -259,8 +259,12 @@ pub(crate) fn public_choice_description(
                         .map(|def| def.name.to_string())
                         .unwrap_or_else(|| "Bring unit".to_string()),
                 }),
+                // Both Shapeshift steps target an unplayed card still private in hand.
                 ChoiceResolution::ShapeshiftCardSelect { .. } => {
                     Some("Select a card to transform".to_string())
+                }
+                ChoiceResolution::ShapeshiftTypeSelect { .. } => {
+                    Some("Transform card type".to_string())
                 }
                 ChoiceResolution::BoostTarget { .. } => Some("Boost a card".to_string()),
                 // The borrowed unit sits face up in the Unit Offer, so its ability is public.
@@ -311,7 +315,6 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::PuppetMasterKeepSelect { .. }
                 | ChoiceResolution::PuppetMasterSelectToken { .. }
                 | ChoiceResolution::PuppetMasterUseMode { .. }
-                | ChoiceResolution::ShapeshiftTypeSelect { .. }
                 | ChoiceResolution::RitualOfPainDiscard { .. }
                 | ChoiceResolution::NaturesVengeanceTarget { .. }
                 | ChoiceResolution::WolfsHowlArmorTarget { .. }
@@ -598,5 +601,70 @@ mod tests {
             public_effect_description(&powered).as_deref(),
             Some("+1 Rep, +1 Fame per recruit")
         );
+    }
+
+    #[test]
+    fn shapeshift_type_select_redacts_card_and_target_in_public_event() {
+        use mk_data::cards::{
+            CARD_DETERMINATION, CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS,
+        };
+        use mk_data::skills::SKILL_BRAEVALAR_SHAPESHIFT;
+        use mk_types::pending::PendingChoice;
+
+        let state = create_two_player_game(42, Hero::Braevalar, Hero::Tovak);
+        let cases = [
+            (CARD_SWIFTNESS, ["2 Attack", "2 Block"]),
+            (CARD_MARCH, ["Attack", "Block"]),
+            (CARD_STAMINA, ["Attack", "Block"]),
+            (CARD_DETERMINATION, ["Move", "5 Attack"]),
+            (CARD_RAGE, ["Move", "4 Block"]),
+        ];
+
+        for (card_id, expected_owner_labels) in cases {
+            let pending = ActivePending::Choice(PendingChoice {
+                card_id: None,
+                skill_id: Some(SkillId::from(SKILL_BRAEVALAR_SHAPESHIFT)),
+                unit_instance_id: None,
+                options: vec![CardEffect::Noop; expected_owner_labels.len()],
+                continuation: Vec::new(),
+                movement_bonus_applied: false,
+                resolution: ChoiceResolution::ShapeshiftTypeSelect {
+                    card_id: CardId::from(card_id),
+                    hand_index: 0,
+                },
+            });
+
+            for (index, expected_owner) in expected_owner_labels.iter().enumerate() {
+                assert_eq!(
+                    crate::choice_description::describe_choice_option(
+                        &pending,
+                        &state.players[0],
+                        &state,
+                        index,
+                    )
+                    .as_deref(),
+                    Some(*expected_owner),
+                    "owner-facing label must remain intact for {card_id} option {index}"
+                );
+                assert_eq!(
+                    public_choice_description(&pending, &state.players[0], &state, 0, index)
+                        .as_deref(),
+                    Some("Transform card type"),
+                    "public description must stay invariant for {card_id} option {index}"
+                );
+            }
+
+            assert_eq!(
+                public_choice_description(
+                    &pending,
+                    &state.players[0],
+                    &state,
+                    0,
+                    expected_owner_labels.len(),
+                ),
+                None,
+                "out-of-bounds option index must return None for {card_id}"
+            );
+        }
     }
 }
