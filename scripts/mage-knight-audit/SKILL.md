@@ -5,6 +5,18 @@ description: Investigate Mage Knight Rust engine gameplay correctness, replay hi
 
 # Mage Knight engine audit
 
+## Start a fresh chat
+
+Open a MageKnight checkout and choose one role per chat. Codex and Antigravity discover the [repository skills](../../.agents/skills/) automatically. Agents without shortcut support can read the linked role directly.
+
+| Codex | Antigravity | Role |
+|---|---|---|
+| [`$mage-knight-hunt`](../../.agents/skills/mage-knight-hunt/SKILL.md) | `/mage-knight-hunt` | Explore the next rotation and save evidence for a different reviewer. |
+| [`$mage-knight-verify`](../../.agents/skills/mage-knight-verify/SKILL.md) | `/mage-knight-verify` | Replay findings, challenge the rules and record independent decisions. |
+| [`$mage-knight-fix`](../../.agents/skills/mage-knight-fix/SKILL.md) | `/mage-knight-fix` | Check existing work and fix an independently confirmed open issue. |
+
+Each role reads the shared history on `origin/main`. Merge the handoff PR before expecting another chat to see its results, or give the reviewer the unmerged PR number.
+
 ## Resume an investigation
 
 From the repository root, read [AGENTS.md](../../AGENTS.md) and the [engine guide](../../packages/engine-rs/AGENTS.md). Run these commands with Python 3.10 or newer. No installation or previous chat is needed.
