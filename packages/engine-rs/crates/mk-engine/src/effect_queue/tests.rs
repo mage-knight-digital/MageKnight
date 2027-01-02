@@ -130,6 +130,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             fame: 0,
             relic_pieces: 0,
             level: 1,
+            blitz_bonus_level: 1,
             reputation: 0,
             armor: 2,
             hand_limit: 5,

@@ -1565,6 +1565,7 @@ fn encode_player_state(
         fame,
         relic_pieces,
         level,
+        blitz_bonus_level,
         reputation,
         armor,
         hand_limit,
@@ -1694,6 +1695,7 @@ fn encode_player_state(
     enc.write_u32(((*fame << 1) ^ (*fame >> 31)) as u32);
     enc.write_u32(*relic_pieces);
     enc.write_u32(*level);
+    enc.write_u32(*blitz_bonus_level);
     enc.write_i8(*reputation);
     enc.write_u32(*armor);
     enc.write_u32(*hand_limit);
@@ -3129,6 +3131,9 @@ mod tests {
         });
         assert_distinct("player.pending_drafted_aa_insert", &|s| {
             s.players[0].pending_drafted_aa_insert = true;
+        });
+        assert_distinct("player.blitz_bonus_level", &|s| {
+            s.players[0].blitz_bonus_level = s.players[0].blitz_bonus_level.saturating_add(1);
         });
 
         // Map hexes: shield tokens, isolated site field mutations (unmasked), tile deck, walls
