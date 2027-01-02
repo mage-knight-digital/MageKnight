@@ -177,7 +177,7 @@ fn finish_pregame_higher_level(
                         .min_by_key(|&(_, cost)| cost);
                     if let Some((idx, _)) = cheapest {
                         let action = A::ResolveHigherLevelDraft {
-                            action: HigherLevelDraftAction::BuyUnit { index: idx },
+                            action: HigherLevelDraftAction::BuyUnit { index: idx, mana_color: None },
                         };
                         if enumerate_legal_actions_with_undo(state, 0, undo)
                             .actions
