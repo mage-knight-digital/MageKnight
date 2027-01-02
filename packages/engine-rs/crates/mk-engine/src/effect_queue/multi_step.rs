@@ -12,7 +12,6 @@ use mk_types::state::*;
 
 use super::{QueuedEffect, ResolveResult};
 use super::atomic::apply_gain_attack_with_outcome;
-use super::conditions::is_resolvable;
 use super::utils::*;
 
 /// Apply MaximalEffect — select a non-wound action card in hand, then play its
@@ -343,39 +342,17 @@ pub(super) fn move_boost_target_to_play_area(
 
 /// Apply CardBoost — find eligible hand cards, present boosted powered effects.
 ///
-/// Eligible cards: BasicAction or AdvancedAction (not wounds, spells, artifacts).
+/// Eligible cards: BasicAction or AdvancedAction (not wounds, spells, artifacts)
+/// passing the shared `CardBoost` target-eligibility rules.
 /// - 0 eligible → skip
 /// - 1 eligible → auto-select (move to play_area, resolve boosted powered_effect)
 /// - N eligible → NeedsChoice with BoostTarget resolution
 pub(super) fn apply_card_boost(state: &mut GameState, player_idx: usize, bonus: u32) -> ResolveResult {
-    let player = &state.players[player_idx];
-
-    // Find eligible hand cards: BasicAction or AdvancedAction.
-    // Exclude Magic Talent when no offer spell is currently affordable after
-    // spending the booster's mana so boosting cannot select a guaranteed no-op.
-    let (eligible_indices, options) = hand_card_effect_choices(
-        &player.hand,
-        |card_id| {
-            is_action_card(card_id)
-                && mk_data::cards::get_card(card_id.as_str()).is_some_and(|def| {
-                    !matches!(def.powered_effect, CardEffect::MagicTalentPowered)
-                        || is_resolvable(state, player_idx, &def.powered_effect)
-                })
-        },
-        |card_id| {
-            mk_data::cards::get_card(card_id.as_str())
-                .map(|def| {
-                    let effect = crate::skills::skills_complex::apply_shapeshift_for_card(
-                        state,
-                        player_idx,
-                        card_id.as_str(),
-                        &def.powered_effect,
-                    );
-                    boost_card_effect(&effect, bonus)
-                })
-                .unwrap_or(CardEffect::Noop)
-        },
-    );
+    let (eligible_indices, options): (Vec<usize>, Vec<CardEffect>) =
+        crate::legal_actions::cards::eligible_card_boost_targets(state, player_idx)
+            .into_iter()
+            .map(|(hand_idx, effect)| (hand_idx, boost_card_effect(&effect, bonus)))
+            .unzip();
 
     resolve_choice_options(
         eligible_indices,

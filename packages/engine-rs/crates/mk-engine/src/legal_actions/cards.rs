@@ -678,10 +678,8 @@ pub(crate) fn has_playable_card_boost_target_for_payment(
     source_hand_index: Option<usize>,
     booster_payment: Option<&CardManaPayment>,
 ) -> bool {
-    let combat_ctx = state
-        .combat
-        .as_ref()
-        .map(|c| CombatPlayabilityContext::from_state(state, player_idx, c.phase));
+    let combat_ctx = crate::pvp::combat_phase_for_state(state)
+        .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
     has_playable_card_boost_target(
         state,
         player_idx,
@@ -691,6 +689,29 @@ pub(crate) fn has_playable_card_boost_target_for_payment(
     )
 }
 
+/// Return `(hand_index, powered_effect)` for every hand card eligible as a `CardBoost`
+/// target at execution time (after the booster card and its mana payment have been spent).
+pub(crate) fn eligible_card_boost_targets(
+    state: &GameState,
+    player_idx: usize,
+) -> Vec<(usize, CardEffect)> {
+    let combat_ctx = crate::pvp::combat_phase_for_state(state)
+        .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
+    (0..state.players[player_idx].hand.len())
+        .filter_map(|target_hand_index| {
+            eligible_card_boost_target_effect(
+                state,
+                player_idx,
+                target_hand_index,
+                None,
+                combat_ctx.as_ref(),
+                None,
+            )
+            .map(|effect| (target_hand_index, effect))
+        })
+        .collect()
+}
+
 fn has_playable_card_boost_target(
     state: &GameState,
     player_idx: usize,
@@ -698,76 +719,90 @@ fn has_playable_card_boost_target(
     combat_ctx: Option<&CombatPlayabilityContext>,
     booster_payment: Option<&CardManaPayment>,
 ) -> bool {
-    let player = &state.players[player_idx];
+    (0..state.players[player_idx].hand.len()).any(|target_hand_index| {
+        eligible_card_boost_target_effect(
+            state,
+            player_idx,
+            target_hand_index,
+            source_hand_index,
+            combat_ctx,
+            booster_payment,
+        )
+        .is_some()
+    })
+}
 
-    player
+/// Evaluate whether `player.hand[target_hand_index]` is an eligible `CardBoost` target,
+/// returning its Shapeshift-resolved powered effect if playable.
+///
+/// Shared by legal-action enumeration (`has_playable_card_boost_target`) and effect
+/// execution (`apply_card_boost`) to guarantee strict eligibility parity.
+fn eligible_card_boost_target_effect(
+    state: &GameState,
+    player_idx: usize,
+    target_hand_index: usize,
+    source_hand_index: Option<usize>,
+    combat_ctx: Option<&CombatPlayabilityContext>,
+    booster_payment: Option<&CardManaPayment>,
+) -> Option<CardEffect> {
+    if source_hand_index == Some(target_hand_index) {
+        return None;
+    }
+
+    let player = &state.players[player_idx];
+    let target_card_id = player.hand.get(target_hand_index)?;
+    let target_def = get_card(target_card_id.as_str())?;
+
+    // CardBoost can target only action cards (not wounds/spells/artifacts).
+    if !matches!(
+        target_def.card_type,
+        DeedCardType::BasicAction | DeedCardType::AdvancedAction
+    ) {
+        return None;
+    }
+
+    let target_powered = crate::skills::skills_complex::apply_shapeshift_for_card(
+        state,
+        player_idx,
+        target_card_id.as_str(),
+        &target_def.powered_effect,
+    );
+
+    // Powered target effect itself must be resolvable in current context
+    // and remain resource-payable after spending the booster's payment.
+    if !crate::effect_queue::is_resolvable_with_context(
+        state,
+        player_idx,
+        &target_powered,
+        source_hand_index.or(Some(target_hand_index)),
+        Some(target_card_id.as_str()),
+    ) || booster_payment.is_some_and(|payment| {
+        !payment_preserves_effect_resources(state, player_idx, &target_powered, payment)
+    }) {
+        return None;
+    }
+
+    // In combat, respect combat-forbidden rules (including CardCategory::Combat Choice
+    // relaxation for One With The Land) and current-phase domination.
+    if let Some(ctx) = combat_ctx {
+        if ctx.is_card_effect_dominated(&target_powered, target_def.powered_categories) {
+            return None;
+        }
+    }
+
+    // For discard-cost targets, both source and target leave hand before
+    // resolving the boosted powered effect. Ensure costs remain payable.
+    let remaining_hand: Vec<CardId> = player
         .hand
         .iter()
         .enumerate()
-        .any(|(target_hand_index, target_card_id)| {
-            if source_hand_index == Some(target_hand_index) {
-                return false;
-            }
-
-            let Some(target_def) = get_card(target_card_id.as_str()) else {
-                return false;
-            };
-
-            // CardBoost can target only action cards (not wounds/spells/artifacts).
-            if !matches!(
-                target_def.card_type,
-                DeedCardType::BasicAction | DeedCardType::AdvancedAction
-            ) {
-                return false;
-            }
-
-            let target_powered = crate::skills::skills_complex::apply_shapeshift_for_card(
-                state,
-                player_idx,
-                target_card_id.as_str(),
-                &target_def.powered_effect,
-            );
-
-            // Powered target effect itself must be resolvable in current context
-            // and remain resource-payable after spending the booster's payment.
-            if !crate::effect_queue::is_resolvable_with_context(
-                state,
-                player_idx,
-                &target_powered,
-                source_hand_index,
-                Some(target_card_id.as_str()),
-            ) || booster_payment.is_some_and(|payment| {
-                !payment_preserves_effect_resources(
-                    state,
-                    player_idx,
-                    &target_powered,
-                    payment,
-                )
-            }) {
-                return false;
-            }
-
-            // In combat, the target's powered effect must not be dominated in the current phase.
-            if let Some(ctx) = combat_ctx {
-                if is_dominated_in_combat(ctx, &target_powered) {
-                    return false;
-                }
-            }
-
-            // For discard-cost targets, both source and target leave hand before
-            // resolving the boosted powered effect. Ensure costs remain payable.
-            let remaining_hand: Vec<CardId> = player
-                .hand
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, id)| {
-                    (source_hand_index != Some(idx) && idx != target_hand_index)
-                        .then_some(id.clone())
-                })
-                .collect();
-
-            discard_costs_payable_with_hand(&target_powered, &remaining_hand)
+        .filter_map(|(idx, id)| {
+            (source_hand_index != Some(idx) && idx != target_hand_index).then_some(id.clone())
         })
+        .collect();
+
+    discard_costs_payable_with_hand(&target_powered, &remaining_hand)
+        .then(|| target_powered.into_owned())
 }
 
 pub(super) fn discard_costs_payable_with_hand(
