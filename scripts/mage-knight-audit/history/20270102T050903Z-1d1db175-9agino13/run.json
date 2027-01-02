@@ -1,0 +1,64 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T050903Z",
+  "tests": {
+    "experiment::bug_interactive_combat_red_die_breaks_determinize_state_legal_action_invariance": {
+      "outcome": "FAILED",
+      "signature": "8854e61d4e7b7808338c",
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_interactive_combat_red_die_leaks_to_choice_semantics_and_undo_peek_via_dodge_and_weave": {
+      "outcome": "FAILED",
+      "signature": "a76a4a4ea9f69dd4103b",
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_interactive_combat_red_die_leaks_via_dodge_and_weave_branching_and_undo": {
+      "outcome": "FAILED",
+      "signature": "8ad12eb55bf435812d6e",
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_interactive_combat_red_die_leaks_via_dodge_and_weave_legal_actions_oracle": {
+      "outcome": "FAILED",
+      "signature": "7d7adb85e688c074ec52",
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "unclassified failure"
+    },
+    "experiment::control_coop_city_assault_hidden_garrison_invariance_determinize_and_reveal_checkpoint": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "passing"
+    },
+    "experiment::control_face_down_deck_ruins_invariance_reveal_checkpoint_and_preparation": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "passing"
+    },
+    "experiment::control_interactive_combat_non_red_hidden_dice_invariance_and_block_reveal_checkpoint": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "c202df613799817ae2d646ffc2b838dfd922cf74cd342c905a26c67f6da27028",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 4,
+    "passing": 3
+  },
+  "exit": 1
+}

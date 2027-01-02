@@ -1,0 +1,76 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T051700Z",
+  "tests": {
+    "experiment::bug_coop_final_turn_announce_end_of_round_strips_unannounced_time_efficiency_bonus": {
+      "outcome": "FAILED",
+      "signature": "965bc0fae6b6aa79c170",
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_first_reconnaissance_city_reveal_robs_revealing_player_of_final_turn": {
+      "outcome": "FAILED",
+      "signature": "a467393f611c9bf3e03e",
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_solo_first_reconnaissance_round_limit_defeat_declares_player_winner": {
+      "outcome": "FAILED",
+      "signature": "1a7eefb234e5dceba24f",
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_zero_tie_achievements_award_free_title_bonus_in_loot_leader_conqueror_adventurer": {
+      "outcome": "FAILED",
+      "signature": "bbb41b2bd6dfafc99500",
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "unclassified failure"
+    },
+    "experiment::control_full_conquest_last_player_capture_grants_final_turn_and_stops_at_round_end": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "passing"
+    },
+    "experiment::control_hand_scored_2p_city_tiebreak_incremental_pricing_and_overall_tie": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "passing"
+    },
+    "experiment::control_nonzero_achievement_ties_and_knowledge_beating_zero_ties": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "passing"
+    },
+    "experiment::control_solo_conquest_final_turn_forfeit_preserves_unannounced_time_efficiency_and_live_parity": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "passing"
+    },
+    "experiment::control_solo_conquest_round_limit_failure_sets_no_winner": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "3a68ce101c6374af6950a4be894ee0b4c4ca9e8b43307aa40d453f2bdf01fba3",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 4,
+    "passing": 5
+  },
+  "exit": 1
+}

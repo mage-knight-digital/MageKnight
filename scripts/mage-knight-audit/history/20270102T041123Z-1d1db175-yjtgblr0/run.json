@@ -1,0 +1,70 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T041123Z",
+  "tests": {
+    "experiment::bug_coop_invitee_center_skill_wiped_immediately_on_skipped_slot_both_initiatives": {
+      "outcome": "FAILED",
+      "signature": "be19c2a36aba66fe9d4b",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_coop_invitee_misses_turn_start_glade_and_mana_claim_mana": {
+      "outcome": "FAILED",
+      "signature": "1055dfa4f4e14f885c48",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_coop_pre_move_omits_mana_search_and_activate_tactic": {
+      "outcome": "FAILED",
+      "signature": "48d5ded4e1a98ded64dc",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_coop_proposer_blocked_from_move_cards_in_pre_move_while_invitee_allowed": {
+      "outcome": "FAILED",
+      "signature": "99339b81345689ea799e",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_natures_vengeance_return_hands_enemy_choice_to_bystander_in_3p_normal_combat": {
+      "outcome": "FAILED",
+      "signature": "6276e0f78cdd3b28a95a",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_natures_vengeance_return_offered_to_non_active_seat_in_coop_combat_burns_token": {
+      "outcome": "FAILED",
+      "signature": "605e9cb26c5d106cc9e3",
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "unclassified failure"
+    },
+    "experiment::control_coop_mind_read_continuation_and_dummy_turn_both_initiatives": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "passing"
+    },
+    "experiment::control_wolfs_howl_return_is_blocked_for_non_active_seat_in_coop_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "205d54c5e258296dac6101f264a5fd345957c71afe2c2fa66dba3b64366531bc",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 6,
+    "passing": 2
+  },
+  "exit": 1
+}
