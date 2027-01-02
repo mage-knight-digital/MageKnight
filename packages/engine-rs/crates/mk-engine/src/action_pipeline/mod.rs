@@ -601,14 +601,18 @@ fn dispatch_action(
             influence_cost,
             use_bonds_of_loyalty,
             discount_reputation_penalty,
+            mana_color,
         } => units::apply_recruit_unit(
             state,
             player_idx,
-            unit_id,
-            *offer_index,
-            *influence_cost,
-            *use_bonds_of_loyalty,
-            *discount_reputation_penalty,
+            crate::commerce::RecruitUnitRequest {
+                unit_id,
+                offer_index: *offer_index,
+                influence_cost: *influence_cost,
+                use_bonds_of_loyalty: *use_bonds_of_loyalty,
+                discount_reputation_penalty: *discount_reputation_penalty,
+                mana_color: *mana_color,
+            },
         ),
         LegalAction::ActivateUnit {
             unit_instance_id,

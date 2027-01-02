@@ -152,6 +152,7 @@ fn village_commerce_preserves_order_and_costs() {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_THUGS),
@@ -159,6 +160,7 @@ fn village_commerce_preserves_order_and_costs() {
             influence_cost: 7,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_HERBALIST),
@@ -166,6 +168,7 @@ fn village_commerce_preserves_order_and_costs() {
             influence_cost: 3,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
     ];
     assert_eq!(actual, expected);
@@ -213,6 +216,7 @@ fn monastery_commerce_preserves_order_and_costs() {
             influence_cost: 3,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
     ];
     assert_eq!(actual, expected);
@@ -270,6 +274,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
             ]
         );
@@ -313,6 +318,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
             ]
         );
@@ -346,6 +352,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
             ]
         );
@@ -379,6 +386,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
                 LegalAction::RecruitUnit {
                     unit_id: UnitId::from(UNIT_SCOUTS),
@@ -386,6 +394,7 @@ fn city_commerce_preserves_order_and_costs_for_all_colors() {
                     influence_cost: 4,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
             ]
         );
@@ -804,6 +813,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 4,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit insufficient influence",
         );
@@ -818,6 +828,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 1, // forged discount
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit forged influence_cost mismatch",
         );
@@ -830,6 +841,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit missing from offer",
         );
@@ -842,6 +854,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 6,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit not available at Village",
         );
@@ -860,6 +873,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 7,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit violates hero/thug exclusion",
         );
@@ -878,6 +892,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 4,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit at command limit",
         );
@@ -901,6 +916,7 @@ fn rejected_recruitment_and_healing_preserve_state_and_undo_stack() {
                 influence_cost: 6,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             "RecruitUnit at Keep owned by another player",
         );
@@ -970,6 +986,7 @@ fn thugs_negative_rep_execution_matches_enumerated_cost_and_leaves_zero_influenc
             influence_cost: 0,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }
     );
 
@@ -1051,6 +1068,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             influence_cost: 1,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }),
         "Peasants should enumerate at discounted cost 1, got {:?}",
         legal.actions
@@ -1062,6 +1080,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             influence_cost: 2,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }),
         "Foresters should enumerate at discounted cost 2, got {:?}",
         legal.actions
@@ -1078,6 +1097,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             influence_cost: 1,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         legal.epoch,
     )
@@ -1110,6 +1130,7 @@ fn charm_basic_discount_applies_to_first_recruit_and_is_consumed() {
             influence_cost: 5,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }),
         "Foresters should enumerate at full cost 5 after discount was consumed"
     );
@@ -1162,6 +1183,7 @@ fn recruit_discount_drops_cost_to_zero_with_zero_influence() {
         influence_cost: 0,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(legal.actions.contains(&expected));
 
@@ -1195,6 +1217,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         influence_cost: 0,
         use_bonds_of_loyalty: true,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(legal.actions.contains(&bonds_peasants));
     apply_legal_action(&mut state, &mut undo, 0, &bonds_peasants, legal.epoch).unwrap();
@@ -1212,6 +1235,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         influence_cost: 2,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(legal2.actions.contains(&normal_foresters));
     apply_legal_action(&mut state, &mut undo, 0, &normal_foresters, legal2.epoch).unwrap();
@@ -1241,6 +1265,7 @@ fn recruit_discount_bonds_of_loyalty_preservation_and_consumption() {
         influence_cost: 0,
         use_bonds_of_loyalty: true,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(legal_b.actions.contains(&bonds_golems));
     apply_legal_action(&mut state_b, &mut undo_b, 0, &bonds_golems, legal_b.epoch).unwrap();
@@ -1268,6 +1293,7 @@ fn recruit_discount_undo_restores_modifier_and_discounted_action() {
         influence_cost: 1,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &discounted, epoch).unwrap();
@@ -1326,6 +1352,7 @@ fn recruit_discount_stacks_after_camp_surcharge_and_rep_deltas_and_applies_rep_c
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: -1,
+        mana_color: None,
     };
     let hero_action = LegalAction::RecruitUnit {
         unit_id: UnitId::from(UNIT_HERO_BLUE),
@@ -1333,6 +1360,7 @@ fn recruit_discount_stacks_after_camp_surcharge_and_rep_deltas_and_applies_rep_c
         influence_cost: 5,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: -1,
+        mana_color: None,
     };
     assert!(legal.actions.contains(&thugs_action), "got {:?}", legal.actions);
     assert!(legal.actions.contains(&hero_action), "got {:?}", legal.actions);
@@ -1409,6 +1437,7 @@ fn recruit_discount_consumes_only_first_positive_modifier() {
         influence_cost: 1, // 4 - 3
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
@@ -1420,6 +1449,7 @@ fn recruit_discount_consumes_only_first_positive_modifier() {
         influence_cost: 3, // 5 - 2
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&second));
@@ -1492,6 +1522,7 @@ fn ruthless_coercion_basic_offers_optional_full_and_penalizing_discount_recruit(
         influence_cost: 5,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let disc_foresters = LegalAction::RecruitUnit {
         unit_id: UnitId::from(UNIT_FORESTERS),
@@ -1499,6 +1530,7 @@ fn ruthless_coercion_basic_offers_optional_full_and_penalizing_discount_recruit(
         influence_cost: 3,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: -1,
+        mana_color: None,
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&full_foresters), "got {:?}", legal.actions);
@@ -1521,6 +1553,7 @@ fn ruthless_coercion_basic_offers_optional_full_and_penalizing_discount_recruit(
         influence_cost: 3,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let undo_depth_before = undo_forged.depth();
     assert!(apply_legal_action(
@@ -1582,6 +1615,7 @@ fn ruthless_coercion_basic_only_discounted_when_short_and_skipped_at_cost_zero()
             influence_cost: 3,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: -1,
+            mana_color: None,
         }]
     );
 
@@ -1613,6 +1647,7 @@ fn ruthless_coercion_basic_only_discounted_when_short_and_skipped_at_cost_zero()
             influence_cost: 0,
             use_bonds_of_loyalty: true,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }]
     );
 }
@@ -1649,6 +1684,7 @@ fn ruthless_coercion_discount_dominated_by_charm_regardless_of_order() {
                 influence_cost: 2,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             }],
             "charm_first={charm_first}"
         );
@@ -2032,6 +2068,7 @@ fn heroic_tale_basic_and_powered_apply_recruitment_bonus() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -2173,6 +2210,7 @@ fn heroic_tale_persists_across_multiple_recruits_and_expires_at_end_of_turn() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &first, epoch).unwrap();
@@ -2190,6 +2228,7 @@ fn heroic_tale_persists_across_multiple_recruits_and_expires_at_end_of_turn() {
         influence_cost: 5,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(legal.actions.contains(&second));
@@ -2253,6 +2292,7 @@ fn heroic_tale_maximal_effect_basic_stacks_additively() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -2286,6 +2326,7 @@ fn heroic_tale_clamps_reputation_and_awards_fame_crossing_level_threshold() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     let res = apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -2438,6 +2479,7 @@ fn heroic_tale_recruit_undo_reverts_rep_fame_and_keeps_modifier_active() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &recruit, epoch).unwrap();
@@ -2501,6 +2543,7 @@ fn heroic_tale_self_scope_does_not_apply_to_other_player() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 1, &recruit, epoch).unwrap();

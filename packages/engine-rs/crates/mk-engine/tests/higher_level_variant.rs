@@ -120,7 +120,10 @@ fn bonds_of_loyalty_grants_extra_draft_command_slot_and_binds_overflow_unit() {
         &mut undo,
         0,
         &LegalAction::ResolveHigherLevelDraft {
-            action: HigherLevelDraftAction::BuyUnit { index: 0 },
+            action: HigherLevelDraftAction::BuyUnit {
+                index: 0,
+                mana_color: None,
+            },
         },
     );
     assert_eq!(state.players[0].units.len(), 1);
@@ -129,14 +132,20 @@ fn bonds_of_loyalty_grants_extra_draft_command_slot_and_binds_overflow_unit() {
     // Second unit must still be enumerated and bind to the Bonds of Loyalty slot.
     let actions = enumerate_legal_actions(&state, 0).actions;
     assert!(actions.contains(&LegalAction::ResolveHigherLevelDraft {
-        action: HigherLevelDraftAction::BuyUnit { index: 0 },
+        action: HigherLevelDraftAction::BuyUnit {
+            index: 0,
+            mana_color: None,
+        },
     }));
     apply(
         &mut state,
         &mut undo,
         0,
         &LegalAction::ResolveHigherLevelDraft {
-            action: HigherLevelDraftAction::BuyUnit { index: 0 },
+            action: HigherLevelDraftAction::BuyUnit {
+                index: 0,
+                mana_color: None,
+            },
         },
     );
     assert_eq!(state.players[0].units.len(), 2);
@@ -173,33 +182,30 @@ fn level_2_has_command_cap_1_and_zero_free_aas() {
         action: HigherLevelDraftAction::Finish,
     }));
 
-    // Buy a cheap unit if one fits in 12 influence and verify command cap blocks buying a second unit.
-    if let Some((idx, _)) = draft
-        .drawn_units
+    // Buy a cheap unit and verify command cap blocks buying a second unit.
+    let buy_unit_action = actions
         .iter()
-        .enumerate()
-        .find(|(_, uid)| mk_data::units::get_unit(uid.as_str()).unwrap().influence_cost <= 12)
-    {
-        apply(
-            &mut state,
-            &mut undo,
-            0,
-            &LegalAction::ResolveHigherLevelDraft {
-                action: HigherLevelDraftAction::BuyUnit { index: idx },
-            },
-        );
-        assert_eq!(state.players[0].units.len(), 1);
-        let actions_after = enumerate_legal_actions(&state, 0).actions;
-        assert!(
-            !actions_after.iter().any(|a| matches!(
+        .find(|a| {
+            matches!(
                 a,
                 LegalAction::ResolveHigherLevelDraft {
                     action: HigherLevelDraftAction::BuyUnit { .. }
                 }
-            )),
-            "command cap 1 should prevent recruiting a second unit"
-        );
-    }
+            )
+        })
+        .expect("level 2 seed 42 should offer at least one affordable BuyUnit");
+    apply(&mut state, &mut undo, 0, buy_unit_action);
+    assert_eq!(state.players[0].units.len(), 1);
+    let actions_after = enumerate_legal_actions(&state, 0).actions;
+    assert!(
+        !actions_after.iter().any(|a| matches!(
+            a,
+            LegalAction::ResolveHigherLevelDraft {
+                action: HigherLevelDraftAction::BuyUnit { .. }
+            }
+        )),
+        "command cap 1 should prevent recruiting a second unit"
+    );
 }
 
 #[test]

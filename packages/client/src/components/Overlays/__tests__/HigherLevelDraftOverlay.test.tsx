@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { UNIT_MAGIC_FAMILIARS } from "@mage-knight/shared";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OverlayProvider } from "../../../contexts/OverlayContext";
 import {
@@ -151,5 +152,48 @@ describe("HigherLevelDraftPanel", () => {
     );
 
     expect(html).toContain('data-testid="draft-command-slots">Units: <strong>0 / 2</strong>');
+  });
+
+  it("renders per-crystal recruit buttons for Magic Familiars and a disabled crystal hint when unaffordable", () => {
+    const mfDraft: ClientHigherLevelDraftData = {
+      ...sampleDraft,
+      drawnUnits: [UNIT_MAGIC_FAMILIARS],
+      drawnUnitCosts: [6],
+    };
+    const withCrystalsHtml = renderToStaticMarkup(
+      <OverlayProvider>
+        <HigherLevelDraftPanel
+          draft={mfDraft}
+          player={makePlayer({ crystals: { red: 1, blue: 1, green: 0, white: 0 } })}
+          legalActions={[
+            {
+              ResolveHigherLevelDraft: {
+                action: { type: "buy_unit", index: 0, mana_color: "red" },
+              },
+            },
+            {
+              ResolveHigherLevelDraft: {
+                action: { type: "buy_unit", index: 0, mana_color: "blue" },
+              },
+            },
+          ]}
+          onAction={() => {}}
+        />
+      </OverlayProvider>
+    );
+    expect(withCrystalsHtml).toContain('aria-label="Recruit (6 + Red) — Magic Familiars"');
+    expect(withCrystalsHtml).toContain('aria-label="Recruit (6 + Blue) — Magic Familiars"');
+
+    const noCrystalsHtml = renderToStaticMarkup(
+      <OverlayProvider>
+        <HigherLevelDraftPanel
+          draft={mfDraft}
+          player={makePlayer({ crystals: { red: 0, blue: 0, green: 0, white: 0 } })}
+          legalActions={[{ ResolveHigherLevelDraft: { action: { type: "finish" } } }]}
+          onAction={() => {}}
+        />
+      </OverlayProvider>
+    );
+    expect(noCrystalsHtml).toContain('aria-label="Recruit (6 + crystal) — Magic Familiars" disabled=""');
   });
 });

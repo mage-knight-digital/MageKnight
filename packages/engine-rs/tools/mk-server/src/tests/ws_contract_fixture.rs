@@ -307,6 +307,12 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             mana_color: ManaColor::Red,
         },
         LegalAction::ResolveHigherLevelDraft {
+            action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                index: 0,
+                mana_color: Some(BasicManaColor::Red),
+            },
+        },
+        LegalAction::ResolveHigherLevelDraft {
             action: mk_types::legal_action::HigherLevelDraftAction::Finish,
         },
         LegalAction::ResolveActionUpgrades {
@@ -358,6 +364,7 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         LegalAction::RecruitUnit {
             unit_id: unit_id.clone(),
@@ -365,6 +372,15 @@ fn all_legal_action_samples() -> Vec<LegalAction> {
             influence_cost: 0,
             use_bonds_of_loyalty: true,
             discount_reputation_penalty: 0,
+            mana_color: None,
+        },
+        LegalAction::RecruitUnit {
+            unit_id: mk_types::ids::UnitId::from(mk_data::units::UNIT_MAGIC_FAMILIARS),
+            offer_index: 1,
+            influence_cost: 6,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+            mana_color: Some(BasicManaColor::Red),
         },
         LegalAction::ActivateUnit {
             unit_instance_id: unit_instance_id.clone(),

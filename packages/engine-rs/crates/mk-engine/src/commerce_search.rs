@@ -1636,6 +1636,7 @@ mod tests {
                 influence_cost: 5,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             })
         })
         .unwrap();
@@ -1645,6 +1646,7 @@ mod tests {
             influence_cost: 5,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         })
         .and_then(|(s, _)| {
             step(&s, &LegalAction::PlayCardBasic {

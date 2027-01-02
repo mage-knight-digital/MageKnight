@@ -89,7 +89,14 @@ pub enum GhostlyAttackDecision {
 pub enum HigherLevelDraftAction {
     ClaimFreeAdvancedAction { index: usize },
     BuyAdvancedAction { index: usize },
-    BuyUnit { index: usize },
+    BuyUnit {
+        index: usize,
+        /// Basic mana color paid via 1 crystal when drafting `UNIT_MAGIC_FAMILIARS`
+        /// (placed as a persistent mana token on the drafted unit; `None` for all other units).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        mana_color: Option<BasicManaColor>,
+    },
     BuySpell { index: usize, use_crystal: bool },
     BuyArtifact { index: usize },
     BuyCrystal { color: BasicManaColor },
@@ -237,6 +244,11 @@ pub enum LegalAction {
         /// `RecruitDiscount` modifier (e.g. `-1` for Krang's *Ruthless Coercion*).
         #[serde(default, skip_serializing_if = "is_zero_i32")]
         discount_reputation_penalty: i32,
+        /// Basic mana color paid to recruit `UNIT_MAGIC_FAMILIARS` (placed as a
+        /// persistent mana token on the recruited unit; `None` for all other units).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        mana_color: Option<BasicManaColor>,
     },
     ActivateUnit {
         unit_instance_id: UnitInstanceId,

@@ -155,6 +155,14 @@ pub(crate) fn is_action_allowed_during_immediate_spend(
                 ManaColor::from(*mana_color),
             )
         }
+        LegalAction::RecruitUnit {
+            mana_color: Some(color),
+            ..
+        } => crate::mana::can_pay_color_using_immediate_mana(
+            state,
+            player_idx,
+            ManaColor::from(*color),
+        ),
         LegalAction::AltarTribute { mana_sources } => {
             // Unresolved end-of-movement Pursuit intercepts AltarTribute into combat
             // before paying mana, which could strand the Immediate token.

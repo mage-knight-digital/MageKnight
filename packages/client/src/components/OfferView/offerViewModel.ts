@@ -20,6 +20,8 @@ import {
   extractLevelUpAAOptions,
   extractRewardSelectionActions,
   extractSiteActions,
+  formatMultiRecruitLabel,
+  formatSingleRecruitLabel,
   type RecruitActionInfo,
 } from "../../rust/legalActionUtils";
 import { REPUTATION_INFLUENCE_BONUS, X_SPACE_REPUTATION } from "../../rust/generated/siteRules";
@@ -525,31 +527,10 @@ export function buildOfferPaneCards(
       }
 
       if (matchingRecruits.length > 1) {
-        const normalRecruit = matchingRecruits.find(
-          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
-        );
-        const bondsRecruit = matchingRecruits.find(
-          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
-        );
-        const acquireLabel =
-          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
-            ? `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`
-            : `Recruit: ${matchingRecruits
-                .map((r) => {
-                  const tags: string[] = [];
-                  if (r.useBondsOfLoyalty) tags.push("Bonds");
-                  if (r.discountReputationPenalty !== 0) {
-                    tags.push(`${r.discountReputationPenalty} Rep`);
-                  }
-                  return tags.length > 0
-                    ? `${r.influenceCost} (${tags.join(", ")})`
-                    : `${r.influenceCost} Inf`;
-                })
-                .join(" / ")}`;
         return {
           id: unitId,
           canAcquire: true,
-          acquireLabel,
+          acquireLabel: formatMultiRecruitLabel(matchingRecruits, "offer"),
           isElite,
           ...recruitSitesField,
           ...markField,
@@ -565,18 +546,10 @@ export function buildOfferPaneCards(
         !singleRecruit && viewerPlayer
           ? computeEffectiveUnitRecruitCost(unitId, viewerPlayer.reputation)
           : null;
-      const singleTags: string[] = [];
-      if (singleRecruit?.useBondsOfLoyalty) singleTags.push("Bonds");
-      if (singleRecruit && singleRecruit.discountReputationPenalty !== 0) {
-        singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
-      }
-      const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
       return {
         id: unitId,
         canAcquire: Boolean(singleRecruit),
-        acquireLabel: singleRecruit
-          ? `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`
-          : "",
+        acquireLabel: singleRecruit ? formatSingleRecruitLabel(singleRecruit) : "",
         ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,
         ...recruitSitesField,

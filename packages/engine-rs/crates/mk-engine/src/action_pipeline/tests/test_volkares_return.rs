@@ -339,6 +339,7 @@ fn indecisive_unit_marks_resist_midround_shifts_and_white_city_additions() {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )

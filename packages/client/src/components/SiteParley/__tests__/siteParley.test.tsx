@@ -1385,4 +1385,82 @@ describe("SiteParleyBar, SiteParleyTray, SitePanel, UnifiedCardMenu & TurnAction
     expect(thugsCard?.caption).toBe("Need 4 more Influence");
     expect(thugsCard?.detail).toBe("4 Influence, reversed rep, -1 Rep (base 5)");
   });
+
+  it("explains missing basic mana for Magic Familiars and opens mana color picker when multiple colors are legal", () => {
+    const noMana = makeParleyState(
+      makeSite(SITE_MAGICAL_GLADE),
+      {
+        influencePoints: 6,
+        crystals: { red: 0, blue: 0, green: 0, white: 0 },
+        manaTokens: [],
+        usedManaFromSource: true,
+      },
+      {
+        offers: {
+          units: [UNIT_MAGIC_FAMILIARS],
+          spells: [],
+          advancedActions: [],
+          monasteryAdvancedActions: [],
+        },
+      },
+    );
+    const noManaCard = buildSiteParleyModel(noMana.state, noMana.player, [])
+      ?.categories.find((c) => c.id === PARLEY_OFFER_TAB_UNITS)?.cards[0];
+    expect(noManaCard?.canAcquire).toBe(false);
+    expect(noManaCard?.caption).toBe("Need 1 basic mana");
+
+    const recruitRed: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_MAGIC_FAMILIARS,
+        offer_index: 0,
+        influence_cost: 6,
+        mana_color: "red",
+      },
+    };
+    const recruitWhite: LegalAction = {
+      RecruitUnit: {
+        unit_id: UNIT_MAGIC_FAMILIARS,
+        offer_index: 0,
+        influence_cost: 6,
+        mana_color: "white",
+      },
+    };
+    const multiManaModel = buildSiteParleyModel(noMana.state, noMana.player, [
+      recruitRed,
+      recruitWhite,
+    ]);
+    const mfCard = multiManaModel?.categories
+      .find((c) => c.id === PARLEY_OFFER_TAB_UNITS)
+      ?.cards[0];
+    expect(mfCard?.canAcquire).toBe(true);
+    expect(mfCard?.caption).toBe("Recruit for 6 Influence + mana");
+    expect(mfCard?.recruitSlotOptions).toHaveLength(2);
+
+    const onDispatch = mock(() => {});
+    const dom = mountInDom(
+      <OverlayProvider>
+        <GameContext.Provider value={createMockGameContext(noMana.state, [recruitRed, recruitWhite])}>
+          <SiteParleyTray
+            model={multiManaModel}
+            epoch={9}
+            isYielding={false}
+            onDispatch={onDispatch}
+            onOpenHealing={() => {}}
+          />
+        </GameContext.Provider>
+      </OverlayProvider>,
+    );
+    try {
+      const btn = dom.query('[data-testid="parley-offer-magic_familiars"] button') as HTMLButtonElement | null;
+      expect(btn !== null).toBe(true);
+      act(() => btn?.click());
+      expect(dom.query('[data-testid="bonds-recruit-slot-dialog"]') !== null).toBe(true);
+      act(() => {
+        (dom.query('[data-testid="recruit-slot-normal-mana-white"]') as HTMLButtonElement | null)?.click();
+      });
+      expect(onDispatch).toHaveBeenCalledWith(recruitWhite, 9);
+    } finally {
+      dom.unmount();
+    }
+  });
 });

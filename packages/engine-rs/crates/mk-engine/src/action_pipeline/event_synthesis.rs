@@ -644,11 +644,11 @@ fn capture_action_events(
                 .units
                 .iter()
                 .find(|u| u.instance_id == *unit_instance_id)
-                .map(|u| u.unit_id.clone());
-            if let Some(unit_id) = unit_info {
+                .map(|u| (u.unit_id.clone(), u.mana_token.as_ref().map(|t| t.color)));
+            if let Some((unit_id, token_color)) = unit_info {
                 let effect_description = mk_data::units::get_unit(unit_id.as_str())
                     .and_then(|def| def.abilities.get(*ability_index))
-                    .map(|slot| slot.ability.describe());
+                    .map(|slot| slot.effective_ability(token_color).describe());
                 post_event = Some(PostActionEvent::ActivateUnit {
                     unit_id,
                     effect_description,
@@ -970,8 +970,11 @@ fn action_detail(action: &LegalAction) -> Option<String> {
             mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { index } => {
                 format!("buy AA #{index}")
             }
-            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index } => {
-                format!("buy unit #{index}")
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index, mana_color } => {
+                match mana_color {
+                    Some(color) => format!("buy unit #{index} ({color:?} crystal)"),
+                    None => format!("buy unit #{index}"),
+                }
             }
             mk_types::legal_action::HigherLevelDraftAction::BuySpell { index, use_crystal } => {
                 if *use_crystal {

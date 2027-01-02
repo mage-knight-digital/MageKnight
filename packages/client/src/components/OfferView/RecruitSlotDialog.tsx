@@ -5,6 +5,7 @@
  * recruited into either a normal Command slot or Norowas's Bonds of Loyalty slot.
  */
 
+import { formatEntityName } from "@mage-knight/shared";
 import { memo, useEffect } from "react";
 import type { RecruitActionInfo } from "../../rust/legalActionUtils";
 import { isEditableHotkeyTarget, matchesHotkey } from "../../utils/hotkeys";
@@ -28,12 +29,25 @@ export interface RecruitSlotDialogProps {
 
 function recruitOptionKey(opt: RecruitActionInfo): string {
   const slot = opt.useBondsOfLoyalty ? "bonds" : "normal";
-  return opt.discountReputationPenalty !== 0
-    ? `${slot}-rep-${opt.discountReputationPenalty}`
-    : slot;
+  const withRep =
+    opt.discountReputationPenalty !== 0
+      ? `${slot}-rep-${opt.discountReputationPenalty}`
+      : slot;
+  return opt.manaColor ? `${withRep}-mana-${opt.manaColor}` : withRep;
 }
 
-function recruitOptionLabel(opt: RecruitActionInfo, hasBondsChoice: boolean): string {
+function recruitOptionLabel(
+  opt: RecruitActionInfo,
+  hasBondsChoice: boolean,
+  hasManaChoice: boolean,
+  hasRepChoice: boolean,
+): string {
+  const manaName = opt.manaColor ? formatEntityName(opt.manaColor) : null;
+  const rep =
+    opt.discountReputationPenalty !== 0 ? `, ${opt.discountReputationPenalty} Rep` : "";
+  if (hasManaChoice && !hasBondsChoice && !hasRepChoice && manaName) {
+    return `${manaName} mana (${opt.influenceCost} Influence)`;
+  }
   const slot = hasBondsChoice
     ? opt.useBondsOfLoyalty
       ? "Bonds of Loyalty slot"
@@ -41,13 +55,19 @@ function recruitOptionLabel(opt: RecruitActionInfo, hasBondsChoice: boolean): st
     : opt.discountReputationPenalty !== 0
       ? "Use Reputation discount"
       : "Full price";
-  const rep =
-    opt.discountReputationPenalty !== 0 ? `, ${opt.discountReputationPenalty} Rep` : "";
-  return `${slot} (${opt.influenceCost} Influence${rep})`;
+  const manaSuffix = manaName ? `, ${manaName} mana` : "";
+  return `${slot}${manaSuffix} (${opt.influenceCost} Influence${rep})`;
 }
 
-function recruitOptionDetail(opt: RecruitActionInfo, hasBondsChoice: boolean): string {
+function recruitOptionDetail(
+  opt: RecruitActionInfo,
+  hasBondsChoice: boolean,
+  hasManaChoice: boolean,
+): string {
   const parts: string[] = [];
+  if (hasManaChoice && opt.manaColor) {
+    parts.push(`Pay 1 ${formatEntityName(opt.manaColor)} mana to place its token on this unit`);
+  }
   if (hasBondsChoice) {
     if (opt.useBondsOfLoyalty) {
       parts.push("−5 Influence discount, usable in dungeons, cannot be disbanded");
@@ -58,7 +78,7 @@ function recruitOptionDetail(opt: RecruitActionInfo, hasBondsChoice: boolean): s
   if (opt.discountReputationPenalty !== 0) {
     const absPenalty = Math.abs(opt.discountReputationPenalty);
     parts.push(`Lose ${absPenalty} Reputation to reduce Influence cost`);
-  } else if (!hasBondsChoice) {
+  } else if (!hasBondsChoice && !hasManaChoice) {
     parts.push("Pay full Influence cost with no Reputation change");
   }
   return parts.join(" · ");
@@ -87,20 +107,29 @@ export const RecruitSlotDialog = memo(function RecruitSlotDialog({
   const hasBondsChoice =
     selection.options.some((opt) => opt.useBondsOfLoyalty) &&
     selection.options.some((opt) => !opt.useBondsOfLoyalty);
+  const hasManaChoice = selection.options.some((opt) => opt.manaColor !== undefined);
+  const hasRepChoice = selection.options.some((opt) => opt.discountReputationPenalty !== 0);
+
+  let note: string;
+  if (hasManaChoice && !hasBondsChoice && !hasRepChoice) {
+    note = "Choose which basic mana color to pay and place on this unit.";
+  } else if (hasManaChoice) {
+    note = "Choose which Command token, pricing option, and basic mana color to use.";
+  } else if (hasBondsChoice) {
+    note = "Choose which Command token and pricing option to use.";
+  } else {
+    note = "Choose whether to take the Reputation loss for a lower Influence cost.";
+  }
 
   return (
     <TableQuestion testId="bonds-recruit-slot-dialog">
       <ChoicePlates
         question={`Recruit ${getUnitDisplayName(selection.unitId)}`}
-        note={
-          hasBondsChoice
-            ? "Choose which Command token and pricing option to use."
-            : "Choose whether to take the Reputation loss for a lower Influence cost."
-        }
+        note={note}
         plates={selection.options.map((opt) => ({
           id: recruitOptionKey(opt),
-          text: recruitOptionLabel(opt, hasBondsChoice),
-          detail: recruitOptionDetail(opt, hasBondsChoice),
+          text: recruitOptionLabel(opt, hasBondsChoice, hasManaChoice, hasRepChoice),
+          detail: recruitOptionDetail(opt, hasBondsChoice, hasManaChoice),
           testId: `recruit-slot-${recruitOptionKey(opt)}`,
         }))}
         onSelect={(id) => {

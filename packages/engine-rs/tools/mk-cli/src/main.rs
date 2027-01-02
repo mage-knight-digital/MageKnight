@@ -1161,6 +1161,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             influence_cost,
             use_bonds_of_loyalty,
             discount_reputation_penalty,
+            mana_color,
             ..
         } => {
             let name = get_unit(unit_id.as_str())
@@ -1176,9 +1177,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             } else {
                 String::new()
             };
+            let mana = mana_color
+                .map(|color| format!(" + {color:?} mana"))
+                .unwrap_or_default();
             format!(
-                "Recruit {} (cost: {} influence){}{}",
-                name, influence_cost, bonds, rep
+                "Recruit {} (cost: {} influence{}){}{}",
+                name, influence_cost, mana, bonds, rep
             )
         }
         LegalAction::ActivateUnit {
@@ -1501,8 +1505,11 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { index } => {
                 format!("Draft: buy AA #{index} (6 Inf)")
             }
-            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index } => {
-                format!("Draft: recruit unit #{index}")
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index, mana_color } => {
+                match mana_color {
+                    Some(color) => format!("Draft: recruit unit #{index} ({color:?} crystal)"),
+                    None => format!("Draft: recruit unit #{index}"),
+                }
             }
             mk_types::legal_action::HigherLevelDraftAction::BuySpell { index, use_crystal } => {
                 if *use_crystal {
@@ -1622,11 +1629,12 @@ fn format_activate_unit(
         let name = def.map(|d| d.name).unwrap_or("?");
         if let Some(def) = def {
             if let Some(slot) = def.abilities.get(ability_index) {
+                let effective = slot.effective_ability(unit.mana_token.as_ref().map(|t| t.color));
                 let cost = slot
                     .mana_cost
                     .map(|c| format!(" [{}]", basic_color_str(c)))
                     .unwrap_or_default();
-                return format!("{}: {}{}", name, unit_ability_str(&slot.ability), cost);
+                return format!("{}: {}{}", name, unit_ability_str(&effective), cost);
             }
         }
         return format!("{}: ability #{}", name, ability_index + 1);
@@ -1961,6 +1969,7 @@ mod choice_label_tests {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         };
         let bonds = LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_PEASANTS),
@@ -1968,6 +1977,7 @@ mod choice_label_tests {
             influence_cost: 0,
             use_bonds_of_loyalty: true,
             discount_reputation_penalty: 0,
+            mana_color: None,
         };
 
         assert_eq!(
@@ -1977,6 +1987,45 @@ mod choice_label_tests {
         assert_eq!(
             format_action(&bonds, &state, 0),
             "Recruit Peasants (cost: 0 influence) [Bonds of Loyalty]"
+        );
+    }
+
+    #[test]
+    fn format_action_displays_magic_familiars_mana_token_ability_bonus() {
+        use mk_data::units::UNIT_MAGIC_FAMILIARS;
+        use mk_types::enums::{ManaColor, UnitState};
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::{ManaToken, ManaTokenSource, PlayerUnit};
+
+        const MF_INST: &str = "cli_mf_0";
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(MF_INST),
+            unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: Some(ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            }),
+        });
+        let action = LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(MF_INST),
+            ability_index: 0,
+        };
+        assert_eq!(
+            format_action(&action, &state, 0),
+            "Magic Familiars: Attack 5 physical"
+        );
+        state.players[0].units[0].mana_token.as_mut().unwrap().color = ManaColor::Blue;
+        assert_eq!(
+            format_action(&action, &state, 0),
+            "Magic Familiars: Attack 3 physical"
         );
     }
 }

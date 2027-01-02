@@ -440,6 +440,7 @@ fn empty_deck_last_card_mage_tower_buy_spell_does_not_force_forfeit() {
     });
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 7;
+    state.offers.units.clear();
     state.offers.spells = vec![CardId::from(CARD_RESTORATION)]; // Green spell
 
     apply(
@@ -1481,6 +1482,7 @@ fn endless_mana_buy_spell_consumes_immediate_token_without_softlock() {
     });
     state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
     state.players[0].influence_points = 7;
+    state.offers.units.clear();
     state.offers.spells = vec![CardId::from(CARD_RESTORATION)];
     state.players[0].hand = vec![CardId::from(CARD_EMERALD_RING), CardId::from(CARD_MARCH)];
 

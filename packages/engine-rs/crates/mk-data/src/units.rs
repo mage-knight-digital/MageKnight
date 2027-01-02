@@ -3,7 +3,9 @@
 //! Each unit is a `&'static UnitDefinition` returned by `get_unit(id)`.
 //! Uses compile-time constants for zero-allocation lookups.
 
-use mk_types::enums::{BasicManaColor, CombatType, Element, RecruitSite, ResistanceElement, Terrain};
+use mk_types::enums::{
+    BasicManaColor, CombatType, Element, ManaColor, RecruitSite, ResistanceElement, Terrain,
+};
 use mk_types::pending::SelectEnemyTemplate;
 
 // =============================================================================
@@ -247,19 +249,82 @@ impl UnitAbility {
     }
 }
 
-/// An ability slot on a unit — the ability itself plus optional mana cost.
+/// Bonus applied to a unit ability when the unit holds a matching `mana_token`
+/// (Magic Familiars: +2 Attack Red, +3 Block Blue, +2 Move/Influence White, +1 Heal Green).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitManaTokenBonus {
+    pub color: BasicManaColor,
+    pub amount: u32,
+}
+
+/// An ability slot on a unit — the ability itself plus optional mana cost and token bonus.
 #[derive(Debug, Clone, Copy)]
 pub struct UnitAbilitySlot {
     pub ability: UnitAbility,
     pub mana_cost: Option<BasicManaColor>,
+    pub token_bonus: Option<UnitManaTokenBonus>,
 }
 
 impl UnitAbilitySlot {
     const fn free(ability: UnitAbility) -> Self {
-        Self { ability, mana_cost: None }
+        Self { ability, mana_cost: None, token_bonus: None }
     }
     const fn costed(ability: UnitAbility, color: BasicManaColor) -> Self {
-        Self { ability, mana_cost: Some(color) }
+        Self { ability, mana_cost: Some(color), token_bonus: None }
+    }
+    const fn with_token_bonus(ability: UnitAbility, color: BasicManaColor, amount: u32) -> Self {
+        Self {
+            ability,
+            mana_cost: None,
+            token_bonus: Some(UnitManaTokenBonus { color, amount }),
+        }
+    }
+
+    /// Extra ability value granted when `mana_token_color` matches `self.token_bonus`.
+    pub fn token_bonus_for(&self, mana_token_color: Option<ManaColor>) -> u32 {
+        match (self.token_bonus, mana_token_color) {
+            (Some(bonus), Some(color)) if color == ManaColor::from(bonus.color) => bonus.amount,
+            _ => 0,
+        }
+    }
+
+    /// Effective [`UnitAbility`] with any matching `mana_token_color` bonus applied.
+    pub fn effective_ability(&self, mana_token_color: Option<ManaColor>) -> UnitAbility {
+        let bonus = self.token_bonus_for(mana_token_color);
+        if bonus == 0 {
+            return self.ability;
+        }
+        match self.ability {
+            UnitAbility::Attack { value, element } => UnitAbility::Attack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::Block { value, element } => UnitAbility::Block {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::RangedAttack { value, element } => UnitAbility::RangedAttack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::SiegeAttack { value, element } => UnitAbility::SiegeAttack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::Move { value } => UnitAbility::Move {
+                value: value + bonus,
+            },
+            UnitAbility::Influence { value } => UnitAbility::Influence {
+                value: value + bonus,
+            },
+            UnitAbility::Heal { value } => UnitAbility::Heal {
+                value: value + bonus,
+            },
+            UnitAbility::MoveOrInfluence { value } => UnitAbility::MoveOrInfluence {
+                value: value + bonus,
+            },
+            other => other,
+        }
     }
 }
 
@@ -282,10 +347,20 @@ pub struct UnitDefinition {
     pub reversed_reputation: bool,
     /// Magic Familiars: cannot be recruited for free.
     pub restricted_from_free_recruit: bool,
+    /// Magic Familiars: recruiting requires paying 1 basic mana placed as a persistent token.
+    pub requires_mana_to_recruit: bool,
     /// Hero units (hero_blue, hero_red, hero_green, hero_white).
     pub is_hero: bool,
     /// Unit abilities (activatable slots).
     pub abilities: &'static [UnitAbilitySlot],
+}
+
+impl UnitDefinition {
+    /// Whether recruiting this unit requires paying 1 basic mana (placed as a
+    /// persistent token on the unit card — Magic Familiars).
+    pub const fn requires_mana_to_recruit(&self) -> bool {
+        self.requires_mana_to_recruit
+    }
 }
 
 // =============================================================================
@@ -477,7 +552,7 @@ const STRIP_DEFENSES_TEMPLATE: SelectEnemyTemplate = SelectEnemyTemplate {
 static PEASANTS: UnitDefinition = UnitDefinition {
     id: UNIT_PEASANTS, name: "Peasants", level: 1, influence_cost: 4, armor: 3, resistances: &[],
     recruit_sites: &[RecruitSite::Village],
-    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(2, P)),
         UnitAbilitySlot::free(blk(2, P)),
@@ -489,7 +564,7 @@ static PEASANTS: UnitDefinition = UnitDefinition {
 static FORESTERS: UnitDefinition = UnitDefinition {
     id: UNIT_FORESTERS, name: "Foresters", level: 1, influence_cost: 5, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Village],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(blk(3, P)),
         UnitAbilitySlot::free(UnitAbility::MoveWithTerrainReduction {
@@ -506,7 +581,7 @@ static FORESTERS: UnitDefinition = UnitDefinition {
 static HERBALIST: UnitDefinition = UnitDefinition {
     id: UNIT_HERBALIST, name: "Herbalist", level: 1, influence_cost: 3, armor: 2, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Monastery],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::costed(heal(2), BasicManaColor::Green),
         UnitAbilitySlot::free(UnitAbility::ReadyUnit { max_level: 2 }),
@@ -517,7 +592,7 @@ static HERBALIST: UnitDefinition = UnitDefinition {
 static SCOUTS: UnitDefinition = UnitDefinition {
     id: UNIT_SCOUTS, name: "Scouts", level: 1, influence_cost: 4, armor: 2, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::MageTower, RecruitSite::Monastery, RecruitSite::City],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(siege(1, P)),
         UnitAbilitySlot::free(UnitAbility::ScoutPeek { distance: 3, fame_bonus: 1 }),
@@ -528,7 +603,7 @@ static SCOUTS: UnitDefinition = UnitDefinition {
 static THUGS: UnitDefinition = UnitDefinition {
     id: UNIT_THUGS, name: "Thugs", level: 1, influence_cost: 5, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
-    copies: 2, reversed_reputation: true, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: true, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(blk(3, P)),
         UnitAbilitySlot::free(UnitAbility::AttackWithRepCost { value: 3, element: P, rep_change: -1 }),
@@ -539,7 +614,7 @@ static THUGS: UnitDefinition = UnitDefinition {
 static UTEM_CROSSBOWMEN: UnitDefinition = UnitDefinition {
     id: UNIT_UTEM_CROSSBOWMEN, name: "Utem Crossbowmen", level: 2, influence_cost: 6, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -550,7 +625,7 @@ static UTEM_CROSSBOWMEN: UnitDefinition = UnitDefinition {
 static UTEM_GUARDSMEN: UnitDefinition = UnitDefinition {
     id: UNIT_UTEM_GUARDSMEN, name: "Utem Guardsmen", level: 2, influence_cost: 5, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(2, P)),
         UnitAbilitySlot::free(blk(4, P)),
@@ -560,7 +635,7 @@ static UTEM_GUARDSMEN: UnitDefinition = UnitDefinition {
 static UTEM_SWORDSMEN: UnitDefinition = UnitDefinition {
     id: UNIT_UTEM_SWORDSMEN, name: "Utem Swordsmen", level: 2, influence_cost: 6, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Keep],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -571,7 +646,7 @@ static UTEM_SWORDSMEN: UnitDefinition = UnitDefinition {
 static GUARDIAN_GOLEMS: UnitDefinition = UnitDefinition {
     id: UNIT_GUARDIAN_GOLEMS, name: "Guardian Golems", level: 2, influence_cost: 7, armor: 3, resistances: &[RP],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Keep],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(2, P)),
         UnitAbilitySlot::free(blk(2, P)),
@@ -583,7 +658,7 @@ static GUARDIAN_GOLEMS: UnitDefinition = UnitDefinition {
 static ILLUSIONISTS: UnitDefinition = UnitDefinition {
     id: UNIT_ILLUSIONISTS, name: "Illusionists", level: 2, influence_cost: 7, armor: 2, resistances: &[RP],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(inf(4)),
         UnitAbilitySlot::costed(UnitAbility::SelectCombatEnemy(CANCEL_ATTACK_TEMPLATE), BasicManaColor::White),
@@ -594,7 +669,7 @@ static ILLUSIONISTS: UnitDefinition = UnitDefinition {
 static SHOCKTROOPS: UnitDefinition = UnitDefinition {
     id: UNIT_SHOCKTROOPS, name: "Shocktroops", level: 2, influence_cost: 6, armor: 3, resistances: &[],
     recruit_sites: &[RecruitSite::Keep],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(UnitAbility::CoordinatedFire { ranged_value: 1, element: P, unit_attack_bonus: 1 }),
         UnitAbilitySlot::free(UnitAbility::SelectCombatEnemy(WEAKEN_TEMPLATE)),
@@ -605,7 +680,7 @@ static SHOCKTROOPS: UnitDefinition = UnitDefinition {
 static RED_CAPE_MONKS: UnitDefinition = UnitDefinition {
     id: UNIT_RED_CAPE_MONKS, name: "Red Cape Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -617,7 +692,7 @@ static RED_CAPE_MONKS: UnitDefinition = UnitDefinition {
 static NORTHERN_MONKS: UnitDefinition = UnitDefinition {
     id: UNIT_NORTHERN_MONKS, name: "Northern Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -629,7 +704,7 @@ static NORTHERN_MONKS: UnitDefinition = UnitDefinition {
 static SAVAGE_MONKS: UnitDefinition = UnitDefinition {
     id: UNIT_SAVAGE_MONKS, name: "Savage Monks", level: 2, influence_cost: 7, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -640,12 +715,12 @@ static SAVAGE_MONKS: UnitDefinition = UnitDefinition {
 static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
     id: UNIT_MAGIC_FAMILIARS, name: "Magic Familiars", level: 2, influence_cost: 6, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Monastery, RecruitSite::MageTower, RecruitSite::MagicalGlade],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: true, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: true, requires_mana_to_recruit: true, is_hero: false,
     abilities: &[
-        UnitAbilitySlot::free(atk(3, P)),
-        UnitAbilitySlot::free(blk(4, P)),
-        UnitAbilitySlot::free(UnitAbility::MoveOrInfluence { value: 3 }),
-        UnitAbilitySlot::free(heal(2)),
+        UnitAbilitySlot::with_token_bonus(atk(3, P), BasicManaColor::Red, 2),
+        UnitAbilitySlot::with_token_bonus(blk(4, P), BasicManaColor::Blue, 3),
+        UnitAbilitySlot::with_token_bonus(UnitAbility::MoveOrInfluence { value: 3 }, BasicManaColor::White, 2),
+        UnitAbilitySlot::with_token_bonus(heal(2), BasicManaColor::Green, 1),
     ],
 };
 
@@ -656,7 +731,7 @@ static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
 static FIRE_MAGES: UnitDefinition = UnitDefinition {
     id: UNIT_FIRE_MAGES, name: "Fire Mages", level: 3, influence_cost: 9, armor: 4, resistances: &[RF],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(rng(3, F)),
         UnitAbilitySlot::costed(atk(6, F), BasicManaColor::Red),
@@ -668,7 +743,7 @@ static FIRE_MAGES: UnitDefinition = UnitDefinition {
 static ICE_MAGES: UnitDefinition = UnitDefinition {
     id: UNIT_ICE_MAGES, name: "Ice Mages", level: 3, influence_cost: 9, armor: 4, resistances: &[RI],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(4, I)),
         UnitAbilitySlot::free(blk(4, I)),
@@ -680,7 +755,7 @@ static ICE_MAGES: UnitDefinition = UnitDefinition {
 static FIRE_GOLEMS: UnitDefinition = UnitDefinition {
     id: UNIT_FIRE_GOLEMS, name: "Fire Golems", level: 3, influence_cost: 8, armor: 4, resistances: &[RP, RF],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::MageTower],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, P)),
         UnitAbilitySlot::free(blk(3, P)),
@@ -691,7 +766,7 @@ static FIRE_GOLEMS: UnitDefinition = UnitDefinition {
 static ICE_GOLEMS: UnitDefinition = UnitDefinition {
     id: UNIT_ICE_GOLEMS, name: "Ice Golems", level: 3, influence_cost: 8, armor: 4, resistances: &[RP, RI],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::MageTower],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(3, I)),
         UnitAbilitySlot::free(blk(3, I)),
@@ -702,7 +777,7 @@ static ICE_GOLEMS: UnitDefinition = UnitDefinition {
 static SORCERERS: UnitDefinition = UnitDefinition {
     id: UNIT_SORCERERS, name: "Sorcerers", level: 3, influence_cost: 9, armor: 4, resistances: &[RF, RI],
     recruit_sites: &[RecruitSite::MageTower, RecruitSite::Monastery],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(rng(3, P)),
         UnitAbilitySlot::costed(UnitAbility::SelectCombatEnemy(STRIP_FORT_RANGED_TEMPLATE), BasicManaColor::White),
@@ -713,7 +788,7 @@ static SORCERERS: UnitDefinition = UnitDefinition {
 static CATAPULTS: UnitDefinition = UnitDefinition {
     id: UNIT_CATAPULTS, name: "Catapults", level: 3, influence_cost: 9, armor: 4, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
-    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(siege(3, P)),
         UnitAbilitySlot::costed(siege(5, F), BasicManaColor::Red),
@@ -724,7 +799,7 @@ static CATAPULTS: UnitDefinition = UnitDefinition {
 static AMOTEP_GUNNERS: UnitDefinition = UnitDefinition {
     id: UNIT_AMOTEP_GUNNERS, name: "Amotep Gunners", level: 3, influence_cost: 8, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -735,7 +810,7 @@ static AMOTEP_GUNNERS: UnitDefinition = UnitDefinition {
 static AMOTEP_FREEZERS: UnitDefinition = UnitDefinition {
     id: UNIT_AMOTEP_FREEZERS, name: "Amotep Freezers", level: 3, influence_cost: 8, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Keep, RecruitSite::City],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -746,7 +821,7 @@ static AMOTEP_FREEZERS: UnitDefinition = UnitDefinition {
 static HEROES: UnitDefinition = UnitDefinition {
     id: UNIT_HEROES, name: "Heroes", level: 3, influence_cost: 9, armor: 5, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -757,7 +832,7 @@ static HEROES: UnitDefinition = UnitDefinition {
 static HERO_BLUE: UnitDefinition = UnitDefinition {
     id: UNIT_HERO_BLUE, name: "Hero (Blue)", level: 3, influence_cost: 9, armor: 4, resistances: &[RI],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: true,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -769,7 +844,7 @@ static HERO_BLUE: UnitDefinition = UnitDefinition {
 static HERO_RED: UnitDefinition = UnitDefinition {
     id: UNIT_HERO_RED, name: "Hero (Red)", level: 3, influence_cost: 9, armor: 4, resistances: &[RF],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: true,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -781,7 +856,7 @@ static HERO_RED: UnitDefinition = UnitDefinition {
 static HERO_GREEN: UnitDefinition = UnitDefinition {
     id: UNIT_HERO_GREEN, name: "Hero (Green)", level: 3, influence_cost: 9, armor: 3, resistances: &[RP],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: true,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -793,7 +868,7 @@ static HERO_GREEN: UnitDefinition = UnitDefinition {
 static HERO_WHITE: UnitDefinition = UnitDefinition {
     id: UNIT_HERO_WHITE, name: "Hero (White)", level: 3, influence_cost: 9, armor: 6, resistances: &[],
     recruit_sites: &[RecruitSite::Village, RecruitSite::Keep, RecruitSite::City],
-    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: true,
+    copies: 1, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: true,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(5, P)),
@@ -805,7 +880,7 @@ static HERO_WHITE: UnitDefinition = UnitDefinition {
 static ALTEM_MAGES: UnitDefinition = UnitDefinition {
     id: UNIT_ALTEM_MAGES, name: "Altem Mages", level: 4, influence_cost: 12, armor: 5, resistances: &[RF, RI],
     recruit_sites: &[RecruitSite::City],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(UnitAbility::GainManaChoose { count: 2 }),
         UnitAbilitySlot::free(UnitAbility::AltemMagesColdFire {
@@ -818,7 +893,7 @@ static ALTEM_MAGES: UnitDefinition = UnitDefinition {
 static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
     id: UNIT_ALTEM_GUARDIANS, name: "Altem Guardians", level: 4, influence_cost: 11, armor: 7, resistances: &[],
     recruit_sites: &[RecruitSite::City],
-    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 3, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::free(atk(5, P)),
         UnitAbilitySlot::free(blk(8, P)),
@@ -829,7 +904,7 @@ static ALTEM_GUARDIANS: UnitDefinition = UnitDefinition {
 static DELPHANA_MASTERS: UnitDefinition = UnitDefinition {
     id: UNIT_DELPHANA_MASTERS, name: "Delphana Masters", level: 4, influence_cost: 13, armor: 3, resistances: &[RP, RF, RI],
     recruit_sites: &[RecruitSite::City],
-    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, is_hero: false,
+    copies: 2, reversed_reputation: false, restricted_from_free_recruit: false, requires_mana_to_recruit: false, is_hero: false,
     abilities: &[
         UnitAbilitySlot::costed(UnitAbility::SelectCombatEnemy(DELPHANA_CANCEL_TEMPLATE), BasicManaColor::Blue),
         UnitAbilitySlot::costed(UnitAbility::SelectCombatEnemy(DESTROY_IF_BLOCKED_TEMPLATE), BasicManaColor::Red),

@@ -572,6 +572,7 @@ mod tests {
                 influence_cost: 3,
                 use_bonds_of_loyalty: false,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             LegalAction::RecruitUnit {
                 unit_id: unit_id.clone(),
@@ -579,6 +580,7 @@ mod tests {
                 influence_cost: 0,
                 use_bonds_of_loyalty: true,
                 discount_reputation_penalty: 0,
+                mana_color: None,
             },
             LegalAction::ReturnInteractiveSkill {
                 skill_id: skill_id.clone(),
@@ -789,7 +791,10 @@ mod tests {
                 },
             },
             LegalAction::ResolveHigherLevelDraft {
-                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 0 },
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                    index: 0,
+                    mana_color: None,
+                },
             },
             LegalAction::ResolveHigherLevelDraft {
                 action: mk_types::legal_action::HigherLevelDraftAction::BuySpell {

@@ -669,6 +669,11 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
         crate::movement::get_effective_site_type(&state, coord),
         Some(SiteType::HiddenValley)
     );
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Red,
+        source: mk_types::state::ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
     state.players[0].influence_points = 0;
     state.players[0].reputation = 5; // Must NOT grant bonus on HiddenValley.
     state.offers.units = vec![
@@ -735,7 +740,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
         .iter()
         .find(|a| matches!(
             a,
-            LegalAction::RecruitUnit { unit_id, offer_index: 0, .. }
+            LegalAction::RecruitUnit { unit_id, offer_index: 0, mana_color: Some(BasicManaColor::Red), .. }
                 if unit_id.as_str() == UNIT_MAGIC_FAMILIARS
         ))
         .expect("Hidden Valley overlay should enumerate Magic Familiars recruitment after BeginInteraction")
@@ -748,6 +753,7 @@ fn hidden_valley_overlay_over_ruins_recruits_magic_familiars_via_pipeline() {
             influence_cost: unit.influence_cost,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: Some(BasicManaColor::Red),
         }
     );
 
@@ -868,6 +874,7 @@ fn magical_glade_recruits_magic_familiars_via_pipeline_without_reputation_or_hea
         influence_cost: unit.influence_cost,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: Some(BasicManaColor::Red),
     };
     assert!(
         during.actions.contains(&recruit_action),

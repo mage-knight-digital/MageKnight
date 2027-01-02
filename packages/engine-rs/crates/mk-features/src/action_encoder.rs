@@ -492,12 +492,17 @@ fn populate_action_features(
             unit_id,
             influence_cost,
             use_bonds_of_loyalty,
+            mana_color,
             ..
         } => {
             entities.unit_id = UNIT_VOCAB.encode(unit_id.as_str());
             scalars[SLOT_COST] = scale(*influence_cost as f32, 10.0);
             scalars[SLOT_HAS_UNIT] = 1.0;
             scalars[SLOT_AMOUNT] = if *use_bonds_of_loyalty { 1.0 } else { 0.0 };
+            if let Some(color) = mana_color {
+                scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+                set_mana_color_one_hot(scalars, ManaColor::from(*color));
+            }
         }
         LegalAction::ActivateUnit {
             unit_instance_id,
@@ -514,7 +519,9 @@ fn populate_action_features(
                 if let Some(slot) = mk_data::units::get_unit(u.unit_id.as_str())
                     .and_then(|def| def.abilities.get(*ability_index))
                 {
-                    apply_headline_scalars(scalars, &unit_ability_headline_values(&slot.ability));
+                    let effective =
+                        slot.effective_ability(u.mana_token.as_ref().map(|t| t.color));
+                    apply_headline_scalars(scalars, &unit_ability_headline_values(&effective));
                     if let Some(color) = slot.mana_cost {
                         scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
                         set_mana_color_one_hot(scalars, ManaColor::from(color));
@@ -700,7 +707,7 @@ fn populate_action_features(
                         scalars[SLOT_HAS_CARD] = 1.0;
                     }
                 }
-                HigherLevelDraftAction::BuyUnit { index } => {
+                HigherLevelDraftAction::BuyUnit { index, mana_color } => {
                     scalars[SLOT_CHOICE_INDEX] = scale(*index as f32, 12.0);
                     if let Some(uid) = draft.and_then(|d| d.drawn_units.get(*index)) {
                         entities.unit_id = UNIT_VOCAB.encode(uid.as_str());
@@ -708,6 +715,10 @@ fn populate_action_features(
                         if let Some(def) = mk_data::units::get_unit(uid.as_str()) {
                             scalars[SLOT_COST] = scale(def.influence_cost as f32, 12.0);
                         }
+                    }
+                    if let Some(color) = mana_color {
+                        scalars[SLOT_NUM_MANA] = scale(1.0, 5.0);
+                        set_mana_color_one_hot(scalars, ManaColor::from(*color));
                     }
                 }
                 HigherLevelDraftAction::BuySpell { index, use_crystal } => {
@@ -2381,8 +2392,8 @@ mod tests {
             LegalAction::BidHeroAuction { fame: 2 },
             LegalAction::PassHeroAuction,
             LegalAction::SelectInteractiveCombatColor { color: ManaColor::Red },
-            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3, use_bonds_of_loyalty: false, discount_reputation_penalty: 0 },
-            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 0, use_bonds_of_loyalty: true, discount_reputation_penalty: 0 },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 3, use_bonds_of_loyalty: false, discount_reputation_penalty: 0, mana_color: None },
+            LegalAction::RecruitUnit { unit_id: unit.clone(), offer_index: 0, influence_cost: 0, use_bonds_of_loyalty: true, discount_reputation_penalty: 0, mana_color: None },
             LegalAction::ActivateUnit { unit_instance_id: unit_inst.clone(), ability_index: 0 },
             LegalAction::AssignDamageToHero { enemy_index: 0, attack_index: 0 },
             LegalAction::AssignDamageToUnit { enemy_index: 0, attack_index: 0, unit_instance_id: unit_inst.clone() },
@@ -3173,7 +3184,10 @@ mod tests {
             &state,
             0,
             &LegalAction::ResolveHigherLevelDraft {
-                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 0 },
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                    index: 0,
+                    mana_color: None,
+                },
             },
         );
         assert_eq!(valid.unit_id, UNIT_VOCAB.encode(UNIT_PEASANTS));
@@ -3183,7 +3197,10 @@ mod tests {
             &state,
             0,
             &LegalAction::ResolveHigherLevelDraft {
-                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index: 1 },
+                action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                    index: 1,
+                    mana_color: None,
+                },
             },
         );
         assert_eq!(missing.unit_id, 0);
@@ -3205,6 +3222,7 @@ mod tests {
                     influence_cost: 0,
                     use_bonds_of_loyalty: false,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
                 LegalAction::RecruitUnit {
                     unit_id: unit,
@@ -3212,6 +3230,7 @@ mod tests {
                     influence_cost: 0,
                     use_bonds_of_loyalty: true,
                     discount_reputation_penalty: 0,
+                    mana_color: None,
                 },
             ],
         );
@@ -3224,6 +3243,107 @@ mod tests {
         assert_eq!(encoded[0].scalars[SLOT_AMOUNT], 0.0);
         assert_eq!(encoded[1].scalars[SLOT_AMOUNT], 1.0);
         assert_ne!(encoded[0].scalars, encoded[1].scalars);
+    }
+
+    #[test]
+    fn magic_familiars_recruit_draft_and_activate_encode_mana_color_and_token_bonus() {
+        use mk_data::units::UNIT_MAGIC_FAMILIARS;
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::{ManaToken, ManaTokenSource, PlayerUnit};
+
+        const MF_INST: &str = "mf_enc_0";
+
+        let mut state = create_solo_game(42, Hero::Norowas);
+        place_initial_tiles(&mut state);
+        let mf_id = UnitId::from(UNIT_MAGIC_FAMILIARS);
+
+        // 1. RecruitUnit encodes Red vs Blue mana_color distinctly.
+        let recruit_enc = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::RecruitUnit {
+                    unit_id: mf_id.clone(),
+                    offer_index: 0,
+                    influence_cost: 6,
+                    use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
+                    mana_color: Some(BasicManaColor::Red),
+                },
+                LegalAction::RecruitUnit {
+                    unit_id: mf_id.clone(),
+                    offer_index: 0,
+                    influence_cost: 6,
+                    use_bonds_of_loyalty: false,
+                    discount_reputation_penalty: 0,
+                    mana_color: Some(BasicManaColor::Blue),
+                },
+            ],
+        );
+        assert_eq!(recruit_enc[0].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+        assert_ne!(recruit_enc[0].scalars, recruit_enc[1].scalars);
+
+        // 2. HigherLevelDraft BuyUnit encodes Red vs Blue mana_color distinctly.
+        state.players[0].pending.active = Some(ActivePending::HigherLevelDraft(
+            mk_types::pending::PendingHigherLevelDraft {
+                starting_level: 2,
+                influence_remaining: 12,
+                free_aas_remaining: 0,
+                drawn_aas: Vec::new(),
+                drawn_units: vec![mf_id.clone()],
+                drawn_spells: Vec::new(),
+                drawn_artifacts: Vec::new(),
+                purchased_cards: Vec::new(),
+            },
+        ));
+        let draft_enc = encode_actions(
+            &state,
+            0,
+            &[
+                LegalAction::ResolveHigherLevelDraft {
+                    action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                        index: 0,
+                        mana_color: Some(BasicManaColor::Red),
+                    },
+                },
+                LegalAction::ResolveHigherLevelDraft {
+                    action: mk_types::legal_action::HigherLevelDraftAction::BuyUnit {
+                        index: 0,
+                        mana_color: Some(BasicManaColor::Blue),
+                    },
+                },
+            ],
+        );
+        assert_eq!(draft_enc[0].scalars[SLOT_NUM_MANA], scale(1.0, 5.0));
+        assert_ne!(draft_enc[0].scalars, draft_enc[1].scalars);
+
+        // 3. ActivateUnit Attack headline reflects Red token bonus (5) vs Blue token base (3).
+        state.players[0].pending.active = None;
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(MF_INST),
+            unit_id: mf_id,
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: Some(ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            }),
+        });
+        let act = LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(MF_INST),
+            ability_index: 0,
+        };
+        let red_enc = encode_single_action(&state, 0, &act);
+        state.players[0].units[0].mana_token.as_mut().unwrap().color = ManaColor::Blue;
+        let blue_enc = encode_single_action(&state, 0, &act);
+        assert_eq!(red_enc.scalars[SLOT_ATTACK_VALUE], scale(5.0, 10.0));
+        assert_eq!(blue_enc.scalars[SLOT_ATTACK_VALUE], scale(3.0, 10.0));
     }
 
     #[test]
@@ -4552,9 +4672,9 @@ mod tests {
                 },
             ) => c1 == c2 && d1 == d2,
             (
-                LegalAction::RecruitUnit { unit_id: u1, influence_cost: c1, use_bonds_of_loyalty: b1, .. },
-                LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, .. },
-            ) => u1 == u2 && c1 == c2 && b1 == b2,
+                LegalAction::RecruitUnit { unit_id: u1, influence_cost: c1, use_bonds_of_loyalty: b1, mana_color: m1, .. },
+                LegalAction::RecruitUnit { unit_id: u2, influence_cost: c2, use_bonds_of_loyalty: b2, mana_color: m2, .. },
+            ) => u1 == u2 && c1 == c2 && b1 == b2 && m1 == m2,
             _ => false,
         }
     }

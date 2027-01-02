@@ -73,10 +73,31 @@ fn locked_glade_blocks_interaction_and_recruitment_even_mid_interaction() {
         let cost = get_unit(UNIT_MAGIC_FAMILIARS).unwrap().influence_cost;
         state.offers.units = vec![unit.clone()];
         state.players[0].influence_points = cost;
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
         place_player_on_site(&mut state, site);
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
         assert!(legal.actions.contains(&LegalAction::BeginInteraction));
         assert!(!legal.actions.contains(&LegalAction::EnterSite));
+        let mut unlocked_interacting = state.clone();
+        unlocked_interacting.players[0]
+            .flags
+            .insert(PlayerFlags::IS_INTERACTING);
+        let recruit_req = crate::commerce::RecruitUnitRequest {
+            unit_id: &unit,
+            offer_index: 0,
+            influence_cost: cost,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+            mana_color: Some(BasicManaColor::Red),
+        };
+        assert!(
+            crate::commerce::validate_recruit_unit(&unlocked_interacting, 0, recruit_req).is_ok(),
+            "unlocked {site:?} with Red mana must allow recruiting Magic Familiars"
+        );
 
         guard_location(&mut state, site);
         let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -90,9 +111,11 @@ fn locked_glade_blocks_interaction_and_recruitment_even_mid_interaction() {
             .actions
             .iter()
             .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
+        let locked_err = crate::commerce::validate_recruit_unit(&interacting, 0, recruit_req)
+            .expect_err("locked glade must reject recruitment");
         assert!(
-            crate::commerce::validate_recruit_unit(&interacting, 0, &unit, 0, cost, false, 0)
-                .is_err()
+            locked_err.contains("site does not allow recruitment"),
+            "expected site lock rejection, got: {locked_err}"
         );
 
         apply_enumerated(&mut state, &mut undo, |a| {
