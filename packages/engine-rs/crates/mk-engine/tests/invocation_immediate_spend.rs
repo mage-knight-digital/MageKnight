@@ -2,9 +2,9 @@
 
 use mk_data::cards::{
     CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RAGE, CARD_CIRCLET_OF_PROFICIENCY, CARD_CRYSTALLIZE,
-    CARD_EXPOSE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_BOLT, CARD_MARCH,
-    CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE, CARD_RESTORATION, CARD_SONG_OF_WIND,
-    CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_EMERALD_RING, CARD_EXPOSE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MAGIC_TALENT,
+    CARD_MANA_BOLT, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_PURE_MAGIC, CARD_RAGE, CARD_RESTORATION,
+    CARD_RUBY_RING, CARD_SONG_OF_WIND, CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
 use mk_data::scenarios::{first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P};
@@ -34,6 +34,7 @@ use mk_types::state::{
 };
 
 const RUINS_ALTAR_RED: &str = "altar_red";
+const RUINS_ALTAR_GREEN: &str = "altar_green";
 
 fn solo_invocation_state(time: TimeOfDay) -> (GameState, UndoStack) {
     let mut state = create_solo_game(42, Hero::Arythea);
@@ -1464,3 +1465,539 @@ fn song_of_wind_powered_auto_pays_immediate_blue_for_lake_without_decline() {
     );
 }
 
+#[test]
+fn endless_mana_buy_spell_consumes_immediate_token_without_softlock() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![CardId::from(CARD_RESTORATION)];
+    state.players[0].hand = vec![CardId::from(CARD_EMERALD_RING), CardId::from(CARD_MARCH)];
+
+    // Play Emerald Ring powered -> EndlessMana { Green, Black } for the turn.
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_EMERALD_RING),
+            mana_color: None,
+        },
+    );
+    // Activate Invocation discarding March -> Immediate Green (auto-executed: only BuySpell Green is legal).
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Immediate);
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_RESTORATION),
+        offer_index: 0,
+        mana_color: BasicManaColor::Green,
+    };
+    assert!(enumerate_legal_actions(&state, 0).actions.contains(&buy_spell));
+    apply(&mut state, &mut undo, 0, &buy_spell);
+
+    assert!(
+        !state.players[0].has_immediate_spend_mana(),
+        "BuySpell must consume the Immediate Green token ahead of EndlessMana"
+    );
+    assert!(state.players[0].pure_mana.is_empty());
+    let post_actions = enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+    assert!(
+        post_actions.contains(&LegalAction::EndTurn),
+        "player must not softlock after checkpointed BuySpell; got {post_actions:?}"
+    );
+}
+
+#[test]
+fn endless_mana_buy_spell_consumes_immediate_gold_token_without_softlock() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    let pos = state.players[0].position.unwrap();
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MageTower,
+        owner: Some(state.players[0].id.clone()),
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].flags.insert(PlayerFlags::IS_INTERACTING);
+    state.players[0].influence_points = 7;
+    state.offers.spells = vec![CardId::from(CARD_RESTORATION)];
+    state.players[0].hand = vec![CardId::from(CARD_EMERALD_RING)];
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_EMERALD_RING),
+            mana_color: None,
+        },
+    );
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Gold,
+        source: ManaTokenSource::Immediate,
+        cannot_power_spells: false,
+    });
+
+    let buy_spell = LegalAction::BuySpell {
+        card_id: CardId::from(CARD_RESTORATION),
+        offer_index: 0,
+        mana_color: BasicManaColor::Green,
+    };
+    assert!(enumerate_legal_actions(&state, 0).actions.contains(&buy_spell));
+    apply(&mut state, &mut undo, 0, &buy_spell);
+
+    assert!(
+        !state.players[0].has_immediate_spend_mana(),
+        "BuySpell(Green) must consume Immediate(Gold) ahead of EndlessMana(Green)"
+    );
+    assert!(state.players[0].pure_mana.is_empty());
+    let post_actions = enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+    assert!(
+        post_actions.contains(&LegalAction::EndTurn),
+        "player must not softlock after BuySpell with Immediate(Gold); got {post_actions:?}"
+    );
+}
+
+#[test]
+fn endless_mana_altar_tribute_duplicate_color_consumes_immediate_and_falls_back_to_endless() {
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    let pos = state.players[0].position.unwrap();
+    let hex = state.map.hexes.get_mut(&pos.key()).unwrap();
+    hex.site = Some(Site {
+        site_type: SiteType::AncientRuins,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    hex.ruins_token = Some(RuinsToken {
+        token_id: RuinsTokenId::from(RUINS_ALTAR_GREEN),
+        is_revealed: true,
+    });
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_EMERALD_RING), CardId::from(CARD_MARCH)];
+
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_EMERALD_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    let altar_action = enumerate_legal_actions(&state, 0)
+        .actions
+        .into_iter()
+        .find(|a| matches!(a, LegalAction::AltarTribute { .. }))
+        .expect("AltarTribute should be offered with Immediate Green + EndlessMana Green");
+    apply(&mut state, &mut undo, 0, &altar_action);
+
+    assert!(
+        !state.players[0].has_immediate_spend_mana(),
+        "AltarTribute must consume Immediate Green once and use EndlessMana Green for remaining duplicate slots"
+    );
+    assert_eq!(state.players[0].pure_mana.len(), 1);
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(state.players[0].pure_mana[0].source, ManaTokenSource::Effect);
+    assert!(state.map.hexes.get(&pos.key()).unwrap().ruins_token.is_none());
+    let post_actions = enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+    assert!(
+        post_actions.contains(&LegalAction::EndTurn),
+        "player must not softlock after checkpointed AltarTribute; got {post_actions:?}"
+    );
+}
+
+#[test]
+fn endless_mana_other_consumers_always_consume_immediate_token() {
+    // 1. Blood of Ancients basic (checkpointed offer replenishment).
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.offers.advanced_actions = vec![CardId::from(CARD_BLOOD_RAGE)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_RUBY_RING),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_BLOOD_OF_ANCIENTS),
+    ];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUBY_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_BLOOD_OF_ANCIENTS),
+        },
+    );
+    assert!(!state.players[0].pending.has_active());
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(
+        state.players[0]
+            .discard
+            .iter()
+            .chain(state.players[0].hand.iter())
+            .any(|c| c.as_str() == CARD_BLOOD_RAGE),
+        "Blood of Ancients should gain the matching Red AA"
+    );
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&LegalAction::EndTurn),
+        "player must not softlock after Blood of Ancients basic"
+    );
+
+    // 2. Magic Talent powered (checkpointed spell offer replenishment).
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0].crystals.blue = 1;
+    state.offers.spells = vec![CardId::from(CARD_RESTORATION)];
+    state.players[0].hand = vec![
+        CardId::from(CARD_EMERALD_RING),
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_MAGIC_TALENT),
+    ];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_EMERALD_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected InvocationDiscard choice with March and Magic Talent in hand");
+    };
+    let ChoiceResolution::InvocationDiscard { ref options } = choice.resolution else {
+        panic!("expected InvocationDiscard resolution");
+    };
+    let march_green_idx = options
+        .iter()
+        .position(|o| o.card_id.as_str() == CARD_MARCH && o.mana_color == ManaColor::Green)
+        .expect("March -> Green must be offered to buy Restoration via Magic Talent powered");
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: march_green_idx,
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Green);
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAGIC_TALENT),
+            mana_color: Some(BasicManaColor::Blue),
+        },
+    );
+    assert!(!state.players[0].pending.has_active());
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals.blue, 0);
+    assert!(
+        state.players[0]
+            .discard
+            .iter()
+            .chain(state.players[0].hand.iter())
+            .any(|c| c.as_str() == CARD_RESTORATION),
+        "Magic Talent powered should gain Restoration"
+    );
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&LegalAction::EndTurn),
+        "player must not softlock after Magic Talent powered"
+    );
+
+    // 3. Crystallize basic.
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.players[0].hand = vec![
+        CardId::from(CARD_RUBY_RING),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_CRYSTALLIZE),
+    ];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUBY_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_CRYSTALLIZE),
+        },
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals.red, 1);
+    assert!(enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .contains(&LegalAction::EndTurn));
+
+    // 4. ActivateUnit (Altem Mages ColdFire).
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    enter_simple_combat(&mut state, CombatPhase::Attack, false);
+    state.players[0].hand = vec![CardId::from(CARD_RUBY_RING), CardId::from(CARD_WOUND)];
+    state.players[0].units.push(PlayerUnit {
+        instance_id: UnitInstanceId::from("altem_0"),
+        unit_id: UnitId::from(UNIT_ALTEM_MAGES),
+        level: 4,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUBY_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Red);
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from("altem_0"),
+            ability_index: 1,
+        },
+    );
+    let choice_actions = enumerate_legal_actions(&state, 0).actions;
+    apply(&mut state, &mut undo, 0, &choice_actions[0]);
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(
+        state.players[0].combat_accumulator.attack.normal_elements.cold_fire,
+        7
+    );
+
+    // 5. RemoveMagicalSeal.
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    state.scenario_config.variants = CompetitiveVariantsConfig {
+        magical_seals: Some(MagicalSealsVariant::Mild),
+        ..Default::default()
+    };
+    state.magical_seals = vec![MagicalSeal {
+        row: 1,
+        threshold: 3,
+        color: ManaColor::Red,
+    }];
+    state.players[0].hand = vec![CardId::from(CARD_RUBY_RING), CardId::from(CARD_WOUND)];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUBY_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RemoveMagicalSeal {
+            row: 1,
+            mana_color: ManaColor::Red,
+        },
+    );
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(state.magical_seals.is_empty());
+
+    // 6. SealGraveyard (Emerald Ring covers Black, matching Graveyard night mana rules).
+    let (mut state, mut undo) = solo_invocation_state(TimeOfDay::Day);
+    let pos = state.players[0].position.unwrap();
+    state.map.liberation_sites.insert(
+        pos.key(),
+        LiberationSite {
+            coord: pos,
+            site_type: SiteType::Graveyard,
+            is_liberated: true,
+            liberated_by: Some(state.players[0].id.clone()),
+            pending_spawns: Vec::new(),
+            reward: None,
+            reputation_bonus: 0,
+            shield_on_liberate: false,
+            requires_sealing: true,
+            sealed_by: None,
+        },
+    );
+    state.map.hexes.get_mut(&pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::Graveyard,
+        owner: None,
+        is_conquered: true,
+        is_burned: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+        is_secret: false,
+    });
+    state.players[0].hand = vec![CardId::from(CARD_EMERALD_RING), CardId::from(CARD_WOUND)];
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_EMERALD_RING),
+            mana_color: None,
+        },
+    );
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_ARYTHEA_INVOCATION),
+        },
+    );
+    let Some(ActivePending::Choice(ref choice)) = state.players[0].pending.active else {
+        panic!("expected InvocationDiscard choice for Wound at Graveyard");
+    };
+    let ChoiceResolution::InvocationDiscard { ref options } = choice.resolution else {
+        panic!("expected InvocationDiscard resolution");
+    };
+    let black_idx = options
+        .iter()
+        .position(|o| o.mana_color == ManaColor::Black)
+        .expect("Black option should be offered at Graveyard");
+    apply(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ResolveChoice {
+            choice_index: black_idx,
+        },
+    );
+    assert_eq!(state.players[0].pure_mana[0].color, ManaColor::Black);
+    let seal_graveyard = LegalAction::SealGraveyard {
+        mana_source: ManaSourceInfo {
+            source_type: ManaSourceType::Token,
+            color: ManaColor::Black,
+            die_id: None,
+        },
+    };
+    assert!(enumerate_legal_actions(&state, 0)
+        .actions
+        .contains(&seal_graveyard));
+    apply(&mut state, &mut undo, 0, &seal_graveyard);
+    assert!(!state.players[0].has_immediate_spend_mana());
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(
+        state.map.liberation_sites.get(&pos.key()).unwrap().sealed_by,
+        Some(state.players[0].id.clone())
+    );
+}
