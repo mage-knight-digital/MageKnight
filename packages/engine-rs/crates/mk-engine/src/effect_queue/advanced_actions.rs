@@ -67,11 +67,18 @@ pub(super) fn apply_select_unit_for_modifier(
 pub(super) fn apply_song_of_wind_powered(
     state: &mut GameState,
     player_idx: usize,
+    move_boost: u32,
     source_card_id: Option<&CardId>,
     movement_bonus_applied: &mut bool,
 ) -> ResolveResult {
-    // Apply Move 2 and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
-    super::atomic::apply_gain_move(state, player_idx, 2, source_card_id, movement_bonus_applied);
+    // Apply Move 2 (+ CardBoost bonus) and Plains/Desert/Wasteland -2 terrain cost modifiers immediately.
+    super::atomic::apply_gain_move(
+        state,
+        player_idx,
+        2 + move_boost,
+        source_card_id,
+        movement_bonus_applied,
+    );
     for terrain in [Terrain::Plains, Terrain::Desert, Terrain::Wasteland] {
         super::atomic::apply_modifier(
             state,

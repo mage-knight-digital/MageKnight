@@ -2486,7 +2486,7 @@ fn song_of_wind() -> CardDefinition {
             ],
         },
         // Powered: Same but -2 reductions + optional blue mana pay for lake cost 0
-        powered_effect: CardEffect::SongOfWindPowered,
+        powered_effect: CardEffect::SongOfWindPowered { move_boost: 0 },
         sideways_value: 1,
         destroy_on_powered: false,
         basic_categories: &[CardCategory::Movement],
@@ -5810,7 +5810,10 @@ mod tests {
             _ => panic!("Expected Compound"),
         }
         // Powered: SongOfWindPowered (custom handler)
-        assert!(matches!(card.powered_effect, CardEffect::SongOfWindPowered));
+        assert!(matches!(
+            card.powered_effect,
+            CardEffect::SongOfWindPowered { move_boost: 0 }
+        ));
     }
 
     #[test]

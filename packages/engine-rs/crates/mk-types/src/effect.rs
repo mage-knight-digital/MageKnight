@@ -522,7 +522,11 @@ pub enum CardEffect {
         duration: ModifierDuration,
     },
     /// Song of Wind powered: Move 2 + terrain reductions + optional blue mana for lake cost 0.
-    SongOfWindPowered,
+    /// `move_boost` applies a flat `CardBoost` bonus (Concentration `+2`, Will Focus `+3`).
+    SongOfWindPowered {
+        #[serde(default, skip_serializing_if = "crate::state::is_zero_u32")]
+        move_boost: u32,
+    },
     /// Rush of Adrenaline: retroactive wound draw + modifier for future wounds.
     RushOfAdrenaline {
         mode: crate::pending::EffectMode,
@@ -869,7 +873,9 @@ impl CardEffect {
                 "Mana Claim".to_string()
             }),
             CardEffect::SelectUnitForModifier { .. } => Some("Enhance unit".to_string()),
-            CardEffect::SongOfWindPowered => Some("Move 2, terrain reductions".to_string()),
+            CardEffect::SongOfWindPowered { move_boost } => {
+                Some(format!("Move {}, terrain reductions", 2 + move_boost))
+            }
             CardEffect::RushOfAdrenaline { .. } => Some("Rush of Adrenaline".to_string()),
             CardEffect::DodgeAndWeave { .. } => Some("Dodge and Weave".to_string()),
             CardEffect::PowerOfCrystalsBasic => Some("Gain crystal".to_string()),
@@ -1272,5 +1278,37 @@ mod tests {
             discard_card_noop.describe().as_deref(),
             Some("Discard card")
         );
+    }
+
+    #[test]
+    fn song_of_wind_powered_describe_and_serde_wire_compat() {
+        let base = CardEffect::SongOfWindPowered { move_boost: 0 };
+        let conc = CardEffect::SongOfWindPowered { move_boost: 2 };
+        let wf = CardEffect::SongOfWindPowered { move_boost: 3 };
+
+        assert_eq!(base.describe().as_deref(), Some("Move 2, terrain reductions"));
+        assert_eq!(conc.describe().as_deref(), Some("Move 4, terrain reductions"));
+        assert_eq!(wf.describe().as_deref(), Some("Move 5, terrain reductions"));
+
+        let base_json = serde_json::to_value(&base).unwrap();
+        assert_eq!(base_json, serde_json::json!({ "type": "song_of_wind_powered" }));
+
+        let legacy_roundtrip: CardEffect =
+            serde_json::from_value(serde_json::json!({ "type": "song_of_wind_powered" })).unwrap();
+        assert!(matches!(
+            legacy_roundtrip,
+            CardEffect::SongOfWindPowered { move_boost: 0 }
+        ));
+
+        let boosted_json = serde_json::to_value(&conc).unwrap();
+        assert_eq!(
+            boosted_json,
+            serde_json::json!({ "type": "song_of_wind_powered", "move_boost": 2 })
+        );
+        let boosted_roundtrip: CardEffect = serde_json::from_value(boosted_json).unwrap();
+        assert!(matches!(
+            boosted_roundtrip,
+            CardEffect::SongOfWindPowered { move_boost: 2 }
+        ));
     }
 }
