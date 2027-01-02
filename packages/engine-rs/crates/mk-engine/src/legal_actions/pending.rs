@@ -9,7 +9,8 @@ use mk_types::state::PlayerFlags;
 use crate::undo::UndoStack;
 
 use super::cards::{
-    contains_combat_forbidden_effect, is_pending_option_dominated, CombatPlayabilityContext,
+    contains_combat_forbidden_effect, is_pending_option_dominated_with_categories,
+    CombatPlayabilityContext,
 };
 
 fn is_mysterious_box_option_blocked(
@@ -92,15 +93,34 @@ pub(super) fn enumerate_pending(
                         continue;
                     }
                 }
-                if !skip_domination
-                    && is_pending_option_dominated(
+                if !skip_domination {
+                    let option_categories: &[mk_data::cards::CardCategory] =
+                        match &choice.resolution {
+                            mk_types::pending::ChoiceResolution::BoostTarget {
+                                eligible_hand_indices,
+                            } => {
+                                debug_assert_eq!(
+                                    eligible_hand_indices.len(),
+                                    choice.options.len(),
+                                    "BoostTarget eligible_hand_indices must align 1:1 with choice.options"
+                                );
+                                eligible_hand_indices
+                                    .get(i)
+                                    .and_then(|&hand_idx| player.hand.get(hand_idx))
+                                    .and_then(|card_id| mk_data::cards::get_card(card_id.as_str()))
+                                    .map_or(&[], |def| def.powered_categories)
+                            }
+                            _ => &[],
+                        };
+                    if is_pending_option_dominated_with_categories(
                         option,
+                        option_categories,
                         is_interacting,
                         allow_inf_explore,
                         combat_ctx.as_ref(),
-                    )
-                {
-                    continue;
+                    ) {
+                        continue;
+                    }
                 }
                 actions.push(LegalAction::ResolveChoice { choice_index: i });
             }
