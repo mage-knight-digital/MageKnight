@@ -1,6 +1,6 @@
 {
   "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
-  "evidence_sha256": "8ac9779cded673bff2bdc99a719de6f41f4eadd468f2800a7199cfcaf844843b",
+  "evidence_sha256": "6b78fa0262f0d499abb65ba797099dd3099071052f5160ab4996d345f96c8891",
   "tracker": {
     "complete": false,
     "checked_on": "",
@@ -11,7 +11,8 @@
   "findings": [
     {
       "checks": [
-        "experiment::bug_1883_proposer_blocked_from_move_cards_in_coop_pre_move_both_initiatives"
+        "experiment::bug_1883_proposer_0_blocked_from_move_cards_in_coop_pre_move",
+        "experiment::bug_1883_proposer_1_blocked_from_move_cards_in_coop_pre_move"
       ],
       "claim": "Cooperative Assault proposers cannot play Move-only cards (Basic or Powered) during Pre-Move because execute_agreement sets HAS_TAKEN_ACTION_THIS_TURN while legal_actions/cards.rs only exempts in_maze_entry",
       "verdict": "confirmed",
@@ -20,7 +21,7 @@
       "rule": "docs/rules/rulebook.md:1086, 1112-1117, 1134, 1150 (Cooperative City Assault §§2b, 6b-6c, Digital Engine Notes S10/S18, Cooperative Faction Leader Assault); docs/rules/rulebook.md:467 (City entry costs 2 Move); docs/reference/volkare.md:77 (Volkare Cooperative Assault PreMove entry). Accepting a cooperative assault counts as the proposer's action for the turn, yet every participant receives a Pre-Move window to play cards (including Move) to pay the entry cost.",
       "counterevidence": "Strongest defense of current engine: §2b makes agreement the proposer's action for the turn and Turn §6d forbids movement after taking an action. Refuted because Turn §6e wipes unspent Move upon starting an action, §3c does nothing if declined (so entry Move cannot be spent before agreement), §6b-6c explicitly grant Pre-Move card play to move directly into the target, and the engine already permits the proposer PlayCardSideways(Move) and Move skills/units while permitting the invitee PlayCardBasic/PlayCardPowered(March/Swiftness/Stamina) in the exact same Pre-Move window. legal_actions/cards.rs:147-153 already exempts in_maze_entry for the same post-commit entry-cost pattern and simply omits cooperative Pre-Move.",
       "setup": "legal_trace",
-      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T064241Z-6f084038-v9x4fdke): passing control proves the invitee can play March Basic/Powered in both City and Volkare Coop Pre-Move across both initiatives, whereas the proposer is blocked from March Basic in both initiatives (forced into 1-Move sideways skip on [March, Wound, Wound]). Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 22 (265 checked actions, Round 5: proposer PlayCardBasic(March)=false vs invitee=true) and Volkare's Return Blitz 2P seed 1 (36 checked actions, Round 1: proposer PlayCardBasic(March)=false vs invitee Stamina=true).",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T071334Z-6f084038-o7s98js_): passing control proves the invitee can play March Basic/Powered in both City and Volkare Coop Pre-Move across both initiatives, while separate proposer=0 and proposer=1 witness tests each fail independently with March Basic blocked in City Coop Pre-Move (forced into 1-Move sideways skip on [March, Wound, Wound]). Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 22 (265 checked actions, Round 5: proposer PlayCardBasic(March)=false vs invitee=true) and Volkare's Return Blitz 2P seed 1 (36 checked actions, Round 1: proposer PlayCardBasic(March)=false vs invitee Stamina=true).",
       "controls": [
         "experiment::control_1883_invitee_can_play_move_cards_in_city_and_volkare_coop_pre_move_both_initiatives"
       ],
@@ -28,7 +29,8 @@
     },
     {
       "checks": [
-        "experiment::bug_1884a_coop_assault_invitee_misses_turn_start_glade_mana_claim_and_sparing_power"
+        "experiment::bug_1884a_proposer_0_invitee_misses_turn_start_effects",
+        "experiment::bug_1884a_proposer_1_invitee_misses_turn_start_effects"
       ],
       "claim": "Cooperative Assault invitees never receive turn-start effects (Magical Glade mana, Mana Claim Sustained mana, Sparing Power) when entering Pre-Move",
       "verdict": "confirmed",
@@ -37,7 +39,7 @@
       "rule": "docs/rules/rulebook.md:1104-1113, 1150 (Cooperative City Assault §§4 & 6b: invitees flip Round Order token to give up their next turn and may use 'all effects they could use before, at the start of, or during their turns'; Faction Leader Assault inherits); docs/rules/rulebook.md:953-963 (PvP Full Attendance parallel: start-of-turn Magical Glade mana); docs/reference/tactics.md:40 (Sparing Power: before the start of each turn). Compare pvp.rs:526, volkare.rs:649, and volkare_coop.rs:1012, all of which run start_player_turn on in-advance full turns.",
       "counterevidence": "Strongest defense of current engine: invitee is not at their normal Round Order slot when entering Pre-Move. Refuted because §6b expressly grants before-turn and start-of-turn effects, and skipped flipped Round Order slots do not grant Glade/Mana Claim/Sparing Power either. Split deliberately from #1884's second check (interactive skill expiration on skipped Round Order slot, held as ambiguous in 20270102T041123Z-1d1db175-yjtgblr0) because turn-start effects are unambiguous and mechanically distinct from TOOK_TURN_IN_ADVANCE.",
       "setup": "legal_trace",
-      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T064241Z-6f084038-v9x4fdke): passing control confirms Volkare Cooperative Defense Full Turn runs start_player_turn and grants both Glade Gold and Mana Claim Blue, while City Coop Assault invitee enters Pre-Move in both initiatives with pure_mana=[] and has_sparing=false despite Magical Glade + Mana Claim Sustained + Sparing Power. Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 28 (310 checked actions, Round 5 Day, Core5GreenCity Magical Glade: invitee pure_mana=[] instead of Gold) and seed 22 (314 checked actions, Round 6 Night: invitee Sparing Power not offered).",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T071334Z-6f084038-o7s98js_): passing control confirms Volkare Cooperative Defense Full Turn runs start_player_turn and grants both Glade Gold and Mana Claim Blue, while separate proposer=0 and proposer=1 witness tests each fail independently with the City Coop Assault invitee entering Pre-Move with pure_mana=[] and has_sparing=false despite Magical Glade + Mana Claim Sustained + Sparing Power. Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 28 (310 checked actions, Round 5 Day, Core5GreenCity Magical Glade: invitee pure_mana=[] instead of Gold) and seed 22 (314 checked actions, Round 6 Night: invitee Sparing Power not offered).",
       "controls": [
         "experiment::control_1884a_volkare_defense_full_turn_grants_turn_start_glade_and_mana_claim_mana"
       ],
@@ -54,7 +56,7 @@
       "rule": "docs/rules/rulebook.md:1112, 1150 (Cooperative City Assault §6b: each player may use one Source die and all effects they could use before, at the start of, or during their turns; Faction Leader Assault inherits); docs/rules/rulebook.md:354-366, 895-896 (Turn §1 before-turn timing, Long Night); docs/reference/tactics.md:23, 36-38 (The Right Moment, Long Night, Mana Search, Midnight Meditation). Compare legal_actions/cooperative.rs:214-219 (Volkare Coop Pre-Move already enumerates ActivateTactic and InitiateManaSearch) and legal_actions/mod.rs:356 (City Coop Combat already enumerates The Right Moment for proposer).",
       "counterevidence": "Tested each tactic and role individually: (1) Invitee + The Right Moment is rightly forbidden (flipped Round Order token); (2) Proposer + Mana Search after already using a Source die is rightly forbidden; (3) Proposer + Midnight Meditation after moving is rightly forbidden; (4) Scope caveat for fix implementers: Proposer + Midnight Meditation even without moving is defensibly blocked after agreement (Volkare Coop Pre-Move also blocks it via HAS_TAKEN_ACTION_THIS_TURN) because Midnight Meditation is 'before any of your turns' and the proposer already had their before-turn window prior to proposing. Nonetheless, omitting InitiateManaSearch (both seats), Long Night (both seats), The Right Moment (proposer), and Midnight Meditation (invitee) from enumerate_cooperative_pre_move (legal_actions/cooperative.rs:60-109) is an unambiguous bug contradicted by Rulebook §6b and Volkare Coop Pre-Move.",
       "setup": "legal_trace",
-      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T064241Z-6f084038-v9x4fdke): passing control confirms Volkare Coop Pre-Move enumerates and executes InitiateManaSearch (both, cleanly resuming Pre-Move after SubsetConfirm), Long Night (both), The Right Moment (proposer only; invitee blocked), and Midnight Meditation (invitee; cleanly resuming Pre-Move), whereas City Coop Pre-Move omits InitiateManaSearch and ActivateTactic completely. Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 23 (309 checked actions, Round 6 Night: proposer Mana Search offered before proposing, omitted in City Coop Pre-Move) and seed 22 (319 checked actions, Round 6 Night: invitee Midnight Meditation omitted in City Coop Pre-Move).",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T071334Z-6f084038-o7s98js_): passing control confirms Volkare Coop Pre-Move enumerates and executes proposer InitiateManaSearch and invitee Midnight Meditation (cleanly resuming Pre-Move after SubsetConfirm), enumerates invitee InitiateManaSearch, Long Night (both seats), and proposer The Right Moment, and blocks flipped invitee The Right Moment and post-agreement proposer Midnight Meditation, whereas City Coop Pre-Move omits InitiateManaSearch and ActivateTactic completely. Independently verified with zero-injection legal traces at HEAD 6f084038f in Full Cooperation 2P seed 23 (309 checked actions, Round 6 Night: proposer Mana Search offered before proposing, omitted in City Coop Pre-Move) and seed 22 (319 checked actions, Round 6 Night: invitee Midnight Meditation omitted in City Coop Pre-Move).",
       "controls": [
         "experiment::control_1886_volkare_coop_pre_move_enumerates_and_executes_mana_search_and_tactics_with_guards"
       ],

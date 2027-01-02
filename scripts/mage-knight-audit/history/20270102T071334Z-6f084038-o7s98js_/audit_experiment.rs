@@ -502,14 +502,19 @@ fn control_1886_volkare_coop_pre_move_enumerates_and_executes_mana_search_and_ta
             .contains(&LegalAction::ActivateTactic));
     }
 
-    // 3. Midnight Meditation allowed for invitee at Pre-Move start, executes SubsetConfirm & resumes Pre-Move!
+    // 3. Midnight Meditation BLOCKED for proposer after agreement, allowed for invitee at Pre-Move start, executes SubsetConfirm & resumes Pre-Move!
     {
         let (mut state, mut undo, volk_pos) =
             setup_2p_volkare_coop([Hero::Arythea, Hero::Tovak], 0);
         state.time_of_day = TimeOfDay::Night;
-        state.players[1].selected_tactic = Some(TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
-        state.players[1].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        for seat in [0usize, 1usize] {
+            state.players[seat].selected_tactic = Some(TacticId::from(TACTIC_MIDNIGHT_MEDITATION));
+            state.players[seat].flags.remove(PlayerFlags::TACTIC_FLIPPED);
+        }
         propose_and_accept_volkare(&mut state, &mut undo, 0, 1);
+        assert!(!enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&LegalAction::ActivateTactic));
         enter_target_and_finish_combat(&mut state, &mut undo, 0, volk_pos);
 
         assert!(enumerate_legal_actions_with_undo(&state, 1, &undo)
@@ -553,85 +558,99 @@ fn control_1886_volkare_coop_pre_move_enumerates_and_executes_mana_search_and_ta
 // FAILING BUG WITNESSES
 // =============================================================================
 
-#[test]
-fn bug_1883_proposer_blocked_from_move_cards_in_coop_pre_move_both_initiatives() {
+fn assert_1883_proposer_can_play_march_basic_in_coop_pre_move(proposer_idx: usize) {
     let city_pos = HexCoord::new(2, 0);
-    for proposer_idx in [0usize, 1usize] {
-        let invitee_idx = 1 - proposer_idx;
-        let (mut state, mut undo) =
-            setup_2p_coop_city([Hero::Arythea, Hero::Tovak], proposer_idx, city_pos);
-        state.players[proposer_idx].hand = vec![
-            CardId::from(CARD_MARCH),
-            CardId::from(CARD_WOUND),
-            CardId::from(CARD_WOUND),
-        ];
-        propose_and_accept_city(&mut state, &mut undo, proposer_idx, invitee_idx, city_pos);
-        let prop_menu = enumerate_legal_actions_with_undo(&state, proposer_idx, &undo).actions;
-        assert!(
-            prop_menu.contains(&LegalAction::PlayCardBasic {
-                hand_index: 0,
-                card_id: CardId::from(CARD_MARCH),
-            }),
-            "#1883 proposer={proposer_idx}: March basic blocked in City Coop Pre-Move (menu={prop_menu:?})"
-        );
-    }
+    let invitee_idx = 1 - proposer_idx;
+    let (mut state, mut undo) =
+        setup_2p_coop_city([Hero::Arythea, Hero::Tovak], proposer_idx, city_pos);
+    state.players[proposer_idx].hand = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+    ];
+    propose_and_accept_city(&mut state, &mut undo, proposer_idx, invitee_idx, city_pos);
+    let prop_menu = enumerate_legal_actions_with_undo(&state, proposer_idx, &undo).actions;
+    assert!(
+        prop_menu.contains(&LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        }),
+        "#1883 proposer={proposer_idx}: March basic blocked in City Coop Pre-Move (menu={prop_menu:?})"
+    );
 }
 
 #[test]
-fn bug_1884a_coop_assault_invitee_misses_turn_start_glade_mana_claim_and_sparing_power() {
+fn bug_1883_proposer_0_blocked_from_move_cards_in_coop_pre_move() {
+    assert_1883_proposer_can_play_march_basic_in_coop_pre_move(0);
+}
+
+#[test]
+fn bug_1883_proposer_1_blocked_from_move_cards_in_coop_pre_move() {
+    assert_1883_proposer_can_play_march_basic_in_coop_pre_move(1);
+}
+
+fn assert_1884a_invitee_gets_turn_start_effects(proposer_idx: usize) {
     let city_pos = HexCoord::new(2, 0);
-    for proposer_idx in [0usize, 1usize] {
-        let invitee_idx = 1 - proposer_idx;
-        let (mut state, mut undo) =
-            setup_2p_coop_city([Hero::Arythea, Hero::Norowas], proposer_idx, city_pos);
-        state.time_of_day = TimeOfDay::Night;
-        let inv_pos = state.players[invitee_idx].position.unwrap();
-        state.map.hexes.get_mut(&inv_pos.key()).unwrap().site = Some(Site {
-            site_type: SiteType::MagicalGlade,
-            owner: None,
-            is_conquered: false,
-            is_burned: false,
-            is_secret: false,
-            city_color: None,
-            mine_color: None,
-            deep_mine_colors: None,
-        });
-        let inv_id = state.players[invitee_idx].id.clone();
-        state.active_modifiers.push(ActiveModifier {
-            id: ModifierId::from("mc_sustained_1884a"),
-            source: ModifierSource::Card {
-                card_id: CardId::from(CARD_MANA_CLAIM),
-                player_id: inv_id.clone(),
-            },
-            duration: ModifierDuration::Round,
-            scope: ModifierScope::SelfScope,
-            effect: ModifierEffect::ManaClaimSustained {
-                color: BasicManaColor::Blue,
-                claimed_die_id: SourceDieId::from("d_claimed"),
-            },
-            created_at_round: 1,
-            created_by_player_id: inv_id,
-        });
-        state.players[invitee_idx].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
-        state.players[invitee_idx]
-            .flags
-            .remove(PlayerFlags::TACTIC_FLIPPED);
+    let invitee_idx = 1 - proposer_idx;
+    let (mut state, mut undo) =
+        setup_2p_coop_city([Hero::Arythea, Hero::Norowas], proposer_idx, city_pos);
+    state.time_of_day = TimeOfDay::Night;
+    let inv_pos = state.players[invitee_idx].position.unwrap();
+    state.map.hexes.get_mut(&inv_pos.key()).unwrap().site = Some(Site {
+        site_type: SiteType::MagicalGlade,
+        owner: None,
+        is_conquered: false,
+        is_burned: false,
+        is_secret: false,
+        city_color: None,
+        mine_color: None,
+        deep_mine_colors: None,
+    });
+    let inv_id = state.players[invitee_idx].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("mc_sustained_1884a"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_CLAIM),
+            player_id: inv_id.clone(),
+        },
+        duration: ModifierDuration::Round,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ManaClaimSustained {
+            color: BasicManaColor::Blue,
+            claimed_die_id: SourceDieId::from("d_claimed"),
+        },
+        created_at_round: 1,
+        created_by_player_id: inv_id,
+    });
+    state.players[invitee_idx].selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+    state.players[invitee_idx]
+        .flags
+        .remove(PlayerFlags::TACTIC_FLIPPED);
 
-        propose_and_accept_city(&mut state, &mut undo, proposer_idx, invitee_idx, city_pos);
-        enter_target_and_finish_combat(&mut state, &mut undo, proposer_idx, city_pos);
+    propose_and_accept_city(&mut state, &mut undo, proposer_idx, invitee_idx, city_pos);
+    enter_target_and_finish_combat(&mut state, &mut undo, proposer_idx, city_pos);
 
-        let inv_mana = &state.players[invitee_idx].pure_mana;
-        let has_sparing = matches!(
-            state.players[invitee_idx].pending.active,
-            Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
-        );
-        assert!(
-            inv_mana.iter().any(|t| t.color == ManaColor::Black)
-                && inv_mana.iter().any(|t| t.color == ManaColor::Blue)
-                && has_sparing,
-            "#1884-A proposer={proposer_idx}: invitee missed Glade (Black), Mana Claim (Blue), and Sparing Power (got pure_mana={inv_mana:?}, has_sparing={has_sparing})"
-        );
-    }
+    let inv_mana = &state.players[invitee_idx].pure_mana;
+    let has_sparing = matches!(
+        state.players[invitee_idx].pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+    );
+    assert!(
+        inv_mana.iter().any(|t| t.color == ManaColor::Black)
+            && inv_mana.iter().any(|t| t.color == ManaColor::Blue)
+            && has_sparing,
+        "#1884-A proposer={proposer_idx}: invitee missed Glade (Black), Mana Claim (Blue), and Sparing Power (got pure_mana={inv_mana:?}, has_sparing={has_sparing})"
+    );
+}
+
+#[test]
+fn bug_1884a_proposer_0_invitee_misses_turn_start_effects() {
+    assert_1884a_invitee_gets_turn_start_effects(0);
+}
+
+#[test]
+fn bug_1884a_proposer_1_invitee_misses_turn_start_effects() {
+    assert_1884a_invitee_gets_turn_start_effects(1);
 }
 
 #[test]

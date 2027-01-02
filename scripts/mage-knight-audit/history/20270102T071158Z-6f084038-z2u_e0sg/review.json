@@ -15,5 +15,5 @@
   "tracker": "Checked live GitHub issue #1879 (open, 0 comments) and recent PRs (#1865-#1904) on 2027-01-02 UTC; no open PR fixes #1879. Dedicated fresh experiment providing isolated passing controls and pure from_setup reachability missing from fq5819cx.",
   "next_question": "Does apply_take_wound (effect_queue/atomic.rs:758-766) improperly allow Veil of Mist ('from enemies') to block self-inflicted card wounds such as Blood Ritual or Firestorm?",
   "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
-  "recorded": "2027-01-02T07:07:54.997132+00:00"
+  "recorded": "2027-01-02T07:15:06.527253+00:00"
 }

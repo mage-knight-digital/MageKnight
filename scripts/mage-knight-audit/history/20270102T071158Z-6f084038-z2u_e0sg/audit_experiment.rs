@@ -15,7 +15,7 @@
 // - Failing check 2 (controlled): Armor 2 Hero vs 2-wound Prowlers(4) & 2-wound Poison Cursed Hags(3).
 
 use mk_data::cards::{CARD_KRANG_SAVAGE_HARVESTING, CARD_MARCH, CARD_MIST_FORM, CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND};
-use mk_data::enemies::{ENEMY_CURSED_HAGS, ENEMY_PROWLERS};
+use mk_data::enemies::{ENEMY_CURSED_HAGS, ENEMY_MANTICORE, ENEMY_MUMMY, ENEMY_PROWLERS};
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{
     apply_higher_level_variant, solo_conquest, SCENARIO_SOLO_CONQUEST,
@@ -346,7 +346,7 @@ fn cast_veil_controlled(armor: u32, enemy: &str) -> GameState {
 #[test]
 fn control_veil_of_mist_pve_from_setup_single_wound() {
     // 100% from_setup control (seed 1834, Level 7 Armor 4 vs mummy attack 4 = 1 raw wound).
-    let s = run_from_setup_dungeon_veil(1834, 7, "mummy");
+    let s = run_from_setup_dungeon_veil(1834, 7, ENEMY_MUMMY);
     assert_eq!(s.players[0].armor, 4);
     assert_eq!(hand_wounds(&s), 0);
     assert!(!s.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
@@ -366,7 +366,7 @@ fn control_veil_of_mist_pve_ignores_single_wound_and_poison_rider() {
 fn bug_veil_of_mist_pve_from_setup_dungeon_multi_wound() {
     // 100% from_setup failing check (seed 720, Level 4 Armor 3 vs manticore attack 4 = 2 raw wounds).
     // Veil of Mist must ignore ONLY the first Wound, leaving 1 hand wound.
-    let s = run_from_setup_dungeon_veil(720, 4, "manticore");
+    let s = run_from_setup_dungeon_veil(720, 4, ENEMY_MANTICORE);
     assert_eq!(s.players[0].armor, 3);
     assert!(!s.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
     assert_eq!(

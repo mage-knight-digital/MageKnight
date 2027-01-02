@@ -13,31 +13,31 @@
       "checks": [
         "experiment::bug_coop_proposer_blocked_from_move_cards_in_pre_move_while_invitee_allowed"
       ],
-      "claim": "Cooperative Assault proposers cannot play Move-only cards (Basic or Powered) during Pre-Move because execute_agreement sets HAS_TAKEN_ACTION_THIS_TURN while legal_actions/cards.rs only exempts in_maze_entry (substantively confirmed with isolated invitee-vs-proposer control and legal_trace in 20270102T064241Z-6f084038-v9x4fdke)",
+      "claim": "Cooperative Assault proposers cannot play Move-only cards (Basic or Powered) during Pre-Move because execute_agreement sets HAS_TAKEN_ACTION_THIS_TURN while legal_actions/cards.rs only exempts in_maze_entry (substantively confirmed with isolated invitee-vs-proposer control and legal_trace in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1883,
       "independent_reviewer": "independent-verifier-batch3a",
       "rule": "docs/rules/rulebook.md:1086, 1112-1117, 1134, 1150 (Cooperative City Assault §§2b, 6b-6c, Digital Engine Notes S10/S18, Cooperative Faction Leader Assault); docs/rules/rulebook.md:467 (City entry costs 2 Move); docs/reference/volkare.md:77 (Volkare Cooperative Assault PreMove entry).",
-      "counterevidence": "Substantively CONFIRMED across both City and Volkare Cooperative Assaults in both initiatives (proposer=0 and proposer=1). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no standalone passing control isolating proposer-vs-invitee Move cards (its invitee Move control ran inline inside the failing test). See confirmed paired run 20270102T064241Z-6f084038-v9x4fdke (pairing control_1883_invitee_can_play_move_cards_in_city_and_volkare_coop_pre_move_both_initiatives with bug_1883_proposer_blocked_from_move_cards_in_coop_pre_move_both_initiatives).",
+      "counterevidence": "Substantively CONFIRMED across both City and Volkare Cooperative Assaults in both initiatives (proposer=0 and proposer=1). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no standalone passing control isolating proposer-vs-invitee Move cards (its invitee Move control ran inline inside the failing test). See confirmed paired run 20270102T071334Z-6f084038-o7s98js_ (pairing control_1883_invitee_can_play_move_cards_in_city_and_volkare_coop_pre_move_both_initiatives with bug_1883_proposer_blocked_from_move_cards_in_coop_pre_move_both_initiatives).",
       "setup": "legal_trace",
-      "replay": "Replayed 20270102T041123Z-1d1db175-yjtgblr0 at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated invitee passing control in shared run 20270102T064241Z-6f084038-v9x4fdke and zero-injection legal traces in Full Cooperation 2P seed 22 (265 checked actions, Round 5: proposer PlayCardBasic(March)=false vs invitee=true) and Volkare's Return Blitz 2P seed 1 (36 checked actions, Round 1: proposer PlayCardBasic(March)=false vs invitee Stamina=true).",
+      "replay": "Replayed 20270102T041123Z-1d1db175-yjtgblr0 at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated invitee passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 22 (265 checked actions, Round 5: proposer PlayCardBasic(March)=false vs invitee=true) and Volkare's Return Blitz 2P seed 1 (36 checked actions, Round 1: proposer PlayCardBasic(March)=false vs invitee Stamina=true).",
       "controls": [],
-      "root_cause_search": "Checked live GitHub issue #1883 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T064241Z-6f084038-v9x4fdke."
+      "root_cause_search": "Checked live GitHub issue #1883 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
     },
     {
       "checks": [
         "experiment::bug_coop_invitee_misses_turn_start_glade_and_mana_claim_mana"
       ],
-      "claim": "Cooperative Assault invitees never receive turn-start effects (Magical Glade mana, Mana Claim Sustained mana, Sparing Power) when entering Pre-Move (substantively confirmed with isolated passing control and legal_trace in 20270102T064241Z-6f084038-v9x4fdke)",
+      "claim": "Cooperative Assault invitees never receive turn-start effects (Magical Glade mana, Mana Claim Sustained mana, Sparing Power) when entering Pre-Move (substantively confirmed with isolated passing control and legal_trace in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1884,
       "independent_reviewer": "independent-verifier-batch3a",
       "rule": "docs/rules/rulebook.md:1104-1113, 1150 (Cooperative City Assault §§4 & 6b: invitees flip Round Order token to give up their next turn and may use 'all effects they could use before, at the start of, or during their turns'; Faction Leader Assault inherits); docs/rules/rulebook.md:953-963 (PvP Full Attendance parallel: Magical Glade start-of-turn mana); docs/reference/tactics.md:40 (Sparing Power). Compare pvp.rs:526, volkare.rs:649, and volkare_coop.rs:1012.",
-      "counterevidence": "Substantively CONFIRMED and deliberately split from #1884's second check (interactive skill expiration on skipped Round Order slot, held as ambiguous below). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 lacks a passing control isolating turn-start effects on in-advance full turns. See confirmed paired run 20270102T064241Z-6f084038-v9x4fdke (pairing control_1884a_volkare_defense_full_turn_grants_turn_start_glade_and_mana_claim_mana with bug_1884a_coop_assault_invitee_misses_turn_start_glade_mana_claim_and_sparing_power).",
+      "counterevidence": "Substantively CONFIRMED and deliberately split from #1884's second check (interactive skill expiration on skipped Round Order slot, held as ambiguous below). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 lacks a passing control isolating turn-start effects on in-advance full turns. See confirmed paired run 20270102T071334Z-6f084038-o7s98js_ (pairing control_1884a_volkare_defense_full_turn_grants_turn_start_glade_and_mana_claim_mana with bug_1884a_coop_assault_invitee_misses_turn_start_glade_mana_claim_and_sparing_power).",
       "setup": "legal_trace",
-      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Defense passing control in shared run 20270102T064241Z-6f084038-v9x4fdke and zero-injection legal traces in Full Cooperation 2P seed 28 (310 checked actions, Round 5 Day, Magical Glade: invitee pure_mana=[] instead of Gold) and seed 22 (314 checked actions, Round 6 Night: invitee Sparing Power not offered).",
+      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Defense passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 28 (310 checked actions, Round 5 Day, Magical Glade: invitee pure_mana=[] instead of Gold) and seed 22 (314 checked actions, Round 6 Night: invitee Sparing Power not offered).",
       "controls": [],
-      "root_cause_search": "Checked live GitHub issue #1884 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T064241Z-6f084038-v9x4fdke."
+      "root_cause_search": "Checked live GitHub issue #1884 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
     },
     {
       "checks": [
@@ -76,16 +76,16 @@
       "checks": [
         "experiment::bug_coop_pre_move_omits_mana_search_and_activate_tactic"
       ],
-      "claim": "Cooperative City Assault Pre-Move omits InitiateManaSearch and eligible ActivateTactic actions (Long Night, proposer The Right Moment, invitee Midnight Meditation) (substantively confirmed with isolated Volkare Coop control and scope caveat in 20270102T064241Z-6f084038-v9x4fdke)",
+      "claim": "Cooperative City Assault Pre-Move omits InitiateManaSearch and eligible ActivateTactic actions (Long Night, proposer The Right Moment, invitee Midnight Meditation) (substantively confirmed with isolated Volkare Coop control and scope caveat in 20270102T071334Z-6f084038-o7s98js_)",
       "verdict": "pending",
       "issue": 1886,
       "independent_reviewer": "independent-verifier-batch3a",
       "rule": "docs/rules/rulebook.md:1112, 1150 (Cooperative City Assault §6b: before-turn, start-of-turn, and during-turn effects + Source die); docs/reference/tactics.md:23, 36-38 (The Right Moment, Long Night, Mana Search, Midnight Meditation); compare legal_actions/cooperative.rs:214-219 (Volkare Coop Pre-Move).",
-      "counterevidence": "Substantively CONFIRMED with tactic-by-tactic scope caveat: Invitee + The Right Moment is rightly blocked (flipped token), and Proposer + Midnight Meditation is defensibly blocked after agreement (Volkare Coop Pre-Move also blocks it via HAS_TAKEN_ACTION_THIS_TURN — fix implementers should not bypass HAS_TAKEN_ACTION_THIS_TURN for proposer Midnight Meditation). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no passing control isolating Mana Search or ActivateTactic. See confirmed paired run 20270102T064241Z-6f084038-v9x4fdke.",
+      "counterevidence": "Substantively CONFIRMED with tactic-by-tactic scope caveat: Invitee + The Right Moment is rightly blocked (flipped token), and Proposer + Midnight Meditation is defensibly blocked after agreement (Volkare Coop Pre-Move also blocks it via HAS_TAKEN_ACTION_THIS_TURN — fix implementers should not bypass HAS_TAKEN_ACTION_THIS_TURN for proposer Midnight Meditation). Kept pending in this original run solely per evidence.md step 3 because 20270102T041123Z-1d1db175-yjtgblr0 has no passing control isolating Mana Search or ActivateTactic. See confirmed paired run 20270102T071334Z-6f084038-o7s98js_.",
       "setup": "legal_trace",
-      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Coop Pre-Move passing control in shared run 20270102T064241Z-6f084038-v9x4fdke and zero-injection legal traces in Full Cooperation 2P seed 23 (309 checked actions, Round 6 Night: proposer Mana Search) and seed 22 (319 checked actions, Round 6 Night: invitee Midnight Meditation).",
+      "replay": "Replayed at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (reproduced failure). Confirmed with isolated Volkare Coop Pre-Move passing control in shared run 20270102T071334Z-6f084038-o7s98js_ and zero-injection legal traces in Full Cooperation 2P seed 23 (309 checked actions, Round 6 Night: proposer Mana Search) and seed 22 (319 checked actions, Round 6 Night: invitee Midnight Meditation).",
       "controls": [],
-      "root_cause_search": "Checked live GitHub issue #1886 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T064241Z-6f084038-v9x4fdke."
+      "root_cause_search": "Checked live GitHub issue #1886 and open PRs (#1899-#1903) on 2027-01-02 UTC; confirmed in 20270102T071334Z-6f084038-o7s98js_."
     }
   ]
 }

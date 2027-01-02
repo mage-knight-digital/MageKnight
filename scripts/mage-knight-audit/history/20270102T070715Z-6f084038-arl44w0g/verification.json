@@ -1,6 +1,6 @@
 {
   "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
-  "evidence_sha256": "78e83d3fd0a53ab098847ab2f093306b4fe577b5ae9f62c7e4b73b1a5bc81654",
+  "evidence_sha256": "a2b4d83f78030ce24982a8af16253c3a68c22b777b02b7d961826938c8cb489f",
   "tracker": {
     "complete": false,
     "checked_on": "",
@@ -23,7 +23,7 @@
       "rule": "docs/rules/rulebook.md:396, 639, 928 (players may play any number of special effects during any combat phase, except healing effects); docs/reference/advanced-actions.md:86 (Force of Nature Basic: chosen Unit gains Physical resistance this combat); docs/reference/advanced-actions.md:97 (Rush of Adrenaline Basic/Powered: non-healing wound-triggered draw/discard); docs/reference/spells.md:19 (Energy Flow Basic: ready a Unit without healing, while Energy Steal Powered heals that Unit and stays forbidden in combat).",
       "counterevidence": "Tested strongest defense of current engine (intentional no-op and healing pruning in legal_actions/cards.rs). All 3 justified pruning boundaries pass as controls: Force of Nature Basic is rightly pruned outside combat (CardCategory::Combat), with 0 units, and in Attack phase (after damage assignment); Cure and Energy Steal Powered (heal: true) are rightly pruned during combat; Energy Flow Basic is rightly pruned when no unit is spent. However, Force of Nature Basic in RangedSiege/Block with an eligible unit, Rush of Adrenaline Basic/Powered in RangedSiege/Block/Attack (including self-wounds), and Energy Flow Basic with a spent unit are all legal, non-healing, materially useful combat effects that the rules expressly permit.",
       "setup": "from_setup",
-      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T070715Z-6f084038-arl44w0g): 3/3 justified-pruning controls pass and 4/4 bug checks fail (Force of Nature Basic omitted in RangedSiege/Block, Rush of Adrenaline Basic/Powered omitted in RangedSiege/Block/Attack, Energy Flow Basic omitted in RangedSiege/Block/Attack despite spent unit, and zero-injection from_setup lost_relic_solo seed 15 where Tovak legally drafts Rush of Adrenaline, draws it, challenges a rampager, and sees Rush of Adrenaline omitted in RangedSiege). Replayed the same checks against open PR #1899 (origin/fix/issue-1880, commit 9d92a641): all checks pass.",
+      "replay": "Ran audit_experiment.rs at HEAD 6f084038f92dd1703f80f909a45ca3e7990a9627 (run 20270102T070715Z-6f084038-arl44w0g): 3/3 justified-pruning controls pass and 4/4 bug checks fail (Force of Nature Basic omitted in RangedSiege/Block, Rush of Adrenaline Basic/Powered omitted in RangedSiege/Block/Attack, Energy Flow Basic omitted in RangedSiege/Block/Attack despite spent unit, and zero-injection from_setup lost_relic_solo seed 15 where Tovak legally drafts Rush of Adrenaline, draws it, challenges a rampager, and sees Rush of Adrenaline omitted in RangedSiege). Replayed the same checks against open PR #1899 (origin/fix/issue-1880, commit 9d92a641): all 7/7 checks pass.",
       "controls": [
         "experiment::control_1880_force_of_nature_pruned_outside_combat_without_units_and_in_attack",
         "experiment::control_1880_rush_outside_combat_and_healing_pruned_in_combat",
