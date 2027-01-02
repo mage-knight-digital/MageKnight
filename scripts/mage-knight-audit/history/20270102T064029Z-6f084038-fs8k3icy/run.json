@@ -1,0 +1,112 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T064029Z",
+  "tests": {
+    "experiment::r2_bug_limited_combat_powered_mysterious_box_discarded": {
+      "outcome": "FAILED",
+      "signature": "c0265b1be57034b3206d",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_bug_limited_combat_unused_mysterious_box_discarded": {
+      "outcome": "FAILED",
+      "signature": "8dad257c6e63a201db2e",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_bug_mysterious_box_banner_basic_with_unit_fails_to_attach": {
+      "outcome": "FAILED",
+      "signature": "578b416f2881fdaec51e",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_bug_mysterious_box_banner_basic_zero_units_grants_fame": {
+      "outcome": "FAILED",
+      "signature": "556b442bf29b560a3859",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_bug_mysterious_box_unused_allows_zero_card_end_turn": {
+      "outcome": "FAILED",
+      "signature": "7223740bb19041934767",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_bug_pvp_steal_banner_of_command_leaves_blocker_over_command_limit": {
+      "outcome": "FAILED",
+      "signature": "3b13df8cb423cf4924de",
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "unclassified failure"
+    },
+    "experiment::r2_ctrl_direct_banner_of_glory_with_unit_attaches": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_direct_banner_of_glory_zero_units_disallowed": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_duplicate_cards_hand_order_undo_and_menu": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_fresh_turn_zero_cards_cannot_end_turn": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_full_turn_and_pvp_partial_destroy_powered_mysterious_box": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_full_turn_and_pvp_partial_return_unused_mysterious_box": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_pvp_steal_normal_banner_preserves_command_limit": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_tirelessness_next_move_bonus_orders_and_undo": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    },
+    "experiment::r2_ctrl_undo_checkpoints_explore_manasearch_box_dungeon": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "a7170951bcdd0bec60e17983ba136174d7160c2e21156e2fdd9c6d43c7d6ad7e",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 6,
+    "passing": 9
+  },
+  "exit": 1
+}

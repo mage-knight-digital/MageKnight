@@ -1,0 +1,118 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T065505Z",
+  "tests": {
+    "experiment::bug_motivation_used_by_p0_locks_out_p1_motivation_all_round": {
+      "outcome": "FAILED",
+      "signature": "0b10387a480181e8a61a",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_pvp_defender_attendance_omits_midnight_meditation_from_setup": {
+      "outcome": "FAILED",
+      "signature": "e8e12c9c7ba19d4250a0",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_pvp_steal_banner_of_command_leaves_wounded_unit_above_command_limit": {
+      "outcome": "FAILED",
+      "signature": "62980c1b554be5973b1f",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_right_moment_extra_turn_skips_village_plunder": {
+      "outcome": "FAILED",
+      "signature": "ca9f3bbfc492f7f252ef",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_single_defender_volkare_attack_allows_full_turn_with_only_wounds": {
+      "outcome": "FAILED",
+      "signature": "fa4843e43ef32aee8513",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_volkare_limited_combat_discards_powered_mysterious_box": {
+      "outcome": "FAILED",
+      "signature": "f90610bd88ef74e805ed",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_volkare_limited_combat_drops_source_opening_owner_crystal": {
+      "outcome": "FAILED",
+      "signature": "ce468bce1733ab95e7a2",
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "unclassified failure"
+    },
+    "experiment::control_coop_volkare_defense_blocks_full_turn_with_only_wounds": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_interactive_center_skill_expires_on_right_moment_extra_turn": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_non_motivation_once_per_round_skill_by_p0_allows_p1_motivation": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_normal_turn_transition_offers_village_plunder": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_pvp_defender_attendance_offers_sparing_power_from_setup": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_pvp_partial_attendance_grants_source_opening_owner_crystal": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_pvp_steal_banner_of_glory_keeps_wounded_unit_within_command_limit": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_volkare_full_turn_grants_source_opening_owner_crystal": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    },
+    "experiment::control_volkare_full_turn_removes_powered_mysterious_box": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "cc50fd40c44776397597489bc58822a653fdd0f263995b79f38441eaf1f4fda4",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 7,
+    "passing": 9
+  },
+  "exit": 1
+}

@@ -1,0 +1,88 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T070410Z",
+  "tests": {
+    "experiment::control_buy_artifact_single_card_deck_hides_gained_artifact_id_in_events": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_determinize_state_preserves_legal_actions_when_ally_token_flipped": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_facedown_keep_and_city_enemies_hidden_and_determinize_invariant": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_facedown_volkare_army_and_ghostly_tokens_hidden_and_determinize_invariant": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_mystical_map_reveal_sets_undo_checkpoint": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_scouts_peek_sets_undo_checkpoint": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::control_shapeshift_card_select_event_invariant_from_setup": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "passing"
+    },
+    "experiment::determinize_state_violates_legal_action_invariance_on_propose_cooperative_assault": {
+      "outcome": "FAILED",
+      "signature": "26f976fcdf217e7ace72",
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "unclassified failure"
+    },
+    "experiment::propose_cooperative_assault_menu_leaks_rival_all_wounds_hand": {
+      "outcome": "FAILED",
+      "signature": "995b788376eaee4b75ff",
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "unclassified failure"
+    },
+    "experiment::select_artifact_broadcast_event_leaks_kept_artifact_card_id": {
+      "outcome": "FAILED",
+      "signature": "b6d83fa8eb397f4e5e5c",
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "unclassified failure"
+    },
+    "experiment::shapeshift_type_select_broadcast_event_leaks_unplayed_hand_card_from_setup": {
+      "outcome": "FAILED",
+      "signature": "23e47d1308a41dd02c6c",
+      "source": "ad1f77cc6341fa98f7bbe2c07f64c69095c97c8f8d3e79e6005a952b05b2d884",
+      "status": "unclassified failure"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "passing": 7,
+    "unclassified failure": 4
+  },
+  "exit": 1
+}

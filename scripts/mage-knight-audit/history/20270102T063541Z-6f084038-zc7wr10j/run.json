@@ -1,0 +1,160 @@
+{
+  "commit": "6f084038f92dd1703f80f909a45ca3e7990a9627",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T063541Z",
+  "tests": {
+    "experiment::bug_blood_of_ancients_powered_regeneration_heals_wounds_in_combat": {
+      "outcome": "FAILED",
+      "signature": "6e8f8a0b27d8e1ade141",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_boost_target_offers_combat_forbidden_power_of_crystals": {
+      "outcome": "FAILED",
+      "signature": "b4db6dd5c26c4d6b8044",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_boost_target_offers_unpayable_pure_magic_with_zero_mana": {
+      "outcome": "FAILED",
+      "signature": "bc5c768cd20e9b68a2bf",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_boost_target_prunes_one_with_the_land_in_combat_block_when_two_targets": {
+      "outcome": "FAILED",
+      "signature": "6adc15229bb74a57c721",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_concentration_drops_dodge_and_weave_powered_attack_boost_in_attack_phase": {
+      "outcome": "FAILED",
+      "signature": "f8bc9f44c6cd25f7179c",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_concentration_drops_dodge_and_weave_powered_deferred_attack_boost": {
+      "outcome": "FAILED",
+      "signature": "05d3aef74f5a2efea06d",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_concentration_drops_song_of_wind_powered_move_boost": {
+      "outcome": "FAILED",
+      "signature": "6707d771a2239cc92163",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_from_setup_boost_target_prunes_one_with_the_land_in_combat_block": {
+      "outcome": "FAILED",
+      "signature": "b1169ce6c100d66f7346",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_from_setup_concentration_tranquility_playable_in_combat": {
+      "outcome": "FAILED",
+      "signature": "f3febc46bbeec32179a3",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_maximal_effect_regeneration_heals_wounds_in_combat": {
+      "outcome": "FAILED",
+      "signature": "045acb8c522a557ea4d5",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_maximal_effect_tranquility_playable_in_combat": {
+      "outcome": "FAILED",
+      "signature": "c93fe579ecd64f739ccb",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_tirelessness_powered_triple_applies_on_maximal_effect_druidic_paths": {
+      "outcome": "FAILED",
+      "signature": "a53fdcae713da205687c",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_tirelessness_powered_triple_applies_on_maximal_effect_stout_resolve": {
+      "outcome": "FAILED",
+      "signature": "dc8b4b7aff65b06c32c9",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_will_focus_drops_song_of_wind_powered_move_boost": {
+      "outcome": "FAILED",
+      "signature": "f99131081aa2f9be2484",
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "unclassified failure"
+    },
+    "experiment::control_boost_target_excludes_unpayable_magic_talent_powered": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_boost_target_single_one_with_the_land_succeeds_in_combat_block": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_circlet_basic_borrowed_multistep_skills_execute_twice": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_concentration_boosts_frost_bridge_power_of_crystals_and_rage": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_direct_regeneration_tranquility_and_tome_healing_forbidden_in_combat": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_from_setup_boost_target_single_one_with_the_land_succeeds": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_maximal_effect_copies_survive_dual_color_decompose_and_training": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_mysterious_box_fame_continuation_survives_nested_custom_pendings": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    },
+    "experiment::control_tirelessness_powered_applies_once_on_maximal_effect_march_and_improvisation": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "212239fa57ba5b3aa45d63848945433b9683ee8a117344aa1033f0e5ef26ab38",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 14,
+    "passing": 9
+  },
+  "exit": 1
+}
