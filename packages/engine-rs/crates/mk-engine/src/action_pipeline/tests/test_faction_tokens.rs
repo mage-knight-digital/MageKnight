@@ -1585,10 +1585,7 @@ fn just_fame_keep_conquest_halving_includes_bonus_fame() {
 
     let epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch).unwrap();
-    assert_eq!(
-        state.players[0].fame - pre_fame,
-        (expected_garrison + prowlers_fame) as i32
-    );
+    assert_eq!(state.players[0].fame - pre_fame, expected_final_delta as i32);
 
     let end_epoch = state.action_epoch;
     apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, end_epoch).unwrap();

@@ -619,7 +619,7 @@ fn other_player_fortified_site_half_fame_includes_settled_interactive_bonus() {
     let base_fame = get_enemy(ENEMY_PROWLERS).unwrap().fame;
     let pre_fame = state.players[0].fame;
     declare_and_resolve_siege(&mut state, &mut undo, 0, 0, 10);
-    assert_eq!(state.players[0].fame, pre_fame + base_fame as i32 + 1);
+    assert_eq!(state.players[0].fame, pre_fame + (base_fame + 1).div_ceil(2) as i32);
 
     apply(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase);
     assert_eq!(state.players[0].fame, pre_fame + (base_fame + 1).div_ceil(2) as i32);
@@ -855,7 +855,10 @@ fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
     );
     let keep_pre_fame = keep_state.players[0].fame;
     declare_and_resolve_siege(&mut keep_state, &mut keep_undo, 0, 0, 10);
-    assert_eq!(keep_state.players[0].fame, keep_pre_fame + base_fame as i32);
+    assert_eq!(
+        keep_state.players[0].fame,
+        keep_pre_fame + base_fame.div_ceil(2) as i32
+    );
     apply(&mut keep_state, &mut keep_undo, 0, &LegalAction::EndCombatPhase);
     assert_eq!(
         keep_state.players[0].fame,

@@ -2,7 +2,8 @@
 
 use mk_data::levels::LEVEL_THRESHOLDS;
 use mk_types::enums::{
-    CombatPhase, GamePhase, MagicalSealsVariant, ManaColor, RoundPhase, ALL_MANA_COLORS,
+    CombatContext, CombatPhase, GamePhase, MagicalSealsVariant, ManaColor, RoundPhase,
+    ALL_MANA_COLORS,
 };
 use mk_types::events::GameEvent;
 use mk_types::legal_action::LegalAction;
@@ -135,6 +136,26 @@ pub(crate) fn split_capped_fame_non_garrison_first(
     let non_garrison_actual = actual_fame_gained.min(non_garrison_base);
     let garrison_actual = actual_fame_gained.saturating_sub(non_garrison_actual);
     (non_garrison_actual, garrison_actual)
+}
+
+/// Compute the incremental Fame award and updated cumulative raw garrison total
+/// for a garrison defeat (or Interactive Combat `+1` bonus) in `combat_context`.
+///
+/// Under `OtherPlayerFortifiedSite`, awards `new_raw.div_ceil(2) - prev_raw.div_ceil(2)`
+/// so multi-token garrisons defeated across separate attacks match a single combined
+/// defeat without discarding non-garrison Fame against a Magical Seal cap.
+pub(crate) fn garrison_fame_delta(
+    combat_context: CombatContext,
+    prev_raw: u32,
+    garrison_raw_delta: u32,
+) -> (u32, u32) {
+    if combat_context == CombatContext::OtherPlayerFortifiedSite {
+        let new_raw = prev_raw + garrison_raw_delta;
+        let halved_delta = new_raw.div_ceil(2) - prev_raw.div_ceil(2);
+        (halved_delta, new_raw)
+    } else {
+        (garrison_raw_delta, prev_raw)
+    }
 }
 
 fn can_attempt_seal_removal(state: &GameState, player_idx: usize) -> bool {

@@ -1096,25 +1096,22 @@ fn assault_other_player_keep_half_fame_on_victory() {
     let enemy_def = mk_data::enemies::get_enemy(enemy_id.as_str()).unwrap();
     let full_fame = enemy_def.fame;
 
-    // Simulate victory: mark all enemies as defeated and record fame
+    // Settle victory through the real defeat path
     let fame_before = state.players[0].fame;
-    {
-        let combat = state.combat.as_mut().unwrap();
-        for enemy in &mut combat.enemies {
-            enemy.is_defeated = true;
-        }
-        combat.fame_gained = full_fame;
-    }
-    state.combat_garrison_fame_gained = full_fame;
-    state.players[0].fame += full_fame as i32;
+    let expected_fame = full_fame.div_ceil(2);
+    crate::combat::settle_defeated_enemies(&mut state, 0, &[0]).unwrap();
+    assert_eq!(
+        state.players[0].fame - fame_before,
+        expected_fame as i32,
+        "Garrison defeat should award cumulative half fame immediately"
+    );
 
     // Call end_combat directly
     super::combat_end::end_combat(&mut state, 0);
 
     assert!(state.combat.is_none(), "Combat should have ended");
 
-    // Fame should be half (rounded up)
-    let expected_fame = (full_fame + 1) / 2;
+    // Fame should stay half (rounded up) with no post-combat subtraction
     let actual_fame = state.players[0].fame - fame_before;
     assert_eq!(
         actual_fame, expected_fame as i32,

@@ -112,7 +112,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             ghostly_attacks: None,
             pending_ghostly_attack: None,
             pending_action_upgrades: None,
-            combat_garrison_fame_gained: 0,
+            combat_garrison_raw_fame: 0,
             initial_aa_draft: None,
             hero_auction: None,
             event_buffer: Vec::new(),

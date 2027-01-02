@@ -1037,28 +1037,28 @@ fn sword_of_justice_other_player_keep_half_fame_and_undo_parity() {
     assert_eq!(state.combat.as_ref().unwrap().combat_context, CombatContext::OtherPlayerFortifiedSite);
     assert!(state.combat.as_ref().unwrap().enemies[0].is_required_for_conquest);
 
-    // Defeat Shocktroops in RangedSiege with Siege attack
+    // Defeat Shocktroops in RangedSiege with Siege attack (raw 3 -> ceil(3/2) = 2 immediately)
     state.players[0].combat_accumulator.attack.siege = 10;
     state.players[0].combat_accumulator.attack.siege_elements.physical = 10;
     execute_attack(&mut state, &mut undo, CombatType::Siege, 1);
-    assert_eq!(state.players[0].fame, 3);
-    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
 
     // Combat remains open in RangedSiege so optional plays (Sword of Justice) and Undo still work.
     assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::RangedSiege);
 
-    // Play basic Sword of Justice -> +1 retroactive, then Undo restores pre-play values
+    // Play basic Sword of Justice -> +1 retroactive (unhalved), then Undo restores pre-play values
     play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
-    assert_eq!(state.players[0].fame, 4);
-    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 4);
-
-    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Undo));
     assert_eq!(state.players[0].fame, 3);
     assert_eq!(state.combat.as_ref().unwrap().fame_gained, 3);
 
+    apply_enumerated(&mut state, &mut undo, |a| matches!(a, LegalAction::Undo));
+    assert_eq!(state.players[0].fame, 2);
+    assert_eq!(state.combat.as_ref().unwrap().fame_gained, 2);
+
     // Re-play basic Sword of Justice and end combat in a single EndCombatPhase click
     play_sword_of_justice(&mut state, &mut undo, EffectMode::Basic);
-    assert_eq!(state.players[0].fame, 4);
+    assert_eq!(state.players[0].fame, 3);
 
     let epoch = state.action_epoch;
     let res_end = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();

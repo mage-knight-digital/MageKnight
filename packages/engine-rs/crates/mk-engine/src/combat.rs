@@ -391,7 +391,7 @@ fn compute_wall_fortified_enemy_ids<'a>(
 fn install_combat_state(state: &mut GameState, player_idx: usize, combat: CombatState) {
     state.players[player_idx].healing_points = 0;
     state.completed_combat = None;
-    state.combat_garrison_fame_gained = 0;
+    state.combat_garrison_raw_fame = 0;
     state.combat = Some(Box::new(combat));
 }
 
@@ -511,7 +511,7 @@ pub fn resolve_interactive_combat_overseer(
 /// Settle deferred `+1` Interactive Combat bonus Fame if the target enemy is already defeated,
 /// the die grants bonus Fame (`White | Red | Blue`), and the bonus has not yet been settled.
 pub(crate) fn settle_interactive_combat_bonus_fame(state: &mut GameState, player_idx: usize) {
-    let is_garrison = {
+    let (is_garrison, combat_context) = {
         let Some(combat) = state.combat.as_deref() else {
             return;
         };
@@ -531,20 +531,25 @@ pub(crate) fn settle_interactive_combat_bonus_fame(state: &mut GameState, player
         if !target.is_defeated || target.is_summoned() || target.is_volkare() {
             return;
         }
-        target.is_required_for_conquest
+        (target.is_required_for_conquest, combat.combat_context)
     };
 
+    let (amount, next_garrison_raw) = if is_garrison {
+        crate::fame::garrison_fame_delta(combat_context, state.combat_garrison_raw_fame, 1)
+    } else {
+        (1, state.combat_garrison_raw_fame)
+    };
     let cap = crate::fame::fame_cap_for_seals(&state.magical_seals);
-    let actual = crate::fame::award_fame_to_player(&mut state.players[player_idx], 1, cap);
+    let actual = crate::fame::award_fame_to_player(&mut state.players[player_idx], amount, cap);
+    if is_garrison {
+        state.combat_garrison_raw_fame = next_garrison_raw;
+    }
     if let Some(combat) = state.combat.as_deref_mut() {
         if let Some(ic) = combat.interactive_combat.as_mut() {
             ic.bonus_fame_settled = true;
         }
         if actual > 0 {
             combat.fame_gained += actual;
-            if is_garrison {
-                state.combat_garrison_fame_gained += actual;
-            }
         }
     }
 }
@@ -855,6 +860,7 @@ pub(crate) fn settle_defeated_enemies(
         .clone();
     let record_keepable = player_can_keep_enemies(state, player_idx);
     let scenario_config = &state.scenario_config;
+    let prev_garrison_raw = state.combat_garrison_raw_fame;
     let combat = state
         .combat
         .as_deref_mut()
@@ -971,22 +977,23 @@ pub(crate) fn settle_defeated_enemies(
         &player.id,
         &defeated_token_ids,
     );
-    let total_fame_gained = base_fame + bonus_fame + scout_bonus;
+    let (garrison_award_fame, next_garrison_raw) = crate::fame::garrison_fame_delta(
+        combat.combat_context,
+        prev_garrison_raw,
+        garrison_base_fame,
+    );
+    let non_garrison_fame =
+        base_fame.saturating_sub(garrison_base_fame) + bonus_fame + scout_bonus;
+    let total_fame_to_award = non_garrison_fame + garrison_award_fame;
     let actual_fame_gained = crate::fame::award_fame_to_player(
         player,
-        total_fame_gained,
+        total_fame_to_award,
         crate::fame::fame_cap_for_seals(&state.magical_seals),
     );
     if actual_fame_gained > 0 {
         combat.fame_gained += actual_fame_gained;
-        let (_non_garrison_actual, garrison_actual) =
-            crate::fame::split_capped_fame_non_garrison_first(
-                total_fame_gained,
-                garrison_base_fame,
-                actual_fame_gained,
-            );
-        state.combat_garrison_fame_gained += garrison_actual;
     }
+    state.combat_garrison_raw_fame = next_garrison_raw;
     if non_summoned_count > 0 {
         player.enemies_defeated_this_turn += non_summoned_count;
         combat.phase_defeats += non_summoned_count;

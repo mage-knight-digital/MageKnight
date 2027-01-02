@@ -2479,10 +2479,11 @@ pub struct GameState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_action_upgrades: Option<ActionUpgradesState>,
 
-    /// Actual post-cap Fame awarded from defeating required garrison enemies in the
-    /// active combat (used by `OtherPlayerFortifiedSite` Keep half-fame settlement).
+    /// Cumulative raw (pre-halving) Fame from required garrison enemies defeated in
+    /// the active `OtherPlayerFortifiedSite` combat (including any settled Interactive
+    /// Combat `+1` bonus), used to compute incremental `div_ceil(2)` Fame deltas.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub combat_garrison_fame_gained: u32,
+    pub combat_garrison_raw_fame: u32,
 
     /// Active pre-game AA draft state for the Drafting at the Start variant (#493).
     #[serde(default, skip_serializing_if = "Option::is_none")]

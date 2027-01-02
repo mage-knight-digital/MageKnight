@@ -5853,11 +5853,11 @@ mod tests {
     }
 
     #[test]
-    fn transposition_key_distinguishes_combat_garrison_fame_gained() {
+    fn transposition_key_distinguishes_combat_garrison_raw_fame() {
         let mut s1 = setup_combat_state(&["prowlers_1"], vec![CARD_RAGE]);
         let mut s2 = s1.clone();
-        s1.combat_garrison_fame_gained = 4;
-        s2.combat_garrison_fame_gained = 2;
+        s1.combat_garrison_raw_fame = 4;
+        s2.combat_garrison_raw_fame = 2;
         assert_ne!(
             build_combat_transposition_key(&s1, None),
             build_combat_transposition_key(&s2, None),
