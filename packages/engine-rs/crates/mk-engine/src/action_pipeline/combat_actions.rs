@@ -1172,14 +1172,13 @@ pub(super) fn apply_end_combat_phase(
             };
             combat_mut(state, "EndCombatPhase")?.all_damage_blocked_this_phase = all_blocked;
 
-            // Check if any unassigned attack has an eligible unit damage option
-            // (or an unpaid Thugs unit that the player can afford to pay for in AssignDamage).
-            // If so, enter interactive AssignDamage phase.
-            // Otherwise, auto-assign remaining damage (hero fallback).
-            let has_unit_damage_option = {
+            // Enter interactive AssignDamage if any unassigned attack has an eligible
+            // unit option, an unpaid payable Thugs unit exists, or enemy order can
+            // affect hero wounds/hand state. Otherwise, auto-assign remaining damage.
+            let needs_interactive_assign_damage = {
                 let combat = combat_ref(state, "EndCombatPhase")?;
                 let player = &state.players[player_idx];
-                combat_resolution::unassigned_attacks(
+                let has_unit_damage_option = combat_resolution::unassigned_attacks(
                     combat,
                     &player_id,
                     &state.active_modifiers,
@@ -1194,10 +1193,18 @@ pub(super) fn apply_end_combat_phase(
                     )
                     .eligible_unit_ids
                     .is_empty()
-                }) || combat_resolution::has_payable_thugs_for_pending_damage(state, player_idx)
+                }) || combat_resolution::has_payable_thugs_for_pending_damage(state, player_idx);
+                has_unit_damage_option
+                    || combat_resolution::selectable_unassigned_attacks(
+                        combat,
+                        player,
+                        &state.active_modifiers,
+                    )
+                    .len()
+                        > 1
             };
 
-            if has_unit_damage_option {
+            if needs_interactive_assign_damage {
                 combat_mut(state, "EndCombatPhase")?.phase = CombatPhase::AssignDamage;
                 phase_events.push(GameEvent::CombatPhaseChanged {
                     phase: CombatPhase::AssignDamage,
@@ -1574,12 +1581,19 @@ pub(crate) fn apply_auto_damage(
         let next_target = {
             let combat = combat_ref(state, "AutoDamage")?;
             let player = &state.players[player_idx];
-            combat_resolution::unassigned_attacks(
+            combat_resolution::locked_unassigned_attack(
                 combat,
                 &player.id,
                 &state.active_modifiers,
             )
-            .next()
+            .or_else(|| {
+                combat_resolution::unassigned_attacks(
+                    combat,
+                    &player.id,
+                    &state.active_modifiers,
+                )
+                .next()
+            })
             .map(|(enemy_idx, attack_index, attack)| {
                 let options = combat_resolution::damage_assignment_options(
                     combat,
@@ -1680,6 +1694,17 @@ fn validate_damage_assignment_target<'a>(
         return Err(ApplyError::InternalError(format!(
             "{action_name}: enemy attack is not pending damage assignment"
         )));
+    }
+    if let Some((locked_enemy, locked_attack, _)) = combat_resolution::locked_unassigned_attack(
+        combat,
+        player_id,
+        &state.active_modifiers,
+    ) {
+        if (locked_enemy, locked_attack) != (enemy_index, attack_index) {
+            return Err(ApplyError::InternalError(format!(
+                "{action_name}: must finish assigning damage to enemy {locked_enemy} attack {locked_attack} first"
+            )));
+        }
     }
 
     let attack = combat_resolution::effective_enemy_attack(

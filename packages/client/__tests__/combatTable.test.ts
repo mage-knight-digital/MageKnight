@@ -126,6 +126,135 @@ describe("enemies in a fight", () => {
     expect(getUnmatchedDamage(ambiguousCombat, actions2)?.heroAction).toEqual(heroHit2);
   });
 
+  it("lets the player pick any offered starting enemy when multiple enemyIndex options are legal", () => {
+    const diggers = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers" });
+    const prowlers = createCombatEnemy({ instanceId: "enemy_1", name: "Prowlers" });
+    const hags = createCombatEnemy({ instanceId: "enemy_2", name: "Cursed Hags" });
+    const heroHit0: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
+    const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [diggers, prowlers, hags],
+      pendingDamageEnemyId: "enemy_0",
+    });
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 0, attackIndex: 0, action: heroHit0 },
+        { enemyIndex: 1, attackIndex: 0, action: heroHit1 },
+      ],
+    };
+
+    expect(getEnemyMoves(diggers, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(prowlers, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(hags, combat, actions)).toEqual([]);
+    expect(getUnmatchedDamage(combat, actions)).toBeNull();
+  });
+
+  it("resolves Volkare plus a summon directly via engineIndex", () => {
+    const volkare = createCombatEnemy({
+      instanceId: "volkare",
+      name: "General Volkare",
+      isVolkare: true,
+      engineIndex: 1,
+    });
+    const summon = createCombatEnemy({
+      instanceId: "summon_0",
+      name: "Prowlers",
+      engineIndex: 2,
+    });
+    const heroHit1: LegalAction = { AssignDamageToHero: { enemy_index: 1, attack_index: 0 } };
+    const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [volkare, summon],
+      pendingDamageEnemyId: "volkare",
+    });
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 1, attackIndex: 0, action: heroHit1 },
+        { enemyIndex: 2, attackIndex: 0, action: heroHit2 },
+      ],
+    };
+
+    expect(getEnemyMoves(volkare, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(summon, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getUnmatchedDamage(combat, actions)).toBeNull();
+  });
+
+  it("resolves a starting enemy plus two unblocked summons directly via engineIndex", () => {
+    const starting = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers", engineIndex: 0 });
+    const summonA = createCombatEnemy({ instanceId: "summon_0", name: "Prowlers", engineIndex: 2 });
+    const summonB = createCombatEnemy({ instanceId: "summon_1", name: "Wolf Riders", engineIndex: 3 });
+    const heroHit0: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
+    const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
+    const heroHit3: LegalAction = { AssignDamageToHero: { enemy_index: 3, attack_index: 0 } };
+    const combat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [starting, summonA, summonB],
+      pendingDamageEnemyId: "enemy_0",
+    });
+    const actions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 0, attackIndex: 0, action: heroHit0 },
+        { enemyIndex: 2, attackIndex: 0, action: heroHit2 },
+        { enemyIndex: 3, attackIndex: 0, action: heroHit3 },
+      ],
+    };
+
+    expect(getEnemyMoves(starting, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(summonA, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(summonB, combat, actions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getUnmatchedDamage(combat, actions)).toBeNull();
+  });
+
+  it("handles legacy fixtures without engineIndex without blocking matched enemies", () => {
+    const starting = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers" });
+    const summonA = createCombatEnemy({ instanceId: "summon_0", name: "Prowlers" });
+    const summonB = createCombatEnemy({ instanceId: "summon_1", name: "Wolf Riders" });
+    const heroHit0: LegalAction = { AssignDamageToHero: { enemy_index: 0, attack_index: 0 } };
+    const heroHit2: LegalAction = { AssignDamageToHero: { enemy_index: 2, attack_index: 0 } };
+    const heroHit3: LegalAction = { AssignDamageToHero: { enemy_index: 3, attack_index: 0 } };
+
+    // Mixed starting enemy + 2 ambiguous summons: enemy_0 matches, so fallback modal stays suppressed.
+    const mixedCombat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [starting, summonA, summonB],
+      pendingDamageEnemyId: "enemy_0",
+    });
+    const mixedActions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 3, attackIndex: 0, action: heroHit3 },
+        { enemyIndex: 0, attackIndex: 0, action: heroHit0 },
+        { enemyIndex: 2, attackIndex: 0, action: heroHit2 },
+      ],
+    };
+    expect(getEnemyMoves(starting, mixedCombat, mixedActions).map(({ id }) => id)).toEqual(["damage"]);
+    expect(getEnemyMoves(summonA, mixedCombat, mixedActions)).toEqual([]);
+    expect(getEnemyMoves(summonB, mixedCombat, mixedActions)).toEqual([]);
+    expect(getUnmatchedDamage(mixedCombat, mixedActions)).toBeNull();
+
+    // Pure 2 ambiguous summons with unsorted offered indices: falls back to lowest offered index.
+    const pureCombat = createCombatState({
+      phase: COMBAT_PHASE_ASSIGN_DAMAGE,
+      enemies: [summonA, summonB],
+      pendingDamageEnemyId: "summon_0",
+    });
+    const pureActions = {
+      ...NO_COMBAT_ACTIONS,
+      damageToHeroOptions: [
+        { enemyIndex: 3, attackIndex: 0, action: heroHit3 },
+        { enemyIndex: 2, attackIndex: 0, action: heroHit2 },
+      ],
+    };
+    expect(getEnemyMoves(summonA, pureCombat, pureActions)).toEqual([]);
+    expect(getEnemyMoves(summonB, pureCombat, pureActions)).toEqual([]);
+    expect(getUnmatchedDamage(pureCombat, pureActions)?.heroAction).toEqual(heroHit2);
+  });
+
   it("numbers attack targets from Rust's eligibleAttackTargets even after Expose removes Fortified", () => {
     const exposedDiggers = createCombatEnemy({ instanceId: "enemy_0", name: "Diggers", abilities: [ABILITY_FORTIFIED] });
     const prowlers = createCombatEnemy({ instanceId: "enemy_1", name: "Prowlers" });

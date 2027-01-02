@@ -2731,6 +2731,139 @@ pub(crate) fn unassigned_attacks<'a>(
         })
 }
 
+fn find_locked_unassigned_attack_pos(
+    combat: &CombatState,
+    pending: &[(usize, usize, EffectiveEnemyAttack)],
+) -> Option<usize> {
+    pending
+        .iter()
+        .position(|(_, _, attack)| attack.absorbed_damage > 0)
+        .or_else(|| {
+            pending.iter().position(|(enemy_index, _, _)| {
+                combat
+                    .enemies
+                    .get(*enemy_index)
+                    .is_some_and(|enemy| enemy.attacks_damage_assigned.iter().any(|&a| a))
+            })
+        })
+}
+
+/// First unassigned attack that must be finished before starting another attack.
+///
+/// Per rulebook Assign Damage §1b ("one by one"), enforces:
+/// 1. Any pending unassigned attack with partial unit absorption (`absorbed_damage > 0`).
+/// 2. Any pending unassigned attack on a multi-attack enemy that already had another
+///    attack assigned damage.
+pub(crate) fn locked_unassigned_attack(
+    combat: &CombatState,
+    player_id: &PlayerId,
+    modifiers: &[ActiveModifier],
+) -> Option<(usize, usize, EffectiveEnemyAttack)> {
+    let mut pending: Vec<_> = unassigned_attacks(combat, player_id, modifiers).collect();
+    find_locked_unassigned_attack_pos(combat, &pending).map(|pos| pending.swap_remove(pos))
+}
+
+fn is_damage_order_sensitive(
+    combat: &CombatState,
+    player: &PlayerState,
+    pending: &[(usize, usize, EffectiveEnemyAttack)],
+    modifiers: &[ActiveModifier],
+) -> bool {
+    if player.armor == 0 {
+        return false;
+    }
+    if player.flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE)
+        || find_ignore_next_wound_modifier(modifiers, &player.id).is_some()
+    {
+        return true;
+    }
+
+    let mut has_rush_of_adrenaline = false;
+    for modifier in crate::modifiers::modifiers_for(
+        modifiers,
+        crate::modifiers::ModifierTarget::Player(&player.id),
+    ) {
+        match &modifier.effect {
+            ModifierEffect::HeroDamageReduction { amount, elements } if *amount > 0 => {
+                // `pending` is emitted in ascending `enemy_index` order.
+                let matching_enemies = pending
+                    .iter()
+                    .filter(|(_, _, attack)| elements.contains(&attack.element))
+                    .map(|(enemy_idx, _, _)| *enemy_idx)
+                    .fold((None, 0usize), |(prev, count), enemy_idx| {
+                        if prev == Some(enemy_idx) {
+                            (prev, count)
+                        } else {
+                            (Some(enemy_idx), count + 1)
+                        }
+                    })
+                    .1;
+                if matching_enemies >= 2 {
+                    return true;
+                }
+            }
+            ModifierEffect::RushOfAdrenalineActive { .. } => {
+                has_rush_of_adrenaline = true;
+            }
+            _ => {}
+        }
+    }
+
+    if has_rush_of_adrenaline {
+        if pending.iter().any(|(_, _, attack)| attack.is_paralyze) {
+            return true;
+        }
+        if !player.flags.contains(PlayerFlags::KNOCKED_OUT) {
+            let prior = combat.wounds_to_hand_for_player(&player.id);
+            let potential_hand_wounds = pending.iter().fold(0u32, |acc, (_, _, attack)| {
+                acc.saturating_add(attack.remaining_damage().div_ceil(player.armor))
+            });
+            if is_knockout_triggered(
+                prior.saturating_add(potential_hand_wounds),
+                printed_hand_limit(player),
+            ) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+/// Unassigned attacks currently selectable for damage assignment.
+///
+/// Enforces the single-attack carryover and in-progress multi-attack enemy locks.
+/// Otherwise returns the first unassigned attack of each distinct enemy when
+/// enemy order can affect hero wounds or hand state, or only the first
+/// unassigned attack when order is commutative.
+pub(crate) fn selectable_unassigned_attacks(
+    combat: &CombatState,
+    player: &PlayerState,
+    modifiers: &[ActiveModifier],
+) -> Vec<(usize, usize, EffectiveEnemyAttack)> {
+    let mut pending: Vec<_> = unassigned_attacks(combat, &player.id, modifiers).collect();
+    if pending.is_empty() {
+        return pending;
+    }
+    if let Some(pos) = find_locked_unassigned_attack_pos(combat, &pending) {
+        return vec![pending.swap_remove(pos)];
+    }
+
+    let order_sensitive = is_damage_order_sensitive(combat, player, &pending, modifiers);
+    let mut first_per_enemy = Vec::with_capacity(pending.len());
+    let mut last_enemy_index = None;
+    for entry in pending {
+        if last_enemy_index != Some(entry.0) {
+            last_enemy_index = Some(entry.0);
+            first_per_enemy.push(entry);
+        }
+    }
+    if first_per_enemy.len() < 2 || !order_sensitive {
+        first_per_enemy.truncate(1);
+    }
+    first_per_enemy
+}
+
 /// Check whether an enemy still has `resist` after active resistance-removal modifiers for `player_id`.
 pub fn enemy_has_resistance(
     modifiers: &[ActiveModifier],

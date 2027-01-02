@@ -1345,12 +1345,19 @@ fn to_client_combat(
     });
 
     let pending_damage_enemy_id = if combat.phase == CombatPhase::AssignDamage {
-        crate::combat_resolution::unassigned_attacks(
+        crate::combat_resolution::locked_unassigned_attack(
             combat,
             current_player_id,
             &state.active_modifiers,
         )
-        .next()
+        .or_else(|| {
+            crate::combat_resolution::unassigned_attacks(
+                combat,
+                current_player_id,
+                &state.active_modifiers,
+            )
+            .next()
+        })
         .and_then(|(enemy_index, _, _)| combat.enemies.get(enemy_index))
         .map(|enemy| enemy.instance_id.clone())
     } else {
@@ -1404,8 +1411,11 @@ fn to_client_combat(
         enemies: combat
             .enemies
             .iter()
-            .filter(|e| !e.is_summoner_hidden)
-            .map(|e| hydrate_combat_enemy(combat, state, e, current_player_id))
+            .enumerate()
+            .filter(|(_, e)| !e.is_summoner_hidden)
+            .map(|(engine_index, e)| {
+                hydrate_combat_enemy(combat, state, engine_index, e, current_player_id)
+            })
             .collect(),
         wounds_this_combat: combat.wounds_this_combat,
         fame_gained: combat.fame_gained,
@@ -1490,6 +1500,7 @@ fn to_client_faction_leader(leader: &FactionLeaderState) -> ClientFactionLeaderS
 fn hydrate_combat_enemy(
     combat: &CombatState,
     state: &GameState,
+    engine_index: usize,
     enemy: &CombatEnemy,
     current_player_id: &PlayerId,
 ) -> ClientCombatEnemy {
@@ -1572,6 +1583,7 @@ fn hydrate_combat_enemy(
     ClientCombatEnemy {
         instance_id: enemy.instance_id.clone(),
         enemy_id: enemy.enemy_id.clone(),
+        engine_index: Some(engine_index),
 
         name: def.map(|d| d.name.to_string()).unwrap_or_else(|| "???".into()),
         color: def.map(|d| d.color).unwrap_or(EnemyColor::Brown),

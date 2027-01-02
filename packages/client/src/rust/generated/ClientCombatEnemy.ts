@@ -12,7 +12,12 @@ import type { ResistanceElement } from "./ResistanceElement";
 /**
  * Combat enemy with hydrated definition fields.
  */
-export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, name: string, color: EnemyColor, 
+export type ClientCombatEnemy = { instanceId: CombatInstanceId, enemyId: EnemyId, 
+/**
+ * Zero-based index of this enemy in `CombatState.enemies` (matches `enemy_index` in
+ * `LegalAction::AssignDamageToHero` / `AssignDamageToUnit`).
+ */
+engineIndex?: number, name: string, color: EnemyColor, 
 /**
  * Optional Shades of Tezla faction association.
  */
