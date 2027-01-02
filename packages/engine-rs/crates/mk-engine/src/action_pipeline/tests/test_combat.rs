@@ -9793,8 +9793,8 @@ fn issue_1878_rush_of_adrenaline_with_knockout_threshold_allows_choosing_order()
 
 #[test]
 fn issue_1878_wound_immunity_active_allows_choosing_enemy_order() {
-    let mut state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_PROWLERS]);
-    state.players[0].armor = 3; // Diggers = 1 wound, Prowlers = 2 wounds
+    let mut state = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_CURSED_HAGS]);
+    state.players[0].armor = 3; // Diggers = 1 wound, Cursed Hags = 1 wound + Poison
     state.players[0].units.clear();
     state.players[0].flags.insert(PlayerFlags::WOUND_IMMUNITY_ACTIVE);
     state.combat.as_mut().unwrap().phase = CombatPhase::Block;
@@ -9807,7 +9807,8 @@ fn issue_1878_wound_immunity_active_allows_choosing_enemy_order() {
     assert!(!combat.enemies[0].damage_assigned);
     assert!(!combat.enemies[1].damage_assigned);
 
-    // Choose Prowlers (enemy_index: 1, 2 wounds ignored) before Diggers (enemy_index: 0, 1 wound taken).
+    // Choose Cursed Hags (enemy_index: 1) first to ignore its 1 wound + Poison rider (0 hand, 0 discard)
+    // before Diggers (enemy_index: 0, 1 hand wound, 0 discard).
     let epoch = state.action_epoch;
     apply_checked_action(
         &mut state,
@@ -9834,6 +9835,7 @@ fn issue_1878_wound_immunity_active_allows_choosing_enemy_order() {
     .unwrap();
 
     assert_eq!(state.players[0].wounds_received_this_turn.hand, 1);
+    assert_eq!(state.players[0].wounds_received_this_turn.discard, 0);
     assert!(!state.players[0].flags.contains(PlayerFlags::WOUND_IMMUNITY_ACTIVE));
 }
 
