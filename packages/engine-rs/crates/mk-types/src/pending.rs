@@ -1391,6 +1391,10 @@ pub struct PendingQueue {
     /// Effects waiting for the current custom pending to finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuation: Vec<ContinuationEntry>,
+    /// Whether a `MovementCardBonus` modifier (e.g. Tirelessness) has already
+    /// been applied during the card play parked on a custom pending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub movement_bonus_applied: bool,
     /// Deferred turn-start tactic pending (`Rethink`, `ManaSteal`, `Preparation`)
     /// temporarily stashed while an out-of-turn choice resolves and restored once
     /// `active` clears.
@@ -1407,6 +1411,7 @@ impl PendingQueue {
             active: None,
             deferred: ArrayVec::new(),
             continuation: Vec::new(),
+            movement_bonus_applied: false,
             stashed_turn_start_pending: None,
             mana_overload: None,
         }
@@ -1485,6 +1490,20 @@ mod tests {
     fn pending_queue_deserializes_without_continuation() {
         let q: PendingQueue = serde_json::from_str(r#"{"active":null,"deferred":[]}"#).unwrap();
         assert!(q.continuation.is_empty());
+        assert!(!q.movement_bonus_applied);
+    }
+
+    #[test]
+    fn pending_queue_skips_false_movement_bonus_applied_and_round_trips_true() {
+        let default_json = serde_json::to_value(PendingQueue::new()).unwrap();
+        assert!(default_json.get("movement_bonus_applied").is_none());
+
+        let mut flagged = PendingQueue::new();
+        flagged.movement_bonus_applied = true;
+        let flagged_json = serde_json::to_value(&flagged).unwrap();
+        assert_eq!(flagged_json.get("movement_bonus_applied"), Some(&serde_json::Value::Bool(true)));
+        let restored: PendingQueue = serde_json::from_value(flagged_json).unwrap();
+        assert!(restored.movement_bonus_applied);
     }
 
     #[test]

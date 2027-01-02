@@ -433,9 +433,17 @@ impl EffectQueue {
                         .collect();
                     let pending = &mut state.players[player_idx].pending;
                     if had_mana_overload {
-                        continuation::park_continuation(pending, continuation);
+                        continuation::park_continuation_with_movement_bonus(
+                            pending,
+                            continuation,
+                            self.movement_bonus_applied,
+                        );
                     } else {
-                        continuation::park_outer_continuation(pending, continuation);
+                        continuation::park_outer_continuation(
+                            pending,
+                            continuation,
+                            self.movement_bonus_applied,
+                        );
                     }
                     return DrainResult::PendingSet;
                 }

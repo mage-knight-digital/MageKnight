@@ -253,7 +253,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 state,
                 player_idx,
                 choice.continuation,
-                super::continuation::PendingChoiceAttribution::none(),
+                super::continuation::PendingChoiceAttribution::none()
+                    .with_movement_bonus_applied(choice.movement_bonus_applied),
                 undo,
             );
             return Ok(());
@@ -295,6 +296,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 &mut state.players[player_idx].pending.active
             {
                 next_choice.continuation.extend(choice.continuation);
+                next_choice.movement_bonus_applied |= choice.movement_bonus_applied;
                 return Ok(());
             }
         }
@@ -357,7 +359,7 @@ pub(crate) fn resolve_pending_choice_with_undo(
                                         unit_instance_id: None,
                                         options,
                                         continuation: choice.continuation.into_iter().collect(),
-                                        movement_bonus_applied: false,
+                                        movement_bonus_applied: choice.movement_bonus_applied,
                                         resolution: ChoiceResolution::Standard,
                                     }));
                                 return Ok(());
@@ -525,7 +527,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     state,
                     player_idx,
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+                        .with_movement_bonus_applied(choice.movement_bonus_applied),
                     undo,
                 );
                 return Ok(());
@@ -539,7 +542,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     state,
                     player_idx,
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+                        .with_movement_bonus_applied(choice.movement_bonus_applied),
                     undo,
                 );
                 return Ok(());
@@ -552,7 +556,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     state,
                     player_idx,
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+                        .with_movement_bonus_applied(choice.movement_bonus_applied),
                     undo,
                 );
                 return Ok(());
@@ -572,7 +577,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     state,
                     player_idx,
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+                        .with_movement_bonus_applied(choice.movement_bonus_applied),
                     undo,
                 );
                 return Ok(());
@@ -598,7 +604,8 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     player_idx,
                     QueuedEffect { effect: convert_effect, source_card_id: source_card_id.clone() },
                     choice.continuation,
-                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id),
+                    super::continuation::PendingChoiceAttribution::optional_card(source_card_id)
+                        .with_movement_bonus_applied(choice.movement_bonus_applied),
                     undo,
                 );
                 return Ok(());
