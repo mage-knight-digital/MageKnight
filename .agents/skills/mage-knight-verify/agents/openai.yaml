@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mage Knight Verify"
+  short_description: "Independently check pending Mage Knight findings"
+  default_prompt: "Use $mage-knight-verify to review pending findings independently and open a verification PR against main."

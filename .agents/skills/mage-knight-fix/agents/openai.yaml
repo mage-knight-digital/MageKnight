@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mage Knight Fix"
+  short_description: "Fix independently confirmed Mage Knight issues"
+  default_prompt: "Use $mage-knight-fix to fix a confirmed issue and open or update its PR against main. Leave merging to me."

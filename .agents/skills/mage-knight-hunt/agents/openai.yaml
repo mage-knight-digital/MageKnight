@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mage Knight Hunt"
+  short_description: "Find new gameplay bugs and save reproducible evidence"
+  default_prompt: "Use $mage-knight-hunt to complete the next audit rotation and open an evidence-only PR against main."
