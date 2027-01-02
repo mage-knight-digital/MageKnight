@@ -34,6 +34,7 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_MAGICAL_GLADE,
   SITE_VOLKARES_CAMP,
+  TIME_OF_DAY_DAY,
   UNIT_THUGS,
   UNIT_TYPE_ELITE,
   canRecruitAt,
@@ -56,6 +57,8 @@ import {
 } from "../../rust/healingAllocation";
 import {
   extractSiteActions,
+  formatMultiRecruitLabel,
+  formatSingleRecruitLabel,
   getCurrentSite,
   type CardActionGroup,
   type RecruitActionInfo,
@@ -843,13 +846,17 @@ function hasStandardBasicMana(state: ClientGameState, player: ClientPlayer): boo
   if (crystals.red > 0 || crystals.blue > 0 || crystals.green > 0 || crystals.white > 0) {
     return true;
   }
-  const isDay = state.timeOfDay === "day";
+  const isDay = state.timeOfDay === TIME_OF_DAY_DAY;
   const isBasic = (color: string) =>
     color === MANA_RED || color === MANA_BLUE || color === MANA_GREEN || color === MANA_WHITE;
   if (player.manaTokens.some((t) => isBasic(t.color) || (isDay && t.color === MANA_GOLD))) {
     return true;
   }
-  if (player.stolenManaDie && !player.stolenManaDie.isUsed) {
+  if (
+    player.stolenManaDie &&
+    !player.stolenManaDie.isUsed &&
+    isBasic(player.stolenManaDie.color)
+  ) {
     return true;
   }
   if (
@@ -1038,41 +1045,6 @@ export function buildSiteParleyModel(
         (r) => r.offerIndex === offerIndex && r.unitId === unitId,
       );
       if (matchingRecruits.length > 1) {
-        const normalRecruit = matchingRecruits.find(
-          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
-        );
-        const bondsRecruit = matchingRecruits.find(
-          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
-        );
-        const hasManaOptions = matchingRecruits.some((r) => r.manaColor !== undefined);
-        const firstCost = matchingRecruits[0]?.influenceCost;
-        const uniformSimpleMana =
-          hasManaOptions &&
-          matchingRecruits.every(
-            (r) =>
-              !r.useBondsOfLoyalty &&
-              r.discountReputationPenalty === 0 &&
-              r.influenceCost === firstCost &&
-              r.manaColor !== undefined,
-          );
-        const caption =
-          matchingRecruits.length === 2 && normalRecruit && bondsRecruit
-            ? `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`
-            : uniformSimpleMana
-              ? `Recruit for ${firstCost} Influence + mana`
-              : `Recruit (${matchingRecruits
-                  .map((r) => {
-                    const tags: string[] = [];
-                    if (r.useBondsOfLoyalty) tags.push("Bonds");
-                    if (r.discountReputationPenalty !== 0) {
-                      tags.push(`${r.discountReputationPenalty} Rep`);
-                    }
-                    if (r.manaColor) tags.push(formatEntityName(r.manaColor));
-                    return tags.length > 0
-                      ? `${r.influenceCost} ${tags.join(", ")}`
-                      : `${r.influenceCost} Inf`;
-                  })
-                  .join(" or ")})`;
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -1081,7 +1053,7 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption,
+          caption: formatMultiRecruitLabel(matchingRecruits, "parley"),
           detail: markText,
           recruitSlotOptions: matchingRecruits,
         });
@@ -1090,15 +1062,6 @@ export function buildSiteParleyModel(
 
       const singleRecruit = matchingRecruits[0];
       if (singleRecruit) {
-        const singleTags: string[] = [];
-        if (singleRecruit.useBondsOfLoyalty) singleTags.push("Bonds");
-        if (singleRecruit.discountReputationPenalty !== 0) {
-          singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
-        }
-        const singleManaSuffix = singleRecruit.manaColor
-          ? ` + ${formatEntityName(singleRecruit.manaColor)} mana`
-          : "";
-        const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
         unitCards.push({
           key: `unit-${unitId}-${offerIndex}`,
           id: unitId,
@@ -1107,7 +1070,7 @@ export function buildSiteParleyModel(
           name: unit.name,
           isElite: unit.type === UNIT_TYPE_ELITE,
           canAcquire: true,
-          caption: `Recruit for ${singleRecruit.influenceCost} Influence${singleManaSuffix}${singleSuffix}`,
+          caption: formatSingleRecruitLabel(singleRecruit),
           detail: markText,
           action: singleRecruit.action,
         });

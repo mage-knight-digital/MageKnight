@@ -2,6 +2,7 @@ import {
   SITE_HIDDEN_VALLEY,
   SITE_MAGICAL_GLADE,
   SITE_VOLKARES_CAMP,
+  formatEntityName,
   hexKey,
   type BasicManaColor,
   type HexCoord,
@@ -25,6 +26,62 @@ export interface RecruitActionInfo {
   readonly discountReputationPenalty: number;
   readonly manaColor?: BasicManaColor;
   readonly action: LegalAction;
+}
+
+/** Format the recruit label for a single legal `RecruitUnit` option. */
+export function formatSingleRecruitLabel(opt: RecruitActionInfo): string {
+  const tags: string[] = [];
+  if (opt.useBondsOfLoyalty) tags.push("Bonds");
+  if (opt.discountReputationPenalty !== 0) {
+    tags.push(`${opt.discountReputationPenalty} Rep`);
+  }
+  const manaSuffix = opt.manaColor ? ` + ${formatEntityName(opt.manaColor)} mana` : "";
+  const suffix = tags.length > 0 ? ` (${tags.join(", ")})` : "";
+  return `Recruit for ${opt.influenceCost} Influence${manaSuffix}${suffix}`;
+}
+
+/** Format the recruit label when multiple `RecruitUnit` options share an offer slot. */
+export function formatMultiRecruitLabel(
+  options: readonly RecruitActionInfo[],
+  style: "offer" | "parley",
+): string {
+  const normalRecruit = options.find(
+    (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
+  );
+  const bondsRecruit = options.find(
+    (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
+  );
+  if (options.length === 2 && normalRecruit && bondsRecruit) {
+    return style === "offer"
+      ? `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`
+      : `Recruit (${bondsRecruit.influenceCost} Bonds or ${normalRecruit.influenceCost} Inf)`;
+  }
+  const firstCost = options[0]?.influenceCost;
+  const uniformSimpleMana = options.every(
+    (r) =>
+      !r.useBondsOfLoyalty &&
+      r.discountReputationPenalty === 0 &&
+      r.influenceCost === firstCost &&
+      r.manaColor !== undefined,
+  );
+  if (uniformSimpleMana) {
+    return `Recruit for ${firstCost} Influence + mana`;
+  }
+  const parts = options.map((r) => {
+    const tags: string[] = [];
+    if (r.useBondsOfLoyalty) tags.push("Bonds");
+    if (r.discountReputationPenalty !== 0) {
+      tags.push(`${r.discountReputationPenalty} Rep`);
+    }
+    if (r.manaColor) tags.push(formatEntityName(r.manaColor));
+    if (tags.length === 0) return `${r.influenceCost} Inf`;
+    return style === "offer"
+      ? `${r.influenceCost} (${tags.join(", ")})`
+      : `${r.influenceCost} ${tags.join(", ")}`;
+  });
+  return style === "offer"
+    ? `Recruit: ${parts.join(" / ")}`
+    : `Recruit (${parts.join(" or ")})`;
 }
 
 export interface SiteActionInfo {

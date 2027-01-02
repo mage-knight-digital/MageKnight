@@ -214,89 +214,49 @@ fn advance_to_round_2(state: &mut GameState, undo: &mut UndoStack) {
     assert_eq!(state.round, 2, "must have transitioned into Round 2");
 }
 
+/// Verified pure `from_setup` seed where Magic Familiars starts in the Unit offer
+/// and Norowas can reach a revealed Magical Glade / Monastery on Turn 1 while
+/// spending the turn's only Source die powering Noble Manners + 2 sideways cards.
+const FROM_SETUP_MAGIC_FAMILIARS_SEED: u32 = 98;
+
 /// Pure `from_setup` reachability setup (zero state injection): Norowas reaches a
 /// MagicalGlade or Monastery on Turn 1, spends the turn's only Source die powering
 /// Noble Manners + 2 sideways cards for 6 Influence, leaving 0 tokens, 0 crystals,
 /// and `USED_MANA_FROM_SOURCE` set.
 fn setup_from_setup_magic_familiars_zero_mana() -> (GameState, UndoStack, usize) {
-    for seed in 1..5000u32 {
-        let mut state = create_solo_game(seed, Hero::Norowas);
-        place_initial_tiles(&mut state);
+    let mut state = create_solo_game(FROM_SETUP_MAGIC_FAMILIARS_SEED, Hero::Norowas);
+    place_initial_tiles(&mut state);
 
-        let Some(offer_idx) = state
-            .offers
-            .units
-            .iter()
-            .position(|u| u.as_str() == UNIT_MAGIC_FAMILIARS)
-        else {
-            continue;
-        };
+    let offer_idx = state
+        .offers
+        .units
+        .iter()
+        .position(|u| u.as_str() == UNIT_MAGIC_FAMILIARS)
+        .expect("pinned seed must start with Magic Familiars in the Unit offer");
 
-        let has_white_or_gold = state.source.dice.iter().any(|d| {
-            !d.is_depleted
-                && d.taken_by_player_id.is_none()
-                && matches!(d.color, ManaColor::White | ManaColor::Gold)
-        });
-        if !has_white_or_gold {
-            continue;
-        }
+    let mut undo = UndoStack::new();
+    finish_tactics_solo(&mut state, &mut undo, TACTIC_GREAT_START);
 
-        let has_nearby_site = state.map.hexes.values().any(|h| {
-            h.coord.distance(HexCoord::new(0, 0)) <= 3
-                && h.site.as_ref().is_some_and(|s| {
-                    matches!(s.site_type, SiteType::MagicalGlade | SiteType::Monastery)
-                        && !s.is_burned
-                })
-        });
-        if !has_nearby_site {
-            continue;
-        }
-
-        let mut undo = UndoStack::new();
-        finish_tactics_solo(&mut state, &mut undo, TACTIC_GREAT_START);
-
-        if !state.players[0]
+    assert!(
+        state.players[0]
             .hand
             .iter()
-            .any(|c| c.as_str() == CARD_NOROWAS_NOBLE_MANNERS)
-        {
-            continue;
-        }
+            .any(|c| c.as_str() == CARD_NOROWAS_NOBLE_MANNERS),
+        "pinned seed must draw Noble Manners under Great Start"
+    );
 
-        for move_card in [CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS] {
-            while state.players[0].hand.len() > 3 {
-                let Some(idx) = state.players[0]
-                    .hand
-                    .iter()
-                    .position(|c| c.as_str() == move_card)
-                else {
-                    break;
-                };
-                let act = LegalAction::PlayCardBasic {
-                    hand_index: idx,
-                    card_id: CardId::from(move_card),
-                };
-                if enumerate_legal_actions_with_undo(&state, 0, &undo)
-                    .actions
-                    .contains(&act)
-                {
-                    apply_ok(&mut state, &mut undo, 0, &act);
-                } else {
-                    break;
-                }
-            }
-        }
+    for move_card in [CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS] {
         while state.players[0].hand.len() > 3 {
-            let next_sideways = state.players[0].hand.iter().enumerate().find_map(|(i, c)| {
-                (c.as_str() != CARD_NOROWAS_NOBLE_MANNERS).then_some((i, c.clone()))
-            });
-            let Some((idx, cid)) = next_sideways else {
+            let Some(idx) = state.players[0]
+                .hand
+                .iter()
+                .position(|c| c.as_str() == move_card)
+            else {
                 break;
             };
-            let act = LegalAction::PlayCardSideways {
+            let act = LegalAction::PlayCardBasic {
                 hand_index: idx,
-                card_id: cid,
-                sideways_as: SidewaysAs::Move,
+                card_id: CardId::from(move_card),
             };
             if enumerate_legal_actions_with_undo(&state, 0, &undo)
                 .actions
@@ -307,114 +267,120 @@ fn setup_from_setup_magic_familiars_zero_mana() -> (GameState, UndoStack, usize)
                 break;
             }
         }
+    }
+    while state.players[0].hand.len() > 3 {
+        let next_sideways = state.players[0].hand.iter().enumerate().find_map(|(i, c)| {
+            (c.as_str() != CARD_NOROWAS_NOBLE_MANNERS).then_some((i, c.clone()))
+        });
+        let Some((idx, cid)) = next_sideways else {
+            break;
+        };
+        let act = LegalAction::PlayCardSideways {
+            hand_index: idx,
+            card_id: cid,
+            sideways_as: SidewaysAs::Move,
+        };
+        if enumerate_legal_actions_with_undo(&state, 0, &undo)
+            .actions
+            .contains(&act)
+        {
+            apply_ok(&mut state, &mut undo, 0, &act);
+        } else {
+            break;
+        }
+    }
 
-        let mut queue = VecDeque::new();
-        let mut visited = BTreeSet::new();
-        let start_pos = state.players[0].position.unwrap();
-        visited.insert((start_pos.q, start_pos.r));
-        queue.push_back((state.clone(), undo.clone()));
+    let mut queue = VecDeque::new();
+    let mut visited = BTreeSet::new();
+    let start_pos = state.players[0].position.unwrap();
+    visited.insert((start_pos.q, start_pos.r));
+    queue.push_back((state, undo));
 
-        let mut reached = None;
-        while let Some((cur_s, cur_u)) = queue.pop_front() {
-            let pos = cur_s.players[0].position.unwrap();
-            if cur_s
-                .map
-                .hexes
-                .get(&pos.key())
-                .and_then(|h| h.site.as_ref())
-                .is_some_and(|site| {
-                    matches!(site.site_type, SiteType::MagicalGlade | SiteType::Monastery)
-                        && !site.is_burned
-                })
-            {
-                reached = Some((cur_s, cur_u));
-                break;
-            }
-            for act in enumerate_legal_actions_with_undo(&cur_s, 0, &cur_u).actions {
-                if let LegalAction::Move { target, .. } = act {
-                    if visited.insert((target.q, target.r)) {
-                        let mut ns = cur_s.clone();
-                        let mut nu = cur_u.clone();
-                        apply_ok(&mut ns, &mut nu, 0, &act);
-                        queue.push_back((ns, nu));
-                    }
+    let mut reached = None;
+    while let Some((cur_s, cur_u)) = queue.pop_front() {
+        let pos = cur_s.players[0].position.unwrap();
+        if cur_s
+            .map
+            .hexes
+            .get(&pos.key())
+            .and_then(|h| h.site.as_ref())
+            .is_some_and(|site| {
+                matches!(site.site_type, SiteType::MagicalGlade | SiteType::Monastery)
+                    && !site.is_burned
+            })
+        {
+            reached = Some((cur_s, cur_u));
+            break;
+        }
+        for act in enumerate_legal_actions_with_undo(&cur_s, 0, &cur_u).actions {
+            if let LegalAction::Move { target, .. } = act {
+                if visited.insert((target.q, target.r)) {
+                    let mut ns = cur_s.clone();
+                    let mut nu = cur_u.clone();
+                    apply_ok(&mut ns, &mut nu, 0, &act);
+                    queue.push_back((ns, nu));
                 }
             }
         }
+    }
 
-        let Some((mut state, mut undo)) = reached else {
-            continue;
-        };
+    let (mut state, mut undo) =
+        reached.expect("pinned seed must reach a MagicalGlade or Monastery on Turn 1");
 
-        if !enumerate_legal_actions_with_undo(&state, 0, &undo)
-            .actions
-            .contains(&LegalAction::BeginInteraction)
-        {
-            continue;
+    apply_ok(&mut state, &mut undo, 0, &LegalAction::BeginInteraction);
+
+    let nm_act = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        .actions
+        .into_iter()
+        .find(|a| {
+            matches!(
+                a,
+                LegalAction::PlayCardPowered {
+                    card_id,
+                    mana_color: Some(BasicManaColor::White),
+                    ..
+                } if card_id.as_str() == CARD_NOROWAS_NOBLE_MANNERS
+            )
+        })
+        .expect("pinned seed must power Noble Manners using the Source die");
+    apply_ok(&mut state, &mut undo, 0, &nm_act);
+    if matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
+        apply_ok(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice { choice_index: 0 },
+        );
+    }
+
+    for _ in 0..2 {
+        if state.players[0].influence_points >= 6 {
+            break;
         }
-        apply_ok(&mut state, &mut undo, 0, &LegalAction::BeginInteraction);
-
-        let nm_powered = enumerate_legal_actions_with_undo(&state, 0, &undo)
+        let sw_inf = enumerate_legal_actions_with_undo(&state, 0, &undo)
             .actions
             .into_iter()
             .find(|a| {
                 matches!(
                     a,
-                    LegalAction::PlayCardPowered {
-                        card_id,
-                        mana_color: Some(BasicManaColor::White),
+                    LegalAction::PlayCardSideways {
+                        sideways_as: SidewaysAs::Influence,
                         ..
-                    } if card_id.as_str() == CARD_NOROWAS_NOBLE_MANNERS
+                    }
                 )
-            });
-        let Some(nm_act) = nm_powered else {
-            continue;
-        };
-        apply_ok(&mut state, &mut undo, 0, &nm_act);
-        if matches!(state.players[0].pending.active, Some(ActivePending::Choice(_))) {
-            apply_ok(
-                &mut state,
-                &mut undo,
-                0,
-                &LegalAction::ResolveChoice { choice_index: 0 },
-            );
-        }
-
-        for _ in 0..2 {
-            if state.players[0].influence_points >= 6 {
-                break;
-            }
-            let Some(sw_inf) = enumerate_legal_actions_with_undo(&state, 0, &undo)
-                .actions
-                .into_iter()
-                .find(|a| {
-                    matches!(
-                        a,
-                        LegalAction::PlayCardSideways {
-                            sideways_as: SidewaysAs::Influence,
-                            ..
-                        }
-                    )
-                })
-            else {
-                break;
-            };
-            apply_ok(&mut state, &mut undo, 0, &sw_inf);
-        }
-
-        if state.players[0].influence_points < 6 {
-            continue;
-        }
-
-        assert!(state.players[0].pure_mana.is_empty());
-        assert_eq!(state.players[0].crystals, Crystals::default());
-        assert!(state.players[0]
-            .flags
-            .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
-
-        return (state, undo, offer_idx);
+            })
+            .expect("pinned seed must have 2 sideways Influence cards");
+        apply_ok(&mut state, &mut undo, 0, &sw_inf);
     }
-    panic!("failed to find a from_setup seed for Magic Familiars at Glade/Monastery");
+
+    assert!(state.players[0].influence_points >= 6);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert_eq!(state.players[0].crystals, Crystals::default());
+    assert!(state.players[0]
+        .flags
+        .contains(PlayerFlags::USED_MANA_FROM_SOURCE));
+
+    (state, undo, offer_idx)
 }
 
 // =============================================================================

@@ -175,14 +175,18 @@ export function HigherLevelDraftPanel({
                 );
                 const cost = draft.drawnUnitCosts?.[index];
                 const unitName = formatEntityName(unitId);
-                const requiresCrystal = unitId === UNIT_MAGIC_FAMILIARS;
                 const manaActions = unitActions.filter(
                   (entry) =>
                     entry.draftAction.type === "buy_unit" &&
                     entry.draftAction.mana_color !== undefined,
                 );
+                const requiresCrystal = manaActions.length > 0 || unitId === UNIT_MAGIC_FAMILIARS;
 
                 if (requiresCrystal) {
+                  const disabledLabel =
+                    cost !== undefined && cost > 0
+                      ? `Recruit (${cost} + crystal)`
+                      : "Recruit (+ crystal)";
                   return (
                     <div key={`${unitId}-${index}`} className="higher-level-draft__item">
                       <DraftUnitFace unitId={unitId} />
@@ -214,12 +218,10 @@ export function HigherLevelDraftPanel({
                           <button
                             type="button"
                             className="higher-level-draft__btn"
-                            aria-label={`Recruit (${cost ?? 6} + crystal) — ${unitName}`}
+                            aria-label={`${disabledLabel} — ${unitName}`}
                             disabled
                           >
-                            {cost !== undefined && cost > 0
-                              ? `Recruit (${cost} + crystal)`
-                              : "Recruit (+ crystal)"}
+                            {disabledLabel}
                           </button>
                         )}
                       </div>

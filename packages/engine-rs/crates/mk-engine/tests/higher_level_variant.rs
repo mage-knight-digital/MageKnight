@@ -182,28 +182,30 @@ fn level_2_has_command_cap_1_and_zero_free_aas() {
         action: HigherLevelDraftAction::Finish,
     }));
 
-    // Buy a cheap unit if one is legal and verify command cap blocks buying a second unit.
-    if let Some(buy_unit_action) = actions.iter().find(|a| {
-        matches!(
-            a,
-            LegalAction::ResolveHigherLevelDraft {
-                action: HigherLevelDraftAction::BuyUnit { .. }
-            }
-        )
-    }) {
-        apply(&mut state, &mut undo, 0, buy_unit_action);
-        assert_eq!(state.players[0].units.len(), 1);
-        let actions_after = enumerate_legal_actions(&state, 0).actions;
-        assert!(
-            !actions_after.iter().any(|a| matches!(
+    // Buy a cheap unit and verify command cap blocks buying a second unit.
+    let buy_unit_action = actions
+        .iter()
+        .find(|a| {
+            matches!(
                 a,
                 LegalAction::ResolveHigherLevelDraft {
                     action: HigherLevelDraftAction::BuyUnit { .. }
                 }
-            )),
-            "command cap 1 should prevent recruiting a second unit"
-        );
-    }
+            )
+        })
+        .expect("level 2 seed 42 should offer at least one affordable BuyUnit");
+    apply(&mut state, &mut undo, 0, buy_unit_action);
+    assert_eq!(state.players[0].units.len(), 1);
+    let actions_after = enumerate_legal_actions(&state, 0).actions;
+    assert!(
+        !actions_after.iter().any(|a| matches!(
+            a,
+            LegalAction::ResolveHigherLevelDraft {
+                action: HigherLevelDraftAction::BuyUnit { .. }
+            }
+        )),
+        "command cap 1 should prevent recruiting a second unit"
+    );
 }
 
 #[test]

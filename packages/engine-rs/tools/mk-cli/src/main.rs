@@ -1629,11 +1629,12 @@ fn format_activate_unit(
         let name = def.map(|d| d.name).unwrap_or("?");
         if let Some(def) = def {
             if let Some(slot) = def.abilities.get(ability_index) {
+                let effective = slot.effective_ability(unit.mana_token.as_ref().map(|t| t.color));
                 let cost = slot
                     .mana_cost
                     .map(|c| format!(" [{}]", basic_color_str(c)))
                     .unwrap_or_default();
-                return format!("{}: {}{}", name, unit_ability_str(&slot.ability), cost);
+                return format!("{}: {}{}", name, unit_ability_str(&effective), cost);
             }
         }
         return format!("{}: ability #{}", name, ability_index + 1);
@@ -1986,6 +1987,45 @@ mod choice_label_tests {
         assert_eq!(
             format_action(&bonds, &state, 0),
             "Recruit Peasants (cost: 0 influence) [Bonds of Loyalty]"
+        );
+    }
+
+    #[test]
+    fn format_action_displays_magic_familiars_mana_token_ability_bonus() {
+        use mk_data::units::UNIT_MAGIC_FAMILIARS;
+        use mk_types::enums::{ManaColor, UnitState};
+        use mk_types::ids::{UnitId, UnitInstanceId};
+        use mk_types::state::{ManaToken, ManaTokenSource, PlayerUnit};
+
+        const MF_INST: &str = "cli_mf_0";
+        let mut state = create_solo_game(42, Hero::Norowas);
+        state.players[0].units.push(PlayerUnit {
+            instance_id: UnitInstanceId::from(MF_INST),
+            unit_id: UnitId::from(UNIT_MAGIC_FAMILIARS),
+            level: 2,
+            state: UnitState::Ready,
+            wounded: false,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: Some(ManaToken {
+                color: ManaColor::Red,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            }),
+        });
+        let action = LegalAction::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(MF_INST),
+            ability_index: 0,
+        };
+        assert_eq!(
+            format_action(&action, &state, 0),
+            "Magic Familiars: Attack 5 physical"
+        );
+        state.players[0].units[0].mana_token.as_mut().unwrap().color = ManaColor::Blue;
+        assert_eq!(
+            format_action(&action, &state, 0),
+            "Magic Familiars: Attack 3 physical"
         );
     }
 }
