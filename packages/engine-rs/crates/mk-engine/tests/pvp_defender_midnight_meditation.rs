@@ -860,20 +860,20 @@ fn midnight_meditation_in_defender_attendance_preserves_hand_privacy() {
     let mid_opp_view = to_client_state(&state, &aggressor_id);
     assert!(mid_opp_view.players[1].hand.is_empty());
     let mid_opp_defender_json = serde_json::to_string(&mid_opp_view.players[1]).unwrap();
-    for secret in [CARD_FIREBALL, CARD_WOUND, CARD_MARCH, CARD_RAGE] {
+    for hidden_card_id in [CARD_FIREBALL, CARD_WOUND, CARD_MARCH, CARD_RAGE] {
         assert!(
-            !mid_opp_defender_json.contains(secret),
-            "opponent client view during MidnightMeditation must not leak defender card {secret}: {mid_opp_defender_json}"
+            !mid_opp_defender_json.contains(hidden_card_id),
+            "opponent client view during MidnightMeditation must not leak defender card {hidden_card_id}: {mid_opp_defender_json}"
         );
     }
 
     let confirm_events = apply_ok(&mut state, &mut undo, 1, &LegalAction::SubsetConfirm);
     for events in [&activate_events, &select_events, &confirm_events] {
         let serialized = serde_json::to_string(events).unwrap();
-        for secret in [CARD_FIREBALL, CARD_WOUND, CARD_MARCH, CARD_RAGE] {
+        for hidden_card_id in [CARD_FIREBALL, CARD_WOUND, CARD_MARCH, CARD_RAGE] {
             assert!(
-                !serialized.contains(secret),
-                "public events must not leak private card {secret}: {serialized}"
+                !serialized.contains(hidden_card_id),
+                "public events must not leak private card {hidden_card_id}: {serialized}"
             );
         }
     }
