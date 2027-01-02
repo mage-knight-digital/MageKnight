@@ -1153,8 +1153,6 @@ def _supports_include_eval_stats(vec_env: Any) -> bool:
     step_fn = getattr(vec_env, "step_batch", None)
     if step_fn is None:
         return False
-    if type(vec_env).__name__ == "PyVecEnv":
-        return True
     try:
         sig = inspect.signature(step_fn)
     except (TypeError, ValueError):

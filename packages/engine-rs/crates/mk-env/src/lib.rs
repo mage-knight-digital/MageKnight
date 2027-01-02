@@ -3463,10 +3463,20 @@ mod tests {
             assert_eq!(batch.fames[i], fames[i]);
 
             for j in 0..ec {
+                assert_eq!(
+                    batch.entity_types[i * batch.max_entities + j],
+                    EntityType::Hex.as_i32()
+                );
                 let id_off = (i * batch.max_entities + j) * ENTITY_ID_COUNT_V2;
-                assert_eq!(batch.entity_ids[id_off], (i + j) as i32);
+                assert_eq!(
+                    &batch.entity_ids[id_off..id_off + ENTITY_ID_COUNT_V2],
+                    &[(i + j) as i32, j as i32, 0]
+                );
                 let sc_off = (i * batch.max_entities + j) * ENTITY_SCALAR_DIM_V2;
-                assert_eq!(batch.entity_scalars[sc_off], (i * 10 + j) as f32);
+                assert_eq!(
+                    &batch.entity_scalars[sc_off..sc_off + ENTITY_SCALAR_DIM_V2],
+                    &step.state.entities[j].scalars
+                );
             }
             for j in ec..batch.max_entities {
                 assert_eq!(batch.entity_types[i * batch.max_entities + j], 0);
@@ -3474,10 +3484,22 @@ mod tests {
 
             for j in 0..ac {
                 let aid_off = (i * batch.max_actions + j) * ACTION_ID_COUNT;
-                assert_eq!(batch.action_ids[aid_off], (i + j) as i32);
+                assert_eq!(
+                    &batch.action_ids[aid_off..aid_off + ACTION_ID_COUNT],
+                    &[(i + j) as i32, 1, 2, 3, 4, 5]
+                );
+                let asc_off = (i * batch.max_actions + j) * ACTION_SCALAR_DIM;
+                assert_eq!(
+                    &batch.action_scalars[asc_off..asc_off + ACTION_SCALAR_DIM],
+                    &step.actions.action_scalars[j]
+                );
                 assert_eq!(
                     batch.action_target_entity_idx[i * batch.max_actions + j],
                     (j % ec) as i32
+                );
+                assert_eq!(
+                    batch.action_secondary_entity_idx[i * batch.max_actions + j],
+                    -1
                 );
             }
             for j in ac..batch.max_actions {
