@@ -88,9 +88,9 @@
 - [x] **Observability:** Lightweight phase-timing logging (`--profile-phases` + TensorBoard `perf/*` scalars in `train_rl.py` / `vec_env_runner.py`)
 
 ### Phase 2 — Medium Refactors
-- Bucket-pad `max_entities` & `max_actions` (multiples of 16/32) + `torch.compile` the pure-tensor GPU core (after separating H2D from `forward_batch_raw`)
-- Replace `EntityIndexMap`'s `BTreeMap<String, usize>` with integer/slot maps & parallelize `BatchOutputV2::pack`
-- Skip exporting ~15 eval-only NumPy arrays from `PyVecEnv::step_batch` during RL training
+- [x] Bucket-pad `max_entities` & `max_actions` (multiples of 16) + opt-in `torch.compile(dynamic=True)` over the pure-tensor GPU dense core (`--compile` / `--no-compile` in `train_rl.py`)
+- [x] Replace `EntityIndexMap`'s `BTreeMap<String, usize>` on the hot `encode_step_v2` path with zero-allocation `BorrowedEntityIndexMap` & parallelize `BatchOutputV2::pack` with Rayon
+- [x] Skip exporting ~15 eval-only NumPy arrays from `PyVecEnv::step_batch(..., include_eval_stats=False)` during RL training rollouts
 
 ### Phase 3 — Bigger Refactors
 - 2-pool double-buffered rollout pipelining (overlap CPU Rust `encode_batch`/`step_batch` for pool A with GPU `choose_actions` for pool B — zero policy lag)

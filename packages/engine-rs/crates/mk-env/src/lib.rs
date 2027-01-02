@@ -3358,4 +3358,132 @@ mod tests {
             "expected >= 3 completed episodes per env, got {completed_episodes:?}"
         );
     }
+
+    #[test]
+    fn batch_output_v2_pack_parallel_matches_per_env_slices() {
+        use mk_features::{
+            ActionFeaturesV2, EncodedStepV2, EntityTokenV2, EntityType, StateFeaturesV2,
+            ACTION_ID_COUNT, ACTION_SCALAR_DIM, ENTITY_ID_COUNT_V2, ENTITY_SCALAR_DIM_V2,
+            NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+        };
+
+        // 16 envs (>= PARALLEL_PACK_THRESHOLD=8) with varying entity/action counts and CSR spans.
+        let n = 16usize;
+        let mut steps = Vec::with_capacity(n);
+        let mut fames = Vec::with_capacity(n);
+        for i in 0..n {
+            let ec = (i % 5) + 1;
+            let ac = (i % 4) + 1;
+            let mut entities = Vec::with_capacity(ec);
+            for j in 0..ec {
+                let mut sc = [0.0f32; ENTITY_SCALAR_DIM_V2];
+                sc[0] = (i * 10 + j) as f32;
+                entities.push(EntityTokenV2 {
+                    entity_type: EntityType::Hex,
+                    vocab_ids: [(i + j) as u16, j as u16, 0],
+                    scalars: sc,
+                });
+            }
+            let mut action_ids = Vec::with_capacity(ac);
+            let mut action_scalars = Vec::with_capacity(ac);
+            let mut target_entity_idx = Vec::with_capacity(ac);
+            let mut secondary_entity_idx = Vec::with_capacity(ac);
+            let mut v_off = vec![0u32];
+            let mut v_ids = Vec::new();
+            let mut e_off = vec![0u32];
+            let mut e_ids = Vec::new();
+            for j in 0..ac {
+                action_ids.push([(i + j) as u16, 1, 2, 3, 4, 5]);
+                let mut asc = [0.0f32; ACTION_SCALAR_DIM];
+                asc[0] = (i * 100 + j) as f32;
+                action_scalars.push(asc);
+                target_entity_idx.push((j % ec) as i32);
+                secondary_entity_idx.push(-1);
+                if (i + j) % 3 == 0 {
+                    v_ids.push((i + j + 1) as u16);
+                    e_ids.push((j % ec) as i32);
+                }
+                v_off.push(v_ids.len() as u32);
+                e_off.push(e_ids.len() as u32);
+            }
+            steps.push(EncodedStepV2 {
+                state: StateFeaturesV2 {
+                    scalars: vec![i as f32; STATE_SCALAR_DIM_V2],
+                    ids: [1, 2, 3, 4, i as u16],
+                    entities,
+                    pool_offsets: [0; NUM_POOLS_V2 + 1],
+                },
+                actions: ActionFeaturesV2 {
+                    action_ids,
+                    action_scalars,
+                    action_target_offsets: v_off,
+                    action_target_ids: v_ids,
+                    target_entity_idx,
+                    secondary_entity_idx,
+                    target_entity_offsets: e_off,
+                    target_entity_indices: e_ids,
+                },
+            });
+            fames.push(i as i32 * 3);
+        }
+
+        let batch = BatchOutputV2::pack(&steps, &fames);
+        assert_eq!(batch.num_envs, n);
+        assert_eq!(batch.max_entities, 5);
+        assert_eq!(batch.max_actions, 4);
+
+        let mut expected_v_base = 0i32;
+        let mut expected_e_base = 0i32;
+        for (i, step) in steps.iter().enumerate() {
+            let ec = step.state.entities.len();
+            let ac = step.actions.action_ids.len();
+            assert_eq!(batch.entity_counts[i], ec as i32);
+            assert_eq!(batch.action_counts[i], ac as i32);
+            assert_eq!(batch.fames[i], fames[i]);
+
+            for j in 0..ec {
+                let id_off = (i * batch.max_entities + j) * ENTITY_ID_COUNT_V2;
+                assert_eq!(batch.entity_ids[id_off], (i + j) as i32);
+                let sc_off = (i * batch.max_entities + j) * ENTITY_SCALAR_DIM_V2;
+                assert_eq!(batch.entity_scalars[sc_off], (i * 10 + j) as f32);
+            }
+            for j in ec..batch.max_entities {
+                assert_eq!(batch.entity_types[i * batch.max_entities + j], 0);
+            }
+
+            for j in 0..ac {
+                let aid_off = (i * batch.max_actions + j) * ACTION_ID_COUNT;
+                assert_eq!(batch.action_ids[aid_off], (i + j) as i32);
+                assert_eq!(
+                    batch.action_target_entity_idx[i * batch.max_actions + j],
+                    (j % ec) as i32
+                );
+            }
+            for j in ac..batch.max_actions {
+                assert_eq!(
+                    batch.action_target_entity_idx[i * batch.max_actions + j],
+                    -1
+                );
+            }
+
+            let csr_off = i * (batch.max_actions + 1);
+            assert_eq!(batch.action_target_offsets[csr_off], expected_v_base);
+            let v_len = step.actions.action_target_ids.len() as i32;
+            assert_eq!(
+                batch.action_target_offsets[csr_off + batch.max_actions],
+                expected_v_base + v_len
+            );
+            expected_v_base += v_len;
+
+            assert_eq!(batch.action_target_entity_offsets[csr_off], expected_e_base);
+            let e_len = step.actions.target_entity_indices.len() as i32;
+            assert_eq!(
+                batch.action_target_entity_offsets[csr_off + batch.max_actions],
+                expected_e_base + e_len
+            );
+            expected_e_base += e_len;
+        }
+        assert_eq!(batch.action_target_ids.len() as i32, expected_v_base);
+        assert_eq!(batch.action_target_entity_indices.len() as i32, expected_e_base);
+    }
 }

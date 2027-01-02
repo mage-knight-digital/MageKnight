@@ -34,6 +34,15 @@ from .vocabularies import (
 HERO_VOCAB_SIZE = 8  # 0 = <UNK>, 1..=7 = mk_features::v2::encode_hero(Hero)
 
 
+def _bucket_pad_size(length: int, multiple: int) -> int:
+    """Round ``length`` up to a positive multiple of ``multiple`` for fixed-bucket GPU kernels."""
+    if multiple <= 1:
+        return length
+    if length <= 0:
+        return multiple
+    return ((length + multiple - 1) // multiple) * multiple
+
+
 def _to_tensor(value: Any, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
     """Zero-copy wrap arrays/tensors and move/cast only when needed."""
     tensor = torch.as_tensor(value)
@@ -363,69 +372,18 @@ class PointerActionHead(nn.Module):
         nn.init.normal_(self.fusion_mlp[-1].weight, std=0.01)
         nn.init.zeros_(self.fusion_mlp[-1].bias)
 
-    def forward(
+    def _score_with_primary(
         self,
         action_raw: torch.Tensor,
         tokens: torch.Tensor,
         token_mask: torch.Tensor,
         action_mask: torch.Tensor,
-        target_entity_idx: torch.Tensor,
+        primary_ctx: torch.Tensor,
         secondary_entity_idx: torch.Tensor,
-        target_entity_offsets: torch.Tensor,
-        target_entity_indices: torch.Tensor,
+        batch_idx: torch.Tensor,
     ) -> torch.Tensor:
-        """Score candidate actions by fusing pointer gathers, cross-attention, and ``[CLS]``.
-
-        Args:
-            action_raw: ``(B, max_A, 7 * emb_dim + ACTION_SCALAR_DIM)``
-            tokens: ``(B, 1 + max_E, d_model)`` post-Transformer tokens (``[CLS]`` at slot 0)
-            token_mask: ``(B, 1 + max_E)`` bool (``True`` at slot 0 and valid entities)
-            action_mask: ``(B, max_A)`` bool
-            target_entity_idx: ``(B, max_A)`` long (``0..E_b-1`` or ``-1``)
-            secondary_entity_idx: ``(B, max_A)`` long (``0..E_b-1`` or ``-1``)
-            target_entity_offsets: ``(B * (max_A + 1),)`` long CSR offsets
-            target_entity_indices: ``(TotalMulti,)`` long flat entity indices
-        """
         b, max_a, _ = action_raw.shape
-        if max_a == 0:
-            return torch.empty((b, 0), device=tokens.device, dtype=torch.float32)
-
-        device = tokens.device
         action_repr = self.action_proj(action_raw)  # (B, max_A, d_model)
-
-        # Primary pointer: slot 0 is [CLS], so valid entity index e lives at tokens[b, e + 1].
-        has_primary = (target_entity_idx >= 0) & action_mask
-        safe_primary = torch.where(has_primary, target_entity_idx + 1, 0)
-        batch_idx = torch.arange(b, device=device).unsqueeze(1).expand(-1, max_a)
-        gathered_primary = tokens[batch_idx, safe_primary]
-        no_pri = self.no_primary_emb.to(dtype=tokens.dtype).view(1, 1, -1)
-        primary_ctx = torch.where(has_primary.unsqueeze(-1), gathered_primary, no_pri)
-
-        # Multi-target CSR pointer (SubsetConfirm AttackTargets): overrides primary_ctx when non-empty.
-        num_multi_targets = _checked_csr_output_size(
-            target_entity_offsets,
-            int(target_entity_indices.shape[0]),
-            b,
-            max_a,
-            name="action_target_entity_offsets",
-        )
-        if num_multi_targets > 0:
-            multi_mean, e_counts = _pool_masked_csr(
-                target_entity_offsets,
-                action_mask,
-                lambda slot_idx, gather_idx: tokens[
-                    torch.div(slot_idx, max_a, rounding_mode="floor"),
-                    target_entity_indices[gather_idx] + 1,
-                ],
-                batch_size=b,
-                max_actions=max_a,
-                feature_dim=self.d_model,
-                dtype=tokens.dtype,
-                device=device,
-                output_size=num_multi_targets,
-            )
-            has_multi = (e_counts > 0).view(b, max_a, 1)
-            primary_ctx = torch.where(has_multi, multi_mean.view(b, max_a, self.d_model), primary_ctx)
 
         # Secondary pointer (AssignBanner, AssignDamageToUnit, UseBannerFear).
         has_secondary = (secondary_entity_idx >= 0) & action_mask
@@ -465,6 +423,110 @@ class PointerActionHead(nn.Module):
             dim=-1,
         )
         return self.fusion_mlp(fused).squeeze(-1)
+
+    def forward_dense(
+        self,
+        action_raw: torch.Tensor,
+        tokens: torch.Tensor,
+        token_mask: torch.Tensor,
+        action_mask: torch.Tensor,
+        target_entity_idx: torch.Tensor,
+        secondary_entity_idx: torch.Tensor,
+    ) -> torch.Tensor:
+        """Pure-dense action scoring (no CSR multi-target branches; torch.compile friendly)."""
+        b, max_a, _ = action_raw.shape
+        if max_a == 0:
+            return torch.empty((b, 0), device=tokens.device, dtype=torch.float32)
+
+        device = tokens.device
+        has_primary = (target_entity_idx >= 0) & action_mask
+        safe_primary = torch.where(has_primary, target_entity_idx + 1, 0)
+        batch_idx = torch.arange(b, device=device).unsqueeze(1).expand(-1, max_a)
+        gathered_primary = tokens[batch_idx, safe_primary]
+        no_pri = self.no_primary_emb.to(dtype=tokens.dtype).view(1, 1, -1)
+        primary_ctx = torch.where(has_primary.unsqueeze(-1), gathered_primary, no_pri)
+        return self._score_with_primary(
+            action_raw,
+            tokens,
+            token_mask,
+            action_mask,
+            primary_ctx,
+            secondary_entity_idx,
+            batch_idx,
+        )
+
+    def forward(
+        self,
+        action_raw: torch.Tensor,
+        tokens: torch.Tensor,
+        token_mask: torch.Tensor,
+        action_mask: torch.Tensor,
+        target_entity_idx: torch.Tensor,
+        secondary_entity_idx: torch.Tensor,
+        target_entity_offsets: torch.Tensor,
+        target_entity_indices: torch.Tensor,
+    ) -> torch.Tensor:
+        """Score candidate actions by fusing pointer gathers, cross-attention, and ``[CLS]``.
+
+        Args:
+            action_raw: ``(B, max_A, 7 * emb_dim + ACTION_SCALAR_DIM)``
+            tokens: ``(B, 1 + max_E, d_model)`` post-Transformer tokens (``[CLS]`` at slot 0)
+            token_mask: ``(B, 1 + max_E)`` bool (``True`` at slot 0 and valid entities)
+            action_mask: ``(B, max_A)`` bool
+            target_entity_idx: ``(B, max_A)`` long (``0..E_b-1`` or ``-1``)
+            secondary_entity_idx: ``(B, max_A)`` long (``0..E_b-1`` or ``-1``)
+            target_entity_offsets: ``(B * (max_A + 1),)`` long CSR offsets
+            target_entity_indices: ``(TotalMulti,)`` long flat entity indices
+        """
+        b, max_a, _ = action_raw.shape
+        if max_a == 0:
+            return torch.empty((b, 0), device=tokens.device, dtype=torch.float32)
+
+        device = tokens.device
+
+        # Primary pointer: slot 0 is [CLS], so valid entity index e lives at tokens[b, e + 1].
+        has_primary = (target_entity_idx >= 0) & action_mask
+        safe_primary = torch.where(has_primary, target_entity_idx + 1, 0)
+        batch_idx = torch.arange(b, device=device).unsqueeze(1).expand(-1, max_a)
+        gathered_primary = tokens[batch_idx, safe_primary]
+        no_pri = self.no_primary_emb.to(dtype=tokens.dtype).view(1, 1, -1)
+        primary_ctx = torch.where(has_primary.unsqueeze(-1), gathered_primary, no_pri)
+
+        # Multi-target CSR pointer (SubsetConfirm AttackTargets): overrides primary_ctx when non-empty.
+        num_multi_targets = _checked_csr_output_size(
+            target_entity_offsets,
+            int(target_entity_indices.shape[0]),
+            b,
+            max_a,
+            name="action_target_entity_offsets",
+        )
+        if num_multi_targets > 0:
+            multi_mean, e_counts = _pool_masked_csr(
+                target_entity_offsets,
+                action_mask,
+                lambda slot_idx, gather_idx: tokens[
+                    torch.div(slot_idx, max_a, rounding_mode="floor"),
+                    target_entity_indices[gather_idx] + 1,
+                ],
+                batch_size=b,
+                max_actions=max_a,
+                feature_dim=self.d_model,
+                dtype=tokens.dtype,
+                device=device,
+                output_size=num_multi_targets,
+            )
+            has_multi = (e_counts > 0).view(b, max_a, 1)
+            primary_ctx = torch.where(has_multi, multi_mean.view(b, max_a, self.d_model), primary_ctx)
+
+        return self._score_with_primary(
+            action_raw,
+            tokens,
+            token_mask,
+            action_mask,
+            primary_ctx,
+            secondary_entity_idx,
+            batch_idx,
+        )
 
 
 class EntityTransformerNetwork(nn.Module):
@@ -536,6 +598,30 @@ class EntityTransformerNetwork(nn.Module):
         self.action_head = PointerActionHead(d_model, n_heads, emb_dim)
         self.value_head = DistributionalValueHead(
             d_model, num_bins=num_value_bins, symlog_max=value_symlog_max,
+        )
+        # Optional bucket-padding + torch.compile over the pure-tensor dense core.
+        # Stored as a plain callable (not an nn.Module) so state_dict() keys stay unchanged.
+        self._bucket_multiple: int = 0
+        self._compiled_dense: Callable[..., tuple[torch.Tensor, torch.Tensor]] | None = None
+
+    def enable_bucket_padding(self, multiple: int = 16) -> None:
+        """Enable tail bucket-padding of ``max_entities`` and ``max_actions`` to multiples."""
+        if multiple < 0:
+            raise ValueError(f"bucket multiple must be >= 0, got {multiple}")
+        self._bucket_multiple = int(multiple)
+
+    def enable_compile(
+        self,
+        *,
+        mode: str = "default",
+        bucket_multiple: int = 16,
+    ) -> None:
+        """Compile the pure-tensor dense core with ``torch.compile(dynamic=True)``."""
+        self.enable_bucket_padding(bucket_multiple)
+        self._compiled_dense = torch.compile(
+            self._forward_core_dense,
+            mode=mode,
+            dynamic=True,
         )
 
     def _encode_entity_vocab_ids(
@@ -654,20 +740,19 @@ class EntityTransformerNetwork(nn.Module):
         unified_ids = torch.stack([uid0, uid1, uid2], dim=-1)  # (B, max_E, 3)
         return F.embedding(unified_ids, unified_w).flatten(-2)
 
-    def forward_batch_raw(
+    def _encode_tokens(
         self,
-        batch_dict: dict[str, Any],
-        device: torch.device,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Batched forward pass returning ``(action_logits, value_logits)`` in float32.
-
-        Graph-break-free (zero ``.item()`` calls). Invalid action slots are masked to ``-inf``.
-        """
-        ac_t = _to_long_tensor(batch_dict["action_counts"], device)
-        b = int(ac_t.shape[0])
-
-        state_scalars_t = _to_float_tensor(batch_dict["state_scalars"], device)
-        state_ids_t = _to_long_tensor(batch_dict["state_ids"], device)
+        state_scalars_t: torch.Tensor,
+        state_ids_t: torch.Tensor,
+        entity_types_t: torch.Tensor,
+        entity_ids_t: torch.Tensor,
+        entity_scalars_t: torch.Tensor,
+        entity_counts_t: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Pure-tensor state + entity Transformer backbone returning ``(tokens, token_mask, value_logits)``."""
+        b = state_scalars_t.shape[0]
+        max_e = entity_types_t.shape[1]
+        device = state_scalars_t.device
 
         # [CLS] token at slot 0: state_scalars + [mode, terrain, site_type, hero, active_tactic].
         cls_cat = torch.cat(
@@ -685,13 +770,7 @@ class EntityTransformerNetwork(nn.Module):
             self.state_proj(cls_cat) + self.cls_type_emb.squeeze(0),
         ).unsqueeze(1)  # (B, 1, d_model)
 
-        # Unified pre-unified entity tokens at slots 1..1+max_E.
-        entity_types_t = _to_long_tensor(batch_dict["entity_types"], device)
-        entity_ids_t = _to_long_tensor(batch_dict["entity_ids"], device)
-        entity_scalars_t = _to_float_tensor(batch_dict["entity_scalars"], device)
-        entity_counts_t = _to_long_tensor(batch_dict["entity_counts"], device)
-        max_e = int(batch_dict.get("max_entities", entity_types_t.shape[1]))
-
+        # Unified entity tokens at slots 1..1+max_E.
         entity_mask = torch.arange(max_e, device=device).unsqueeze(0) < entity_counts_t.unsqueeze(1)
         safe_et = torch.where(entity_mask, entity_types_t, 0)
         entity_vocab_embs = self._encode_entity_vocab_ids(
@@ -713,8 +792,84 @@ class EntityTransformerNetwork(nn.Module):
         tokens = tokens * token_mask.unsqueeze(-1).to(tokens.dtype)
 
         value_logits = self.value_head(tokens[:, 0, :])
+        return tokens, token_mask, value_logits
 
-        # Legal action representations + pointer + cross-attention scoring head.
+    def _forward_core_dense(
+        self,
+        state_scalars_t: torch.Tensor,
+        state_ids_t: torch.Tensor,
+        entity_types_t: torch.Tensor,
+        entity_ids_t: torch.Tensor,
+        entity_scalars_t: torch.Tensor,
+        entity_counts_t: torch.Tensor,
+        action_ids_3d: torch.Tensor,
+        action_scalars_3d: torch.Tensor,
+        ac_t: torch.Tensor,
+        target_entity_idx: torch.Tensor,
+        secondary_entity_idx: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Pure-tensor dense forward core (no H2D, no dict lookups, no CSR branches)."""
+        tokens, token_mask, value_logits = self._encode_tokens(
+            state_scalars_t,
+            state_ids_t,
+            entity_types_t,
+            entity_ids_t,
+            entity_scalars_t,
+            entity_counts_t,
+        )
+        b, max_m, _ = action_ids_3d.shape
+        device = state_scalars_t.device
+        action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
+        flat_ids = action_ids_3d.reshape(b * max_m, ACTION_ID_COUNT)
+        flat_scalars = action_scalars_3d.reshape(b * max_m, ACTION_SCALAR_DIM)
+        flat_targets = torch.zeros(
+            b * max_m, self.emb_dim, device=device, dtype=self.enemy_emb.weight.dtype,
+        )
+        action_raw = torch.cat(
+            [
+                self.action_type_emb(flat_ids[:, 0]),
+                self.source_emb(flat_ids[:, 1]),
+                self.card_emb(flat_ids[:, 2]),
+                self.unit_emb(flat_ids[:, 3]),
+                self.enemy_emb(flat_ids[:, 4]),
+                self.skill_emb(flat_ids[:, 5]),
+                flat_targets,
+                flat_scalars,
+            ],
+            dim=-1,
+        ).view(b, max_m, -1)
+
+        logits = self.action_head.forward_dense(
+            action_raw=action_raw,
+            tokens=tokens,
+            token_mask=token_mask,
+            action_mask=action_mask,
+            target_entity_idx=target_entity_idx,
+            secondary_entity_idx=secondary_entity_idx,
+        )
+        logits = logits.float().masked_fill(~action_mask, float("-inf"))
+        return logits, value_logits.float()
+
+    def forward_batch_raw(
+        self,
+        batch_dict: dict[str, Any],
+        device: torch.device,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Batched forward pass returning ``(action_logits, value_logits)`` in float32.
+
+        Graph-break-free (zero ``.item()`` calls). Invalid action slots are masked to ``-inf``.
+        """
+        ac_t = _to_long_tensor(batch_dict["action_counts"], device)
+        b = int(ac_t.shape[0])
+
+        state_scalars_t = _to_float_tensor(batch_dict["state_scalars"], device)
+        state_ids_t = _to_long_tensor(batch_dict["state_ids"], device)
+        entity_types_t = _to_long_tensor(batch_dict["entity_types"], device)
+        entity_ids_t = _to_long_tensor(batch_dict["entity_ids"], device)
+        entity_scalars_t = _to_float_tensor(batch_dict["entity_scalars"], device)
+        entity_counts_t = _to_long_tensor(batch_dict["entity_counts"], device)
+        max_e = int(batch_dict.get("max_entities", entity_types_t.shape[1]))
+
         if "max_actions" in batch_dict:
             max_m = int(batch_dict["max_actions"])
         else:
@@ -722,18 +877,31 @@ class EntityTransformerNetwork(nn.Module):
             max_m = int(action_ids_tmp.shape[0]) // b if b > 0 else 0
 
         if max_m == 0:
+            _, _, value_logits = self._encode_tokens(
+                state_scalars_t,
+                state_ids_t,
+                entity_types_t,
+                entity_ids_t,
+                entity_scalars_t,
+                entity_counts_t,
+            )
             return (
                 torch.empty((b, 0), device=device, dtype=torch.float32),
                 value_logits.float(),
             )
 
-        flat_ids = _to_long_tensor(batch_dict["action_ids"], device).reshape(
-            b * max_m, ACTION_ID_COUNT,
+        action_ids_3d = _to_long_tensor(batch_dict["action_ids"], device).reshape(
+            b, max_m, ACTION_ID_COUNT,
         )
-        flat_scalars = _to_float_tensor(batch_dict["action_scalars"], device).reshape(
-            b * max_m, ACTION_SCALAR_DIM,
+        action_scalars_3d = _to_float_tensor(batch_dict["action_scalars"], device).reshape(
+            b, max_m, ACTION_SCALAR_DIM,
         )
-        action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
+        target_entity_idx = _to_long_tensor(
+            batch_dict["action_target_entity_idx"], device,
+        ).reshape(b, max_m)
+        secondary_entity_idx = _to_long_tensor(
+            batch_dict["action_secondary_entity_idx"], device,
+        ).reshape(b, max_m)
 
         raw_target_offsets = batch_dict["action_target_offsets"]
         target_ids_t = _to_long_tensor(batch_dict["action_target_ids"], device)
@@ -744,6 +912,69 @@ class EntityTransformerNetwork(nn.Module):
             max_m,
             name="action_target_offsets",
         )
+        raw_entity_offsets = batch_dict["action_target_entity_offsets"]
+        target_entity_indices = _to_long_tensor(
+            batch_dict["action_target_entity_indices"], device,
+        )
+        num_multi_targets = _checked_csr_output_size(
+            raw_entity_offsets,
+            int(target_entity_indices.shape[0]),
+            b,
+            max_m,
+            name="action_target_entity_offsets",
+        )
+
+        # Common path (~95%+ of batches): zero multi-target CSR payloads -> pure-tensor core
+        # with optional fixed-multiple tail bucket-padding and torch.compile(dynamic=True).
+        if num_vocab_targets == 0 and num_multi_targets == 0:
+            pad_e = 0
+            pad_m = 0
+            if self._bucket_multiple > 1:
+                bucket_e = _bucket_pad_size(max_e, self._bucket_multiple)
+                bucket_m = _bucket_pad_size(max_m, self._bucket_multiple)
+                pad_e = bucket_e - max_e
+                pad_m = bucket_m - max_m
+                if pad_e > 0:
+                    entity_types_t = F.pad(entity_types_t, (0, pad_e), value=0)
+                    entity_ids_t = F.pad(entity_ids_t, (0, 0, 0, pad_e), value=0)
+                    entity_scalars_t = F.pad(entity_scalars_t, (0, 0, 0, pad_e), value=0.0)
+                if pad_m > 0:
+                    action_ids_3d = F.pad(action_ids_3d, (0, 0, 0, pad_m), value=0)
+                    action_scalars_3d = F.pad(action_scalars_3d, (0, 0, 0, pad_m), value=0.0)
+                    target_entity_idx = F.pad(target_entity_idx, (0, pad_m), value=-1)
+                    secondary_entity_idx = F.pad(secondary_entity_idx, (0, pad_m), value=-1)
+
+            core_fn = self._compiled_dense if self._compiled_dense is not None else self._forward_core_dense
+            logits, value_logits = core_fn(
+                state_scalars_t,
+                state_ids_t,
+                entity_types_t,
+                entity_ids_t,
+                entity_scalars_t,
+                entity_counts_t,
+                action_ids_3d,
+                action_scalars_3d,
+                ac_t,
+                target_entity_idx,
+                secondary_entity_idx,
+            )
+            if pad_m > 0:
+                logits = logits[:, :max_m]
+            return logits, value_logits
+
+        # Multi-target CSR path (SubsetConfirm AttackTargets): uses shared backbone + CSR pooling.
+        tokens, token_mask, value_logits = self._encode_tokens(
+            state_scalars_t,
+            state_ids_t,
+            entity_types_t,
+            entity_ids_t,
+            entity_scalars_t,
+            entity_counts_t,
+        )
+        action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
+        flat_ids = action_ids_3d.reshape(b * max_m, ACTION_ID_COUNT)
+        flat_scalars = action_scalars_3d.reshape(b * max_m, ACTION_SCALAR_DIM)
+
         if num_vocab_targets > 0:
             offsets_t = _to_long_tensor(raw_target_offsets, device)
             flat_targets, _ = _pool_masked_csr(
@@ -776,25 +1007,7 @@ class EntityTransformerNetwork(nn.Module):
             dim=-1,
         ).view(b, max_m, -1)
 
-        target_entity_idx = _to_long_tensor(
-            batch_dict["action_target_entity_idx"], device,
-        ).reshape(b, max_m)
-        secondary_entity_idx = _to_long_tensor(
-            batch_dict["action_secondary_entity_idx"], device,
-        ).reshape(b, max_m)
-        raw_entity_offsets = batch_dict["action_target_entity_offsets"]
-        target_entity_indices = _to_long_tensor(
-            batch_dict["action_target_entity_indices"], device,
-        )
-        _checked_csr_output_size(
-            raw_entity_offsets,
-            int(target_entity_indices.shape[0]),
-            b,
-            max_m,
-            name="action_target_entity_offsets",
-        )
         target_entity_offsets = _to_long_tensor(raw_entity_offsets, device)
-
         logits = self.action_head(
             action_raw=action_raw,
             tokens=tokens,

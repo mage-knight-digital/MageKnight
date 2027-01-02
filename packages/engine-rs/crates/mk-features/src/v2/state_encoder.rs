@@ -2,7 +2,6 @@
 //! and O(1) `EntityIndexMap` for player-centric, hidden-info-safe observations.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use mk_data::cards::CARD_WOUND;
@@ -54,8 +53,8 @@ use super::static_stats::{
     write_offer_card_static_stats, write_skill_static_stats, write_unit_static_stats,
 };
 use super::types::{
-    encode_hero, EntityIndexMap, EntityTokenV2, EntityType, OfferKind, StateFeaturesV2,
-    ENTITY_SCALAR_DIM_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
+    encode_hero, BorrowedEntityIndexMap, EntityIndexMap, EntityTokenV2, EntityType, OfferKind,
+    StateFeaturesV2, ENTITY_SCALAR_DIM_V2, NUM_POOLS_V2, STATE_SCALAR_DIM_V2,
 };
 
 const ALL_ENEMY_ABILITY_TYPES: [EnemyAbilityType; 19] = [
@@ -168,19 +167,20 @@ pub(crate) fn redact_hidden_info_for_viewer(state: &GameState, player_idx: usize
 /// an `EntityIndexMap` mapping domain identifiers to flat `0..E` token indices.
 pub fn encode_state_v2(raw_state: &GameState, player_idx: usize) -> (StateFeaturesV2, EntityIndexMap) {
     let view_cow = redact_hidden_info_for_viewer(raw_state, player_idx);
-    encode_state_v2_from_view(view_cow.as_ref(), player_idx)
+    let (state, index_map) = encode_state_v2_from_view(view_cow.as_ref(), player_idx);
+    (state, index_map.into_owned())
 }
 
-pub(crate) fn encode_state_v2_from_view(
-    state: &GameState,
+pub(crate) fn encode_state_v2_from_view<'a>(
+    state: &'a GameState,
     player_idx: usize,
-) -> (StateFeaturesV2, EntityIndexMap) {
+) -> (StateFeaturesV2, BorrowedEntityIndexMap<'a>) {
 
     let player = &state.players[player_idx];
     let pos_opt = player.position;
 
     let mut entities = Vec::with_capacity(192);
-    let mut index_map = EntityIndexMap::default();
+    let mut index_map = BorrowedEntityIndexMap::default();
     let mut pool_offsets = [0u32; NUM_POOLS_V2 + 1];
 
     // 1. Hex (also computes exact 6-neighbor summary for dist == 1 in a single pass)
@@ -717,13 +717,13 @@ fn append_combat_global_scalars(state: &GameState, player: &PlayerState, out: &m
 // Pool 1: Hex (dist == 1 ONLY evaluate_move_step, safe ambush, gated ruins)
 // =============================================================================
 
-fn emit_hex_entities(
-    state: &GameState,
+fn emit_hex_entities<'a>(
+    state: &'a GameState,
     player_idx: usize,
-    player: &PlayerState,
+    player: &'a PlayerState,
     pos_opt: Option<HexCoord>,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) -> [f32; NEIGHBOR_SUMMARY_DIM] {
     let mut neighbor_scalars = [0.0f32; NEIGHBOR_SUMMARY_DIM];
     let neighbor_coords = pos_opt.map(|pos| HexDirection::ALL.map(|dir| pos.neighbor(dir)));
@@ -952,7 +952,7 @@ fn emit_hex_entities(
         );
 
         let token_idx = entities.len();
-        index_map.hex_by_coord.insert(hex.coord, token_idx);
+        index_map.hex_by_coord.push((hex.coord, token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Hex,
             vocab_ids: [terrain_id, eff_site_type_id, top_revealed_enemy_id],
@@ -976,11 +976,11 @@ fn emit_hex_entities(
 // Pool 2: Frontier
 // =============================================================================
 
-fn emit_frontier_entities(
-    state: &GameState,
+fn emit_frontier_entities<'a>(
+    state: &'a GameState,
     pos_opt: Option<HexCoord>,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     let mut slots = open_frontier_tile_slots(state);
     slots.sort_by_key(|s| (s.coord.q, s.coord.r));
@@ -1010,7 +1010,7 @@ fn emit_frontier_entities(
         s[9] = f32::from(slot.slot_tier == Some(mk_types::enums::PredefinedTileTier::Core));
 
         let token_idx = entities.len();
-        index_map.frontier_by_coord.insert(slot.coord, token_idx);
+        index_map.frontier_by_coord.push((slot.coord, token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Frontier,
             vocab_ids: [0, 0, 0],
@@ -1023,10 +1023,10 @@ fn emit_frontier_entities(
 // Pools 3, 4, 5: HandCard, DeckCard, DiscardCard
 // =============================================================================
 
-fn emit_hand_entities(
-    player: &PlayerState,
+fn emit_hand_entities<'a>(
+    player: &'a PlayerState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     index_map.hand_by_index.reserve(player.hand.len());
     for (hand_idx, card_id) in player.hand.iter().enumerate() {
@@ -1050,26 +1050,35 @@ fn emit_pile_entities<'a>(
     pile: impl IntoIterator<Item = &'a mk_types::ids::CardId>,
     entity_type: EntityType,
     entities: &mut Vec<EntityTokenV2>,
-    by_card_id: &mut BTreeMap<String, usize>,
+    by_card_id: &mut Vec<(&'a str, usize)>,
 ) {
-    let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
-    for card_id in pile {
-        *counts.entry(card_id.as_str()).or_insert(0) += 1;
-    }
-
-    let mut sorted: Vec<(u16, &str, u32)> = counts
+    let mut entries: Vec<(u16, &'a str)> = pile
         .into_iter()
-        .map(|(cid, count)| (CARD_VOCAB.encode(cid), cid, count))
+        .map(|card_id| {
+            let cid = card_id.as_str();
+            (CARD_VOCAB.encode(cid), cid)
+        })
         .collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    if entries.is_empty() {
+        return;
+    }
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
 
-    for (vocab_id, cid, count) in sorted {
+    let mut i = 0;
+    while i < entries.len() {
+        let (vocab_id, cid) = entries[i];
+        let mut count = 1u32;
+        i += 1;
+        while i < entries.len() && entries[i].1 == cid {
+            count += 1;
+            i += 1;
+        }
         let mut s = [0.0f32; ENTITY_SCALAR_DIM_V2];
         write_card_zone_stats(&mut s, cid);
         s[59] = scale(count as f32, 20.0);
 
         let token_idx = entities.len();
-        by_card_id.insert(cid.to_string(), token_idx);
+        by_card_id.push((cid, token_idx));
         entities.push(EntityTokenV2 {
             entity_type,
             vocab_ids: [vocab_id, 0, 0],
@@ -1082,11 +1091,11 @@ fn emit_pile_entities<'a>(
 // Pool 6: PlayAreaOrModifier
 // =============================================================================
 
-fn emit_play_area_and_modifiers(
-    state: &GameState,
-    player: &PlayerState,
+fn emit_play_area_and_modifiers<'a>(
+    state: &'a GameState,
+    player: &'a PlayerState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     // 6a. player.play_area cards
     index_map.play_area_by_index.reserve(player.play_area.len());
@@ -1154,7 +1163,7 @@ fn emit_play_area_and_modifiers(
         };
 
         let token_idx = entities.len();
-        index_map.modifier_by_id.insert(m.id.as_str().to_string(), token_idx);
+        index_map.modifier_by_id.push((m.id.as_str(), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::PlayAreaOrModifier,
             vocab_ids: [source_vocab_id, 0, 0],
@@ -1387,11 +1396,11 @@ fn encode_modifier_effect_scalars(effect: &ModifierEffect, dst: &mut [f32]) {
 // Pool 7: Unit
 // =============================================================================
 
-fn emit_unit_entities(
-    state: &GameState,
-    player: &PlayerState,
+fn emit_unit_entities<'a>(
+    state: &'a GameState,
+    player: &'a PlayerState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     for unit in &player.units {
         let banner = player
@@ -1450,7 +1459,7 @@ fn emit_unit_entities(
         let token_idx = entities.len();
         index_map
             .unit_by_instance_id
-            .insert(unit.instance_id.as_str().to_string(), token_idx);
+            .push((unit.instance_id.as_str(), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Unit,
             vocab_ids: [UNIT_VOCAB.encode(unit.unit_id.as_str()), banner_vocab_id, 0],
@@ -1463,11 +1472,11 @@ fn emit_unit_entities(
 // Pool 8: Skill (own skills + other players' skills in interactive_skill_center)
 // =============================================================================
 
-fn emit_skill_entities(
-    state: &GameState,
-    player: &PlayerState,
+fn emit_skill_entities<'a>(
+    state: &'a GameState,
+    player: &'a PlayerState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     for skill_id in &player.skills {
         let mut s = [0.0f32; ENTITY_SCALAR_DIM_V2];
@@ -1505,13 +1514,13 @@ fn emit_skill_entities(
         }
 
         let token_idx = entities.len();
-        let sid_str = skill_id.as_str().to_string();
-        index_map.own_skill_by_id.insert(sid_str.clone(), token_idx);
-        index_map.skill_by_id.insert(sid_str.clone(), token_idx);
+        let sid_str = skill_id.as_str();
+        index_map.own_skill_by_id.push((sid_str, token_idx));
+        index_map.skill_by_id.push((sid_str, token_idx));
         if center_entry.is_some() {
             index_map
                 .interactive_skill_by_owner_and_id
-                .insert((player.id.as_str().to_string(), sid_str), token_idx);
+                .push(((player.id.as_str(), sid_str), token_idx));
         }
 
         entities.push(EntityTokenV2 {
@@ -1535,11 +1544,11 @@ fn emit_skill_entities(
         s[36] = f32::from(placement.payload.requires_combat_to_return());
 
         let token_idx = entities.len();
-        let sid_str = placement.skill_id.as_str().to_string();
+        let sid_str = placement.skill_id.as_str();
         index_map
             .interactive_skill_by_owner_and_id
-            .insert((placement.owner_id.as_str().to_string(), sid_str.clone()), token_idx);
-        index_map.skill_by_id.entry(sid_str).or_insert(token_idx);
+            .push(((placement.owner_id.as_str(), sid_str), token_idx));
+        index_map.insert_skill_if_absent(sid_str, token_idx);
 
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Skill,
@@ -1577,10 +1586,10 @@ fn write_offer_header(
     }
 }
 
-fn emit_offer_entities(
-    state: &GameState,
+fn emit_offer_entities<'a>(
+    state: &'a GameState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     let offers = &state.offers;
 
@@ -1598,7 +1607,7 @@ fn emit_offer_entities(
         let token_idx = entities.len();
         index_map
             .offer_by_kind_and_index
-            .insert((OfferKind::Unit, idx), token_idx);
+            .push(((OfferKind::Unit, idx), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Offer,
             vocab_ids: [UNIT_VOCAB.encode(unit_id.as_str()), 0, 0],
@@ -1636,7 +1645,7 @@ fn emit_offer_entities(
             let token_idx = entities.len();
             index_map
                 .offer_by_kind_and_index
-                .insert((kind, idx), token_idx);
+                .push(((kind, idx), token_idx));
             entities.push(EntityTokenV2 {
                 entity_type: EntityType::Offer,
                 vocab_ids: [CARD_VOCAB.encode(card_id.as_str()), 0, 0],
@@ -1653,7 +1662,7 @@ fn emit_offer_entities(
         let token_idx = entities.len();
         index_map
             .offer_by_kind_and_index
-            .insert((OfferKind::CommonSkill, idx), token_idx);
+            .push(((OfferKind::CommonSkill, idx), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::Offer,
             vocab_ids: [SKILL_VOCAB.encode(skill_id.as_str()), 0, 0],
@@ -1666,11 +1675,11 @@ fn emit_offer_entities(
 // Pool 10: CombatEnemy (filters !e.is_summoner_hidden, keeps index map exact)
 // =============================================================================
 
-fn emit_combat_enemy_entities(
-    state: &GameState,
-    player: &PlayerState,
+fn emit_combat_enemy_entities<'a>(
+    state: &'a GameState,
+    player: &'a PlayerState,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     let Some(combat) = state.combat.as_deref() else {
         return;
@@ -1902,7 +1911,7 @@ fn emit_combat_enemy_entities(
         index_map.combat_enemy_by_raw_idx.push(Some(token_idx));
         index_map
             .combat_enemy_by_instance_id
-            .insert(enemy.instance_id.as_str().to_string(), token_idx);
+            .push((enemy.instance_id.as_str(), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::CombatEnemy,
             vocab_ids: [ENEMY_VOCAB.encode(enemy.enemy_id.as_str()), 0, 0],
@@ -1915,11 +1924,11 @@ fn emit_combat_enemy_entities(
 // Pool 11: OtherPlayer (cyclic order, public fields ONLY)
 // =============================================================================
 
-fn emit_other_player_entities(
-    state: &GameState,
+fn emit_other_player_entities<'a>(
+    state: &'a GameState,
     player_idx: usize,
     entities: &mut Vec<EntityTokenV2>,
-    index_map: &mut EntityIndexMap,
+    index_map: &mut BorrowedEntityIndexMap<'a>,
 ) {
     let n = state.players.len();
     if n <= 1 {
@@ -2037,7 +2046,7 @@ fn emit_other_player_entities(
         let token_idx = entities.len();
         index_map
             .other_player_by_id
-            .insert(other.id.as_str().to_string(), token_idx);
+            .push((other.id.as_str(), token_idx));
         entities.push(EntityTokenV2 {
             entity_type: EntityType::OtherPlayer,
             vocab_ids: [encode_hero(other.hero), tactic_vocab_id, 0],

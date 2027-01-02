@@ -1185,6 +1185,7 @@ def collect_fixed_horizon_rollout(
     bootstrap_s = 0.0
     reward_loop_s = 0.0
     record_step_s = 0.0
+    use_compact_step = True
 
     for t in range(rollout_steps):
         if t == 0 and tracker.cached_batch is not None:
@@ -1216,7 +1217,14 @@ def collect_fixed_horizon_rollout(
         choose_actions_s += time.perf_counter() - t_act
 
         t_step = time.perf_counter()
-        step_result = vec_env.step_batch(actions)
+        if use_compact_step:
+            try:
+                step_result = vec_env.step_batch(actions, include_eval_stats=False)
+            except TypeError:
+                use_compact_step = False
+                step_result = vec_env.step_batch(actions)
+        else:
+            step_result = vec_env.step_batch(actions)
         step_s += time.perf_counter() - t_step
 
         dones = step_result["dones"]

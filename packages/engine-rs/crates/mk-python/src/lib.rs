@@ -1600,7 +1600,17 @@ impl PyVecEnv {
     ///
     /// Returns outcomes, distinct termination causes, and pre-reset bootstrap
     /// observations for artificial truncations, plus per-step reward signals.
-    fn step_batch(&mut self, py: Python<'_>, actions: Vec<i32>) -> PyResult<Py<PyAny>> {
+    ///
+    /// Pass `include_eval_stats=False` during RL rollouts to skip exporting ~15
+    /// evaluation-only snapshot arrays (and defer `achievement_categories` to
+    /// steps where at least one environment terminates).
+    #[pyo3(signature = (actions, include_eval_stats = true))]
+    fn step_batch(
+        &mut self,
+        py: Python<'_>,
+        actions: Vec<i32>,
+        include_eval_stats: bool,
+    ) -> PyResult<Py<PyAny>> {
         if actions.len() != self.inner.num_envs() {
             return Err(PyValueError::new_err(format!(
                 "actions length {} does not match num_envs {}",
@@ -1612,6 +1622,7 @@ impl PyVecEnv {
         let numpy = &self.numpy;
         let dict = pyo3::types::PyDict::new(py);
         let n = result.fame_deltas.len();
+        let any_done = result.dones.iter().any(|&d| d);
 
         dict.set_item("fame_deltas", vec_i32_to_numpy(py, numpy, &result.fame_deltas, &[n])?)?;
         dict.set_item("dones", vec_bool_to_numpy(py, numpy, &result.dones)?)?;
@@ -1647,34 +1658,51 @@ impl PyVecEnv {
         dict.set_item("rested_turns", vec_i32_to_numpy(py, numpy, &result.rested_turns, &[n])?)?;
         dict.set_item("achievement_deltas", vec_i32_to_numpy(py, numpy, &result.achievement_deltas, &[n])?)?;
         dict.set_item("game_scores", vec_i32_to_numpy(py, numpy, &result.game_scores, &[n])?)?;
-        // Flatten [i32; 6] per env into a contiguous Vec<i32> for (N, 6) numpy array
-        let ach_flat: Vec<i32> = result.achievement_categories.iter().flat_map(|a| a.iter().copied()).collect();
-        dict.set_item("achievement_categories", vec_i32_to_numpy(py, numpy, &ach_flat, &[n, 6])?)?;
+        if include_eval_stats || any_done {
+            // Flatten [i32; 6] per env into a contiguous Vec<i32> for (N, 6) numpy array
+            let ach_flat: Vec<i32> = result
+                .achievement_categories
+                .iter()
+                .flat_map(|a| a.iter().copied())
+                .collect();
+            dict.set_item(
+                "achievement_categories",
+                vec_i32_to_numpy(py, numpy, &ach_flat, &[n, 6])?,
+            )?;
+        } else {
+            dict.set_item("achievement_categories", py.None())?;
+        }
         dict.set_item("applied_actions", vec_i32_to_numpy(py, numpy, &result.applied_actions, &[n])?)?;
-
-        // Evaluation terminal/resource snapshot signals, captured before auto-reset.
-        dict.set_item("player_levels", vec_i32_to_numpy(py, numpy, &result.player_levels, &[n])?)?;
-        dict.set_item("reputations", vec_i32_to_numpy(py, numpy, &result.reputations, &[n])?)?;
-        dict.set_item("rounds", vec_i32_to_numpy(py, numpy, &result.rounds, &[n])?)?;
-        dict.set_item("hand_sizes", vec_i32_to_numpy(py, numpy, &result.hand_sizes, &[n])?)?;
-        dict.set_item("deck_sizes", vec_i32_to_numpy(py, numpy, &result.deck_sizes, &[n])?)?;
-        dict.set_item("discard_sizes", vec_i32_to_numpy(py, numpy, &result.discard_sizes, &[n])?)?;
-        let crystals_flat: Vec<i32> = result.crystal_counts.iter().flat_map(|counts| counts.iter().copied()).collect();
-        dict.set_item("crystal_counts", vec_i32_to_numpy(py, numpy, &crystals_flat, &[n, 4])?)?;
-        dict.set_item("unit_counts", vec_i32_to_numpy(py, numpy, &result.unit_counts, &[n])?)?;
-        dict.set_item("ready_unit_counts", vec_i32_to_numpy(py, numpy, &result.ready_unit_counts, &[n])?)?;
-        dict.set_item("wounded_unit_counts", vec_i32_to_numpy(py, numpy, &result.wounded_unit_counts, &[n])?)?;
-        dict.set_item("skill_counts", vec_i32_to_numpy(py, numpy, &result.skill_counts, &[n])?)?;
 
         // Turn boundary, objective, and live-score signals
         dict.set_item("is_turn_boundary", vec_bool_to_numpy(py, numpy, &result.is_turn_boundary)?)?;
         dict.set_item("cities_conquered", vec_i32_to_numpy(py, numpy, &result.cities_conquered, &[n])?)?;
         dict.set_item("objective_score_deltas", vec_i32_to_numpy(py, numpy, &result.objective_score_deltas, &[n])?)?;
         dict.set_item("game_score_deltas", vec_i32_to_numpy(py, numpy, &result.game_score_deltas, &[n])?)?;
-        dict.set_item("spell_counts", vec_i32_to_numpy(py, numpy, &result.spell_counts, &[n])?)?;
-        dict.set_item("advanced_action_counts", vec_i32_to_numpy(py, numpy, &result.advanced_action_counts, &[n])?)?;
-        dict.set_item("artifact_counts", vec_i32_to_numpy(py, numpy, &result.artifact_counts, &[n])?)?;
-        dict.set_item("total_rounds", vec_i32_to_numpy(py, numpy, &result.total_rounds, &[n])?)?;
+
+        if include_eval_stats {
+            // Evaluation terminal/resource snapshot signals, captured before auto-reset.
+            dict.set_item("player_levels", vec_i32_to_numpy(py, numpy, &result.player_levels, &[n])?)?;
+            dict.set_item("reputations", vec_i32_to_numpy(py, numpy, &result.reputations, &[n])?)?;
+            dict.set_item("rounds", vec_i32_to_numpy(py, numpy, &result.rounds, &[n])?)?;
+            dict.set_item("hand_sizes", vec_i32_to_numpy(py, numpy, &result.hand_sizes, &[n])?)?;
+            dict.set_item("deck_sizes", vec_i32_to_numpy(py, numpy, &result.deck_sizes, &[n])?)?;
+            dict.set_item("discard_sizes", vec_i32_to_numpy(py, numpy, &result.discard_sizes, &[n])?)?;
+            let crystals_flat: Vec<i32> = result
+                .crystal_counts
+                .iter()
+                .flat_map(|counts| counts.iter().copied())
+                .collect();
+            dict.set_item("crystal_counts", vec_i32_to_numpy(py, numpy, &crystals_flat, &[n, 4])?)?;
+            dict.set_item("unit_counts", vec_i32_to_numpy(py, numpy, &result.unit_counts, &[n])?)?;
+            dict.set_item("ready_unit_counts", vec_i32_to_numpy(py, numpy, &result.ready_unit_counts, &[n])?)?;
+            dict.set_item("wounded_unit_counts", vec_i32_to_numpy(py, numpy, &result.wounded_unit_counts, &[n])?)?;
+            dict.set_item("skill_counts", vec_i32_to_numpy(py, numpy, &result.skill_counts, &[n])?)?;
+            dict.set_item("spell_counts", vec_i32_to_numpy(py, numpy, &result.spell_counts, &[n])?)?;
+            dict.set_item("advanced_action_counts", vec_i32_to_numpy(py, numpy, &result.advanced_action_counts, &[n])?)?;
+            dict.set_item("artifact_counts", vec_i32_to_numpy(py, numpy, &result.artifact_counts, &[n])?)?;
+            dict.set_item("total_rounds", vec_i32_to_numpy(py, numpy, &result.total_rounds, &[n])?)?;
+        }
 
         Ok(dict.into_any().unbind())
     }

@@ -4,6 +4,10 @@ use mk_features::{
     EncodedStepV2, ACTION_ID_COUNT, ACTION_SCALAR_DIM, ENTITY_ID_COUNT_V2, ENTITY_SCALAR_DIM_V2,
     NUM_POOLS_V2, STATE_ID_COUNT_V2, STATE_SCALAR_DIM_V2,
 };
+use rayon::prelude::*;
+
+/// Minimum batch size to parallelize `BatchOutputV2::pack` across Rayon workers.
+const PARALLEL_PACK_THRESHOLD: usize = 8;
 
 /// Pre-padded v2 batch output ready for zero-copy numpy export.
 ///
@@ -65,77 +69,21 @@ impl BatchOutputV2 {
         assert_eq!(steps.len(), fames.len(), "steps and fames length mismatch");
         let n = steps.len();
 
-        // ── Pass 1: compute per-batch max sizes (0 is valid) ────────
+        // ── Pass 1: compute per-batch max sizes and flat CSR prefix offsets ──
         let mut max_entities = 0usize;
         let mut max_actions = 0usize;
-        let mut total_vocab_targets = 0usize;
-        let mut total_entity_targets = 0usize;
+        let mut vocab_bases = Vec::with_capacity(n + 1);
+        let mut entity_bases = Vec::with_capacity(n + 1);
+        vocab_bases.push(0i32);
+        entity_bases.push(0i32);
 
         for step in steps {
-            max_entities = max_entities.max(step.state.entities.len());
-            max_actions = max_actions.max(step.actions.action_ids.len());
-            total_vocab_targets += step.actions.action_target_ids.len();
-            total_entity_targets += step.actions.target_entity_indices.len();
-        }
-
-        // ── Pass 2: allocate and fill with tail-only padding ───────
-        let mut state_scalars = vec![0.0f32; n * STATE_SCALAR_DIM_V2];
-        let mut state_ids = vec![0i32; n * STATE_ID_COUNT_V2];
-
-        let mut entity_types = vec![0i32; n * max_entities];
-        let mut entity_ids = vec![0i32; n * max_entities * ENTITY_ID_COUNT_V2];
-        let mut entity_scalars = vec![0.0f32; n * max_entities * ENTITY_SCALAR_DIM_V2];
-        let mut entity_counts = Vec::with_capacity(n);
-        let mut pool_offsets = vec![0i32; n * (NUM_POOLS_V2 + 1)];
-
-        let mut action_ids = vec![0i32; n * max_actions * ACTION_ID_COUNT];
-        let mut action_scalars = vec![0.0f32; n * max_actions * ACTION_SCALAR_DIM];
-        let mut action_target_entity_idx = vec![-1i32; n * max_actions];
-        let mut action_secondary_entity_idx = vec![-1i32; n * max_actions];
-        let mut action_counts = Vec::with_capacity(n);
-
-        let mut action_target_offsets = vec![0i32; n * (max_actions + 1)];
-        let mut action_target_ids = Vec::with_capacity(total_vocab_targets);
-        let mut action_target_entity_offsets = vec![0i32; n * (max_actions + 1)];
-        let mut action_target_entity_indices = Vec::with_capacity(total_entity_targets);
-
-        for (i, step) in steps.iter().enumerate() {
             let s = &step.state;
             assert_eq!(
                 s.scalars.len(),
                 STATE_SCALAR_DIM_V2,
                 "unexpected v2 state scalar dimension"
             );
-
-            let ss_off = i * STATE_SCALAR_DIM_V2;
-            state_scalars[ss_off..ss_off + STATE_SCALAR_DIM_V2].copy_from_slice(&s.scalars);
-
-            let si_off = i * STATE_ID_COUNT_V2;
-            for (k, &id) in s.ids.iter().enumerate() {
-                state_ids[si_off + k] = id as i32;
-            }
-
-            let ec = s.entities.len();
-            entity_counts.push(ec as i32);
-            let et_off = i * max_entities;
-            let eid_off = i * max_entities * ENTITY_ID_COUNT_V2;
-            let esc_off = i * max_entities * ENTITY_SCALAR_DIM_V2;
-            for (j, entity) in s.entities.iter().enumerate() {
-                entity_types[et_off + j] = entity.entity_type.as_i32();
-                let id_row = eid_off + j * ENTITY_ID_COUNT_V2;
-                for k in 0..ENTITY_ID_COUNT_V2 {
-                    entity_ids[id_row + k] = entity.vocab_ids[k] as i32;
-                }
-                let sc_row = esc_off + j * ENTITY_SCALAR_DIM_V2;
-                entity_scalars[sc_row..sc_row + ENTITY_SCALAR_DIM_V2]
-                    .copy_from_slice(&entity.scalars);
-            }
-
-            let po_off = i * (NUM_POOLS_V2 + 1);
-            for (p, &off) in s.pool_offsets.iter().enumerate() {
-                pool_offsets[po_off + p] = off as i32;
-            }
-
             let a = &step.actions;
             let na = a.action_ids.len();
             assert_eq!(a.action_scalars.len(), na, "action_scalars length mismatch");
@@ -160,43 +108,176 @@ impl BatchOutputV2 {
                 "target_entity_offsets length mismatch"
             );
 
-            action_counts.push(na as i32);
+            max_entities = max_entities.max(s.entities.len());
+            max_actions = max_actions.max(na);
+            let next_vocab = vocab_bases.last().copied().unwrap() + a.action_target_ids.len() as i32;
+            let next_ent =
+                entity_bases.last().copied().unwrap() + a.target_entity_indices.len() as i32;
+            vocab_bases.push(next_vocab);
+            entity_bases.push(next_ent);
+        }
+        let total_vocab_targets = *vocab_bases.last().unwrap() as usize;
+        let total_entity_targets = *entity_bases.last().unwrap() as usize;
 
-            let a_id_off = i * max_actions * ACTION_ID_COUNT;
-            let a_sc_off = i * max_actions * ACTION_SCALAR_DIM;
-            let a_ptr_off = i * max_actions;
-            for j in 0..na {
-                let id_row = a_id_off + j * ACTION_ID_COUNT;
-                for k in 0..ACTION_ID_COUNT {
-                    action_ids[id_row + k] = a.action_ids[j][k] as i32;
-                }
-                let sc_row = a_sc_off + j * ACTION_SCALAR_DIM;
-                action_scalars[sc_row..sc_row + ACTION_SCALAR_DIM]
-                    .copy_from_slice(&a.action_scalars[j]);
-                action_target_entity_idx[a_ptr_off + j] = a.target_entity_idx[j];
-                action_secondary_entity_idx[a_ptr_off + j] = a.secondary_entity_idx[j];
+        // ── Pass 2: allocate and fill with tail-only padding ───────
+        let mut state_scalars = vec![0.0f32; n * STATE_SCALAR_DIM_V2];
+        let mut state_ids = vec![0i32; n * STATE_ID_COUNT_V2];
+
+        let mut entity_types = vec![0i32; n * max_entities];
+        let mut entity_ids = vec![0i32; n * max_entities * ENTITY_ID_COUNT_V2];
+        let mut entity_scalars = vec![0.0f32; n * max_entities * ENTITY_SCALAR_DIM_V2];
+        let mut entity_counts = Vec::with_capacity(n);
+        let mut pool_offsets = vec![0i32; n * (NUM_POOLS_V2 + 1)];
+
+        let mut action_ids = vec![0i32; n * max_actions * ACTION_ID_COUNT];
+        let mut action_scalars = vec![0.0f32; n * max_actions * ACTION_SCALAR_DIM];
+        let mut action_target_entity_idx = vec![-1i32; n * max_actions];
+        let mut action_secondary_entity_idx = vec![-1i32; n * max_actions];
+        let mut action_counts = Vec::with_capacity(n);
+
+        let mut action_target_offsets = vec![0i32; n * (max_actions + 1)];
+        let mut action_target_ids = Vec::with_capacity(total_vocab_targets);
+        let mut action_target_entity_offsets = vec![0i32; n * (max_actions + 1)];
+        let mut action_target_entity_indices = Vec::with_capacity(total_entity_targets);
+
+        // Compact O(N) state metadata & sparse flat CSR payloads.
+        for (i, step) in steps.iter().enumerate() {
+            let s = &step.state;
+            let ss_off = i * STATE_SCALAR_DIM_V2;
+            state_scalars[ss_off..ss_off + STATE_SCALAR_DIM_V2].copy_from_slice(&s.scalars);
+
+            let si_off = i * STATE_ID_COUNT_V2;
+            for (k, &id) in s.ids.iter().enumerate() {
+                state_ids[si_off + k] = id as i32;
+            }
+            entity_counts.push(s.entities.len() as i32);
+
+            let po_off = i * (NUM_POOLS_V2 + 1);
+            for (p, &off) in s.pool_offsets.iter().enumerate() {
+                pool_offsets[po_off + p] = off as i32;
             }
 
-            let a_to_off = i * (max_actions + 1);
-            let base_vocab = action_target_ids.len() as i32;
+            let a = &step.actions;
+            action_counts.push(a.action_ids.len() as i32);
             action_target_ids.extend(a.action_target_ids.iter().map(|&id| id as i32));
-            let end_vocab = action_target_ids.len() as i32;
-            for (j, &off) in a.action_target_offsets.iter().enumerate() {
-                action_target_offsets[a_to_off + j] = base_vocab + off as i32;
+            action_target_entity_indices.extend_from_slice(&a.target_entity_indices);
+        }
+
+        // Heavy dense entity arrays (parallelized across envs for N >= PARALLEL_PACK_THRESHOLD).
+        let pack_entities = |step: &EncodedStepV2,
+                             et_row: &mut [i32],
+                             eid_row: &mut [i32],
+                             esc_row: &mut [f32]| {
+            for (j, entity) in step.state.entities.iter().enumerate() {
+                et_row[j] = entity.entity_type.as_i32();
+                let id_base = j * ENTITY_ID_COUNT_V2;
+                for k in 0..ENTITY_ID_COUNT_V2 {
+                    eid_row[id_base + k] = entity.vocab_ids[k] as i32;
+                }
+                let sc_base = j * ENTITY_SCALAR_DIM_V2;
+                esc_row[sc_base..sc_base + ENTITY_SCALAR_DIM_V2].copy_from_slice(&entity.scalars);
             }
-            for j in a.action_target_offsets.len()..=max_actions {
-                action_target_offsets[a_to_off + j] = end_vocab;
+        };
+
+        if max_entities > 0 {
+            if n >= PARALLEL_PACK_THRESHOLD {
+                steps
+                    .par_iter()
+                    .zip(entity_types.par_chunks_exact_mut(max_entities))
+                    .zip(entity_ids.par_chunks_exact_mut(max_entities * ENTITY_ID_COUNT_V2))
+                    .zip(entity_scalars.par_chunks_exact_mut(max_entities * ENTITY_SCALAR_DIM_V2))
+                    .for_each(|(((step, et_row), eid_row), esc_row)| {
+                        pack_entities(step, et_row, eid_row, esc_row);
+                    });
+            } else {
+                for (((step, et_row), eid_row), esc_row) in steps
+                    .iter()
+                    .zip(entity_types.chunks_exact_mut(max_entities))
+                    .zip(entity_ids.chunks_exact_mut(max_entities * ENTITY_ID_COUNT_V2))
+                    .zip(entity_scalars.chunks_exact_mut(max_entities * ENTITY_SCALAR_DIM_V2))
+                {
+                    pack_entities(step, et_row, eid_row, esc_row);
+                }
+            }
+        }
+
+        // Heavy dense action & CSR-offset arrays.
+        let pack_actions = |i: usize,
+                            step: &EncodedStepV2,
+                            aid_row: &mut [i32],
+                            asc_row: &mut [f32],
+                            pri_row: &mut [i32],
+                            sec_row: &mut [i32],
+                            voff_row: &mut [i32],
+                            eoff_row: &mut [i32]| {
+            let a = &step.actions;
+            let na = a.action_ids.len();
+            for j in 0..na {
+                let id_base = j * ACTION_ID_COUNT;
+                for k in 0..ACTION_ID_COUNT {
+                    aid_row[id_base + k] = a.action_ids[j][k] as i32;
+                }
+                let sc_base = j * ACTION_SCALAR_DIM;
+                asc_row[sc_base..sc_base + ACTION_SCALAR_DIM].copy_from_slice(&a.action_scalars[j]);
+                pri_row[j] = a.target_entity_idx[j];
+                sec_row[j] = a.secondary_entity_idx[j];
             }
 
-            let base_entity = action_target_entity_indices.len() as i32;
-            action_target_entity_indices.extend_from_slice(&a.target_entity_indices);
-            let end_entity = action_target_entity_indices.len() as i32;
+            let base_vocab = vocab_bases[i];
+            let end_vocab = vocab_bases[i + 1];
+            for (j, &off) in a.action_target_offsets.iter().enumerate() {
+                voff_row[j] = base_vocab + off as i32;
+            }
+            voff_row[a.action_target_offsets.len()..].fill(end_vocab);
+
+            let base_entity = entity_bases[i];
+            let end_entity = entity_bases[i + 1];
             for (j, &off) in a.target_entity_offsets.iter().enumerate() {
-                action_target_entity_offsets[a_to_off + j] = base_entity + off as i32;
+                eoff_row[j] = base_entity + off as i32;
             }
-            for j in a.target_entity_offsets.len()..=max_actions {
-                action_target_entity_offsets[a_to_off + j] = end_entity;
+            eoff_row[a.target_entity_offsets.len()..].fill(end_entity);
+        };
+
+        if max_actions > 0 {
+            if n >= PARALLEL_PACK_THRESHOLD {
+                steps
+                    .par_iter()
+                    .enumerate()
+                    .zip(action_ids.par_chunks_exact_mut(max_actions * ACTION_ID_COUNT))
+                    .zip(action_scalars.par_chunks_exact_mut(max_actions * ACTION_SCALAR_DIM))
+                    .zip(action_target_entity_idx.par_chunks_exact_mut(max_actions))
+                    .zip(action_secondary_entity_idx.par_chunks_exact_mut(max_actions))
+                    .zip(action_target_offsets.par_chunks_exact_mut(max_actions + 1))
+                    .zip(action_target_entity_offsets.par_chunks_exact_mut(max_actions + 1))
+                    .for_each(
+                        |(((((((i, step), aid_row), asc_row), pri_row), sec_row), voff_row), eoff_row)| {
+                            pack_actions(
+                                i, step, aid_row, asc_row, pri_row, sec_row, voff_row, eoff_row,
+                            );
+                        },
+                    );
+            } else {
+                for (((((((i, step), aid_row), asc_row), pri_row), sec_row), voff_row), eoff_row) in
+                    steps
+                        .iter()
+                        .enumerate()
+                        .zip(action_ids.chunks_exact_mut(max_actions * ACTION_ID_COUNT))
+                        .zip(action_scalars.chunks_exact_mut(max_actions * ACTION_SCALAR_DIM))
+                        .zip(action_target_entity_idx.chunks_exact_mut(max_actions))
+                        .zip(action_secondary_entity_idx.chunks_exact_mut(max_actions))
+                        .zip(action_target_offsets.chunks_exact_mut(max_actions + 1))
+                        .zip(action_target_entity_offsets.chunks_exact_mut(max_actions + 1))
+                {
+                    pack_actions(
+                        i, step, aid_row, asc_row, pri_row, sec_row, voff_row, eoff_row,
+                    );
+                }
             }
+        } else {
+            // max_actions == 0: action_target_offsets & action_target_entity_offsets still have
+            // length N * 1 = N, filled with each env's 0-length base offset.
+            action_target_offsets[..n].copy_from_slice(&vocab_bases[..n]);
+            action_target_entity_offsets[..n].copy_from_slice(&entity_bases[..n]);
         }
 
         Self {

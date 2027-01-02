@@ -2296,6 +2296,88 @@ class PerfQuickWinsParityTest(unittest.TestCase):
                     p.grad = torch.zeros_like(p)
                 loaded_cuda._optimizer.step()
 
+    def test_bucket_padding_matches_unpadded_forward_gradients_and_state_dict(self) -> None:
+        from mk_python import PyVecEnv
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            EntityTransformerNetwork,
+            _bucket_pad_size,
+        )
+
+        self.assertEqual(_bucket_pad_size(0, 16), 16)
+        self.assertEqual(_bucket_pad_size(1, 16), 16)
+        self.assertEqual(_bucket_pad_size(16, 16), 16)
+        self.assertEqual(_bucket_pad_size(17, 16), 32)
+
+        torch.manual_seed(11)
+        net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        keys_before = list(net.state_dict().keys())
+
+        env = PyVecEnv(num_envs=3, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
+        batch = env.encode_batch()
+        device = torch.device("cpu")
+
+        # Unpadded baseline forward + backward.
+        net.zero_grad()
+        logits_ref, val_ref = net.forward_batch_raw(batch, device)
+        loss_ref = logits_ref.masked_fill(logits_ref == float("-inf"), 0.0).sum() + val_ref.sum()
+        loss_ref.backward()
+        grads_ref = {
+            name: p.grad.detach().clone()
+            for name, p in net.named_parameters()
+            if p.grad is not None
+        }
+
+        # Bucket-padded (multiple=16) must preserve exact output shapes, values, gradients,
+        # and checkpoint state_dict keys.
+        net.enable_bucket_padding(16)
+        self.assertEqual(list(net.state_dict().keys()), keys_before)
+        net.zero_grad()
+        logits_pad, val_pad = net.forward_batch_raw(batch, device)
+        self.assertEqual(logits_pad.shape, logits_ref.shape)
+        self.assertEqual(val_pad.shape, val_ref.shape)
+        torch.testing.assert_close(logits_pad, logits_ref, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(val_pad, val_ref, atol=1e-5, rtol=1e-5)
+
+        loss_pad = logits_pad.masked_fill(logits_pad == float("-inf"), 0.0).sum() + val_pad.sum()
+        loss_pad.backward()
+        for name, ref_g in grads_ref.items():
+            actual_g = dict(net.named_parameters())[name].grad
+            self.assertIsNotNone(actual_g, f"missing grad for {name}")
+            assert actual_g is not None
+            torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+        # Also verify zero-entity batch (max_e=0 -> padded to 16) matches unpadded.
+        zero_e_batch = {
+            **batch,
+            "entity_counts": np.zeros(3, dtype=np.int32),
+            "entity_types": np.zeros((3, 0), dtype=np.int32),
+            "entity_ids": np.zeros((3, 0, 3), dtype=np.int32),
+            "entity_scalars": np.zeros((3, 0, batch["entity_scalars"].shape[-1]), dtype=np.float32),
+            "max_entities": 0,
+            "action_target_entity_idx": np.full_like(batch["action_target_entity_idx"], -1),
+            "action_secondary_entity_idx": np.full_like(batch["action_secondary_entity_idx"], -1),
+        }
+        with torch.no_grad():
+            net.enable_bucket_padding(0)
+            l_zero_ref, v_zero_ref = net.forward_batch_raw(zero_e_batch, device)
+            net.enable_bucket_padding(16)
+            l_zero_pad, v_zero_pad = net.forward_batch_raw(zero_e_batch, device)
+        torch.testing.assert_close(l_zero_pad, l_zero_ref, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(v_zero_pad, v_zero_ref, atol=1e-5, rtol=1e-5)
+
+    def test_use_compile_checkpoint_override_roundtrip(self) -> None:
+        policy = ReinforcePolicy(_small_config(use_compile=True))
+        self.assertFalse(policy._use_compile)  # CPU disables CUDA compile cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / "compile_cfg.pt"
+            policy.save_checkpoint(ckpt)
+            loaded_default, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
+            self.assertTrue(loaded_default.config.use_compile)
+            loaded_off, _ = ReinforcePolicy.load_checkpoint(
+                ckpt, device_override="cpu", use_compile_override=False,
+            )
+            self.assertFalse(loaded_off.config.use_compile)
+
 
 if __name__ == "__main__":
     unittest.main()
