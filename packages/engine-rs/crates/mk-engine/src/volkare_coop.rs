@@ -1194,7 +1194,11 @@ pub(crate) fn skip_unaffordable_entry(
         }
     };
     if let Some((mode, next_idx)) = next {
-        begin_participant_window(state, mode, next_idx);
+        if mode == VolkareCoopMode::Assault {
+            crate::cooperative_assault::begin_invitee_pre_move(state, next_idx);
+        } else {
+            begin_participant_window(state, mode, next_idx);
+        }
     } else {
         let _ = finalize_volkare_coop(state, player_idx);
     }
@@ -1234,7 +1238,11 @@ pub(crate) fn on_leg_combat_ended(
     };
 
     if let Some((mode, next_idx)) = next {
-        begin_participant_window(state, mode, next_idx);
+        if mode == VolkareCoopMode::Assault {
+            crate::cooperative_assault::begin_invitee_pre_move(state, next_idx);
+        } else {
+            begin_participant_window(state, mode, next_idx);
+        }
         return None;
     }
 

@@ -1358,3 +1358,292 @@ fn volkare_coop_pre_move_keeps_move_and_sideways_after_pursuit() {
     checked(&mut state, &mut undo, 0, &sideways_move);
     assert_eq!(state.players[0].move_points, 1);
 }
+
+fn configure_volkare_turn_start_fixtures(state: &mut GameState, invitee_idx: usize) {
+    use mk_data::cards::CARD_MANA_CLAIM;
+    use mk_data::tactics::TACTIC_SPARING_POWER;
+    use mk_types::ids::ModifierId;
+    use mk_types::modifier::{
+        ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    };
+
+    let invitee_pos = state.players[invitee_idx].position.unwrap();
+    state.map.hexes.insert(
+        invitee_pos.key(),
+        make_hex(invitee_pos, Terrain::Plains, Some(make_site(SiteType::MagicalGlade, false))),
+    );
+    let invitee_id = state.players[invitee_idx].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("vk_test_mana_claim"),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_CLAIM),
+            player_id: invitee_id.clone(),
+        },
+        duration: ModifierDuration::Round,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::ManaClaimSustained {
+            color: BasicManaColor::Blue,
+            claimed_die_id: SourceDieId::from("vk_test_claimed_die"),
+        },
+        created_at_round: 1,
+        created_by_player_id: invitee_id,
+    });
+    let invitee = &mut state.players[invitee_idx];
+    invitee.pure_mana.clear();
+    invitee.selected_tactic = Some(TacticId::from(TACTIC_SPARING_POWER));
+    invitee
+        .flags
+        .remove(PlayerFlags::TACTIC_FLIPPED | PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+    invitee.deck = vec![CardId::from(CARD_MARCH)];
+    invitee.pending.active = Some(ActivePending::TacticDecision(
+        PendingTacticDecision::ManaSteal,
+    ));
+    invitee.pending.stashed_turn_start_pending = None;
+}
+
+fn setup_volkare_assault_two_player() -> (GameState, UndoStack, HexCoord) {
+    let volkare_coord = HexCoord::new(1, 0);
+    let p0_origin = HexCoord::new(0, 0);
+    let p1_origin = HexCoord::new(2, 0);
+    let (mut state, mut undo) =
+        setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+    state.time_of_day = mk_types::enums::TimeOfDay::Day;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+    state.players[0].position = Some(p0_origin);
+    state.players[1].position = Some(p1_origin);
+    state.map.hexes.insert(
+        p0_origin.key(),
+        make_hex(p0_origin, Terrain::Plains, Some(make_site(SiteType::MagicalGlade, false))),
+    );
+    state.players[0].pure_mana.clear();
+    configure_volkare_turn_start_fixtures(&mut state, 1);
+    state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+        level: 2,
+        tokens: vec![
+            hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+            hex_enemy(ENEMY_GUARDSMEN, 1, EnemyColor::Gray, false),
+        ],
+    });
+    let dist = vec![
+        VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 0,
+        },
+        VolkareCoopDistributionEntry {
+            player_idx: 1,
+            elite_count: 0,
+            common_count: 1,
+        },
+    ];
+    checked(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ProposeVolkareCoop {
+            invited_player_idxs: vec![1],
+            distribution: dist,
+        },
+    );
+    checked(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::RespondToVolkareCoop { accept: true },
+    );
+    (state, undo, volkare_coord)
+}
+
+fn assert_volkare_invitee_turn_start_effects(state: &GameState, initial_turn: u32) {
+    use mk_types::state::ManaTokenSource;
+
+    assert_eq!(state.turn_number, initial_turn + 1);
+    assert!(state.players[0].pure_mana.is_empty());
+    assert!(
+        !state.players[0]
+            .flags
+            .contains(PlayerFlags::TOOK_TURN_IN_ADVANCE)
+    );
+    let invitee = &state.players[1];
+    assert_eq!(
+        invitee
+            .pure_mana
+            .iter()
+            .map(|t| (t.color, t.source))
+            .collect::<Vec<_>>(),
+        vec![
+            (ManaColor::Blue, ManaTokenSource::Die),
+            (ManaColor::Gold, ManaTokenSource::Effect),
+        ]
+    );
+    assert!(matches!(
+        invitee.pending.active,
+        Some(ActivePending::TacticDecision(PendingTacticDecision::SparingPower))
+    ));
+    assert!(invitee
+        .flags
+        .contains(PlayerFlags::BEFORE_TURN_TACTIC_PENDING));
+    assert!(matches!(
+        invitee.pending.stashed_turn_start_pending.as_deref(),
+        Some(ActivePending::TacticDecision(PendingTacticDecision::ManaSteal))
+    ));
+}
+
+#[test]
+fn volkare_coop_assault_invitee_receives_turn_start_effects_after_combat() {
+    let (mut state, mut undo, volkare_coord) = setup_volkare_assault_two_player();
+    let initial_turn = state.turn_number;
+    assert!(state.players[0].pure_mana.is_empty());
+
+    state.players[0].move_points = 2;
+    checked(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::Move {
+            target: volkare_coord,
+            cost: 2,
+        },
+    );
+    finish_combat_leg(&mut state, &mut undo, 0);
+
+    assert_volkare_invitee_turn_start_effects(&state, initial_turn);
+
+    checked(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveTacticDecision {
+            data: mk_types::legal_action::TacticDecisionData::SparingPowerStash,
+        },
+    );
+    state.players[1].move_points = 2;
+    let invitee_legal = enumerate_legal_actions(&state, 1);
+    assert!(invitee_legal.actions.contains(&LegalAction::Move {
+        target: volkare_coord,
+        cost: 2,
+    }));
+}
+
+#[test]
+fn volkare_coop_assault_invitee_receives_turn_start_effects_after_skip_unaffordable_entry() {
+    let (mut state, mut undo, _volkare_coord) = setup_volkare_assault_two_player();
+    let initial_turn = state.turn_number;
+
+    state.players[0].hand.clear();
+    state.players[0].move_points = 0;
+    state.players[0].units.clear();
+    state.players[0].skills.clear();
+
+    checked(&mut state, &mut undo, 0, &LegalAction::EndTurn);
+
+    assert_volkare_invitee_turn_start_effects(&state, initial_turn);
+}
+
+#[test]
+fn volkare_coop_defense_limited_combat_does_not_run_turn_start_effects() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let (mut state, mut undo) =
+        setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+    state.time_of_day = mk_types::enums::TimeOfDay::Day;
+    state.turn_order = vec![
+        mk_types::ids::PlayerId::from(mk_engine::volkare::VOLKARE_ACTOR_ID),
+        state.players[0].id.clone(),
+        state.players[1].id.clone(),
+    ];
+    state.current_player_index = 0;
+    state.players[0].position = Some(volkare_coord);
+    state.players[1].position = Some(volkare_coord);
+    state.players[0].hand = vec![CardId::from(CARD_WOUND)];
+    state.players[1].hand = vec![CardId::from(CARD_WOUND)];
+    configure_volkare_turn_start_fixtures(&mut state, 1);
+    state.players[1].pending.active = None;
+    state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+        level: 2,
+        tokens: vec![
+            hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+            hex_enemy(ENEMY_GUARDSMEN, 1, EnemyColor::Gray, false),
+        ],
+    });
+
+    initiate_volkare_cooperative_defense(
+        &mut state,
+        VolkareCoopDefenseOptions {
+            defender_player_idxs: vec![0, 1],
+            combat_hex_coord: volkare_coord,
+        },
+    )
+    .unwrap();
+    let dist = vec![
+        VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 0,
+        },
+        VolkareCoopDistributionEntry {
+            player_idx: 1,
+            elite_count: 0,
+            common_count: 1,
+        },
+    ];
+    checked(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::ProposeVolkareCoop {
+            invited_player_idxs: vec![1],
+            distribution: dist,
+        },
+    );
+    checked(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::RespondToVolkareCoop { accept: true },
+    );
+
+    let initial_turn = state.turn_number;
+    // Defense ordering starts after Volkare's slot (index 0), so P0 goes first and hands off
+    // to P1 (configured with Glade/ManaClaimSustained/SparingPower) via on_leg_combat_ended.
+    let first_idx = state
+        .pending_volkare_coop
+        .as_ref()
+        .unwrap()
+        .participants[0]
+        .player_idx;
+    let second_idx = state
+        .pending_volkare_coop
+        .as_ref()
+        .unwrap()
+        .participants[1]
+        .player_idx;
+    assert_eq!((first_idx, second_idx), (0, 1));
+    checked(
+        &mut state,
+        &mut undo,
+        first_idx,
+        &LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareLimited,
+        },
+    );
+    finish_combat_leg(&mut state, &mut undo, first_idx);
+
+    assert_eq!(state.turn_number, initial_turn);
+    assert!(state.players[1].pure_mana.is_empty());
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::VolkareAttack(_))
+    ));
+    checked(
+        &mut state,
+        &mut undo,
+        second_idx,
+        &LegalAction::ResolveVolkareAttack {
+            decision: VolkareAttackDecision::FaceVolkareLimited,
+        },
+    );
+    assert_eq!(state.turn_number, initial_turn);
+    assert!(state.players[1].pure_mana.is_empty());
+    assert!(state.players[1].pending.active.is_none());
+}

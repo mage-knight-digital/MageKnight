@@ -1145,11 +1145,19 @@ pub fn skip_unaffordable_entry(
         .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
 
     if let Some(next_idx) = next_player_idx {
-        state.players[next_idx].pending.stash_turn_start_pending();
+        begin_invitee_pre_move(state, next_idx);
     } else {
         finalize_cooperative_assault(state, player_idx);
     }
     Ok(())
+}
+
+/// Start an invited participant's cooperative assault Pre-Move window with turn-start
+/// effects while keeping any deferred turn-start tactic pending stashed behind Sparing Power.
+pub(crate) fn begin_invitee_pre_move(state: &mut GameState, next_idx: usize) {
+    crate::end_turn::start_player_turn(state, next_idx);
+    state.players[next_idx].pending.stash_turn_start_pending();
+    crate::end_turn::maybe_offer_sparing_power(state, next_idx);
 }
 
 /// Advance or finalize the active sequential cooperative assault after the active
@@ -1183,7 +1191,7 @@ pub(crate) fn advance_or_finalize_after_combat(
     };
 
     if let Some(next_idx) = next_player_idx_opt {
-        state.players[next_idx].pending.stash_turn_start_pending();
+        begin_invitee_pre_move(state, next_idx);
     } else {
         finalize_cooperative_assault(state, acting_player_idx);
     }
@@ -8140,5 +8148,247 @@ mod tests {
         )
         .expect("Sideways Move in Pre-Move after Pursuit must execute");
         assert_eq!(state.players[0].move_points, 1);
+    }
+
+    fn install_glade_at(state: &mut GameState, coord: HexCoord) {
+        let hex = HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::StartingA,
+            site: Some(Site {
+                site_type: SiteType::MagicalGlade,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: None,
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        };
+        state.map.hexes.insert(coord.key(), hex);
+    }
+
+    fn install_mana_claim_sustained(
+        state: &mut GameState,
+        player_idx: usize,
+        color: BasicManaColor,
+    ) {
+        let player_id = state.players[player_idx].id.clone();
+        state.active_modifiers.push(mk_types::modifier::ActiveModifier {
+            id: mk_types::ids::ModifierId::from("test_mana_claim_sustained"),
+            source: mk_types::modifier::ModifierSource::Card {
+                card_id: CardId::from(mk_data::cards::CARD_MANA_CLAIM),
+                player_id: player_id.clone(),
+            },
+            duration: mk_types::modifier::ModifierDuration::Round,
+            scope: mk_types::modifier::ModifierScope::SelfScope,
+            effect: mk_types::modifier::ModifierEffect::ManaClaimSustained {
+                color,
+                claimed_die_id: mk_types::ids::SourceDieId::from("test_claimed_die"),
+            },
+            created_at_round: 1,
+            created_by_player_id: player_id,
+        });
+    }
+
+    fn configure_invitee_turn_start_fixtures(state: &mut GameState, invitee_idx: usize) {
+        let invitee_pos = state.players[invitee_idx].position.unwrap();
+        install_glade_at(state, invitee_pos);
+        install_mana_claim_sustained(state, invitee_idx, BasicManaColor::Blue);
+        let invitee = &mut state.players[invitee_idx];
+        invitee.pure_mana.clear();
+        invitee.selected_tactic = Some(TacticId::from(mk_data::tactics::TACTIC_SPARING_POWER));
+        invitee
+            .flags
+            .remove(PlayerFlags::TACTIC_FLIPPED | PlayerFlags::SPARING_POWER_USED_THIS_TURN);
+        invitee.deck = vec![CardId::from(CARD_MARCH)];
+        invitee.pending.active = Some(mk_types::pending::ActivePending::TacticDecision(
+            mk_types::pending::PendingTacticDecision::ManaSteal,
+        ));
+        invitee.pending.stashed_turn_start_pending = None;
+    }
+
+    fn assert_invitee_received_turn_start_effects(
+        state: &GameState,
+        invitee_idx: usize,
+        proposer_idx: usize,
+        initial_turn_number: u32,
+    ) {
+        assert_eq!(state.turn_number, initial_turn_number + 1);
+        assert!(state.players[proposer_idx].pure_mana.is_empty());
+        assert!(
+            !state.players[proposer_idx]
+                .flags
+                .contains(PlayerFlags::TOOK_TURN_IN_ADVANCE)
+        );
+        let invitee = &state.players[invitee_idx];
+        assert_eq!(
+            invitee
+                .pure_mana
+                .iter()
+                .map(|t| (t.color, t.source))
+                .collect::<Vec<_>>(),
+            vec![
+                (ManaColor::Blue, ManaTokenSource::Die),
+                (ManaColor::Gold, ManaTokenSource::Effect),
+            ]
+        );
+        assert!(matches!(
+            invitee.pending.active,
+            Some(mk_types::pending::ActivePending::TacticDecision(
+                mk_types::pending::PendingTacticDecision::SparingPower
+            ))
+        ));
+        assert!(invitee
+            .flags
+            .contains(PlayerFlags::BEFORE_TURN_TACTIC_PENDING));
+        assert!(matches!(
+            invitee.pending.stashed_turn_start_pending.as_deref(),
+            Some(mk_types::pending::ActivePending::TacticDecision(
+                mk_types::pending::PendingTacticDecision::ManaSteal
+            ))
+        ));
+    }
+
+    #[test]
+    fn coop_city_assault_invitee_receives_turn_start_effects_after_combat_normal_and_reversed() {
+        for (proposer_idx, invitee_idx, order) in [(0usize, 1usize, [0, 1]), (1usize, 0usize, [1, 0])]
+        {
+            let city_pos = HexCoord::new(2, 0);
+            let mut state = setup_coop_game(city_pos, 2);
+            place_players_adjacent(&mut state, city_pos);
+            state.time_of_day = TimeOfDay::Day;
+            state.turn_order = order
+                .iter()
+                .map(|&idx| state.players[idx].id.clone())
+                .collect();
+            state.current_player_index = 0;
+
+            let proposer_pos = state.players[proposer_idx].position.unwrap();
+            install_glade_at(&mut state, proposer_pos);
+            state.players[proposer_idx].pure_mana.clear();
+            configure_invitee_turn_start_fixtures(&mut state, invitee_idx);
+
+            let initial_turn = state.turn_number;
+            apply_propose(
+                &mut state,
+                proposer_idx,
+                city_pos,
+                &[invitee_idx],
+                &[(proposer_idx, 1), (invitee_idx, 1)],
+            )
+            .unwrap();
+            apply_respond(&mut state, invitee_idx, true).unwrap();
+            assert_eq!(state.turn_number, initial_turn);
+            assert!(state.players[proposer_idx].pure_mana.is_empty());
+
+            // Proposer enters city and ends combat, handing Pre-Move to the invitee.
+            let mut undo = UndoStack::new();
+            state.players[proposer_idx].move_points = 2;
+            let enter_action = LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            };
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_checked_action(
+                &mut state,
+                &mut undo,
+                proposer_idx,
+                &enter_action,
+                epoch,
+            )
+            .unwrap();
+            while state.combat.is_some() {
+                let epoch = state.action_epoch;
+                crate::action_pipeline::apply_checked_action(
+                    &mut state,
+                    &mut undo,
+                    proposer_idx,
+                    &LegalAction::EndCombatPhase,
+                    epoch,
+                )
+                .unwrap();
+            }
+
+            assert_invitee_received_turn_start_effects(
+                &state,
+                invitee_idx,
+                proposer_idx,
+                initial_turn,
+            );
+
+            // Resolving Sparing Power resumes cooperative Pre-Move while keeping ManaSteal stashed.
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_checked_action(
+                &mut state,
+                &mut undo,
+                invitee_idx,
+                &LegalAction::ResolveTacticDecision {
+                    data: mk_types::legal_action::TacticDecisionData::SparingPowerStash,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[invitee_idx].tactic_state.sparing_power_stored.len(), 1);
+            assert!(state.players[invitee_idx].pending.active.is_none());
+            assert!(matches!(
+                state.players[invitee_idx]
+                    .pending
+                    .stashed_turn_start_pending
+                    .as_deref(),
+                Some(mk_types::pending::ActivePending::TacticDecision(
+                    mk_types::pending::PendingTacticDecision::ManaSteal
+                ))
+            ));
+            state.players[invitee_idx].move_points = 2;
+            let invitee_legal = crate::legal_actions::enumerate_legal_actions(&state, invitee_idx);
+            assert!(invitee_legal.actions.contains(&LegalAction::Move {
+                target: city_pos,
+                cost: 2,
+            }));
+        }
+    }
+
+    #[test]
+    fn coop_city_assault_invitee_receives_turn_start_effects_after_skip_unaffordable_entry() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.time_of_day = TimeOfDay::Day;
+        state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+        state.current_player_index = 0;
+
+        let p0_pos = state.players[0].position.unwrap();
+        install_glade_at(&mut state, p0_pos);
+        state.players[0].pure_mana.clear();
+        configure_invitee_turn_start_fixtures(&mut state, 1);
+
+        let initial_turn = state.turn_number;
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+
+        // Exhaust proposer so EndTurn runs cooperative_assault::skip_unaffordable_entry.
+        state.players[0].hand.clear();
+        state.players[0].move_points = 0;
+        state.players[0].units.clear();
+        state.players[0].skills.clear();
+
+        let mut undo = UndoStack::new();
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::EndTurn,
+            epoch,
+        )
+        .unwrap();
+
+        assert_invitee_received_turn_start_effects(&state, 1, 0, initial_turn);
     }
 }
