@@ -930,34 +930,320 @@ fn non_active_player_can_return_ritual_of_pain() {
 }
 
 #[test]
-fn natures_vengeance_gated_on_combat_even_out_of_turn() {
-    let (mut state, _undo) =
+fn natures_vengeance_gated_on_active_combat_participation() {
+    let (mut state, mut undo) =
         setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    state.source.dice.clear();
+    state.players[0].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 5];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH); 2];
+    state.players[1].deck = vec![CardId::from(CARD_MARCH); 5];
 
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
     crate::skills::skills_interactive::place_skill_in_center(
         &mut state,
         0,
-        &SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        &skill_id,
         InteractiveSkillPayload::NaturesVengeance,
     );
 
     // Outside combat: return should NOT be available (requires combat)
     assert!(state.combat.is_none());
-    let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
-    assert!(!actions.actions.iter().any(|a|
-        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
-    ), "Should NOT see return outside combat for natures_vengeance");
+    let p1_outside = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+    assert!(
+        !p1_outside.actions.contains(&return_action),
+        "Should NOT see return outside combat for natures_vengeance"
+    );
 
-    // Enter combat: now should be available
-    let tokens: Vec<mk_types::ids::EnemyTokenId> = vec![mk_types::ids::EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
-    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default()).unwrap();
+    // During Player 0's combat: non-active Player 1 must NOT see or execute return
+    let tokens = vec![EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1))];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
     assert!(state.combat.is_some());
-    let actions = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
-    assert!(actions.actions.iter().any(|a|
-        matches!(a, LegalAction::ReturnInteractiveSkill { skill_id }
-            if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
-    ), "Should see return in combat for natures_vengeance");
+    let p1_other_combat = enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new());
+    assert!(
+        !p1_other_combat.actions.contains(&return_action),
+        "Non-active player must NOT see ReturnInteractiveSkill for natures_vengeance during another player's combat"
+    );
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            1,
+            &return_action,
+            p1_other_combat.epoch,
+        )
+        .is_err(),
+        "Applying ReturnInteractiveSkill for natures_vengeance out of turn must be rejected"
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    // In Player 1's own combat with an eligible enemy: return IS available
+    state.combat = None;
+    play_march_and_end_turn(&mut state, &mut undo, 0);
+    assert_eq!(state.current_player_index, 1);
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+    assert!(
+        enumerate_legal_actions_with_undo(&state, 1, &UndoStack::new())
+            .actions
+            .contains(&return_action),
+        "Active combatant with eligible enemy should see ReturnInteractiveSkill for natures_vengeance"
+    );
+}
+
+#[test]
+fn natures_vengeance_return_blocks_bystander_in_three_player_normal_combat() {
+    const TEST_PLAYER_2: &str = "player_2";
+
+    let (mut state, _undo) =
+        setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let mut p2 = state.players[1].clone();
+    p2.id = PlayerId::from(TEST_PLAYER_2);
+    p2.hero = Hero::Arythea;
+    p2.skills.clear();
+    state.players.push(p2);
+    state.turn_order.push(PlayerId::from(TEST_PLAYER_2));
+    state.source.dice.clear();
+
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &skill_id,
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    // Seat 1 enters normal 2-enemy combat (enemy_assignments == None).
+    state.current_player_index = 1;
+    let tokens = vec![
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 1, &tokens, false, None, Default::default())
+        .unwrap();
+    assert!(state.combat.as_ref().unwrap().enemy_assignments.is_none());
+
+    let mut undo = UndoStack::new();
+    undo.save(&state);
+    assert!(!undo.is_checkpoint_active());
+
+    // Bystander Seat 2 must NOT see return, and direct execution must fail without checkpointing Seat 1.
+    let p2_legal = enumerate_legal_actions_with_undo(&state, 2, &undo);
+    assert!(
+        !p2_legal.actions.contains(&return_action),
+        "Bystander Seat 2 must not see ReturnInteractiveSkill for natures_vengeance"
+    );
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 2, &return_action, p2_legal.epoch).is_err(),
+        "Bystander Seat 2 direct ReturnInteractiveSkill must return Err"
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(!state.players[2].pending.has_active());
+    assert!(
+        !undo.is_checkpoint_active(),
+        "Rejected bystander ReturnInteractiveSkill must not checkpoint Seat 1's UndoStack"
+    );
+
+    // Active fighter Seat 1 still sees and can execute return, receiving the 2-enemy target choice.
+    let p1_legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(p1_legal.actions.contains(&return_action));
+    apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_legal.epoch).unwrap();
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(!state.players[2].pending.has_active());
+    assert!(matches!(
+        state.players[1].pending.active,
+        Some(ActivePending::Choice(ref c))
+            if matches!(
+                c.resolution,
+                mk_types::pending::ChoiceResolution::NaturesVengeanceTarget {
+                    ref eligible_enemy_ids,
+                    is_return: true,
+                } if eligible_enemy_ids.len() == 2
+            )
+    ));
+}
+
+#[test]
+fn natures_vengeance_return_pvp_gates_phase_turn_and_unwounded_units() {
+    use mk_types::hex::HexCoord;
+    use mk_types::ids::{UnitId, UnitInstanceId};
+    use mk_types::modifier::{EnemyStat, ModifierEffect, ModifierSource};
+
+    const TEST_PLAYER_2: &str = "player_2";
+    const UNIT_INST_P2: &str = "unit_p2";
+
+    let (mut state, mut undo) =
+        setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let mut p2 = state.players[1].clone();
+    p2.id = PlayerId::from(TEST_PLAYER_2);
+    p2.hero = Hero::Arythea;
+    p2.skills.clear();
+    state.players.push(p2);
+    state.turn_order.push(PlayerId::from(TEST_PLAYER_2));
+    state.source.dice.clear();
+
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        0,
+        &skill_id,
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+
+    state.players[2].units.push(mk_types::state::PlayerUnit {
+        instance_id: UnitInstanceId::from(UNIT_INST_P2),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+
+    // Start PvP combat: Seat 1 attacks Seat 2 while Seat 0 owns Nature's Vengeance in center.
+    state.current_player_index = 1;
+    crate::pvp::enter_pvp_combat(
+        &mut state,
+        1,
+        2,
+        HexCoord::new(1, 0),
+        Some(HexCoord::new(0, 0)),
+        false,
+    );
+    assert_eq!(
+        state.pvp_combat.as_ref().unwrap().phase,
+        PvpCombatPhase::DefenderAttendance
+    );
+
+    // 1. DefenderAttendance blocks defender, aggressor, and bystander alike.
+    for player_idx in [0usize, 1, 2] {
+        let legal = enumerate_legal_actions_with_undo(&state, player_idx, &undo);
+        assert!(
+            !legal.actions.contains(&return_action),
+            "Player {player_idx} must not see ReturnInteractiveSkill during PvP DefenderAttendance"
+        );
+        assert!(
+            apply_legal_action(&mut state, &mut undo, player_idx, &return_action, legal.epoch)
+                .is_err(),
+            "Player {player_idx} direct ReturnInteractiveSkill must fail during PvP DefenderAttendance"
+        );
+    }
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    // Move into Melee with Seat 1 active.
+    let p1_id = state.players[1].id.clone();
+    {
+        let pvp = state.pvp_combat.as_deref_mut().unwrap();
+        pvp.phase = PvpCombatPhase::Melee;
+        pvp.sub_phase = PvpSubPhase::Attack;
+        pvp.current_attacker_id = Some(p1_id);
+    }
+
+    // 2. Inactive combatant Seat 2 cannot return during Seat 1's turn.
+    let p2_inactive = enumerate_legal_actions_with_undo(&state, 2, &undo);
+    assert!(!p2_inactive.actions.contains(&return_action));
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 2, &return_action, p2_inactive.epoch).is_err()
+    );
+
+    // 3. Active Seat 1 cannot return when opponent has 0 unwounded units.
+    state.players[2].units[0].wounded = true;
+    let p1_no_targets = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(!p1_no_targets.actions.contains(&return_action));
+    assert!(
+        apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_no_targets.epoch).is_err()
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+
+    // 4. With an unwounded opponent unit, active Seat 1 sees and executes the return.
+    state.players[2].units[0].wounded = false;
+    let p1_ready = enumerate_legal_actions_with_undo(&state, 1, &undo);
+    assert!(p1_ready.actions.contains(&return_action));
+    apply_legal_action(&mut state, &mut undo, 1, &return_action, p1_ready.epoch).unwrap();
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.source,
+            ModifierSource::Skill { skill_id, player_id }
+                if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                    && player_id.as_str() == TEST_PLAYER_1
+        ) && matches!(
+            &m.scope,
+            mk_types::modifier::ModifierScope::OneEnemy { enemy_id } if enemy_id == UNIT_INST_P2
+        ) && matches!(
+            m.effect,
+            ModifierEffect::EnemyStat {
+                stat: EnemyStat::Attack,
+                amount: -1,
+                ..
+            }
+        )
+    }));
+}
+
+#[test]
+fn natures_vengeance_return_requires_eligible_pve_enemy() {
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+
+    for (label, enemy_const, mark_defeated, mark_hidden) in [
+        ("summoner-only", ENEMY_ORC_SUMMONERS, false, false),
+        ("defeated-only", ENEMY_PROWLERS, true, false),
+        ("hidden-only", ENEMY_PROWLERS, false, true),
+    ] {
+        let (mut state, mut undo) =
+            setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+        state.source.dice.clear();
+        crate::skills::skills_interactive::place_skill_in_center(
+            &mut state,
+            0,
+            &skill_id,
+            InteractiveSkillPayload::NaturesVengeance,
+        );
+        switch_to_player_1(&mut state);
+        let tokens = vec![EnemyTokenId::from(format_enemy_token_id(enemy_const, 1))];
+        crate::combat::execute_enter_combat(
+            &mut state,
+            1,
+            &tokens,
+            false,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        let enemy = &mut state.combat.as_mut().unwrap().enemies[0];
+        enemy.is_defeated = mark_defeated;
+        enemy.is_summoner_hidden = mark_hidden;
+
+        let legal = enumerate_legal_actions_with_undo(&state, 1, &undo);
+        assert!(
+            !legal.actions.contains(&return_action),
+            "Active fighter must not see ReturnInteractiveSkill in {label} PvE combat"
+        );
+        assert!(
+            apply_legal_action(&mut state, &mut undo, 1, &return_action, legal.epoch).is_err(),
+            "Direct ReturnInteractiveSkill must fail in {label} PvE combat"
+        );
+        assert_eq!(
+            state.interactive_skill_center.len(),
+            1,
+            "Center placement must remain intact on rejected {label} return"
+        );
+    }
 }
 
 // =========================================================================
@@ -1643,13 +1929,42 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
         "Returner should receive Turn/SelfScope TerrainCost(-1)"
     );
 
-    // 2. Out-of-turn return of Nature's Vengeance preserves owner's Combat/OneEnemy Attack(-1) + Cumbersome
-    //    and emits zero OtherPlayers modifiers.
-    let (mut combat_state, mut combat_undo) = setup_two_player_combat_with_skill(
-        Hero::Braevalar,
-        SKILL_BRAEVALAR_NATURES_VENGEANCE,
-        &[ENEMY_PROWLERS],
-    );
+    // 2. Out-of-turn return of Nature's Vengeance in shared-assignments coop combat preserves
+    //    owner's Combat/OneEnemy Attack(-1) + Cumbersome and emits zero OtherPlayers modifiers.
+    let (mut combat_state, mut combat_undo) =
+        setup_two_player_with_skill(Hero::Braevalar, SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    let p0_id = combat_state.players[0].id.clone();
+    let p1_id = combat_state.players[1].id.clone();
+    let mut assignments = std::collections::BTreeMap::new();
+    assignments.insert(p0_id.as_str().to_string(), vec!["enemy_0".to_string()]);
+    assignments.insert(p1_id.as_str().to_string(), vec!["enemy_1".to_string()]);
+    let entries = vec![
+        crate::combat::CombatEnemyEntry::map_token(
+            mk_types::hex::HexCoord::new(0, 0),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1)),
+            true,
+        ),
+        crate::combat::CombatEnemyEntry::map_token(
+            mk_types::hex::HexCoord::new(0, 0),
+            EnemyTokenId::from(format_enemy_token_id(ENEMY_DIGGERS, 1)),
+            true,
+        ),
+    ];
+    crate::combat::execute_enter_combat_entries(
+        &mut combat_state,
+        0,
+        &entries,
+        false,
+        None,
+        crate::combat::EnterCombatOptions {
+            combat_context: CombatContext::CooperativeAssault,
+            enemy_assignments: Some(assignments),
+            cooperative_participants: vec![p0_id, p1_id],
+            active_cooperative_participant_idx: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     apply_enumerated(&mut combat_state, &mut combat_undo, |a| {
         matches!(a, LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE)
     });
@@ -1679,7 +1994,7 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
                 ModifierSource::Skill { skill_id, player_id }
                     if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
                         && player_id.as_str() == TEST_PLAYER_0
-            ) && matches!(m.scope, ModifierScope::OneEnemy { .. })
+            ) && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == "enemy_0")
                 && matches!(
                     m.effect,
                     ModifierEffect::EnemyStat {
@@ -1698,7 +2013,7 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
                 ModifierSource::Skill { skill_id, player_id }
                     if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
                         && player_id.as_str() == TEST_PLAYER_0
-            ) && matches!(m.scope, ModifierScope::OneEnemy { .. })
+            ) && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == "enemy_0")
                 && matches!(
                     m.effect,
                     ModifierEffect::GrantEnemyAbility {
@@ -1707,6 +2022,25 @@ fn zero_dummy_modifiers_and_out_of_turn_return_preserves_owner_modifiers() {
                 )
         }),
         "Owner's Combat/OneEnemy Cumbersome modifier must survive out-of-turn return"
+    );
+    assert!(
+        combat_state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id, player_id }
+                    if skill_id.as_str() == SKILL_BRAEVALAR_NATURES_VENGEANCE
+                        && player_id.as_str() == TEST_PLAYER_1
+            ) && matches!(&m.scope, ModifierScope::OneEnemy { enemy_id } if enemy_id == "enemy_1")
+                && matches!(
+                    m.effect,
+                    ModifierEffect::EnemyStat {
+                        stat: EnemyStat::Attack,
+                        amount: -1,
+                        ..
+                    }
+                )
+        }),
+        "Returner should receive Combat/OneEnemy Attack(-1) on their own assigned enemy"
     );
 }
 

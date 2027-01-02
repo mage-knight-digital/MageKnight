@@ -6047,6 +6047,127 @@ mod tests {
     }
 
     #[test]
+    fn coop_assault_natures_vengeance_blocks_waiting_participant_both_initiatives() {
+        use crate::action_pipeline::apply_legal_action;
+        use crate::legal_actions::enumerate_legal_actions_with_undo;
+        use crate::undo::UndoStack;
+        use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
+        use mk_types::ids::{EnemyId, SkillId};
+        use mk_types::modifier::{EnemyStat, ModifierEffect, ModifierSource};
+        use mk_types::state::InteractiveSkillPayload;
+
+        let city_pos = HexCoord::new(2, 0);
+        let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+        let return_action = LegalAction::ReturnInteractiveSkill {
+            skill_id: skill_id.clone(),
+        };
+
+        // Both initiatives:
+        // - proposer_is_fighter = true: Braevalar (p0) proposes & fights first; waiting invitee (p1) blocked.
+        // - proposer_is_fighter = false: Tovak (p0) proposes, Braevalar (p1) accepts & fights; waiting proposer (p0) blocked.
+        for proposer_is_fighter in [true, false] {
+            let heroes = if proposer_is_fighter {
+                [Hero::Braevalar, Hero::Tovak]
+            } else {
+                [Hero::Tovak, Hero::Braevalar]
+            };
+            let (fighter_idx, waiter_idx) = if proposer_is_fighter { (0, 1) } else { (1, 0) };
+            let mut state = setup_coop_game_with_heroes(city_pos, 2, &heroes);
+            place_players_adjacent(&mut state, city_pos);
+            let p0_id = state.players[0].id.clone();
+            let p1_id = state.players[1].id.clone();
+            state.turn_order = vec![p0_id, p1_id];
+            state.current_player_index = 0;
+            state.players[fighter_idx].skills = vec![skill_id.clone()];
+
+            apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+            apply_respond(&mut state, 1, true).unwrap();
+            if !proposer_is_fighter {
+                state.cooperative_assault.as_mut().unwrap().active_participant_idx = 1;
+            }
+            enter_coop_city_for_active(&mut state);
+            // Force a non-summoner enemy so Nature's Vengeance has an eligible target.
+            state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(ENEMY_PROWLERS);
+
+            let mut undo = UndoStack::new();
+            let use_legal = enumerate_legal_actions_with_undo(&state, fighter_idx, &undo);
+            apply_legal_action(
+                &mut state,
+                &mut undo,
+                fighter_idx,
+                &LegalAction::UseSkill {
+                    skill_id: skill_id.clone(),
+                },
+                use_legal.epoch,
+            )
+            .unwrap();
+            assert_eq!(state.interactive_skill_center.len(), 1);
+            assert!(!undo.is_checkpoint_active());
+
+            let waiter_legal = enumerate_legal_actions_with_undo(&state, waiter_idx, &undo);
+            assert!(
+                !waiter_legal.actions.contains(&return_action),
+                "Waiting participant {waiter_idx} must not see ReturnInteractiveSkill (proposer_is_fighter={proposer_is_fighter})"
+            );
+            assert!(
+                apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    waiter_idx,
+                    &return_action,
+                    waiter_legal.epoch,
+                )
+                .is_err(),
+                "Waiting participant {waiter_idx} direct return must fail (proposer_is_fighter={proposer_is_fighter})"
+            );
+            assert_eq!(state.interactive_skill_center.len(), 1);
+            assert!(!undo.is_checkpoint_active());
+        }
+
+        // Control: active cooperative participant (invitee p1) facing an eligible enemy CAN return
+        // Nature's Vengeance placed by p0.
+        let mut active_state = setup_coop_game_with_heroes(city_pos, 2, &[Hero::Braevalar, Hero::Tovak]);
+        place_players_adjacent(&mut active_state, city_pos);
+        let p0_id = active_state.players[0].id.clone();
+        let p1_id = active_state.players[1].id.clone();
+        active_state.turn_order = vec![p0_id, p1_id.clone()];
+        active_state.current_player_index = 0;
+        active_state.players[0].skills = vec![skill_id.clone()];
+        crate::skills::skills_interactive::place_skill_in_center(
+            &mut active_state,
+            0,
+            &skill_id,
+            InteractiveSkillPayload::NaturesVengeance,
+        );
+        apply_propose(&mut active_state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut active_state, 1, true).unwrap();
+        active_state.cooperative_assault.as_mut().unwrap().active_participant_idx = 1;
+        enter_coop_city_for_active(&mut active_state);
+        active_state.combat.as_mut().unwrap().enemies[0].enemy_id = EnemyId::from(ENEMY_PROWLERS);
+
+        let mut active_undo = UndoStack::new();
+        let p1_legal = enumerate_legal_actions_with_undo(&active_state, 1, &active_undo);
+        assert!(p1_legal.actions.contains(&return_action));
+        apply_legal_action(&mut active_state, &mut active_undo, 1, &return_action, p1_legal.epoch)
+            .unwrap();
+        assert!(active_state.interactive_skill_center.is_empty());
+        assert!(active_state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.source,
+                ModifierSource::Skill { skill_id: sid, player_id }
+                    if *sid == skill_id && *player_id == p1_id
+            ) && matches!(
+                m.effect,
+                ModifierEffect::EnemyStat {
+                    stat: EnemyStat::Attack,
+                    amount: -1,
+                    ..
+                }
+            )
+        }));
+    }
+
+    #[test]
     fn step8_preserves_stashed_turn_start_tactic_across_step8_choice() {
         use crate::action_pipeline::{apply_legal_action, build_turn_start_tactic_pending};
         use crate::legal_actions::enumerate_legal_actions;

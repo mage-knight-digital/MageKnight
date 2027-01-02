@@ -1237,7 +1237,7 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             );
         }
 
-        // Also test Nature's Vengeance center return: returning it with only Volkare fizzles cleanly with 0 modifiers.
+        // Nature's Vengeance center return must be gated out and rejected when only Volkare remains.
         let pid = s.players[0].id.clone();
         s.turn_number = 2;
         s.interactive_skill_center.push(InteractiveSkillPlacement {
@@ -1246,18 +1246,44 @@ fn volkare_cannot_be_targeted_and_is_immune_to_all_special_effects() {
             placement_turn: 1,
             payload: InteractiveSkillPayload::NaturesVengeance,
         });
+        let return_nv = LegalAction::ReturnInteractiveSkill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
+        };
+        let legal_nv = enumerate_legal_actions(&s, 0);
+        assert!(
+            !legal_nv.actions.contains(&return_nv),
+            "ReturnInteractiveSkill for Nature's Vengeance must not be enumerated when only Volkare remains"
+        );
         let mut u = UndoStack::new();
-        apply(
-            &mut s,
-            &mut u,
-            LegalAction::ReturnInteractiveSkill {
-                skill_id: SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE),
-            },
+        u.save(&s);
+        let epoch = s.action_epoch;
+        assert!(
+            apply_legal_action(&mut s, &mut u, 0, &return_nv, epoch).is_err(),
+            "Direct ReturnInteractiveSkill for Nature's Vengeance with only Volkare must return Err"
         );
         assert!(
             s.active_modifiers.is_empty(),
-            "Returning Nature's Vengeance with only Volkare must fizzle without applying modifiers"
+            "Rejected Nature's Vengeance return must not apply modifiers"
         );
+        assert_eq!(
+            s.interactive_skill_center.len(),
+            1,
+            "Rejected Nature's Vengeance return must leave center placement untouched"
+        );
+        assert_eq!(
+            s.action_epoch, epoch,
+            "Rejected Nature's Vengeance return must not advance action_epoch"
+        );
+        assert_eq!(
+            u.depth(),
+            1,
+            "Rejected Nature's Vengeance return must preserve existing undo snapshots"
+        );
+        assert!(
+            !u.is_checkpoint_active(),
+            "Rejected Nature's Vengeance return must not set an undo checkpoint"
+        );
+        s.interactive_skill_center.clear();
 
         s.interactive_skill_center.push(InteractiveSkillPlacement {
             skill_id: SkillId::from(SKILL_WOLFHAWK_WOLFS_HOWL),
