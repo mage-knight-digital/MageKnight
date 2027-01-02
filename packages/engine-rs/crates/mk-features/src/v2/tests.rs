@@ -1497,6 +1497,29 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
         "unrevealed non-rampaging enemies and ruins tokens must not trigger full GameState::clone()"
     );
 
+    // Verify encode_step_v2 is bit-identical when unrevealed non-rampaging enemy & ruins tokens
+    // are swapped to completely different concrete tokens (guarding against any future unguarded
+    // encoder read leaking hidden info without a redaction clone).
+    let actions = enumerate_legal_actions(&state, 0);
+    let enc_before = encode_step_v2(&state, 0, &actions.actions);
+    {
+        let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.enemies[0].token_id = EnemyTokenId::from(format_enemy_token_id(ENEMY_PROWLERS, 1));
+        hex.ruins_token = Some(RuinsToken {
+            token_id: sample_enemy_ruins_id(),
+            is_revealed: false,
+        });
+    }
+    assert!(matches!(
+        redact_hidden_info_for_viewer(&state, 0),
+        Cow::Borrowed(_)
+    ));
+    let enc_after = encode_step_v2(&state, 0, &actions.actions);
+    assert_eq!(
+        enc_before, enc_after,
+        "swapping unrevealed non-rampaging enemy/ruins tokens must produce bit-identical encodings"
+    );
+
     // Adding an unrevealed enemy to a rampaging hex MUST trigger redaction (Cow::Owned).
     let hex = state.map.hexes.get_mut(&target_key).unwrap();
     hex.rampaging_enemies.push(RampagingEnemyType::OrcMarauder);

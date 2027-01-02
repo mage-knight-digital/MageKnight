@@ -230,6 +230,8 @@ class _TBWriter:
             self._writer.add_scalar("perf/encode_ms", timings.encode_s * 1000.0, episode)
             self._writer.add_scalar("perf/choose_actions_ms", timings.choose_actions_s * 1000.0, episode)
             self._writer.add_scalar("perf/step_ms", timings.step_s * 1000.0, episode)
+            self._writer.add_scalar("perf/bootstrap_ms", timings.bootstrap_s * 1000.0, episode)
+            self._writer.add_scalar("perf/final_value_ms", timings.final_value_s * 1000.0, episode)
             self._writer.add_scalar("perf/record_step_ms", timings.record_step_s * 1000.0, episode)
 
     def close(self) -> None:
@@ -785,6 +787,12 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
+
+    policy_dev = getattr(policy, "_device", None)
+    if policy_dev is not None and policy_dev.type == "cuda":
+        import torch
+
+        torch.set_float32_matmul_precision("high")
 
     if not args.fixed_seed:
         if resolved_schedule is not None:
@@ -1726,26 +1734,24 @@ def _train_curriculum(
                     timings=result.phase_timings,
                 )
             if getattr(args, "profile_phases", False):
-                iter_s = rollout_s + ppo_s
-                sps = (result.total_steps / iter_s) if iter_s > 0.0 else 0.0
                 pt = result.phase_timings
-                if pt is not None:
-                    print(
-                        f"[perf ep={global_ep}] {sps:.0f} steps/s | "
-                        f"total={iter_s * 1000:.0f}ms rollout={rollout_s * 1000:.0f}ms "
-                        f"(enc={pt.encode_s * 1000:.0f}ms act={pt.choose_actions_s * 1000:.0f}ms "
-                        f"step={pt.step_s * 1000:.0f}ms rew={pt.reward_loop_s * 1000:.0f}ms "
-                        f"rec={pt.record_step_s * 1000:.0f}ms) ppo={ppo_s * 1000:.0f}ms "
-                        f"(epochs={opt_stats.epochs_used})",
-                        flush=True,
-                    )
-                else:
-                    print(
-                        f"[perf ep={global_ep}] {sps:.0f} steps/s | "
-                        f"total={iter_s * 1000:.0f}ms rollout={rollout_s * 1000:.0f}ms "
-                        f"ppo={ppo_s * 1000:.0f}ms (epochs={opt_stats.epochs_used})",
-                        flush=True,
-                    )
+                effective_rollout_s = pt.total_s if pt is not None and pt.total_s > 0.0 else rollout_s
+                iter_s = effective_rollout_s + ppo_s
+                sps = (result.total_steps / iter_s) if iter_s > 0.0 else 0.0
+                detail = (
+                    f" (enc={pt.encode_s * 1000:.0f}ms act={pt.choose_actions_s * 1000:.0f}ms "
+                    f"step={pt.step_s * 1000:.0f}ms boot={pt.bootstrap_s * 1000:.0f}ms "
+                    f"fv={pt.final_value_s * 1000:.0f}ms rew={pt.reward_loop_s * 1000:.0f}ms "
+                    f"rec={pt.record_step_s * 1000:.0f}ms)"
+                    if pt is not None
+                    else ""
+                )
+                print(
+                    f"[perf ep={global_ep}] {sps:.0f} steps/s | "
+                    f"total={iter_s * 1000:.0f}ms rollout={effective_rollout_s * 1000:.0f}ms"
+                    f"{detail} ppo={ppo_s * 1000:.0f}ms (epochs={opt_stats.epochs_used})",
+                    flush=True,
+                )
 
             # Checkpoint at interval
             if (

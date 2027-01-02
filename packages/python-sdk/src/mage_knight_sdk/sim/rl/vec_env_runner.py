@@ -371,14 +371,14 @@ class RolloutBatch:
             total += self.returns.nbytes
         return total
 
-    def prepare_device(self, device: torch.device) -> None:
+    def prepare_device(self, device: torch.device, *, force: bool = False) -> None:
         """Stage large CSR payload tensors onto ``device`` once per rollout.
 
         Small CSR offset arrays remain on CPU so ``slice_minibatch`` derives ``max_e``,
         ``max_m``, and ``total_mb`` with zero GPU→CPU synchronizations while performing
         all heavy gathers and masking directly on ``device``.
         """
-        if device.type == "cpu" or self._payload_device == device:
+        if (not force and device.type == "cpu") or self._payload_device == device:
             return
         self._state_scalars_dev = self._state_scalars_t.to(device=device, dtype=torch.float32)
         self._state_ids_dev = self._state_ids_t.to(device=device)
@@ -393,6 +393,21 @@ class RolloutBatch:
         self._action_target_entity_indices_dev = self._action_target_entity_indices_t.to(device=device)
         self._payload_device = device
 
+    def release_device(self) -> None:
+        """Release any staged device payload tensors immediately to reclaim GPU VRAM."""
+        self._payload_device = None
+        self._state_scalars_dev = None
+        self._state_ids_dev = None
+        self._entity_types_dev = None
+        self._entity_ids_dev = None
+        self._entity_scalars_dev = None
+        self._action_ids_dev = None
+        self._action_scalars_dev = None
+        self._action_target_entity_idx_dev = None
+        self._action_secondary_entity_idx_dev = None
+        self._action_target_ids_dev = None
+        self._action_target_entity_indices_dev = None
+
     def slice_minibatch(
         self,
         indices: torch.Tensor,
@@ -403,25 +418,51 @@ class RolloutBatch:
         bs = int(idx.shape[0])
         if device.type != "cpu" and self._payload_device != device:
             self.prepare_device(device)
-        on_dev = self._payload_device == device and device.type != "cpu"
+        staged = self._payload_device == device
 
-        if on_dev:
+        if staged:
             assert self._state_scalars_dev is not None
             assert self._state_ids_dev is not None
-            idx_dev = idx.to(device=device)
-            batch: dict[str, Any] = {
-                "state_scalars": self._state_scalars_dev[idx_dev],
-                "state_ids": self._state_ids_dev[idx_dev].to(dtype=torch.long),
-            }
+            assert self._entity_types_dev is not None
+            assert self._entity_ids_dev is not None
+            assert self._entity_scalars_dev is not None
+            assert self._action_ids_dev is not None
+            assert self._action_scalars_dev is not None
+            assert self._action_target_entity_idx_dev is not None
+            assert self._action_secondary_entity_idx_dev is not None
+            assert self._action_target_ids_dev is not None
+            assert self._action_target_entity_indices_dev is not None
+            gather_dev = device
+            state_scalars_src = self._state_scalars_dev
+            state_ids_src = self._state_ids_dev
+            entity_types_src = self._entity_types_dev
+            entity_ids_src = self._entity_ids_dev
+            entity_scalars_src = self._entity_scalars_dev
+            action_ids_src = self._action_ids_dev
+            action_scalars_src = self._action_scalars_dev
+            action_pri_src = self._action_target_entity_idx_dev
+            action_sec_src = self._action_secondary_entity_idx_dev
+            target_ids_src = self._action_target_ids_dev
+            target_ent_src = self._action_target_entity_indices_dev
         else:
-            batch = {
-                "state_scalars": self._state_scalars_t[idx].to(
-                    device=device, dtype=torch.float32,
-                ),
-                "state_ids": self._state_ids_t[idx].to(
-                    device=device, dtype=torch.long,
-                ),
-            }
+            gather_dev = torch.device("cpu")
+            state_scalars_src = self._state_scalars_t
+            state_ids_src = self._state_ids_t
+            entity_types_src = self._entity_types_t
+            entity_ids_src = self._entity_ids_t
+            entity_scalars_src = self._entity_scalars_t
+            action_ids_src = self._action_ids_t
+            action_scalars_src = self._action_scalars_t
+            action_pri_src = self._action_target_entity_idx_t
+            action_sec_src = self._action_secondary_entity_idx_t
+            target_ids_src = self._action_target_ids_t
+            target_ent_src = self._action_target_entity_indices_t
+
+        idx_g = idx.to(device=gather_dev)
+        batch: dict[str, Any] = {
+            "state_scalars": state_scalars_src[idx_g].to(device=device, dtype=torch.float32),
+            "state_ids": state_ids_src[idx_g].to(device=device, dtype=torch.long),
+        }
 
         # Gather unified entity pool (tail-padded at E_b..max_e, so pointers stay exact).
         # Offset math stays on CPU -> zero CUDA syncs for max_e.
@@ -440,57 +481,32 @@ class RolloutBatch:
             )
             batch["entity_counts"] = torch.zeros((bs,), dtype=torch.long, device=device)
             batch["max_entities"] = 0
-        elif on_dev:
-            assert self._entity_types_dev is not None
-            assert self._entity_ids_dev is not None
-            assert self._entity_scalars_dev is not None
-            e_starts_dev = e_starts.to(device=device)
-            e_counts_dev = e_counts.to(device=device)
-            col_e = torch.arange(max_e, dtype=torch.long, device=device)
-            e_valid = col_e.unsqueeze(0) < e_counts_dev.unsqueeze(1)
-            e_gather = (e_starts_dev.unsqueeze(1) + col_e.unsqueeze(0)).clamp(
-                max=self._entity_types_dev.shape[0] - 1,
-            )
-            batch["entity_types"] = (
-                self._entity_types_dev[e_gather]
-                .to(dtype=torch.long)
-                .masked_fill(~e_valid, 0)
-            )
-            batch["entity_ids"] = (
-                self._entity_ids_dev[e_gather]
-                .to(dtype=torch.long)
-                .masked_fill(~e_valid.unsqueeze(-1), 0)
-            )
-            batch["entity_scalars"] = (
-                self._entity_scalars_dev[e_gather]
-                .masked_fill(~e_valid.unsqueeze(-1), 0.0)
-            )
-            batch["entity_counts"] = e_counts_dev
-            batch["max_entities"] = max_e
         else:
-            col_e = torch.arange(max_e, dtype=torch.long)
-            e_valid = col_e.unsqueeze(0) < e_counts.unsqueeze(1)
-            e_gather = (e_starts.unsqueeze(1) + col_e.unsqueeze(0)).clamp(
-                max=self._entity_types_t.shape[0] - 1,
+            e_starts_g = e_starts.to(device=gather_dev)
+            e_counts_g = e_counts.to(device=gather_dev)
+            col_e = torch.arange(max_e, dtype=torch.long, device=gather_dev)
+            e_valid = col_e.unsqueeze(0) < e_counts_g.unsqueeze(1)
+            e_gather = (e_starts_g.unsqueeze(1) + col_e.unsqueeze(0)).clamp(
+                max=entity_types_src.shape[0] - 1,
             )
             batch["entity_types"] = (
-                self._entity_types_t[e_gather]
+                entity_types_src[e_gather]
                 .to(dtype=torch.long)
                 .masked_fill(~e_valid, 0)
                 .to(device=device)
             )
             batch["entity_ids"] = (
-                self._entity_ids_t[e_gather]
+                entity_ids_src[e_gather]
                 .to(dtype=torch.long)
                 .masked_fill(~e_valid.unsqueeze(-1), 0)
                 .to(device=device)
             )
             batch["entity_scalars"] = (
-                self._entity_scalars_t[e_gather]
+                entity_scalars_src[e_gather]
                 .masked_fill(~e_valid.unsqueeze(-1), 0.0)
-                .to(device=device)
+                .to(device=device, dtype=torch.float32)
             )
-            batch["entity_counts"] = e_counts.to(device=device)
+            batch["entity_counts"] = e_counts_g.to(device=device)
             batch["max_entities"] = max_e
 
         # Gather legal actions + pointers + nested CSR targets
@@ -518,131 +534,75 @@ class RolloutBatch:
             batch["max_actions"] = 0
             return batch
 
-        if on_dev:
-            assert self._action_ids_dev is not None
-            assert self._action_scalars_dev is not None
-            assert self._action_target_entity_idx_dev is not None
-            assert self._action_secondary_entity_idx_dev is not None
-            assert self._action_target_ids_dev is not None
-            assert self._action_target_entity_indices_dev is not None
-            a_starts_dev = a_starts.to(device=device)
-            a_counts_dev = a_counts.to(device=device)
-            col_dev = torch.arange(max_m, dtype=torch.long, device=device)
-            a_valid_dev = col_dev.unsqueeze(0) < a_counts_dev.unsqueeze(1)
-            a_gather_dev = (a_starts_dev.unsqueeze(1) + col_dev.unsqueeze(0)).clamp(
-                max=self._action_ids_dev.shape[0] - 1,
-            )
-            batch["action_ids"] = (
-                self._action_ids_dev[a_gather_dev]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid_dev.unsqueeze(-1), 0)
-                .reshape(bs * max_m, ACTION_ID_COUNT)
-            )
-            batch["action_scalars"] = (
-                self._action_scalars_dev[a_gather_dev]
-                .masked_fill(~a_valid_dev.unsqueeze(-1), 0.0)
-                .reshape(bs * max_m, ACTION_SCALAR_DIM)
-            )
-            batch["action_target_entity_idx"] = (
-                self._action_target_entity_idx_dev[a_gather_dev]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid_dev, -1)
-                .reshape(bs * max_m)
-            )
-            batch["action_secondary_entity_idx"] = (
-                self._action_secondary_entity_idx_dev[a_gather_dev]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid_dev, -1)
-                .reshape(bs * max_m)
-            )
-            batch["action_counts"] = a_counts_dev
+        a_starts_g = a_starts.to(device=gather_dev)
+        a_counts_g = a_counts.to(device=gather_dev)
+        col_g = torch.arange(max_m, dtype=torch.long, device=gather_dev)
+        a_valid_g = col_g.unsqueeze(0) < a_counts_g.unsqueeze(1)
+        a_gather_g = (a_starts_g.unsqueeze(1) + col_g.unsqueeze(0)).clamp(
+            max=action_ids_src.shape[0] - 1,
+        )
+        batch["action_ids"] = (
+            action_ids_src[a_gather_g]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid_g.unsqueeze(-1), 0)
+            .reshape(bs * max_m, ACTION_ID_COUNT)
+            .to(device=device)
+        )
+        batch["action_scalars"] = (
+            action_scalars_src[a_gather_g]
+            .masked_fill(~a_valid_g.unsqueeze(-1), 0.0)
+            .reshape(bs * max_m, ACTION_SCALAR_DIM)
+            .to(device=device, dtype=torch.float32)
+        )
+        batch["action_target_entity_idx"] = (
+            action_pri_src[a_gather_g]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid_g, -1)
+            .reshape(bs * max_m)
+            .to(device=device)
+        )
+        batch["action_secondary_entity_idx"] = (
+            action_sec_src[a_gather_g]
+            .to(dtype=torch.long)
+            .masked_fill(~a_valid_g, -1)
+            .reshape(bs * max_m)
+            .to(device=device)
+        )
+        batch["action_counts"] = a_counts_g.to(device=device)
 
-            has_nested_vocab = self._action_target_ids_dev.numel() > 0
-            has_nested_ent = self._action_target_entity_indices_dev.numel() > 0
-            if has_nested_vocab or has_nested_ent:
+        if target_ids_src.numel() > 0 or target_ent_src.numel() > 0:
+            if gather_dev.type == "cpu":
+                a_valid_cpu = a_valid_g
+                a_gather_cpu = a_gather_g
+            else:
                 col_cpu = torch.arange(max_m, dtype=torch.long)
                 a_valid_cpu = col_cpu.unsqueeze(0) < a_counts.unsqueeze(1)
                 a_gather_cpu = (a_starts.unsqueeze(1) + col_cpu.unsqueeze(0)).clamp(
                     max=self._action_ids_t.shape[0] - 1,
                 )
-                mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
-                    self._action_target_ids_dev,
-                    self._action_target_offsets_t,
-                    a_gather_cpu,
-                    a_valid_cpu,
-                    bs,
-                    max_m,
-                    device,
-                )
-                mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
-                    self._action_target_entity_indices_dev,
-                    self._action_target_entity_offsets_t,
-                    a_gather_cpu,
-                    a_valid_cpu,
-                    bs,
-                    max_m,
-                    device,
-                )
-            else:
-                mb_target_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
-                mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
-                mb_ent_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
-                mb_ent_indices = torch.empty((0,), dtype=torch.long, device=device)
-        else:
-            col = torch.arange(max_m, dtype=torch.long)
-            a_valid = col.unsqueeze(0) < a_counts.unsqueeze(1)
-            a_gather = (a_starts.unsqueeze(1) + col.unsqueeze(0)).clamp(
-                max=self._action_ids_t.shape[0] - 1,
-            )
-
-            mb_action_ids = (
-                self._action_ids_t[a_gather]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid.unsqueeze(-1), 0)
-                .reshape(bs * max_m, ACTION_ID_COUNT)
-            )
-            mb_action_scalars = (
-                self._action_scalars_t[a_gather]
-                .masked_fill(~a_valid.unsqueeze(-1), 0.0)
-                .reshape(bs * max_m, ACTION_SCALAR_DIM)
-            )
-            mb_primary_ptr = (
-                self._action_target_entity_idx_t[a_gather]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid, -1)
-                .reshape(bs * max_m)
-            )
-            mb_secondary_ptr = (
-                self._action_secondary_entity_idx_t[a_gather]
-                .to(dtype=torch.long)
-                .masked_fill(~a_valid, -1)
-                .reshape(bs * max_m)
-            )
-
             mb_target_offsets, mb_target_ids = _gather_nested_action_csr(
-                self._action_target_ids_t,
+                target_ids_src,
                 self._action_target_offsets_t,
-                a_gather,
-                a_valid,
+                a_gather_cpu,
+                a_valid_cpu,
                 bs,
                 max_m,
                 device,
             )
             mb_ent_offsets, mb_ent_indices = _gather_nested_action_csr(
-                self._action_target_entity_indices_t,
+                target_ent_src,
                 self._action_target_entity_offsets_t,
-                a_gather,
-                a_valid,
+                a_gather_cpu,
+                a_valid_cpu,
                 bs,
                 max_m,
                 device,
             )
-
-            batch["action_ids"] = mb_action_ids.to(device=device)
-            batch["action_scalars"] = mb_action_scalars.to(device=device)
-            batch["action_target_entity_idx"] = mb_primary_ptr.to(device=device)
-            batch["action_secondary_entity_idx"] = mb_secondary_ptr.to(device=device)
-            batch["action_counts"] = a_counts.to(device=device)
+        else:
+            mb_target_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
+            mb_target_ids = torch.empty((0,), dtype=torch.long, device=device)
+            mb_ent_offsets = torch.zeros((bs * (max_m + 1),), dtype=torch.long, device=device)
+            mb_ent_indices = torch.empty((0,), dtype=torch.long, device=device)
 
         batch["action_target_offsets"] = mb_target_offsets
         batch["action_target_ids"] = mb_target_ids

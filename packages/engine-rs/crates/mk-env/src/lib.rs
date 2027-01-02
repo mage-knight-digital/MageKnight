@@ -425,6 +425,10 @@ impl SingleEnv {
             self.turn_hexes.insert((pos.q, pos.r));
         }
         self.action_history.clear();
+        self.refresh_live_score();
+    }
+
+    fn refresh_live_score(&mut self) {
         self.last_live_score = calculate_solo_live_score(&self.state);
     }
 
@@ -2642,7 +2646,7 @@ mod tests {
 
         // Grant enough fame to cross into level 2 so EndTurn pauses on AwaitingLevelUpRewards.
         env.envs[0].state.players[0].fame = 3;
-        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
+        env.envs[0].refresh_live_score();
         let end_idx = env.envs[0]
             .action_set
             .actions
@@ -2779,7 +2783,7 @@ mod tests {
                 0,
                 &env.envs[0].undo_stack,
             ));
-            env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
+            env.envs[0].refresh_live_score();
             let move_idx = env.envs[0]
                 .action_set
                 .actions
@@ -2857,7 +2861,7 @@ mod tests {
         env.envs[0].state.players[0].hand.push(mk_types::ids::CardId::from(CARD_FIREBALL));
         env.envs[0].state.players[0].deck.push(mk_types::ids::CardId::from(CARD_INTIMIDATE));
         env.envs[0].state.players[0].discard.push(mk_types::ids::CardId::from(CARD_HORN_OF_WRATH));
-        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
+        env.envs[0].refresh_live_score();
 
         let step1 = env.step_batch(&[0]);
         assert!(!step1.dones[0]);
@@ -3170,7 +3174,7 @@ mod tests {
             .players[0]
             .hand
             .push(mk_types::ids::CardId::from(CARD_WOUND));
-        env.envs[0].last_live_score = calculate_solo_live_score(&env.envs[0].state);
+        env.envs[0].refresh_live_score();
         let expected_total = initial_total + 1;
         let expected_wounds = 1;
 

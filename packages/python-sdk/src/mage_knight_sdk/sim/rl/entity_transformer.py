@@ -86,6 +86,32 @@ def symexp(x: torch.Tensor) -> torch.Tensor:
     return torch.sign(x) * torch.expm1(x.abs())
 
 
+def _checked_csr_output_size(
+    raw_offsets: Any,
+    payload_len: int,
+    batch_size: int,
+    max_actions: int,
+    *,
+    name: str,
+) -> int:
+    """Validate CSR offset span sum against ``payload_len`` on CPU/NumPy (zero GPU syncs)."""
+    if payload_len == 0 or torch.compiler.is_compiling():
+        return payload_len
+    if isinstance(raw_offsets, torch.Tensor):
+        if raw_offsets.device.type != "cpu":
+            return payload_len
+        o2d_np = raw_offsets.detach().numpy().reshape(batch_size, max_actions + 1)
+    else:
+        o2d_np = np.asarray(raw_offsets).reshape(batch_size, max_actions + 1)
+    total = int(np.maximum(o2d_np[:, 1:] - o2d_np[:, :-1], 0).sum())
+    if total != payload_len:
+        raise ValueError(
+            f"{name}: CSR offset span total ({total}) does not match "
+            f"payload length ({payload_len})"
+        )
+    return payload_len
+
+
 def _pool_masked_csr(
     offsets: torch.Tensor,
     action_mask: torch.Tensor,
@@ -105,24 +131,16 @@ def _pool_masked_csr(
     valid_mask = action_mask.reshape(-1)
     raw_counts = (ends - starts).clamp(min=0)
     counts = raw_counts * valid_mask.to(torch.long)
-    # When output_size matches the flat payload length, expand raw_counts so
-    # repeat_interleave stays valid even if action_mask truncates a valid slot,
-    # then zero masked slots below.
-    expand_counts = raw_counts if output_size is not None else counts
     slot_idx, gather_idx = expand_csr_gather_indices(
-        starts, expand_counts, output_size=output_size,
+        starts, raw_counts, output_size=output_size,
     )
     pooled = torch.zeros(batch_size * max_actions, feature_dim, device=device, dtype=dtype)
-    if output_size is not None:
-        if output_size > 0:
-            gathered = gather_fn(slot_idx, gather_idx).to(dtype=dtype)
-            pooled.index_add_(0, slot_idx, gathered)
-            pooled = pooled / raw_counts.clamp(min=1).unsqueeze(-1).to(dtype)
-            pooled = pooled * valid_mask.unsqueeze(-1).to(dtype)
-    elif slot_idx.numel() > 0:
+    has_items = output_size > 0 if output_size is not None else slot_idx.numel() > 0
+    if has_items:
         gathered = gather_fn(slot_idx, gather_idx).to(dtype=dtype)
         pooled.index_add_(0, slot_idx, gathered)
-        pooled = pooled / counts.clamp(min=1).unsqueeze(-1).to(dtype)
+        pooled = pooled / raw_counts.clamp(min=1).unsqueeze(-1).to(dtype)
+        pooled = pooled * valid_mask.unsqueeze(-1).to(dtype)
     return pooled, counts
 
 
@@ -384,7 +402,13 @@ class PointerActionHead(nn.Module):
         primary_ctx = torch.where(has_primary.unsqueeze(-1), gathered_primary, no_pri)
 
         # Multi-target CSR pointer (SubsetConfirm AttackTargets): overrides primary_ctx when non-empty.
-        num_multi_targets = int(target_entity_indices.shape[0])
+        num_multi_targets = _checked_csr_output_size(
+            target_entity_offsets,
+            int(target_entity_indices.shape[0]),
+            b,
+            max_a,
+            name="action_target_entity_offsets",
+        )
         if num_multi_targets > 0:
             multi_mean, e_counts = _pool_masked_csr(
                 target_entity_offsets,
@@ -575,6 +599,27 @@ class EntityTransformerNetwork(nn.Module):
         # a fixed zero vector (preserving exact 0.0 masking for inactive/ActiveModifier slots
         # without colliding with learned index-0 <UNK> rows) and all 7 tables keep exact
         # weight sharing and checkpoint keys.
+        if id0.device.type == "cpu" and not torch.compiler.is_compiling():
+            id0_np = id0.detach().numpy()
+            id1_np = id1.detach().numpy()
+            id2_np = id2.detach().numpy()
+            for name, ids_np, mask_t, limit in (
+                ("terrain_emb", id0_np, is_terrain_0, TERRAIN_VOCAB.size),
+                ("card_emb", id0_np, is_card_0, CARD_VOCAB.size),
+                ("unit_emb", id0_np, is_unit_0, UNIT_VOCAB.size),
+                ("skill_emb", id0_np, is_skill_0, SKILL_VOCAB.size),
+                ("enemy_emb", id0_np, is_enemy_0, ENEMY_VOCAB.size),
+                ("hero_emb", id0_np, is_hero_0, HERO_VOCAB_SIZE),
+                ("site_emb", id1_np, is_site_1, SITE_VOCAB.size),
+                ("card_emb", id1_np, is_card_1, CARD_VOCAB.size),
+                ("enemy_emb", id2_np, is_enemy_2, ENEMY_VOCAB.size),
+            ):
+                mask_np = mask_t.detach().numpy()
+                if bool(np.any(mask_np & ((ids_np < 0) | (ids_np >= limit)))):
+                    raise IndexError(
+                        f"Entity vocab ID out of range for {name} (size={limit})"
+                    )
+
         uid0 = torch.zeros_like(id0)
         uid0 = torch.where(is_terrain_0, id0 + self._off_terrain, uid0)
         uid0 = torch.where(is_card_0, id0 + self._off_card, uid0)
@@ -686,10 +731,17 @@ class EntityTransformerNetwork(nn.Module):
         )
         action_mask = torch.arange(max_m, device=device).unsqueeze(0) < ac_t.unsqueeze(1)
 
+        raw_target_offsets = batch_dict["action_target_offsets"]
         target_ids_t = _to_long_tensor(batch_dict["action_target_ids"], device)
-        num_vocab_targets = int(target_ids_t.shape[0])
+        num_vocab_targets = _checked_csr_output_size(
+            raw_target_offsets,
+            int(target_ids_t.shape[0]),
+            b,
+            max_m,
+            name="action_target_offsets",
+        )
         if num_vocab_targets > 0:
-            offsets_t = _to_long_tensor(batch_dict["action_target_offsets"], device)
+            offsets_t = _to_long_tensor(raw_target_offsets, device)
             flat_targets, _ = _pool_masked_csr(
                 offsets_t,
                 action_mask,
@@ -726,12 +778,18 @@ class EntityTransformerNetwork(nn.Module):
         secondary_entity_idx = _to_long_tensor(
             batch_dict["action_secondary_entity_idx"], device,
         ).reshape(b, max_m)
-        target_entity_offsets = _to_long_tensor(
-            batch_dict["action_target_entity_offsets"], device,
-        )
+        raw_entity_offsets = batch_dict["action_target_entity_offsets"]
         target_entity_indices = _to_long_tensor(
             batch_dict["action_target_entity_indices"], device,
         )
+        _checked_csr_output_size(
+            raw_entity_offsets,
+            int(target_entity_indices.shape[0]),
+            b,
+            max_m,
+            name="action_target_entity_offsets",
+        )
+        target_entity_offsets = _to_long_tensor(raw_entity_offsets, device)
 
         logits = self.action_head(
             action_raw=action_raw,

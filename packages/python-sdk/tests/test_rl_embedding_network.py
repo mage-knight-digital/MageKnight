@@ -2151,8 +2151,8 @@ class PerfQuickWinsParityTest(unittest.TestCase):
                     res = _compute_effective_entropy_coef_tensor(
                         base, torch.tensor(ent, dtype=torch.float32), floor,
                     )
-                    actual = float(res.item()) if isinstance(res, torch.Tensor) else float(res)
-                    self.assertAlmostEqual(actual, expected, places=6)
+                    self.assertIsInstance(res, torch.Tensor)
+                    self.assertAlmostEqual(float(res.item()), expected, places=6)
 
     def test_choose_actions_batch_nan_guard_raises_cleanly(self) -> None:
         policy = ReinforcePolicy(_small_config())
@@ -2193,6 +2193,45 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         self.assertAlmostEqual(float(priors[1].sum()), 1.0, places=6)
         self.assertAlmostEqual(float(priors[2, 0]), 1.0, places=6)
         np.testing.assert_allclose(priors[2, 1:], np.zeros(2, dtype=np.float32), atol=1e-7)
+
+    def test_unified_entity_vocab_bounds_check_and_rust_vocab_size_pin(self) -> None:
+        import mk_python
+        from mage_knight_sdk.sim.rl.entity_transformer import (
+            EntityTransformerNetwork,
+            ENTITY_SCALAR_DIM_V2,
+            _checked_csr_output_size,
+        )
+        from mage_knight_sdk.sim.rl.vocabularies import (
+            CARD_VOCAB,
+            ENEMY_VOCAB,
+            SITE_VOCAB,
+            SKILL_VOCAB,
+            TERRAIN_VOCAB,
+            UNIT_VOCAB,
+        )
+
+        # Pin unified embedding table sizes directly against Rust mk_python vocabs.
+        rust_sizes = mk_python.get_vocab_sizes()
+        self.assertEqual(TERRAIN_VOCAB.size, rust_sizes["terrain"])
+        self.assertEqual(CARD_VOCAB.size, rust_sizes["card"])
+        self.assertEqual(UNIT_VOCAB.size, rust_sizes["unit"])
+        self.assertEqual(SKILL_VOCAB.size, rust_sizes["skill"])
+        self.assertEqual(ENEMY_VOCAB.size, rust_sizes["enemy"])
+        self.assertEqual(SITE_VOCAB.size, rust_sizes["site"])
+
+        # Out-of-range vocab ID on CPU must fail loudly instead of indexing a neighbor table.
+        net = EntityTransformerNetwork(d_model=32, n_heads=2, n_layers=1, emb_dim=8)
+        et = torch.tensor([[0]], dtype=torch.long)  # Hex -> slot 0 uses terrain_emb
+        bad_eids = torch.tensor([[[TERRAIN_VOCAB.size, 0, 0]]], dtype=torch.long)
+        escalars = torch.zeros((1, 1, ENTITY_SCALAR_DIM_V2), dtype=torch.float32)
+        emask = torch.tensor([[True]], dtype=torch.bool)
+        with self.assertRaisesRegex(IndexError, "terrain_emb"):
+            net._encode_entity_vocab_ids(et, bad_eids, escalars, emask)
+
+        # Mismatched CSR offset span total vs payload length must raise ValueError.
+        bad_offsets = np.array([0, 2, 2], dtype=np.int32)
+        with self.assertRaisesRegex(ValueError, "CSR offset span total"):
+            _checked_csr_output_size(bad_offsets, 3, 1, 2, name="action_target_offsets")
 
 
 if __name__ == "__main__":
