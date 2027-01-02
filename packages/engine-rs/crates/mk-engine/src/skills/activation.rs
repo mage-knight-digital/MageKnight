@@ -174,18 +174,7 @@ fn is_custom_skill_precondition_met(
             })
         }
         SKILL_BRAEVALAR_NATURES_VENGEANCE => {
-            if let Some(pvp) = state.pvp_combat.as_deref() {
-                crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
-            } else {
-                state.combat.as_ref().is_some_and(|combat| {
-                    super::skills_interactive::natures_vengeance_eligible_enemies(
-                        combat,
-                        player.id.as_str(),
-                    )
-                    .next()
-                    .is_some()
-                })
-            }
+            super::skills_interactive::has_natures_vengeance_target(state, player_idx)
         }
         _ => true,
     }

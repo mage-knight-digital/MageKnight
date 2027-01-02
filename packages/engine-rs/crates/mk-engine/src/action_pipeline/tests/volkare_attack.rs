@@ -568,6 +568,70 @@ fn volkare_attack_skipped_slot_does_not_expire_new_full_turn_placements() {
 }
 
 #[test]
+fn volkare_attack_allows_defender_natures_vengeance_return_and_blocks_bystander() {
+    use mk_data::skills::SKILL_BRAEVALAR_NATURES_VENGEANCE;
+    use mk_types::modifier::{EnemyStat, ModifierEffect, ModifierSource};
+
+    const BYSTANDER_ID: &str = "player_2";
+
+    let (mut state, mut undo) = attack_game();
+    let mut bystander = state.players[1].clone();
+    bystander.id = PlayerId::from(BYSTANDER_ID);
+    bystander.hero = Hero::Tovak;
+    bystander.skills.clear();
+    state.players.push(bystander);
+    state.turn_order.push(PlayerId::from(BYSTANDER_ID));
+
+    let skill_id = SkillId::from(SKILL_BRAEVALAR_NATURES_VENGEANCE);
+    state.players[1].skills.push(skill_id.clone());
+    crate::skills::skills_interactive::place_skill_in_center(
+        &mut state,
+        1,
+        &skill_id,
+        InteractiveSkillPayload::NaturesVengeance,
+    );
+    let return_action = LegalAction::ReturnInteractiveSkill {
+        skill_id: skill_id.clone(),
+    };
+
+    respond(&mut state, &mut undo, FaceVolkareFullTurn);
+    let mut combat_undo = UndoStack::new();
+    combat_undo.save(&state);
+    assert!(!combat_undo.is_checkpoint_active());
+
+    // Bystander player 2 cannot return Nature's Vengeance during player 0's Volkare defense.
+    let p2_legal = enumerate_legal_actions(&state, 2);
+    assert!(!p2_legal.actions.contains(&return_action));
+    assert!(
+        apply_legal_action(&mut state, &mut combat_undo, 2, &return_action, p2_legal.epoch)
+            .is_err()
+    );
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(!combat_undo.is_checkpoint_active());
+
+    // Defending player 0 CAN return Nature's Vengeance against Volkare's eligible enemy.
+    let p0_legal = enumerate_legal_actions(&state, 0);
+    assert!(p0_legal.actions.contains(&return_action));
+    apply_legal_action(&mut state, &mut combat_undo, 0, &return_action, p0_legal.epoch).unwrap();
+    assert!(state.interactive_skill_center.is_empty());
+    let p0_id = &state.players[0].id;
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.source,
+            ModifierSource::Skill { skill_id: sid, player_id }
+                if *sid == skill_id && player_id == p0_id
+        ) && matches!(
+            m.effect,
+            ModifierEffect::EnemyStat {
+                stat: EnemyStat::Attack,
+                amount: -1,
+                ..
+            }
+        )
+    }));
+}
+
+#[test]
 fn volkare_attack_stashes_and_preserves_deferred_tactic_pending_across_choices() {
     use mk_types::pending::{ActivePending, PendingTacticDecision};
 

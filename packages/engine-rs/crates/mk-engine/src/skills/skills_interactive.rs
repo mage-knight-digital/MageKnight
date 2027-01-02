@@ -87,11 +87,13 @@ fn can_player_return_interactive_skills(state: &GameState, player_id: &PlayerId)
     is_active || state.players_with_final_turn.contains(player_id)
 }
 
-/// Combat-ownership gate for returning *Howl of the Pack* (`WolfsHowl`):
+/// Combat-ownership gate for returning combat-scoped enemy-targeting interactive skills
+/// (*Nature's Vengeance* and *Howl of the Pack*):
+/// - In PvP combat, only the active combatant outside `DefenderAttendance` may return it.
 /// - In cooperative assault (`enemy_assignments.is_some()`), only assigned assault participants may return it.
 /// - Otherwise, only the turn/combat owner (`turn_owner_player_id`, covering solo next-turn,
-///   multiplayer active-turn combat, and Volkare defenders) may return it.
-fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> bool {
+///   multiplayer active-turn combat, Volkare defenders, and Ghostly Attack defenders) may return it.
+fn can_return_combat_interactive_skill(state: &GameState, player_id: &PlayerId) -> bool {
     if let Some(pvp) = state.pvp_combat.as_deref() {
         return pvp.phase != PvpCombatPhase::DefenderAttendance
             && crate::pvp::pvp_active_player_id(pvp) == player_id;
@@ -106,6 +108,21 @@ fn can_return_wolfs_howl_in_combat(state: &GameState, player_id: &PlayerId) -> b
     }
 }
 
+/// Whether `player_idx` currently has at least one valid target for *Nature's Vengeance*
+/// (an unwounded opponent unit in PvP, or a non-summoner active faced enemy in PvE).
+pub(crate) fn has_natures_vengeance_target(state: &GameState, player_idx: usize) -> bool {
+    if let Some(pvp) = state.pvp_combat.as_deref() {
+        crate::pvp::pvp_has_any_unwounded_opponent_unit(state, pvp, player_idx)
+    } else {
+        let player_id = state.players[player_idx].id.as_str();
+        state.combat.as_ref().is_some_and(|combat| {
+            natures_vengeance_eligible_enemies(combat, player_id)
+                .next()
+                .is_some()
+        })
+    }
+}
+
 /// Full manual-return eligibility predicate for a center placement: combines the end-of-round
 /// final-turn gate, manual returnability, combat requirement, and cooperative/solo ownership window.
 pub(crate) fn is_center_placement_returnable_by(
@@ -113,11 +130,28 @@ pub(crate) fn is_center_placement_returnable_by(
     placement: &InteractiveSkillPlacement,
     player_id: &PlayerId,
 ) -> bool {
+    let combat_ok = match placement.payload {
+        InteractiveSkillPayload::WolfsHowl => {
+            can_return_combat_interactive_skill(state, player_id)
+        }
+        InteractiveSkillPayload::NaturesVengeance => {
+            can_return_combat_interactive_skill(state, player_id)
+                && state
+                    .players
+                    .iter()
+                    .position(|p| p.id == *player_id)
+                    .is_some_and(|idx| has_natures_vengeance_target(state, idx))
+        }
+        InteractiveSkillPayload::PrayerOfWeather
+        | InteractiveSkillPayload::RitualOfPain
+        | InteractiveSkillPayload::ManaEnhancement { .. }
+        | InteractiveSkillPayload::SourceOpening
+        | InteractiveSkillPayload::ManaOverload { .. } => true,
+    };
     can_player_return_interactive_skills(state, player_id)
         && placement.payload.is_manually_returnable()
         && (!placement.payload.requires_combat_to_return() || crate::pvp::is_in_any_combat(state))
-        && (placement.payload != InteractiveSkillPayload::WolfsHowl
-            || can_return_wolfs_howl_in_combat(state, player_id))
+        && combat_ok
         && is_center_placement_usable_by(state, placement, player_id)
 }
 
