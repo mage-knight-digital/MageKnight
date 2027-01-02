@@ -26,6 +26,9 @@ def render(history, topics, runs, notes, selected):
         for file, record in items:
             links.append(f'<p><a href="{link(file)}">{h(record["disposition"])}</a> · {h(record["commit"][:9])}</p>'
                          f'<p>{h(record["observed"])}</p><p><strong>Follow-up</strong> {h(record["next_question"])}</p>')
+            worksheet = file.with_name('verification.json')
+            if worksheet.is_file():
+                links.append(f'<p><a href="{link(worksheet)}">Review individual findings</a></p>')
         letter = 'next' if key == selected else 'reviewed' if items else 'open'
         cards.append(f'<details class="{letter}"><summary><span class="tag">{tag}</span> {h(key.replace("-"," ").title())}'
                      f'<span class="num">{len(items)} recorded</span></summary><p><strong>{h(spec["question"])}</strong></p>'
