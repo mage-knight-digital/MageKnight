@@ -821,23 +821,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
             };
             let is_skip = matches!(used_as, MysteriousBoxUsage::Unused);
 
-            // Update mysterious_box_state and card-play accounting (Rulebook §5a / UE FAQ S4):
-            // returning Mysterious Box unused does not count as playing a card from hand.
-            let played_before = state.players[player_idx]
-                .mysterious_box_state
-                .as_mut()
-                .map(|box_state| {
-                    box_state.used_as = used_as;
-                    box_state.played_card_from_hand_before_play
-                });
+            // Update mysterious_box_state
+            if let Some(ref mut box_state) = state.players[player_idx].mysterious_box_state {
+                box_state.used_as = used_as;
+            }
 
-            if is_skip {
-                if played_before == Some(false) {
-                    state.players[player_idx]
-                        .flags
-                        .remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
-                }
-            } else {
+            if !is_skip {
+                // Rulebook §5a / UE FAQ S4: Mysterious Box only satisfies the one-card
+                // minimum turn requirement when actually used (Basic/Powered), not when
+                // returned unused (`card_play.rs` defers this accounting until here).
                 let player = &mut state.players[player_idx];
                 player
                     .flags
