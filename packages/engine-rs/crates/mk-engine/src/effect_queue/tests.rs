@@ -12231,3 +12231,57 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             other => panic!("expected second BoostTarget Choice pending, got {other:?}"),
         }
     }
+
+    #[test]
+    fn issue_1876_deferring_mana_enhancement_collects_actual_colors_without_inline_trigger() {
+        for (effect, color, expected_deferred) in [
+            (
+                CardEffect::ConvertManaToCrystal,
+                ManaColor::Blue,
+                vec![ManaColor::Blue],
+            ),
+            (
+                CardEffect::PureMagic { amount: 4 },
+                ManaColor::Green,
+                vec![ManaColor::Green],
+            ),
+            (
+                CardEffect::ManaBolt { base_value: 8 },
+                ManaColor::Red,
+                vec![ManaColor::Red],
+            ),
+        ] {
+            let mut state = test_state();
+            state.players[0].hero = Hero::Krang;
+            state.players[0].skills = vec![mk_types::ids::SkillId::from(
+                mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT,
+            )];
+            state.players[0].crystals = Crystals::default();
+            state.players[0].pure_mana = vec![ManaToken {
+                color,
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            }];
+            state.source.dice.clear();
+            if matches!(effect, CardEffect::ManaBolt { .. }) {
+                state.combat = Some(Box::new(CombatState {
+                    phase: CombatPhase::Attack,
+                    enemies: vec![make_combat_enemy("enemy_0", ENEMY_PROWLERS, false)],
+                    ..CombatState::default()
+                }));
+            }
+
+            let mut queue = EffectQueue::new();
+            queue.push(effect, None);
+            let drain = queue.drain_with_undo_deferring_mana_enhancement(&mut state, 0, None);
+            assert!(matches!(drain, DrainResult::Complete));
+            assert_eq!(
+                queue.take_deferred_mana_enhancement_colors(),
+                expected_deferred
+            );
+            assert!(
+                state.interactive_skill_center.is_empty(),
+                "deferred drain must not trigger Mana Enhancement inline"
+            );
+        }
+    }

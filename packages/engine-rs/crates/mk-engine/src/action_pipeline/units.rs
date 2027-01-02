@@ -578,21 +578,27 @@ fn consume_altem_mana(
     match scaling {
         AltemMagesManaScaling::Free => Ok(()),
         AltemMagesManaScaling::Blue => {
-            consume_mana_for_unit(state, player_idx, BasicManaColor::Blue)?;
+            let consumed = consume_mana_for_unit(state, player_idx, BasicManaColor::Blue)?;
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed);
             Ok(())
         }
         AltemMagesManaScaling::Red => {
-            consume_mana_for_unit(state, player_idx, BasicManaColor::Red)?;
+            let consumed = consume_mana_for_unit(state, player_idx, BasicManaColor::Red)?;
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed);
             Ok(())
         }
         AltemMagesManaScaling::Both => {
-            mana::consume_mana_costs(state, player_idx, &[ManaColor::Blue, ManaColor::Red])
-                .map(|_| ())
-                .ok_or_else(|| {
-                    ApplyError::InternalError(
-                        "AltemMagesColdFire: cannot afford both Blue and Red mana".into(),
-                    )
-                })
+            let consumed =
+                mana::consume_mana_costs(state, player_idx, &[ManaColor::Blue, ManaColor::Red])
+                    .ok_or_else(|| {
+                        ApplyError::InternalError(
+                            "AltemMagesColdFire: cannot afford both Blue and Red mana".into(),
+                        )
+                    })?;
+            for color in consumed {
+                crate::card_play::check_mana_enhancement_trigger(state, player_idx, color);
+            }
+            Ok(())
         }
     }
 }

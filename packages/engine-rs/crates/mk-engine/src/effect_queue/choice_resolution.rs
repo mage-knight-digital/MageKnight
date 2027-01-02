@@ -110,10 +110,19 @@ pub(crate) fn resolve_pending_choice_with_undo(
         ChoiceResolution::Standard | ChoiceResolution::BorrowedSkill => {}
         ChoiceResolution::CrystallizeConsume => {
             if let CardEffect::GainCrystal { color: Some(color) } = &chosen_effect {
-                if !super::multi_step::consume_crystallize_source(state, player_idx, *color) {
+                let Some(consumed_color) =
+                    super::multi_step::consume_crystallize_source(state, player_idx, *color)
+                else {
                     state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
-                    return Err(ResolveChoiceError::InternalError("Crystallize mana is no longer available".into()));
-                }
+                    return Err(ResolveChoiceError::InternalError(
+                        "Crystallize mana is no longer available".into(),
+                    ));
+                };
+                crate::card_play::check_mana_enhancement_trigger(
+                    state,
+                    player_idx,
+                    consumed_color,
+                );
             }
         }
         ChoiceResolution::DiscardThenContinue {
@@ -214,15 +223,16 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::PureMagicConsume { token_colors } => {
-            let paid = token_colors
+            let Some(consumed_color) = token_colors
                 .get(choice_index)
-                .and_then(|&color| crate::mana::consume_mana_cost(state, player_idx, color));
-            if paid.is_none() {
+                .and_then(|&color| crate::mana::consume_mana_cost(state, player_idx, color))
+            else {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(
                     "Pure Magic mana is no longer available".into(),
                 ));
-            }
+            };
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
         }
         ChoiceResolution::ManaOverloadBonusSelect {
             marked_color,
@@ -410,15 +420,15 @@ pub(crate) fn resolve_pending_choice_with_undo(
             }
         }
         ChoiceResolution::ManaBoltTokenSelect { ref token_options } => {
-            let paid = token_options.get(choice_index).and_then(|&(color, _, _, _)| {
+            let Some(consumed_color) = token_options.get(choice_index).and_then(|&(color, _, _, _)| {
                 crate::mana::consume_mana_cost(state, player_idx, color)
-            });
-            if paid.is_none() {
+            }) else {
                 state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                 return Err(ResolveChoiceError::InternalError(
                     "Mana Bolt mana is no longer available".into(),
                 ));
-            }
+            };
+            crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
             // The chosen_effect (GainAttack) will be enqueued by the standard path below
         }
         ChoiceResolution::SacrificePairSelect { ref pair_options } => {

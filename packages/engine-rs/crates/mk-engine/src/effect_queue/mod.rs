@@ -171,6 +171,9 @@ enum ResolveResult {
     AppliedWithManaSpent(mk_types::enums::ManaColor),
     /// Effect decomposed into sub-effects to push to queue front.
     Decomposed(Vec<CardEffect>),
+    /// Effect decomposed into sub-effects and spent a mana color whose Mana Enhancement
+    /// trigger should run after any outer card-powering payment trigger.
+    DecomposedWithManaSpent(Vec<CardEffect>, mk_types::enums::ManaColor),
     /// Effect decomposed into sub-effects with explicit per-effect source attribution.
     DecomposedWithSource(Vec<QueuedEffect>),
     /// Player must choose. Options are the available choices.
@@ -344,7 +347,24 @@ impl EffectQueue {
                     continue;
                 }
                 ResolveResult::Skipped => continue,
-                ResolveResult::Decomposed(sub_effects) => {
+                result @ (ResolveResult::Decomposed(_)
+                | ResolveResult::DecomposedWithManaSpent(_, _)) => {
+                    let (sub_effects, spent_color) = match result {
+                        ResolveResult::Decomposed(sub_effects) => (sub_effects, None),
+                        ResolveResult::DecomposedWithManaSpent(sub_effects, color) => {
+                            (sub_effects, Some(color))
+                        }
+                        _ => unreachable!("matched only Decomposed variants"),
+                    };
+                    if let Some(color) = spent_color {
+                        if defer_mana_enhancement {
+                            self.deferred_mana_enhancement_colors.push(color);
+                        } else {
+                            crate::card_play::check_mana_enhancement_trigger(
+                                state, player_idx, color,
+                            );
+                        }
+                    }
                     // Emit event when a Choice/PureMagic/ManaBolt auto-resolves to a single option.
                     if matches!(&queued.effect, CardEffect::Choice { .. } | CardEffect::PureMagic { .. } | CardEffect::ManaBolt { .. }) && sub_effects.len() == 1 {
                         use mk_types::events::GameEvent;

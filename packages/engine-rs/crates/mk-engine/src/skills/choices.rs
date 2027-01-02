@@ -30,9 +30,15 @@ pub(crate) fn resolve(
     match resolution {
         ChoiceResolution::UniversalPowerMana { available_colors } => {
             if let Some(&color) = available_colors.get(choice_index) {
-                if crate::mana::consume_mana_cost(state, player_idx, color).is_none() {
+                let Some(consumed_color) = crate::mana::consume_mana_cost(state, player_idx, color)
+                else {
                     return Err("Universal Power mana is no longer available".into());
-                }
+                };
+                crate::card_play::check_mana_enhancement_trigger(
+                    state,
+                    player_idx,
+                    consumed_color,
+                );
                 // Push Universal Power modifiers via the skill activation helper
                 let skill_id = choice
                     .skill_id
