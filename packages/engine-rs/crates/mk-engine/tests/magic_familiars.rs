@@ -1232,12 +1232,17 @@ fn magic_familiars_invocation_immediate_spend_and_mana_enhancement() {
         .skills
         .push(SkillId::from(SKILL_ARYTHEA_INVOCATION));
     state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
-    state.offers.units = vec![UnitId::from(UNIT_MAGIC_FAMILIARS)];
+    state.offers.units = vec![
+        UnitId::from(UNIT_MAGIC_FAMILIARS),
+        UnitId::from(UNIT_NORTHERN_MONKS),
+    ];
+    place_site_at_player(&mut state, 0, SiteType::Monastery, false);
     clear_all_player_mana(&mut state, 0);
     state.players[0].crystals.blue = 1; // Non-immediate crystal must be excluded during immediate spend.
-    state.players[0].influence_points = 5;
+    state.players[0].influence_points = 6;
     apply_ok(&mut state, &mut undo, 0, &LegalAction::BeginInteraction);
-    // Play March sideways (+1 Influence => 6) so only the Wound remains in hand for Invocation.
+    // Play March sideways (+1 Influence => 7, covering both Magic Familiars 6 and Northern Monks 7)
+    // so only the Wound remains in hand for Invocation.
     apply_ok(
         &mut state,
         &mut undo,
@@ -1275,7 +1280,28 @@ fn magic_familiars_invocation_immediate_spend_and_mana_enhancement() {
             discount_reputation_penalty: 0,
             mana_color: Some(BasicManaColor::Red),
         }],
-        "During Immediate Red spend, only Red Magic Familiars recruit (not Blue crystal) may be offered"
+        "During Immediate Red spend, only Red Magic Familiars recruit (not Blue crystal or non-mana Northern Monks) may be offered"
+    );
+
+    // Direct apply_legal_action must also reject non-mana recruit during Immediate spend.
+    let epoch = state.action_epoch;
+    assert!(
+        apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::RecruitUnit {
+                unit_id: UnitId::from(UNIT_NORTHERN_MONKS),
+                offer_index: 1,
+                influence_cost: 7,
+                use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
+                mana_color: None,
+            },
+            epoch,
+        )
+        .is_err(),
+        "Direct RecruitUnit for a non-mana unit must be rejected while Immediate mana is active"
     );
 
     apply_ok(&mut state, &mut undo, 0, &immediate_recruits[0]);

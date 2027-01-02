@@ -165,7 +165,11 @@ pub(super) fn enumerate_unit_actions(
 
                 if unit.requires_mana_to_recruit() {
                     for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
-                        if crate::mana::can_afford_basic_mana(state, player_idx, color) {
+                        if crate::mana::can_afford_for_current_mode(
+                            state,
+                            player_idx,
+                            ManaColor::from(color),
+                        ) {
                             actions.push(LegalAction::RecruitUnit {
                                 unit_id: unit_id.clone(),
                                 offer_index: offer_idx,

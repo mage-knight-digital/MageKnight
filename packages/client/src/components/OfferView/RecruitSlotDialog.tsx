@@ -40,11 +40,12 @@ function recruitOptionLabel(
   opt: RecruitActionInfo,
   hasBondsChoice: boolean,
   hasManaChoice: boolean,
+  hasRepChoice: boolean,
 ): string {
   const manaName = opt.manaColor ? formatEntityName(opt.manaColor) : null;
   const rep =
     opt.discountReputationPenalty !== 0 ? `, ${opt.discountReputationPenalty} Rep` : "";
-  if (hasManaChoice && !hasBondsChoice && opt.discountReputationPenalty === 0 && manaName) {
+  if (hasManaChoice && !hasBondsChoice && !hasRepChoice && manaName) {
     return `${manaName} mana (${opt.influenceCost} Influence)`;
   }
   const slot = hasBondsChoice
@@ -127,7 +128,7 @@ export const RecruitSlotDialog = memo(function RecruitSlotDialog({
         note={note}
         plates={selection.options.map((opt) => ({
           id: recruitOptionKey(opt),
-          text: recruitOptionLabel(opt, hasBondsChoice, hasManaChoice),
+          text: recruitOptionLabel(opt, hasBondsChoice, hasManaChoice, hasRepChoice),
           detail: recruitOptionDetail(opt, hasBondsChoice, hasManaChoice),
           testId: `recruit-slot-${recruitOptionKey(opt)}`,
         }))}
