@@ -3,7 +3,9 @@
 //! Each unit is a `&'static UnitDefinition` returned by `get_unit(id)`.
 //! Uses compile-time constants for zero-allocation lookups.
 
-use mk_types::enums::{BasicManaColor, CombatType, Element, RecruitSite, ResistanceElement, Terrain};
+use mk_types::enums::{
+    BasicManaColor, CombatType, Element, ManaColor, RecruitSite, ResistanceElement, Terrain,
+};
 use mk_types::pending::SelectEnemyTemplate;
 
 // =============================================================================
@@ -247,19 +249,82 @@ impl UnitAbility {
     }
 }
 
-/// An ability slot on a unit — the ability itself plus optional mana cost.
+/// Bonus applied to a unit ability when the unit holds a matching `mana_token`
+/// (Magic Familiars: +2 Attack Red, +3 Block Blue, +2 Move/Influence White, +1 Heal Green).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitManaTokenBonus {
+    pub color: BasicManaColor,
+    pub amount: u32,
+}
+
+/// An ability slot on a unit — the ability itself plus optional mana cost and token bonus.
 #[derive(Debug, Clone, Copy)]
 pub struct UnitAbilitySlot {
     pub ability: UnitAbility,
     pub mana_cost: Option<BasicManaColor>,
+    pub token_bonus: Option<UnitManaTokenBonus>,
 }
 
 impl UnitAbilitySlot {
     const fn free(ability: UnitAbility) -> Self {
-        Self { ability, mana_cost: None }
+        Self { ability, mana_cost: None, token_bonus: None }
     }
     const fn costed(ability: UnitAbility, color: BasicManaColor) -> Self {
-        Self { ability, mana_cost: Some(color) }
+        Self { ability, mana_cost: Some(color), token_bonus: None }
+    }
+    const fn with_token_bonus(ability: UnitAbility, color: BasicManaColor, amount: u32) -> Self {
+        Self {
+            ability,
+            mana_cost: None,
+            token_bonus: Some(UnitManaTokenBonus { color, amount }),
+        }
+    }
+
+    /// Extra ability value granted when `mana_token_color` matches `self.token_bonus`.
+    pub fn token_bonus_for(&self, mana_token_color: Option<ManaColor>) -> u32 {
+        match (self.token_bonus, mana_token_color) {
+            (Some(bonus), Some(color)) if color == ManaColor::from(bonus.color) => bonus.amount,
+            _ => 0,
+        }
+    }
+
+    /// Effective [`UnitAbility`] with any matching `mana_token_color` bonus applied.
+    pub fn effective_ability(&self, mana_token_color: Option<ManaColor>) -> UnitAbility {
+        let bonus = self.token_bonus_for(mana_token_color);
+        if bonus == 0 {
+            return self.ability;
+        }
+        match self.ability {
+            UnitAbility::Attack { value, element } => UnitAbility::Attack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::Block { value, element } => UnitAbility::Block {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::RangedAttack { value, element } => UnitAbility::RangedAttack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::SiegeAttack { value, element } => UnitAbility::SiegeAttack {
+                value: value + bonus,
+                element,
+            },
+            UnitAbility::Move { value } => UnitAbility::Move {
+                value: value + bonus,
+            },
+            UnitAbility::Influence { value } => UnitAbility::Influence {
+                value: value + bonus,
+            },
+            UnitAbility::Heal { value } => UnitAbility::Heal {
+                value: value + bonus,
+            },
+            UnitAbility::MoveOrInfluence { value } => UnitAbility::MoveOrInfluence {
+                value: value + bonus,
+            },
+            other => other,
+        }
     }
 }
 
@@ -286,6 +351,14 @@ pub struct UnitDefinition {
     pub is_hero: bool,
     /// Unit abilities (activatable slots).
     pub abilities: &'static [UnitAbilitySlot],
+}
+
+impl UnitDefinition {
+    /// Whether recruiting this unit requires paying 1 basic mana (placed as a
+    /// persistent token on the unit card — Magic Familiars).
+    pub const fn requires_mana_to_recruit(&self) -> bool {
+        self.restricted_from_free_recruit
+    }
 }
 
 // =============================================================================
@@ -642,10 +715,10 @@ static MAGIC_FAMILIARS: UnitDefinition = UnitDefinition {
     recruit_sites: &[RecruitSite::Monastery, RecruitSite::MageTower, RecruitSite::MagicalGlade],
     copies: 2, reversed_reputation: false, restricted_from_free_recruit: true, is_hero: false,
     abilities: &[
-        UnitAbilitySlot::free(atk(3, P)),
-        UnitAbilitySlot::free(blk(4, P)),
-        UnitAbilitySlot::free(UnitAbility::MoveOrInfluence { value: 3 }),
-        UnitAbilitySlot::free(heal(2)),
+        UnitAbilitySlot::with_token_bonus(atk(3, P), BasicManaColor::Red, 2),
+        UnitAbilitySlot::with_token_bonus(blk(4, P), BasicManaColor::Blue, 3),
+        UnitAbilitySlot::with_token_bonus(UnitAbility::MoveOrInfluence { value: 3 }, BasicManaColor::White, 2),
+        UnitAbilitySlot::with_token_bonus(heal(2), BasicManaColor::Green, 1),
     ],
 };
 

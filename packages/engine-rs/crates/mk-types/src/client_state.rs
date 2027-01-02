@@ -449,6 +449,10 @@ pub struct ClientPlayerUnit {
     /// Number of wounds currently on this unit (0 = healthy, 1 = wounded, 2 = poisoned).
     #[serde(default)]
     pub wound_count: u8,
+    /// Persistent mana token on the unit card (Magic Familiars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub mana_token: Option<ManaColor>,
 }
 
 /// Description of pending state for UI display.

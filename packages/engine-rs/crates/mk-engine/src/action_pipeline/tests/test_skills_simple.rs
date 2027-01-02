@@ -1202,14 +1202,18 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
             .any(|a| matches!(a, LegalAction::RecruitUnit { .. })),
         "RecruitUnit must not be legal after On Her Own +3 Influence"
     );
+    let peasants_id = mk_types::ids::UnitId::from(UNIT_PEASANTS);
     let recruit_err = crate::commerce::validate_recruit_unit(
         &state,
         0,
-        &mk_types::ids::UnitId::from(UNIT_PEASANTS),
-        0,
-        4,
-        false,
-        0,
+        crate::commerce::RecruitUnitRequest {
+            unit_id: &peasants_id,
+            offer_index: 0,
+            influence_cost: 4,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+            mana_color: None,
+        },
     );
     assert!(
         recruit_err.is_err(),
@@ -1238,11 +1242,14 @@ fn on_her_own_plus_3_blocks_recruit_unit() {
         crate::commerce::validate_recruit_unit(
             &state,
             0,
-            &mk_types::ids::UnitId::from(UNIT_PEASANTS),
-            0,
-            0,
-            true,
-            0,
+            crate::commerce::RecruitUnitRequest {
+                unit_id: &peasants_id,
+                offer_index: 0,
+                influence_cost: 0,
+                use_bonds_of_loyalty: true,
+                discount_reputation_penalty: 0,
+                mana_color: None,
+            },
         )
         .is_err(),
         "validate_recruit_unit must reject 0-cost Bonds of Loyalty recruitment when CannotRecruit is active"
@@ -1427,6 +1434,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     let actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
     assert!(actions.actions.contains(&recruit_action));
@@ -1451,6 +1459,7 @@ fn on_her_own_choice_1_allows_recruit_and_recruit_first_auto_grants_1() {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )
@@ -1602,6 +1611,7 @@ fn on_her_own_undo_restores_cannot_recruit_and_reenables_recruit() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
 
     let before_actions = enumerate_legal_actions_with_undo(&state, 0, &undo);
@@ -1771,6 +1781,7 @@ fn arcane_disguise_x_space_bypass_for_interaction_and_commerce() {
         influence_cost: 4,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(
         interacting.actions.contains(&recruit_peasants),
@@ -1864,6 +1875,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
         influence_cost: 5,
         use_bonds_of_loyalty: false,
         discount_reputation_penalty: 0,
+        mana_color: None,
     };
     assert!(
         after.actions.contains(&recruit_thugs),
@@ -1904,6 +1916,7 @@ fn arcane_disguise_plus_5_suppresses_bonus_and_thugs_penalty() {
             influence_cost: 9,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         }),
         "Hero Blue must cost neutral 9 when IgnoreReputation is active"
     );

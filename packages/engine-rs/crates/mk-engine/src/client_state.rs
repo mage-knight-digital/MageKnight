@@ -473,6 +473,7 @@ fn to_client_player(player: &PlayerState, is_self: bool, state: &GameState) -> C
                 state: u.state,
                 wounded: u.wounded,
                 wound_count: u.wound_count(),
+                mana_token: u.mana_token.as_ref().map(|t| t.color),
             })
             .collect(),
         attached_banners: player

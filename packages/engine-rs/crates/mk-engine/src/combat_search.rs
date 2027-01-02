@@ -1916,12 +1916,15 @@ fn max_remaining_attack(state: &GameState) -> u32 {
                         u.instance_id.as_str(),
                     )
             })
-            .filter_map(|u| mk_data::units::get_unit(u.unit_id.as_str()))
-            .map(|def| {
+            .filter_map(|u| {
+                mk_data::units::get_unit(u.unit_id.as_str()).map(|def| (u, def))
+            })
+            .map(|(u, def)| {
+                let token_color = u.mana_token.as_ref().map(|t| t.color);
                 let base_max = def
                     .abilities
                     .iter()
-                    .map(|slot| slot.ability.stat_effect().max_attack())
+                    .map(|slot| slot.effective_ability(token_color).stat_effect().max_attack())
                     .max()
                     .unwrap_or(0);
                 if base_max > 0 {

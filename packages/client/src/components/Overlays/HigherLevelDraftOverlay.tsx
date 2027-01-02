@@ -7,7 +7,7 @@
  * and the Finish button (with a +1 Fame leftover Influence hint when any Influence remains).
  */
 
-import { formatEntityName } from "@mage-knight/shared";
+import { UNIT_MAGIC_FAMILIARS, formatEntityName } from "@mage-knight/shared";
 import { useGame } from "../../hooks/useGame";
 import { useMyPlayer } from "../../hooks/useMyPlayer";
 import { extractHigherLevelDraftActions } from "../../rust/legalActionUtils";
@@ -170,12 +170,64 @@ export function HigherLevelDraftPanel({
                 <p className="higher-level-draft__empty">None left</p>
               )}
               {draft.drawnUnits.map((unitId, index) => {
-                const buyAction = findAction(
-                  options,
-                  (sub) => sub.type === "buy_unit" && sub.index === index
+                const unitActions = options.filter(
+                  (entry) => entry.draftAction.type === "buy_unit" && entry.draftAction.index === index,
                 );
                 const cost = draft.drawnUnitCosts?.[index];
                 const unitName = formatEntityName(unitId);
+                const requiresCrystal = unitId === UNIT_MAGIC_FAMILIARS;
+                const manaActions = unitActions.filter(
+                  (entry) =>
+                    entry.draftAction.type === "buy_unit" &&
+                    entry.draftAction.mana_color !== undefined,
+                );
+
+                if (requiresCrystal) {
+                  return (
+                    <div key={`${unitId}-${index}`} className="higher-level-draft__item">
+                      <DraftUnitFace unitId={unitId} />
+                      <div className="higher-level-draft__actions">
+                        {manaActions.length > 0 ? (
+                          manaActions.map((entry) => {
+                            const color =
+                              entry.draftAction.type === "buy_unit"
+                                ? entry.draftAction.mana_color
+                                : undefined;
+                            const colorLabel = color ? formatEntityName(color) : "crystal";
+                            const btnLabel =
+                              cost !== undefined && cost > 0
+                                ? `Recruit (${cost} + ${colorLabel})`
+                                : `Recruit (+ ${colorLabel})`;
+                            return (
+                              <button
+                                key={color ?? "crystal"}
+                                type="button"
+                                className="higher-level-draft__btn"
+                                aria-label={`${btnLabel} — ${unitName}`}
+                                onClick={() => onAction(entry.action)}
+                              >
+                                {btnLabel}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <button
+                            type="button"
+                            className="higher-level-draft__btn"
+                            aria-label={`Recruit (${cost ?? 6} + crystal) — ${unitName}`}
+                            disabled
+                          >
+                            {cost !== undefined && cost > 0
+                              ? `Recruit (${cost} + crystal)`
+                              : "Recruit (+ crystal)"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const buyAction = unitActions[0]?.action;
                 const recruitLabel =
                   cost !== undefined && cost > 0 ? `Recruit (${cost})` : "Recruit";
                 return (

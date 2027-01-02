@@ -4,4 +4,9 @@ import type { BasicManaColor } from "./BasicManaColor";
 /**
  * Sub-action for the Shades of Tezla "Starting at a Higher Level" pre-game draft.
  */
-export type HigherLevelDraftAction = { "type": "claim_free_advanced_action", index: number, } | { "type": "buy_advanced_action", index: number, } | { "type": "buy_unit", index: number, } | { "type": "buy_spell", index: number, use_crystal: boolean, } | { "type": "buy_artifact", index: number, } | { "type": "buy_crystal", color: BasicManaColor, } | { "type": "finish" };
+export type HigherLevelDraftAction = { "type": "claim_free_advanced_action", index: number, } | { "type": "buy_advanced_action", index: number, } | { "type": "buy_unit", index: number, 
+/**
+ * Basic mana color paid via 1 crystal when drafting `UNIT_MAGIC_FAMILIARS`
+ * (placed as a persistent mana token on the drafted unit; `None` for all other units).
+ */
+mana_color?: BasicManaColor, } | { "type": "buy_spell", index: number, use_crystal: boolean, } | { "type": "buy_artifact", index: number, } | { "type": "buy_crystal", color: BasicManaColor, } | { "type": "finish" };

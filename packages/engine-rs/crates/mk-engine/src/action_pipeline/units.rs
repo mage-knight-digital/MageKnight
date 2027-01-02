@@ -27,22 +27,24 @@ use super::{ApplyError, ApplyResult};
 pub(super) fn apply_recruit_unit(
     state: &mut GameState,
     player_idx: usize,
-    unit_id: &mk_types::ids::UnitId,
-    offer_index: usize,
-    influence_cost: u32,
-    use_bonds_of_loyalty: bool,
-    discount_reputation_penalty: i32,
+    req: commerce::RecruitUnitRequest<'_>,
 ) -> Result<ApplyResult, ApplyError> {
-    let plan = commerce::validate_recruit_unit(
-        state,
-        player_idx,
-        unit_id,
-        offer_index,
-        influence_cost,
-        use_bonds_of_loyalty,
-        discount_reputation_penalty,
-    )
-    .map_err(ApplyError::InternalError)?;
+    let plan = commerce::validate_recruit_unit(state, player_idx, req)
+        .map_err(ApplyError::InternalError)?;
+    let unit_id = req.unit_id;
+
+    // Consume required recruit mana (Magic Familiars) before mutating influence/roster.
+    if let Some(color) = plan.mana_token_color {
+        let consumed = mana::consume_mana_cost(state, player_idx, ManaColor::from(color))
+            .ok_or_else(|| {
+                ApplyError::InternalError(format!(
+                    "RecruitUnit: cannot afford {:?} mana for '{}'",
+                    color,
+                    unit_id.as_str()
+                ))
+            })?;
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed);
+    }
 
     // Apply blanket reputation + shield bonus (once per turn)
     commerce::apply_interaction_bonus_if_needed(state, player_idx);
@@ -54,6 +56,12 @@ pub(super) fn apply_recruit_unit(
         mk_types::ids::UnitInstanceId::from(format!("unit_{}", state.next_instance_counter));
     state.next_instance_counter += 1;
 
+    let mana_token = plan.mana_token_color.map(|color| ManaToken {
+        color: ManaColor::from(color),
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+
     let unit = PlayerUnit {
         instance_id,
         unit_id: unit_id.clone(),
@@ -63,7 +71,7 @@ pub(super) fn apply_recruit_unit(
         poisoned: false,
         used_resistance_this_combat: false,
         used_ability_indices: Vec::new(),
-        mana_token: None,
+        mana_token,
     };
 
     let inst_id = unit.instance_id.clone();

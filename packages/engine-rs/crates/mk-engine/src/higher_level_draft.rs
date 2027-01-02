@@ -8,12 +8,12 @@
 //! shuffling their hand + newly bought cards into their starting deck and
 //! handing off to the next player in seat order.
 
-use mk_types::enums::{ALL_BASIC_MANA_COLORS, UnitState};
+use mk_types::enums::{ALL_BASIC_MANA_COLORS, ManaColor, UnitState};
 use mk_types::events::GameEvent;
 use mk_types::ids::UnitInstanceId;
 use mk_types::legal_action::{HigherLevelDraftAction, LegalAction};
 use mk_types::pending::{ActivePending, PendingHigherLevelDraft};
-use mk_types::state::{GameState, PlayerUnit};
+use mk_types::state::{GameState, ManaToken, ManaTokenSource, PlayerUnit};
 
 use crate::action_pipeline::{ApplyError, ApplyResult};
 
@@ -104,9 +104,25 @@ pub(crate) fn enumerate_higher_level_draft(
         for (index, unit_id) in draft.drawn_units.iter().enumerate() {
             if let Some(def) = mk_data::units::get_unit(unit_id.as_str()) {
                 if draft.influence_remaining >= def.influence_cost {
-                    actions.push(LegalAction::ResolveHigherLevelDraft {
-                        action: HigherLevelDraftAction::BuyUnit { index },
-                    });
+                    if def.requires_mana_to_recruit() {
+                        for color in ALL_BASIC_MANA_COLORS {
+                            if crate::mana::crystal_count(&player.crystals, color) >= 1 {
+                                actions.push(LegalAction::ResolveHigherLevelDraft {
+                                    action: HigherLevelDraftAction::BuyUnit {
+                                        index,
+                                        mana_color: Some(color),
+                                    },
+                                });
+                            }
+                        }
+                    } else {
+                        actions.push(LegalAction::ResolveHigherLevelDraft {
+                            action: HigherLevelDraftAction::BuyUnit {
+                                index,
+                                mana_color: None,
+                            },
+                        });
+                    }
                 }
             }
         }
@@ -246,7 +262,7 @@ pub(crate) fn apply_higher_level_draft(
             state.players[player_idx].pending.active = Some(ActivePending::HigherLevelDraft(draft));
         }
 
-        HigherLevelDraftAction::BuyUnit { index } => {
+        HigherLevelDraftAction::BuyUnit { index, mana_color } => {
             if index >= draft.drawn_units.len() {
                 let len = draft.drawn_units.len();
                 return restore(
@@ -276,13 +292,50 @@ pub(crate) fn apply_higher_level_draft(
                 );
                 return restore(state, draft, msg);
             }
+            let token_color = if unit_def.requires_mana_to_recruit() {
+                let Some(color) = mana_color else {
+                    let msg = format!(
+                        "BuyUnit: {} requires paying 1 basic crystal",
+                        unit_def.name
+                    );
+                    return restore(state, draft, msg);
+                };
+                if crate::mana::crystal_count(&state.players[player_idx].crystals, color) < 1 {
+                    return restore(
+                        state,
+                        draft,
+                        format!("BuyUnit: missing required {color:?} crystal for {}", unit_def.name),
+                    );
+                }
+                Some(color)
+            } else {
+                if mana_color.is_some() {
+                    let msg = format!(
+                        "BuyUnit: {} does not accept a mana crystal payment",
+                        unit_def.name
+                    );
+                    return restore(state, draft, msg);
+                }
+                None
+            };
 
             let unit_id = draft.drawn_units.remove(index);
             draft.influence_remaining -= unit_def.influence_cost;
+            if let Some(color) = token_color {
+                crate::mana::decrement_crystal_count(
+                    &mut state.players[player_idx].crystals,
+                    color,
+                );
+            }
             let instance_id =
                 UnitInstanceId::from(format!("unit_{}", state.next_instance_counter));
             state.next_instance_counter += 1;
             let inst_id = instance_id.clone();
+            let mana_token = token_color.map(|color| ManaToken {
+                color: ManaColor::from(color),
+                source: ManaTokenSource::Effect,
+                cannot_power_spells: false,
+            });
             state.players[player_idx].units.push(PlayerUnit {
                 instance_id,
                 unit_id,
@@ -292,7 +345,7 @@ pub(crate) fn apply_higher_level_draft(
                 poisoned: false,
                 used_resistance_this_combat: false,
                 used_ability_indices: Vec::new(),
-                mana_token: None,
+                mana_token,
             });
             crate::commerce::maybe_bind_overflow_to_bonds_slot(
                 &mut state.players[player_idx],

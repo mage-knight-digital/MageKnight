@@ -1161,6 +1161,7 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             influence_cost,
             use_bonds_of_loyalty,
             discount_reputation_penalty,
+            mana_color,
             ..
         } => {
             let name = get_unit(unit_id.as_str())
@@ -1176,9 +1177,12 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             } else {
                 String::new()
             };
+            let mana = mana_color
+                .map(|color| format!(" + {color:?} mana"))
+                .unwrap_or_default();
             format!(
-                "Recruit {} (cost: {} influence){}{}",
-                name, influence_cost, bonds, rep
+                "Recruit {} (cost: {} influence{}){}{}",
+                name, influence_cost, mana, bonds, rep
             )
         }
         LegalAction::ActivateUnit {
@@ -1501,8 +1505,11 @@ fn format_action(action: &LegalAction, state: &GameState, player_idx: usize) -> 
             mk_types::legal_action::HigherLevelDraftAction::BuyAdvancedAction { index } => {
                 format!("Draft: buy AA #{index} (6 Inf)")
             }
-            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index } => {
-                format!("Draft: recruit unit #{index}")
+            mk_types::legal_action::HigherLevelDraftAction::BuyUnit { index, mana_color } => {
+                match mana_color {
+                    Some(color) => format!("Draft: recruit unit #{index} ({color:?} crystal)"),
+                    None => format!("Draft: recruit unit #{index}"),
+                }
             }
             mk_types::legal_action::HigherLevelDraftAction::BuySpell { index, use_crystal } => {
                 if *use_crystal {
@@ -1961,6 +1968,7 @@ mod choice_label_tests {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         };
         let bonds = LegalAction::RecruitUnit {
             unit_id: UnitId::from(UNIT_PEASANTS),
@@ -1968,6 +1976,7 @@ mod choice_label_tests {
             influence_cost: 0,
             use_bonds_of_loyalty: true,
             discount_reputation_penalty: 0,
+            mana_color: None,
         };
 
         assert_eq!(

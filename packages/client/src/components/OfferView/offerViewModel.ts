@@ -526,26 +526,40 @@ export function buildOfferPaneCards(
 
       if (matchingRecruits.length > 1) {
         const normalRecruit = matchingRecruits.find(
-          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+          (r) => !r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
         );
         const bondsRecruit = matchingRecruits.find(
-          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0,
+          (r) => r.useBondsOfLoyalty && r.discountReputationPenalty === 0 && !r.manaColor,
         );
+        const hasManaOptions = matchingRecruits.some((r) => r.manaColor !== undefined);
+        const firstCost = matchingRecruits[0]?.influenceCost;
+        const uniformSimpleMana =
+          hasManaOptions &&
+          matchingRecruits.every(
+            (r) =>
+              !r.useBondsOfLoyalty &&
+              r.discountReputationPenalty === 0 &&
+              r.influenceCost === firstCost &&
+              r.manaColor !== undefined,
+          );
         const acquireLabel =
           matchingRecruits.length === 2 && normalRecruit && bondsRecruit
             ? `Recruit: ${bondsRecruit.influenceCost} (Bonds) / ${normalRecruit.influenceCost} Inf`
-            : `Recruit: ${matchingRecruits
-                .map((r) => {
-                  const tags: string[] = [];
-                  if (r.useBondsOfLoyalty) tags.push("Bonds");
-                  if (r.discountReputationPenalty !== 0) {
-                    tags.push(`${r.discountReputationPenalty} Rep`);
-                  }
-                  return tags.length > 0
-                    ? `${r.influenceCost} (${tags.join(", ")})`
-                    : `${r.influenceCost} Inf`;
-                })
-                .join(" / ")}`;
+            : uniformSimpleMana
+              ? `Recruit for ${firstCost} Influence + mana`
+              : `Recruit: ${matchingRecruits
+                  .map((r) => {
+                    const tags: string[] = [];
+                    if (r.useBondsOfLoyalty) tags.push("Bonds");
+                    if (r.discountReputationPenalty !== 0) {
+                      tags.push(`${r.discountReputationPenalty} Rep`);
+                    }
+                    if (r.manaColor) tags.push(formatEntityName(r.manaColor));
+                    return tags.length > 0
+                      ? `${r.influenceCost} (${tags.join(", ")})`
+                      : `${r.influenceCost} Inf`;
+                  })
+                  .join(" / ")}`;
         return {
           id: unitId,
           canAcquire: true,
@@ -570,12 +584,15 @@ export function buildOfferPaneCards(
       if (singleRecruit && singleRecruit.discountReputationPenalty !== 0) {
         singleTags.push(`${singleRecruit.discountReputationPenalty} Rep`);
       }
+      const singleManaSuffix = singleRecruit?.manaColor
+        ? ` + ${formatEntityName(singleRecruit.manaColor)} mana`
+        : "";
       const singleSuffix = singleTags.length > 0 ? ` (${singleTags.join(", ")})` : "";
       return {
         id: unitId,
         canAcquire: Boolean(singleRecruit),
         acquireLabel: singleRecruit
-          ? `Recruit for ${singleRecruit.influenceCost} Influence${singleSuffix}`
+          ? `Recruit for ${singleRecruit.influenceCost} Influence${singleManaSuffix}${singleSuffix}`
           : "",
         ...(costSummary ? { detail: costSummary.label } : {}),
         isElite,

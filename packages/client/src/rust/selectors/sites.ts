@@ -3,6 +3,7 @@ import {
   SITE_MAGICAL_GLADE,
   SITE_VOLKARES_CAMP,
   hexKey,
+  type BasicManaColor,
   type HexCoord,
 } from "@mage-knight/shared";
 import { SITE_HEALING_COSTS, X_SPACE_REPUTATION } from "../generated/siteRules";
@@ -22,6 +23,7 @@ export interface RecruitActionInfo {
   readonly influenceCost: number;
   readonly useBondsOfLoyalty: boolean;
   readonly discountReputationPenalty: number;
+  readonly manaColor?: BasicManaColor;
   readonly action: LegalAction;
 }
 
@@ -187,6 +189,9 @@ export function extractSiteActions(actions: LegalAction[]): SiteActionInfo {
         influenceCost: action.RecruitUnit.influence_cost,
         useBondsOfLoyalty: Boolean(action.RecruitUnit.use_bonds_of_loyalty),
         discountReputationPenalty: action.RecruitUnit.discount_reputation_penalty ?? 0,
+        ...(action.RecruitUnit.mana_color !== undefined
+          ? { manaColor: action.RecruitUnit.mana_color }
+          : {}),
         action,
       });
     } else if ("ActivateMagicalGlade" in action) {

@@ -90,10 +90,19 @@ fn locked_glade_blocks_interaction_and_recruitment_even_mid_interaction() {
             .actions
             .iter()
             .any(|a| matches!(a, LegalAction::RecruitUnit { .. })));
-        assert!(
-            crate::commerce::validate_recruit_unit(&interacting, 0, &unit, 0, cost, false, 0)
-                .is_err()
-        );
+        assert!(crate::commerce::validate_recruit_unit(
+            &interacting,
+            0,
+            crate::commerce::RecruitUnitRequest {
+                unit_id: &unit,
+                offer_index: 0,
+                influence_cost: cost,
+                use_bonds_of_loyalty: false,
+                discount_reputation_penalty: 0,
+                mana_color: Some(BasicManaColor::Red),
+            },
+        )
+        .is_err());
 
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::EnterSite)

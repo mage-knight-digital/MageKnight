@@ -163,13 +163,29 @@ pub(super) fn enumerate_unit_actions(
                     continue;
                 }
 
-                actions.push(LegalAction::RecruitUnit {
-                    unit_id: unit_id.clone(),
-                    offer_index: offer_idx,
-                    influence_cost: option.influence_cost,
-                    use_bonds_of_loyalty,
-                    discount_reputation_penalty: option.reputation_penalty,
-                });
+                if unit.requires_mana_to_recruit() {
+                    for color in mk_types::enums::ALL_BASIC_MANA_COLORS {
+                        if crate::mana::can_afford_basic_mana(state, player_idx, color) {
+                            actions.push(LegalAction::RecruitUnit {
+                                unit_id: unit_id.clone(),
+                                offer_index: offer_idx,
+                                influence_cost: option.influence_cost,
+                                use_bonds_of_loyalty,
+                                discount_reputation_penalty: option.reputation_penalty,
+                                mana_color: Some(color),
+                            });
+                        }
+                    }
+                } else {
+                    actions.push(LegalAction::RecruitUnit {
+                        unit_id: unit_id.clone(),
+                        offer_index: offer_idx,
+                        influence_cost: option.influence_cost,
+                        use_bonds_of_loyalty,
+                        discount_reputation_penalty: option.reputation_penalty,
+                        mana_color: None,
+                    });
+                }
             }
         }
     }

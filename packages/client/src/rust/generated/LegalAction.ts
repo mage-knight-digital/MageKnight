@@ -56,7 +56,12 @@ use_bonds_of_loyalty?: boolean,
  * Non-zero reputation delta incurred by opting into a penalizing
  * `RecruitDiscount` modifier (e.g. `-1` for Krang's *Ruthless Coercion*).
  */
-discount_reputation_penalty?: number, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
+discount_reputation_penalty?: number, 
+/**
+ * Basic mana color paid to recruit `UNIT_MAGIC_FAMILIARS` (placed as a
+ * persistent mana token on the recruited unit; `None` for all other units).
+ */
+mana_color?: BasicManaColor, } } | { "ActivateUnit": { unit_instance_id: UnitInstanceId, ability_index: number, } } | { "AssignDamageToHero": { enemy_index: number, attack_index: number, } } | { "AssignDamageToUnit": { enemy_index: number, attack_index: number, unit_instance_id: UnitInstanceId, } } | { "ChooseLevelUpSkill": { 
 /**
  * Index into drawn_skills (if from_common_pool=false) or common_skills (if true).
  */

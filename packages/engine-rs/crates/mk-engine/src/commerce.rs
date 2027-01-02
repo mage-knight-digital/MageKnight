@@ -1465,6 +1465,17 @@ pub(crate) fn compute_camp_or_site_recruit_cost_options(
     options
 }
 
+/// Input fields for validating and executing a `LegalAction::RecruitUnit`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecruitUnitRequest<'a> {
+    pub unit_id: &'a UnitId,
+    pub offer_index: usize,
+    pub influence_cost: u32,
+    pub use_bonds_of_loyalty: bool,
+    pub discount_reputation_penalty: i32,
+    pub mana_color: Option<BasicManaColor>,
+}
+
 /// Validated unit recruitment transaction (`RecruitUnit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecruitUnitPlan {
@@ -1473,18 +1484,23 @@ pub(crate) struct RecruitUnitPlan {
     pub level: u8,
     pub use_bonds_of_loyalty: bool,
     pub consumed_recruit_discount: Option<(ModifierId, i32)>,
+    pub mana_token_color: Option<BasicManaColor>,
 }
 
 /// Validate `RecruitUnit` before mutating state or undo stack.
 pub(crate) fn validate_recruit_unit(
     state: &GameState,
     player_idx: usize,
-    unit_id: &UnitId,
-    offer_index: usize,
-    expected_cost: u32,
-    use_bonds_of_loyalty: bool,
-    discount_reputation_penalty: i32,
+    req: RecruitUnitRequest<'_>,
 ) -> Result<RecruitUnitPlan, String> {
+    let RecruitUnitRequest {
+        unit_id,
+        offer_index,
+        influence_cost: expected_cost,
+        use_bonds_of_loyalty,
+        discount_reputation_penalty,
+        mana_color,
+    } = req;
     let ctx = validate_commerce_context(state, player_idx, "RecruitUnit")?;
     if crate::modifiers::is_rule_active(state, player_idx, RuleOverride::CannotRecruit) {
         return Err("RecruitUnit: cannot recruit units this turn".into());
@@ -1578,12 +1594,48 @@ pub(crate) fn validate_recruit_unit(
         return Err("RecruitUnit: insufficient influence".into());
     }
 
+    let mana_token_color = if unit_def.requires_mana_to_recruit() {
+        let color = mana_color.ok_or_else(|| {
+            format!(
+                "RecruitUnit: '{}' requires paying 1 basic mana",
+                unit_id.as_str()
+            )
+        })?;
+        if !crate::mana::can_afford_for_current_mode(
+            state,
+            player_idx,
+            mk_types::enums::ManaColor::from(color),
+        ) {
+            return Err(format!(
+                "RecruitUnit: cannot afford {:?} mana for '{}'",
+                color,
+                unit_id.as_str()
+            ));
+        }
+        Some(color)
+    } else {
+        if mana_color.is_some() {
+            return Err(format!(
+                "RecruitUnit: '{}' does not accept a mana payment",
+                unit_id.as_str()
+            ));
+        }
+        if state.players[player_idx].has_immediate_spend_mana() {
+            return Err(format!(
+                "RecruitUnit: '{}' cannot consume active immediate-spend mana",
+                unit_id.as_str()
+            ));
+        }
+        None
+    };
+
     Ok(RecruitUnitPlan {
         offer_index,
         influence_cost: selected.influence_cost,
         level: unit_def.level,
         use_bonds_of_loyalty,
         consumed_recruit_discount: selected.consumed_recruit_discount,
+        mana_token_color,
     })
 }
 
@@ -1654,11 +1706,19 @@ mod tests {
         );
 
         let unit_id = UnitId::from(UNIT_UTEM_GUARDSMEN);
-        assert!(validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0).is_ok());
+        let req = RecruitUnitRequest {
+            unit_id: &unit_id,
+            offer_index: 0,
+            influence_cost: cost,
+            use_bonds_of_loyalty: false,
+            discount_reputation_penalty: 0,
+            mana_color: None,
+        };
+        assert!(validate_recruit_unit(&state, 0, req).is_ok());
 
         // Teammate enters the same Keep -> shared non-exempt hex guard rejects recruitment.
         state.players[1].position = Some(keep_hex);
-        let err = validate_recruit_unit(&state, 0, &unit_id, 0, cost, false, 0)
+        let err = validate_recruit_unit(&state, 0, req)
             .expect_err("recruitment must fail on shared non-exempt hex");
         assert!(
             err.contains("sharing a non-exempt hex"),

@@ -4666,6 +4666,7 @@ fn banner_of_command_recruit_first_then_basic_and_hand_assign_and_end_turn_clear
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )
@@ -4735,6 +4736,7 @@ fn banner_of_command_recruit_first_then_basic_and_hand_assign_and_end_turn_clear
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )
@@ -4807,6 +4809,7 @@ fn banner_of_command_open_slot_skip_then_second_recruit_auto_binds() {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )
@@ -4845,6 +4848,7 @@ fn banner_of_command_open_slot_skip_then_second_recruit_auto_binds() {
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )
@@ -4959,6 +4963,7 @@ fn banner_of_command_bonds_of_loyalty_slot_invariant_and_replacement_rebinding()
             influence_cost: 4,
             use_bonds_of_loyalty: false,
             discount_reputation_penalty: 0,
+            mana_color: None,
         },
         epoch,
     )

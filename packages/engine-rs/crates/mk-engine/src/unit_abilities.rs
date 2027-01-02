@@ -228,12 +228,20 @@ pub(crate) fn execute_unit_ability(
     let (unit_attack_bonus, unit_block_bonus) =
         compute_unit_combat_bonuses(state, player_idx, actor.unit_idx, unit_instance_id);
 
+    // Apply any matching persistent unit mana_token bonus (Magic Familiars) without consuming the token.
+    let mana_token_color = actor
+        .unit_idx
+        .and_then(|idx| state.players[player_idx].units.get(idx))
+        .and_then(|u| u.mana_token.as_ref())
+        .map(|t| t.color);
+    let effective_ability = slot.effective_ability(mana_token_color);
+
     // Apply primary stat effect first; ability-specific side effects follow.
     apply_unit_stat_effect(
         state,
         player_idx,
         unit_instance_id,
-        slot.ability.stat_effect(),
+        effective_ability.stat_effect(),
         unit_attack_bonus,
         unit_block_bonus,
         undo_stack.as_deref_mut(),
@@ -241,7 +249,7 @@ pub(crate) fn execute_unit_ability(
 
     // Apply ability-specific side effects (exhaustive over all UnitAbility variants).
     use mk_data::units::UnitAbility;
-    match slot.ability {
+    match effective_ability {
         UnitAbility::Attack { .. }
         | UnitAbility::Block { .. }
         | UnitAbility::RangedAttack { .. }

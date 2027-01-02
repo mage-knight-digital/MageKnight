@@ -185,7 +185,10 @@ export function formatAction(action: LegalAction): string {
     const bondsSuffix = action.RecruitUnit.use_bonds_of_loyalty ? " (Bonds)" : "";
     const repPenalty = action.RecruitUnit.discount_reputation_penalty ?? 0;
     const repSuffix = repPenalty !== 0 ? ` (${repPenalty} Rep)` : "";
-    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}${bondsSuffix}${repSuffix}`;
+    const manaSuffix = action.RecruitUnit.mana_color
+      ? ` (+ ${formatEntityName(action.RecruitUnit.mana_color)} mana)`
+      : "";
+    return `Recruit ${formatEntityName(action.RecruitUnit.unit_id)}${manaSuffix}${bondsSuffix}${repSuffix}`;
   }
   if ("ActivateUnit" in action) {
     return "Activate unit";
@@ -215,7 +218,9 @@ export function formatAction(action: LegalAction): string {
       case "buy_advanced_action":
         return `Buy AA #${sub.index + 1}`;
       case "buy_unit":
-        return `Recruit unit #${sub.index + 1}`;
+        return sub.mana_color
+          ? `Recruit unit #${sub.index + 1} (${formatEntityName(sub.mana_color)} crystal)`
+          : `Recruit unit #${sub.index + 1}`;
       case "buy_spell":
         return sub.use_crystal
           ? `Buy spell #${sub.index + 1} (crystal discount)`
