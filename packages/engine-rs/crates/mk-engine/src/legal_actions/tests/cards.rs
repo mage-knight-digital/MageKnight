@@ -2123,6 +2123,58 @@ fn move_only_cards_pruned_after_combat() {
 }
 
 #[test]
+fn move_only_cards_pruned_after_action_or_pursuit_outside_pre_move() {
+    let mut after_action = setup_game(vec![CARD_MARCH, CARD_STAMINA]);
+    after_action.players[0].crystals.green = 1;
+    after_action.players[0].crystals.blue = 1;
+    after_action
+        .players[0]
+        .flags
+        .insert(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN);
+    assert!(after_action.players[0].maze_entry.is_none());
+
+    let legal = enumerate_legal_actions(&after_action, 0);
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. }
+            if matches!(card_id.as_str(), CARD_MARCH | CARD_STAMINA)
+    )));
+    assert!(!legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { card_id, .. }
+            if matches!(card_id.as_str(), CARD_MARCH | CARD_STAMINA)
+    )));
+
+    let mut after_pursuit = setup_game(vec![CARD_MARCH, CARD_STAMINA]);
+    after_pursuit.players[0].crystals.green = 1;
+    after_pursuit.players[0].crystals.blue = 1;
+    after_pursuit
+        .players[0]
+        .flags
+        .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+    assert!(after_pursuit.players[0].maze_entry.is_none());
+
+    let pursuit_legal = enumerate_legal_actions(&after_pursuit, 0);
+    assert!(!pursuit_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { card_id, .. }
+            if matches!(card_id.as_str(), CARD_MARCH | CARD_STAMINA)
+    )));
+    assert!(!pursuit_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { card_id, .. }
+            if matches!(card_id.as_str(), CARD_MARCH | CARD_STAMINA)
+    )));
+    assert!(!pursuit_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardSideways {
+            sideways_as: SidewaysAs::Move,
+            ..
+        }
+    )));
+}
+
+#[test]
 fn mandatory_discard_for_crystal_excludes_source_hand_card() {
     let mandatory = CardEffect::DiscardForCrystal { optional: false };
     let optional = CardEffect::DiscardForCrystal { optional: true };

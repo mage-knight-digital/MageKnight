@@ -1,12 +1,15 @@
 //! Integration tests for Volkare Cooperative Combat — Assault & Defense (#491).
 
 use mk_data::{
-    cards::{CARD_MARCH, CARD_RAGE, CARD_UNDERGROUND_TRAVEL, CARD_WOUND},
+    cards::{
+        CARD_MARCH, CARD_RAGE, CARD_STAMINA, CARD_SWIFTNESS, CARD_UNDERGROUND_TRAVEL, CARD_WOUND,
+    },
     enemies::{
         ENEMY_DIGGERS, ENEMY_FIRE_DRAGON, ENEMY_GUARDSMEN, ENEMY_ORC_TRACKER, ENEMY_PROWLERS,
     },
     enemy_piles::format_enemy_token_id,
     scenarios::{full_cooperation_2p, SCENARIO_FULL_COOPERATION_2P},
+    skills::SKILL_GOLDYX_FLIGHT,
     tactics::TACTIC_MANA_STEAL,
 };
 use mk_engine::{
@@ -29,10 +32,10 @@ use mk_engine::{
 use mk_types::{
     enums::{
         BasicManaColor, CombatContext, CombatPhase, EnemyColor, Hero, ManaColor,
-        RampagingEnemyType, RoundPhase, SiteType, Terrain, TileId,
+        RampagingEnemyType, RoundPhase, SidewaysAs, SiteType, Terrain, TileId,
     },
     hex::{HexCoord, HexEdge},
-    ids::{CardId, EnemyTokenId, SourceDieId, TacticId},
+    ids::{CardId, EnemyTokenId, SkillId, SourceDieId, TacticId},
     legal_action::{LegalAction, VolkareAttackDecision},
     pending::{ActivePending, PendingTacticDecision},
     state::{
@@ -1133,4 +1136,225 @@ fn volkare_coop_assault_enumerates_non_empty_invitee_subsets() {
         vec![vec![1], vec![2], vec![1, 2]],
         "3p around 3-troop Volkare must enumerate all non-empty invitee subsets in deterministic order"
     );
+}
+
+#[test]
+fn volkare_coop_assault_pre_move_allows_move_cards_for_both_initiatives() {
+    let volkare_coord = HexCoord::new(1, 0);
+    for (proposer, invitee) in [(0usize, 1usize), (1usize, 0usize)] {
+        let (mut state, mut undo) =
+            setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+        state.current_player_index = proposer as u32;
+        state.players[0].position = Some(HexCoord::new(0, 0));
+        state.players[1].position = Some(HexCoord::new(2, 0));
+        state.source.dice.clear();
+        state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+            level: 2,
+            tokens: vec![
+                hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+                hex_enemy(ENEMY_ORC_TRACKER, 1, EnemyColor::Green, false),
+            ],
+        });
+        for idx in [proposer, invitee] {
+            state.players[idx].selected_tactic = Some(TacticId::from(TACTIC_MANA_STEAL));
+            state.players[idx].flags.insert(PlayerFlags::TACTIC_FLIPPED);
+            state.players[idx].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+            state.players[idx].crystals.green = 1;
+            state.players[idx].crystals.blue = 1;
+            state.players[idx].skills = vec![SkillId::from(SKILL_GOLDYX_FLIGHT)];
+        }
+
+        // Confirm Flight is legal before proposing so the Pre-Move block is not masked.
+        let before_legal = enumerate_legal_actions(&state, proposer);
+        assert!(
+            before_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+            )),
+            "Flight must be offered before proposing Volkare assault (initiative {proposer})"
+        );
+
+        let distribution = vec![
+            VolkareCoopDistributionEntry {
+                player_idx: proposer,
+                elite_count: 1,
+                common_count: 0,
+            },
+            VolkareCoopDistributionEntry {
+                player_idx: invitee,
+                elite_count: 0,
+                common_count: 1,
+            },
+        ];
+        apply_propose_volkare_coop(&mut state, proposer, &[invitee], &distribution, &mut undo)
+            .unwrap();
+        let respond = LegalAction::RespondToVolkareCoop { accept: true };
+        checked(&mut state, &mut undo, invitee, &respond);
+        assert_eq!(
+            state.pending_volkare_coop.as_ref().unwrap().phase,
+            VolkareCoopPhase::PreMove
+        );
+        assert!(state.players[proposer]
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+
+        // Proposer: Basic & Powered March/Stamina offered, Flight blocked.
+        let p_legal = enumerate_legal_actions_with_undo(&state, proposer, &undo);
+        assert!(
+            !p_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+            )),
+            "Flight must stay blocked in Volkare Pre-Move (initiative {proposer})"
+        );
+        let march_basic = p_legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+            ))
+            .cloned()
+            .expect("Proposer must be offered Basic March in Volkare Pre-Move");
+        let march_powered = p_legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+            ))
+            .cloned()
+            .expect("Proposer must be offered Powered March in Volkare Pre-Move");
+        assert!(p_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { hand_index: 1, card_id } if card_id.as_str() == CARD_STAMINA
+        )));
+        assert!(p_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { hand_index: 1, card_id, .. } if card_id.as_str() == CARD_STAMINA
+        )));
+
+        let (chosen, expected_move) = if proposer == 0 {
+            (march_basic, 2)
+        } else {
+            (march_powered, 4)
+        };
+        checked(&mut state, &mut undo, proposer, &chosen);
+        assert_eq!(state.players[proposer].move_points, expected_move);
+
+        let p_after = enumerate_legal_actions_with_undo(&state, proposer, &undo);
+        let move_in = p_after
+            .actions
+            .iter()
+            .find(|a| matches!(a, LegalAction::Move { target, cost } if *target == volkare_coord && *cost == 2))
+            .cloned()
+            .expect("Proposer must be able to enter Volkare's hex after playing March");
+        checked(&mut state, &mut undo, proposer, &move_in);
+        finish_combat_leg(&mut state, &mut undo, proposer);
+        assert_eq!(
+            state.pending_volkare_coop.as_ref().unwrap().phase,
+            VolkareCoopPhase::PreMove
+        );
+
+        // Invitee: Basic & Powered March/Stamina offered and executable.
+        let i_legal = enumerate_legal_actions_with_undo(&state, invitee, &undo);
+        let i_march_basic = i_legal
+            .actions
+            .iter()
+            .find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+            ))
+            .cloned()
+            .expect("Invitee must be offered Basic March in Volkare Pre-Move");
+        assert!(i_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+        )));
+        assert!(i_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { hand_index: 1, card_id } if card_id.as_str() == CARD_STAMINA
+        )));
+        assert!(i_legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { hand_index: 1, card_id, .. } if card_id.as_str() == CARD_STAMINA
+        )));
+        checked(&mut state, &mut undo, invitee, &i_march_basic);
+        assert_eq!(state.players[invitee].move_points, 2);
+        let i_after = enumerate_legal_actions_with_undo(&state, invitee, &undo);
+        assert!(i_after.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::Move { target, cost } if *target == volkare_coord && *cost == 2
+        )));
+    }
+}
+
+#[test]
+fn volkare_coop_pre_move_keeps_move_and_sideways_after_pursuit() {
+    let volkare_coord = HexCoord::new(1, 0);
+    let (mut state, mut undo) = setup_coop_flat_map(&[Hero::Norowas, Hero::Tovak], volkare_coord);
+    state.players[0].position = Some(HexCoord::new(0, 0));
+    state.players[1].position = Some(HexCoord::new(2, 0));
+    state.source.dice.clear();
+    state.volkare.as_mut().unwrap().army = Some(VolkareArmyState {
+        level: 2,
+        tokens: vec![
+            hex_enemy(ENEMY_FIRE_DRAGON, 1, EnemyColor::Red, false),
+            hex_enemy(ENEMY_ORC_TRACKER, 1, EnemyColor::Green, false),
+        ],
+    });
+    state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+    state.players[0].crystals.green = 1;
+    state.players[0]
+        .flags
+        .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+
+    let distribution = vec![
+        VolkareCoopDistributionEntry {
+            player_idx: 0,
+            elite_count: 1,
+            common_count: 0,
+        },
+        VolkareCoopDistributionEntry {
+            player_idx: 1,
+            elite_count: 0,
+            common_count: 1,
+        },
+    ];
+    apply_propose_volkare_coop(&mut state, 0, &[1], &distribution, &mut undo).unwrap();
+    checked(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::RespondToVolkareCoop { accept: true },
+    );
+    assert_eq!(
+        state.pending_volkare_coop.as_ref().unwrap().phase,
+        VolkareCoopPhase::PreMove
+    );
+
+    let legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+    )));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+    )));
+    let sideways_move = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id,
+                sideways_as: SidewaysAs::Move,
+            } if card_id.as_str() == CARD_SWIFTNESS
+        ))
+        .cloned()
+        .expect("Sideways Move must stay legal in Volkare Pre-Move after Pursuit resolved");
+    checked(&mut state, &mut undo, 0, &sideways_move);
+    assert_eq!(state.players[0].move_points, 1);
 }

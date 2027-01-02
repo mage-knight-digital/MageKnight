@@ -93,6 +93,7 @@ struct NormalPlayabilityContext {
     has_combatted: bool,
     pursuit_resolved: bool,
     in_maze_entry: bool,
+    in_coop_pre_move: bool,
 }
 
 impl NormalPlayabilityContext {
@@ -102,6 +103,9 @@ impl NormalPlayabilityContext {
         let has_rested = player.flags.contains(PlayerFlags::HAS_RESTED_THIS_TURN);
         let is_interacting = crate::card_play::is_player_interacting(player);
         let in_maze_entry = player.maze_entry.is_some();
+        let in_coop_pre_move =
+            crate::cooperative_assault::is_in_cooperative_pre_move(state, player_idx)
+                || crate::volkare_coop::is_in_pre_move(state, player_idx);
         Self {
             is_resting,
             has_rested,
@@ -121,6 +125,7 @@ impl NormalPlayabilityContext {
                 .flags
                 .contains(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN),
             in_maze_entry,
+            in_coop_pre_move,
         }
     }
 
@@ -144,7 +149,7 @@ impl NormalPlayabilityContext {
                     self.min_spent_allowed_unit_level
                         .is_none_or(|lvl| lvl > max_level)
                 })))
-            || (!self.in_maze_entry
+            || (!(self.in_maze_entry || self.in_coop_pre_move)
                 && (self.is_interacting
                     || self.is_resting
                     || self.has_rested
@@ -157,8 +162,9 @@ impl NormalPlayabilityContext {
     /// Normal sideways rules:
     /// - While resting or after rest: no sideways plays.
     /// - While interacting (or Peaceful Moment healing window): Influence only.
-    /// - Otherwise: Move (unless after combat or Pursuit movement end outside Maze entry)
-    ///   plus Influence when an active `LearningDiscount` modifier is present outside Maze entry.
+    /// - Otherwise: Move (unless after combat or Pursuit movement end outside Maze or cooperative
+    ///   Pre-Move entry) plus Influence when an active `LearningDiscount` modifier is present
+    ///   outside Maze entry.
     fn allowed_sideways(&self) -> ArrayVec<SidewaysAs, 2> {
         let mut allowed = ArrayVec::new();
         if self.is_resting || self.has_rested {
@@ -168,7 +174,9 @@ impl NormalPlayabilityContext {
             allowed.push(SidewaysAs::Influence);
             return allowed;
         }
-        if !(self.has_combatted || (self.pursuit_resolved && !self.in_maze_entry)) {
+        if !(self.has_combatted
+            || (self.pursuit_resolved && !(self.in_maze_entry || self.in_coop_pre_move)))
+        {
             allowed.push(SidewaysAs::Move);
         }
         if self.has_learning_discount {
