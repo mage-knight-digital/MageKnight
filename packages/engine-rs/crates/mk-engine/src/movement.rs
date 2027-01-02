@@ -3074,7 +3074,8 @@ fn execute_explore_inner(
         && city_tile
     {
         state.scenario_end_triggered = true;
-        state.final_turns_remaining = Some(state.players.len() as u32);
+        state.final_turns_remaining =
+            Some(crate::action_pipeline::final_turns_after_scenario_objective(state));
     }
 
     // Scenario end trigger for Mine Liberation (all tiles revealed and all mines liberated)
@@ -8510,5 +8511,222 @@ pub(crate) mod tests {
             Some(1)
         );
         assert!(is_safe_space(&state, 0, lake));
+    }
+
+    fn prepare_first_reconnaissance_city_reveal(state: &mut GameState) -> HexCoord {
+        state.phase = GamePhase::Round;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.current_player_index = 0;
+        state.map = crate::setup::place_starting_tile(TileId::StartingA);
+        state.map.tile_deck = TileDeck {
+            countryside: Vec::new(),
+            core: vec![TileId::Core5GreenCity],
+            ..TileDeck::default()
+        };
+        state.players[0].position = Some(HexCoord::new(1, 0));
+        state.players[0].move_points = 2;
+        HexCoord::new(3, -2)
+    }
+
+    #[test]
+    fn first_reconnaissance_2p_city_reveal_gives_revealing_player_final_turn() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        let target_center = prepare_first_reconnaissance_city_reveal(&mut state);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        let tile_id = execute_explore(&mut state, 0, target_center).unwrap();
+        assert_eq!(tile_id, TileId::Core5GreenCity);
+        assert!(state.scenario_end_triggered);
+        assert_eq!(state.final_turns_remaining, Some(3));
+
+        // P0 ends the revealing turn: 3 -> 2, advances to P1.
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 0).unwrap(),
+            crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert_eq!(state.final_turns_remaining, Some(2));
+        assert!(!state.game_ended);
+
+        // P1 takes their 1 final turn: 2 -> 1, advances back to P0.
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 1).unwrap(),
+            crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(state.final_turns_remaining, Some(1));
+        assert!(!state.game_ended);
+
+        // P0 takes their 1 final turn: 1 -> 0, game ends.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 0).unwrap(),
+            crate::end_turn::EndTurnResult::GameEnded
+        ));
+        assert_eq!(state.final_turns_remaining, Some(0));
+        assert!(state.game_ended);
+    }
+
+    #[test]
+    fn first_reconnaissance_2p_city_reveal_ends_immediately_when_announced_round_ends() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::first_reconnaissance_2p(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        state.turn_order = state.players.iter().map(|p| p.id.clone()).collect();
+        let target_center = prepare_first_reconnaissance_city_reveal(&mut state);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        state.end_of_round_announced_by = Some(p0_id);
+        state.players_with_final_turn = vec![p1_id];
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert_eq!(
+            execute_explore(&mut state, 0, target_center).unwrap(),
+            TileId::Core5GreenCity
+        );
+        assert!(state.scenario_end_triggered);
+        assert_eq!(state.final_turns_remaining, Some(3));
+
+        // P0 finishes revealing turn (3 -> 2), P1 still owes their announced-round final turn.
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 0).unwrap(),
+            crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 1 }
+        ));
+        assert_eq!(state.final_turns_remaining, Some(2));
+        assert!(!state.game_ended);
+
+        // P1 ends the announced round while 2 final turns remain -> game ends immediately.
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 1).unwrap(),
+            crate::end_turn::EndTurnResult::GameEnded
+        ));
+        assert_eq!(state.final_turns_remaining, Some(0));
+        assert!(state.game_ended);
+    }
+
+    #[test]
+    fn first_reconnaissance_solo_city_reveal_gives_final_turn_and_skips_dummy() {
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::first_reconnaissance(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        assert!(state.dummy_player.is_some());
+        assert_eq!(state.turn_order.len(), 2);
+        let dummy_deck_len = state.dummy_player.as_ref().unwrap().deck.len();
+        let dummy_discard_len = state.dummy_player.as_ref().unwrap().discard.len();
+
+        let target_center = prepare_first_reconnaissance_city_reveal(&mut state);
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert_eq!(
+            execute_explore(&mut state, 0, target_center).unwrap(),
+            TileId::Core5GreenCity
+        );
+        assert!(state.scenario_end_triggered);
+        assert_eq!(state.final_turns_remaining, Some(2));
+
+        // P0 ends revealing turn: 2 -> 1, Dummy is skipped, P0 gets their 1 final turn.
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 0).unwrap(),
+            crate::end_turn::EndTurnResult::NextPlayer { next_player_idx: 0 }
+        ));
+        assert_eq!(state.final_turns_remaining, Some(1));
+        assert!(!state.game_ended);
+        let dummy = state.dummy_player.as_ref().unwrap();
+        assert_eq!(dummy.deck.len(), dummy_deck_len);
+        assert_eq!(dummy.discard.len(), dummy_discard_len);
+
+        // P0 ends their final turn: 1 -> 0, game ends.
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut state, 0).unwrap(),
+            crate::end_turn::EndTurnResult::GameEnded
+        ));
+        assert_eq!(state.final_turns_remaining, Some(0));
+        assert!(state.game_ended);
+    }
+
+    #[test]
+    fn first_reconnaissance_solo_city_reveal_ends_immediately_when_round_ends() {
+        // Case 1: Dummy already announced end of round before P0 reveals the city.
+        let mut dummy_announced = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::first_reconnaissance(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        let target_center = prepare_first_reconnaissance_city_reveal(&mut dummy_announced);
+        dummy_announced.end_of_round_announced_by =
+            Some(PlayerId::from(crate::dummy_player::DUMMY_PLAYER_ID));
+        dummy_announced.players[0]
+            .flags
+            .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+
+        assert_eq!(
+            execute_explore(&mut dummy_announced, 0, target_center).unwrap(),
+            TileId::Core5GreenCity
+        );
+        assert_eq!(dummy_announced.final_turns_remaining, Some(2));
+        assert!(matches!(
+            crate::end_turn::end_turn(&mut dummy_announced, 0).unwrap(),
+            crate::end_turn::EndTurnResult::GameEnded
+        ));
+        assert_eq!(dummy_announced.final_turns_remaining, Some(0));
+        assert!(dummy_announced.game_ended);
+
+        // Case 2: P0 announces end of round via solo_just_announced on the revealing turn.
+        let mut solo_announced = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            mk_data::scenarios::first_reconnaissance(),
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        let p0_id = solo_announced.players[0].id.clone();
+        let dummy_deck_len = solo_announced.dummy_player.as_ref().unwrap().deck.len();
+        let dummy_discard_len = solo_announced.dummy_player.as_ref().unwrap().discard.len();
+        let target_center = prepare_first_reconnaissance_city_reveal(&mut solo_announced);
+        solo_announced.players[0].hand.clear();
+        solo_announced.players[0].deck.clear();
+
+        assert_eq!(
+            execute_explore(&mut solo_announced, 0, target_center).unwrap(),
+            TileId::Core5GreenCity
+        );
+        assert_eq!(solo_announced.final_turns_remaining, Some(2));
+        assert!(matches!(
+            crate::end_turn::forfeit_turn(&mut solo_announced, 0).unwrap(),
+            crate::end_turn::EndTurnResult::GameEnded
+        ));
+        assert_eq!(solo_announced.end_of_round_announced_by, Some(p0_id));
+        assert_eq!(solo_announced.final_turns_remaining, Some(0));
+        assert!(solo_announced.game_ended);
+        let dummy = solo_announced.dummy_player.as_ref().unwrap();
+        assert_eq!(dummy.deck.len(), dummy_deck_len);
+        assert_eq!(dummy.discard.len(), dummy_discard_len);
     }
 }
