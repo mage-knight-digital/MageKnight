@@ -1581,7 +1581,7 @@ pub(crate) fn apply_auto_damage(
         let next_target = {
             let combat = combat_ref(state, "AutoDamage")?;
             let player = &state.players[player_idx];
-            combat_resolution::carryover_unassigned_attack(
+            combat_resolution::locked_unassigned_attack(
                 combat,
                 &player.id,
                 &state.active_modifiers,
@@ -1695,7 +1695,7 @@ fn validate_damage_assignment_target<'a>(
             "{action_name}: enemy attack is not pending damage assignment"
         )));
     }
-    if let Some((locked_enemy, locked_attack, _)) = combat_resolution::carryover_unassigned_attack(
+    if let Some((locked_enemy, locked_attack, _)) = combat_resolution::locked_unassigned_attack(
         combat,
         player_id,
         &state.active_modifiers,

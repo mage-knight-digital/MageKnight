@@ -7,8 +7,9 @@ use mk_data::cards::{
 };
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_CORRUPTED_PRIESTS, ENEMY_CRYPT_WORM, ENEMY_CRYSTAL_SPRITES,
-    ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER, ENEMY_FIRE_ELEMENTAL,
-    ENEMY_FIRE_GOLEMS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_GRIM_LEGIONNARIES,
+    ENEMY_CURSED_HAGS, ENEMY_DIGGERS, ENEMY_DRAGON_SUMMONER, ENEMY_ELEMENTAL_PRIESTS,
+    ENEMY_FIRE_ELEMENTAL, ENEMY_FIRE_GOLEMS, ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS,
+    ENEMY_GRIM_LEGIONNARIES,
     ENEMY_GUARDSMEN, ENEMY_HEROES, ENEMY_HYDRA, ENEMY_ICE_GOLEMS, ENEMY_ICE_MAGES, ENEMY_MEDUSA,
     ENEMY_MINOTAUR, ENEMY_ORC_STONETHROWERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS, ENEMY_SHADOW,
     ENEMY_SHROUDED_NECROMANCERS, ENEMY_SKELETAL_WARRIORS, ENEMY_SWAMP_DRAGON, ENEMY_SWORDSMEN,
@@ -9922,9 +9923,11 @@ fn issue_1878_carryover_lock_enforced_in_enumeration_execution_and_client_state(
         Some(&enemy_1_id)
     );
 
-    // Direct apply_legal_action bypassing enumeration must also reject switching to enemy_index: 0.
+    // Direct apply_legal_action bypassing enumeration must also reject switching to enemy_index: 0
+    // without mutating combat state or wounds.
     let epoch = state.action_epoch;
-    assert!(apply_legal_action(
+    let wounds_before = state.players[0].wounds_received_this_turn.hand;
+    let err = apply_legal_action(
         &mut state,
         &mut undo,
         0,
@@ -9934,7 +9937,19 @@ fn issue_1878_carryover_lock_enforced_in_enumeration_execution_and_client_state(
         },
         epoch,
     )
-    .is_err());
+    .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            ApplyError::InternalError(msg)
+                if msg.contains("must finish assigning damage to enemy 1 attack 0 first")
+        ),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, wounds_before);
+    assert!(!state.combat.as_ref().unwrap().enemies[0].damage_assigned);
+    assert!(!state.combat.as_ref().unwrap().enemies[1].damage_assigned);
 
     // Finishing enemy_index: 1 unlocks enemy_index: 0.
     let epoch = state.action_epoch;
@@ -10001,6 +10016,7 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
     apply_checked_action(&mut rush_safe, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
     assert!(rush_safe.combat.as_ref().unwrap().enemies[0].damage_assigned);
     assert!(rush_safe.combat.as_ref().unwrap().enemies[1].damage_assigned);
+    assert_eq!(rush_safe.players[0].wounds_received_this_turn.hand, 4);
 
     // 3. HeroDamageReduction matching only 1 enemy (Physical vs Diggers + Fire Golems) auto-assigns.
     let mut single_match = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_FIRE_GOLEMS]);
@@ -10011,8 +10027,8 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
         &mut single_match,
         0,
         SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
-        ModifierSource::Card {
-            card_id: CardId::from(CARD_MARCH),
+        ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE),
             player_id: pid,
         },
         ModifierDuration::Combat,
@@ -10029,6 +10045,8 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
         .unwrap();
     assert!(single_match.combat.as_ref().unwrap().enemies[0].damage_assigned);
     assert!(single_match.combat.as_ref().unwrap().enemies[1].damage_assigned);
+    // Diggers: 3-1=2 -> 1 wound; Fire Golems (Brutal): 3*2=6 -> 3 wounds.
+    assert_eq!(single_match.players[0].wounds_received_this_turn.hand, 4);
 
     // 4. Rush of Adrenaline when hero is already KNOCKED_OUT auto-assigns.
     let mut already_ko = setup_combat_game(&[ENEMY_DIGGERS, ENEMY_SWORDSMEN]);
@@ -10059,6 +10077,7 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
         .unwrap();
     assert!(already_ko.combat.as_ref().unwrap().enemies[0].damage_assigned);
     assert!(already_ko.combat.as_ref().unwrap().enemies[1].damage_assigned);
+    assert_eq!(already_ko.players[0].wounds_received_this_turn.hand, 5);
 
     // 5. Single multi-attack enemy (Heroes) with HeroDamageReduction auto-assigns without intra-enemy branching.
     let mut single_multi = setup_combat_game(&[ENEMY_HEROES]);
@@ -10069,8 +10088,8 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
         &mut single_multi,
         0,
         SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE,
-        ModifierSource::Card {
-            card_id: CardId::from(CARD_MARCH),
+        ModifierSource::Skill {
+            skill_id: SkillId::from(SKILL_BRAEVALAR_ELEMENTAL_RESISTANCE),
             player_id: pid,
         },
         ModifierDuration::Combat,
@@ -10110,4 +10129,132 @@ fn issue_1878_commutative_attacks_auto_assign_without_branching() {
         LegalAction::AssignDamageToHero { enemy_index: 1, .. }
             | LegalAction::AssignDamageToUnit { enemy_index: 1, .. }
     )));
+}
+
+#[test]
+fn issue_1878_multi_attack_enemy_lock_prevents_interleaving_with_medusa() {
+    let mut state = setup_playing_game(vec![CARD_RUSH_OF_ADRENALINE]);
+    state.players[0].armor = 3; // Elemental Priests: 3 Fire + 3 Ice (1w each); Medusa: 6 Phys Paralyze (2w)
+    state.players[0].units.clear();
+    state.players[0].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_RAGE),
+    ];
+    let mut undo = UndoStack::new();
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        },
+        epoch,
+    )
+    .unwrap();
+
+    let tokens = [
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_ELEMENTAL_PRIESTS, 1)),
+        EnemyTokenId::from(format_enemy_token_id(ENEMY_MEDUSA, 1)),
+    ];
+    crate::combat::execute_enter_combat(&mut state, 0, &tokens, false, None, Default::default())
+        .unwrap();
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+
+    let epoch = state.action_epoch;
+    apply_checked_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch).unwrap();
+
+    // Initially both Elemental Priests (attack 0) and Medusa (attack 0) are legal.
+    let initial_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(initial_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 0,
+    }));
+    assert!(initial_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 1,
+        attack_index: 0,
+    }));
+
+    // Assign Elemental Priests attack 0 first.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+
+    // Must finish Elemental Priests attack 1 before interleaving Medusa.
+    let locked_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(locked_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 0,
+        attack_index: 1,
+    }));
+    assert!(!locked_legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::AssignDamageToHero { enemy_index: 1, .. }
+            | LegalAction::AssignDamageToUnit { enemy_index: 1, .. }
+    )));
+
+    let player_id = state.players[0].id.clone();
+    let priests_id = state.combat.as_ref().unwrap().enemies[0].instance_id.clone();
+    let client = crate::client_state::to_client_state(&state, &player_id);
+    assert_eq!(
+        client.combat.as_ref().unwrap().pending_damage_enemy_id.as_ref(),
+        Some(&priests_id)
+    );
+    assert_eq!(client.combat.as_ref().unwrap().enemies[0].engine_index, Some(0));
+    assert_eq!(client.combat.as_ref().unwrap().enemies[1].engine_index, Some(1));
+
+    // Direct apply_legal_action must also reject switching to Medusa mid-enemy.
+    let epoch = state.action_epoch;
+    let wounds_before = state.players[0].wounds_received_this_turn.hand;
+    let err = apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            ApplyError::InternalError(msg)
+                if msg.contains("must finish assigning damage to enemy 0 attack 1 first")
+        ),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(state.action_epoch, epoch);
+    assert_eq!(state.players[0].wounds_received_this_turn.hand, wounds_before);
+    assert!(!state.combat.as_ref().unwrap().enemies[1].damage_assigned);
+
+    // Finishing Priests attack 1 unlocks Medusa.
+    let epoch = state.action_epoch;
+    apply_checked_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 1,
+        },
+        epoch,
+    )
+    .unwrap();
+    let unlocked_legal = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert!(unlocked_legal.actions.contains(&LegalAction::AssignDamageToHero {
+        enemy_index: 1,
+        attack_index: 0,
+    }));
 }

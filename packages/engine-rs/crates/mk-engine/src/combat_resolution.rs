@@ -2731,17 +2731,36 @@ pub(crate) fn unassigned_attacks<'a>(
         })
 }
 
-/// First unassigned attack that already has partial unit absorption, if any.
+fn find_locked_unassigned_attack_pos(
+    combat: &CombatState,
+    pending: &[(usize, usize, EffectiveEnemyAttack)],
+) -> Option<usize> {
+    pending
+        .iter()
+        .position(|(_, _, attack)| attack.absorbed_damage > 0)
+        .or_else(|| {
+            pending.iter().position(|(enemy_index, _, _)| {
+                combat
+                    .enemies
+                    .get(*enemy_index)
+                    .is_some_and(|enemy| enemy.attacks_damage_assigned.iter().any(|&a| a))
+            })
+        })
+}
+
+/// First unassigned attack that must be finished before starting another attack.
 ///
-/// Per rulebook Assign Damage §1b ("one by one"), an attack in progress must be
-/// finished before damage assignment starts on another attack.
-pub(crate) fn carryover_unassigned_attack(
+/// Per rulebook Assign Damage §1b ("one by one"), enforces:
+/// 1. Any pending unassigned attack with partial unit absorption (`absorbed_damage > 0`).
+/// 2. Any pending unassigned attack on a multi-attack enemy that already had another
+///    attack assigned damage.
+pub(crate) fn locked_unassigned_attack(
     combat: &CombatState,
     player_id: &PlayerId,
     modifiers: &[ActiveModifier],
 ) -> Option<(usize, usize, EffectiveEnemyAttack)> {
-    unassigned_attacks(combat, player_id, modifiers)
-        .find(|(_, _, attack)| attack.absorbed_damage > 0)
+    let mut pending: Vec<_> = unassigned_attacks(combat, player_id, modifiers).collect();
+    find_locked_unassigned_attack_pos(combat, &pending).map(|pos| pending.swap_remove(pos))
 }
 
 fn is_damage_order_sensitive(
@@ -2813,10 +2832,10 @@ fn is_damage_order_sensitive(
 
 /// Unassigned attacks currently selectable for damage assignment.
 ///
-/// Enforces the single-attack carryover lock when any attack has partial unit
-/// absorption. Otherwise returns the first unassigned attack of each distinct
-/// enemy when enemy order can affect hero wounds or hand state, or only the
-/// first unassigned attack when order is commutative.
+/// Enforces the single-attack carryover and in-progress multi-attack enemy locks.
+/// Otherwise returns the first unassigned attack of each distinct enemy when
+/// enemy order can affect hero wounds or hand state, or only the first
+/// unassigned attack when order is commutative.
 pub(crate) fn selectable_unassigned_attacks(
     combat: &CombatState,
     player: &PlayerState,
@@ -2826,7 +2845,7 @@ pub(crate) fn selectable_unassigned_attacks(
     if pending.is_empty() {
         return pending;
     }
-    if let Some(pos) = pending.iter().position(|(_, _, attack)| attack.absorbed_damage > 0) {
+    if let Some(pos) = find_locked_unassigned_attack_pos(combat, &pending) {
         return vec![pending.swap_remove(pos)];
     }
 

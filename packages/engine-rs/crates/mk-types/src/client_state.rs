@@ -806,6 +806,11 @@ pub struct ClientFactionLeaderState {
 pub struct ClientCombatEnemy {
     pub instance_id: CombatInstanceId,
     pub enemy_id: EnemyId,
+    /// Zero-based index of this enemy in `CombatState.enemies` (matches `enemy_index` in
+    /// `LegalAction::AssignDamageToHero` / `AssignDamageToUnit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub engine_index: Option<usize>,
 
     // Hydrated from EnemyDefinition
     pub name: String,

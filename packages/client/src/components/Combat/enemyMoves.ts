@@ -50,6 +50,9 @@ export function findEnemyDealingDamage(
   if (pendingDamageEnemyId !== undefined) {
     return enemies.find((enemy) => enemy.instanceId === pendingDamageEnemyId);
   }
+  if (enemies.some((enemy) => enemy.engineIndex !== undefined)) {
+    return enemies.find((enemy) => enemy.engineIndex === engineIndex);
+  }
   const starting = enemies.find((enemy) => enemy.instanceId === `${STARTING_ENEMY_PREFIX}${engineIndex}`);
   if (starting) return starting;
   const canHit = enemies.filter((enemy) => !enemy.isDefeated && !enemy.isBlocked);
@@ -155,6 +158,7 @@ function getOfferedDamageEnemyIndices(actions: CombatActions): number[] {
   for (const option of actions.damageToUnitOptions) {
     if (!indices.includes(option.enemyIndex)) indices.push(option.enemyIndex);
   }
+  indices.sort((a, b) => a - b);
   return indices;
 }
 
@@ -196,16 +200,20 @@ export function getEnemyDamage(
   );
 }
 
-/** Pending damage that could not be tied to one visible enemy card. */
+/** Pending damage when no offered attack could be tied to a visible enemy card. */
 export function getUnmatchedDamage(combat: ClientCombatState, actions: CombatActions) {
   const offeredIndices = getOfferedDamageEnemyIndices(actions);
+  if (offeredIndices.length === 0) return null;
   const usePendingDamageEnemyId = offeredIndices.length === 1;
-  const unmatchedIndex = offeredIndices.find(
-    (index) => !resolveEnemyForDamageIndex(combat, index, usePendingDamageEnemyId),
-  );
-  if (unmatchedIndex === undefined) return null;
+  if (
+    offeredIndices.some(
+      (index) => resolveEnemyForDamageIndex(combat, index, usePendingDamageEnemyId) !== undefined,
+    )
+  ) {
+    return null;
+  }
   return getEnemyDamageAssignment(
-    unmatchedIndex,
+    offeredIndices[0]!,
     actions.damageToHeroOptions,
     actions.damageToUnitOptions,
   );
