@@ -771,9 +771,6 @@ class ReinforcePolicy:
         # Stage large CSR payload tensors onto the target device once per rollout
         # (keeping small CSR offset arrays on CPU so slice_minibatch needs zero syncs),
         # and always release them when the update exits so VRAM is not held until GC.
-        if hasattr(rollout_batch, "prepare_device"):
-            rollout_batch.prepare_device(self._device)
-
         total_loss_t = torch.zeros((), dtype=torch.float32, device=self._device)
         total_critic_t = torch.zeros((), dtype=torch.float32, device=self._device)
         total_entropy_t = torch.zeros((), dtype=torch.float32, device=self._device)
@@ -791,6 +788,8 @@ class ReinforcePolicy:
         check_target_kl = target_kl is not None and target_kl > 0.0
 
         try:
+            if hasattr(rollout_batch, "prepare_device"):
+                rollout_batch.prepare_device(self._device)
             for _epoch in range(ppo_epochs):
                 perm = torch.randperm(n)
                 epoch_kl_sum_t = torch.zeros((), dtype=torch.float32, device=self._device)
@@ -1082,6 +1081,10 @@ class ReinforcePolicy:
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
             policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
+            use_fused = policy._device.type == "cuda"
+            for group in policy._optimizer.param_groups:
+                if "fused" in group:
+                    group["fused"] = use_fused
         raw_meta = payload.get("metadata")
         metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
         reward_normalizer = payload.get("reward_normalizer")

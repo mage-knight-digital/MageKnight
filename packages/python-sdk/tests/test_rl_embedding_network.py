@@ -2138,21 +2138,31 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         self.assertTrue(bool((pooled_fast[0] == 0.0).all().item()))
         self.assertTrue(bool((pooled_fast[3] == 0.0).all().item()))
 
-    def test_effective_entropy_coef_tensor_matches_scalar_helper(self) -> None:
+    def test_effective_entropy_coef_tensor_matches_expected_values(self) -> None:
         from mage_knight_sdk.sim.rl.policy_gradient import (
             _compute_effective_entropy_coef,
             _compute_effective_entropy_coef_tensor,
         )
 
-        for base in (0.0, 0.03):
-            for floor in (0.0, 0.6):
-                for ent in (0.0, 0.15, 0.59, 0.6, 1.2):
-                    expected = _compute_effective_entropy_coef(base, ent, floor)
-                    res = _compute_effective_entropy_coef_tensor(
-                        base, torch.tensor(ent, dtype=torch.float32), floor,
-                    )
-                    self.assertIsInstance(res, torch.Tensor)
-                    self.assertAlmostEqual(float(res.item()), expected, places=6)
+        # Explicitly verify formula: base * min(floor / max(ent, 1e-6), 10.0) when ent < floor.
+        cases = (
+            (0.0, 0.6, 0.15, 0.0),
+            (0.03, 0.0, 0.15, 0.03),
+            (0.03, 0.6, 1.2, 0.03),
+            (0.03, 0.6, 0.6, 0.03),
+            (0.03, 0.6, 0.3, 0.06),
+            (0.03, 0.6, 0.15, 0.12),
+            (0.03, 0.6, 0.0, 0.30),  # capped at MAX_ENTROPY_FLOOR_BOOST_RATIO (10x)
+        )
+        for base, floor, ent, expected in cases:
+            res = _compute_effective_entropy_coef_tensor(
+                base, torch.tensor(ent, dtype=torch.float32), floor,
+            )
+            self.assertIsInstance(res, torch.Tensor)
+            self.assertAlmostEqual(float(res.item()), expected, places=6)
+            self.assertAlmostEqual(
+                _compute_effective_entropy_coef(base, ent, floor), expected, places=6,
+            )
 
     def test_choose_actions_batch_nan_guard_raises_cleanly(self) -> None:
         policy = ReinforcePolicy(_small_config())
@@ -2225,13 +2235,31 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         bad_eids = torch.tensor([[[TERRAIN_VOCAB.size, 0, 0]]], dtype=torch.long)
         escalars = torch.zeros((1, 1, ENTITY_SCALAR_DIM_V2), dtype=torch.float32)
         emask = torch.tensor([[True]], dtype=torch.bool)
-        with self.assertRaisesRegex(IndexError, "terrain_emb"):
+        with self.assertRaisesRegex(IndexError, "Entity vocab ID out of range"):
             net._encode_entity_vocab_ids(et, bad_eids, escalars, emask)
 
         # Mismatched CSR offset span total vs payload length must raise ValueError.
         bad_offsets = np.array([0, 2, 2], dtype=np.int32)
         with self.assertRaisesRegex(ValueError, "CSR offset span total"):
             _checked_csr_output_size(bad_offsets, 3, 1, 2, name="action_target_offsets")
+
+    def test_load_checkpoint_resets_optimizer_fused_flag_to_target_device(self) -> None:
+        policy = ReinforcePolicy(_small_config())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / "cuda_fused.pt"
+            policy.save_checkpoint(ckpt)
+            payload = torch.load(ckpt, map_location="cpu", weights_only=False)
+            for group in payload["optimizer_state_dict"]["param_groups"]:
+                group["fused"] = True
+            torch.save(payload, ckpt)
+
+            loaded, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
+            for group in loaded._optimizer.param_groups:
+                self.assertFalse(group.get("fused", False))
+            # Optimizer step must succeed cleanly on CPU after cross-device load.
+            for p in loaded._network.parameters():
+                p.grad = torch.zeros_like(p)
+            loaded._optimizer.step()
 
 
 if __name__ == "__main__":

@@ -1471,16 +1471,30 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
     );
     place_initial_tiles(&mut state);
 
-    // Ensure at least one non-rampaging hex has both an unrevealed enemy and unrevealed ruins token.
+    // Place an unconquered AncientRuins site with both an unrevealed enemy and unrevealed ruins
+    // token on a hex adjacent to the player (a legal move target with sufficient move points)
+    // so both site/entity encoding and move-step evaluation paths are exercised.
+    let player_pos = state.players[0].position.expect("player must have position");
+    state.players[0].move_points = 10;
     let target_key = state
         .map
         .hexes
         .iter()
-        .find(|(_, h)| h.rampaging_enemies.is_empty())
+        .find(|(_, h)| h.rampaging_enemies.is_empty() && h.coord.distance(player_pos) == 1)
         .map(|(k, _)| k.clone())
-        .expect("map must contain a non-rampaging hex");
+        .expect("map must contain an adjacent non-rampaging hex");
     {
         let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.site = Some(Site {
+            site_type: SiteType::AncientRuins,
+            owner: None,
+            is_conquered: false,
+            is_burned: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+            is_secret: false,
+        });
         hex.enemies.push(HexEnemy {
             token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 0)),
             color: EnemyColor::Gray,

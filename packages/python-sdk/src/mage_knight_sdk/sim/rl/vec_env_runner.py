@@ -413,11 +413,14 @@ class RolloutBatch:
         indices: torch.Tensor,
         device: torch.device,
     ) -> dict[str, Any]:
-        """Gather a dense mini-batch dict matching ``BatchOutputV2`` / ``forward_batch``."""
+        """Gather a dense mini-batch dict matching ``BatchOutputV2`` / ``forward_batch``.
+
+        Uses staged device payloads when ``prepare_device(device)`` has been called
+        explicitly (e.g. inside ``optimize_ppo_batch``); otherwise gathers on CPU so
+        ad-hoc callers never leave uncollected payload copies on GPU.
+        """
         idx = indices.detach().to(device="cpu", dtype=torch.long)
         bs = int(idx.shape[0])
-        if device.type != "cpu" and self._payload_device != device:
-            self.prepare_device(device)
         staged = self._payload_device == device
 
         if staged:

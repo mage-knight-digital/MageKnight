@@ -599,26 +599,26 @@ class EntityTransformerNetwork(nn.Module):
         # a fixed zero vector (preserving exact 0.0 masking for inactive/ActiveModifier slots
         # without colliding with learned index-0 <UNK> rows) and all 7 tables keep exact
         # weight sharing and checkpoint keys.
+        # Guard against out-of-range vocab IDs crossing into neighboring tables:
+        # raise loudly on CPU (single numpy check, zero .item()), and redirect OOB entries
+        # past the end of unified_w on GPU so F.embedding triggers its native CUDA bounds
+        # assert with zero host-device syncs on valid inputs.
+        oob0 = (
+            (is_terrain_0 & ((id0 < 0) | (id0 >= TERRAIN_VOCAB.size)))
+            | (is_card_0 & ((id0 < 0) | (id0 >= CARD_VOCAB.size)))
+            | (is_unit_0 & ((id0 < 0) | (id0 >= UNIT_VOCAB.size)))
+            | (is_skill_0 & ((id0 < 0) | (id0 >= SKILL_VOCAB.size)))
+            | (is_enemy_0 & ((id0 < 0) | (id0 >= ENEMY_VOCAB.size)))
+            | (is_hero_0 & ((id0 < 0) | (id0 >= HERO_VOCAB_SIZE)))
+        )
+        oob1 = (
+            (is_site_1 & ((id1 < 0) | (id1 >= SITE_VOCAB.size)))
+            | (is_card_1 & ((id1 < 0) | (id1 >= CARD_VOCAB.size)))
+        )
+        oob2 = is_enemy_2 & ((id2 < 0) | (id2 >= ENEMY_VOCAB.size))
         if id0.device.type == "cpu" and not torch.compiler.is_compiling():
-            id0_np = id0.detach().numpy()
-            id1_np = id1.detach().numpy()
-            id2_np = id2.detach().numpy()
-            for name, ids_np, mask_t, limit in (
-                ("terrain_emb", id0_np, is_terrain_0, TERRAIN_VOCAB.size),
-                ("card_emb", id0_np, is_card_0, CARD_VOCAB.size),
-                ("unit_emb", id0_np, is_unit_0, UNIT_VOCAB.size),
-                ("skill_emb", id0_np, is_skill_0, SKILL_VOCAB.size),
-                ("enemy_emb", id0_np, is_enemy_0, ENEMY_VOCAB.size),
-                ("hero_emb", id0_np, is_hero_0, HERO_VOCAB_SIZE),
-                ("site_emb", id1_np, is_site_1, SITE_VOCAB.size),
-                ("card_emb", id1_np, is_card_1, CARD_VOCAB.size),
-                ("enemy_emb", id2_np, is_enemy_2, ENEMY_VOCAB.size),
-            ):
-                mask_np = mask_t.detach().numpy()
-                if bool(np.any(mask_np & ((ids_np < 0) | (ids_np >= limit)))):
-                    raise IndexError(
-                        f"Entity vocab ID out of range for {name} (size={limit})"
-                    )
+            if bool((oob0 | oob1 | oob2).detach().numpy().any()):
+                raise IndexError("Entity vocab ID out of range for its assigned embedding table")
 
         uid0 = torch.zeros_like(id0)
         uid0 = torch.where(is_terrain_0, id0 + self._off_terrain, uid0)
@@ -647,6 +647,10 @@ class EntityTransformerNetwork(nn.Module):
             ],
             dim=0,
         )
+        oob_idx = unified_w.shape[0]
+        uid0 = torch.where(oob0, oob_idx, uid0)
+        uid1 = torch.where(oob1, oob_idx, uid1)
+        uid2 = torch.where(oob2, oob_idx, uid2)
         unified_ids = torch.stack([uid0, uid1, uid2], dim=-1)  # (B, max_E, 3)
         return F.embedding(unified_ids, unified_w).flatten(-2)
 
