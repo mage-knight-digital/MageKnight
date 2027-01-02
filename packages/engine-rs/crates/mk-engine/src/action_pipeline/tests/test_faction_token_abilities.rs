@@ -420,8 +420,7 @@ fn card_boost_combo_flag_rejects_choice_boost_and_resets_for_subsequent_standalo
         apply_enumerated(&mut state, &mut undo, |a| {
             matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_CONCENTRATION)
         });
-        // Pick Improvisation (index 0); March is auto-discarded as the only remaining non-wound.
-        resolve_choice(&mut state, &mut undo, 0);
+        // Improvisation auto-selects (March is dominated in Attack phase) and auto-discards March.
         assert!(state.players[0]
             .flags
             .contains(PlayerFlags::CARD_BOOST_COMBO_ACTIVE));

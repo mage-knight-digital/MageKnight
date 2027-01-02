@@ -1476,7 +1476,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     #[test]
     fn card_boost_multiple_eligible_returns_choice() {
         let mut state = test_state();
-        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_RAGE)];
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_PROMISE)];
         let mut queue = EffectQueue::new();
         queue.push(CardEffect::CardBoost { bonus: 1 }, None);
         let result = queue.drain(&mut state, 0);
@@ -1488,14 +1488,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
             } => {
                 assert_eq!(options.len(), 2);
                 assert!(matches!(options[0], CardEffect::GainMove { amount: 5 }));
-                assert!(matches!(
-                    options[1],
-                    CardEffect::GainAttack {
-                        amount: 5,
-                        combat_type: CombatType::Melee,
-                        element: Element::Physical,
-                    }
-                ));
+                assert!(matches!(options[1], CardEffect::GainInfluence { amount: 5 }));
                 assert!(matches!(resolution, ChoiceResolution::BoostTarget { .. }));
             }
             _ => panic!("Expected NeedsChoice for multi-eligible card boost"),
@@ -12189,7 +12182,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         state.players[0].hand = vec![
             CardId::from(CARD_MARCH),
             CardId::from(CARD_STAMINA),
-            CardId::from(CARD_SWIFTNESS),
+            CardId::from(CARD_PROMISE),
         ];
         let mut undo = UndoStack::new();
         let outcome = super::continuation::run_effect(
