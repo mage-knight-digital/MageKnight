@@ -1,0 +1,52 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T002600Z",
+  "tests": {
+    "experiment::bug_forced_payment_magic_talent_mind_read_leaks_mana_overload": {
+      "outcome": "FAILED",
+      "signature": "c06d2469f5dfd7a6609d",
+      "source": "95255e441122229827b0cf9b191ad989fc4831e249971bf7a17ae79e3d2be6d1",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_forced_payment_magic_talent_offering_leaks_mana_overload": {
+      "outcome": "FAILED",
+      "signature": "89860ff7f58be009cc1c",
+      "source": "95255e441122229827b0cf9b191ad989fc4831e249971bf7a17ae79e3d2be6d1",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_two_player_forced_payment_magic_talent_leaks_mana_overload": {
+      "outcome": "FAILED",
+      "signature": "43c311caa30f85252917",
+      "source": "95255e441122229827b0cf9b191ad989fc4831e249971bf7a17ae79e3d2be6d1",
+      "status": "unclassified failure"
+    },
+    "experiment::control_explicit_payment_and_discard_isolate_mana_overload": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "95255e441122229827b0cf9b191ad989fc4831e249971bf7a17ae79e3d2be6d1",
+      "status": "passing"
+    },
+    "experiment::control_nested_choice_clean_cards_preserve_continuations": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "95255e441122229827b0cf9b191ad989fc4831e249971bf7a17ae79e3d2be6d1",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 3,
+    "passing": 2
+  },
+  "exit": 1
+}

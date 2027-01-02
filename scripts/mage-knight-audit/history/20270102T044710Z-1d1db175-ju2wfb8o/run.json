@@ -1,0 +1,88 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T044710Z",
+  "tests": {
+    "experiment::bug_blitz_partial_pvp_defender_final_turn_loses_line_crossing_bonus_fame": {
+      "outcome": "FAILED",
+      "signature": "45b7a455f62c9a89d65e",
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_higher_level_start_with_heavy_magical_seals_strips_all_entitlements": {
+      "outcome": "FAILED",
+      "signature": "85e05b1e378200a7ae5b",
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_higher_level_start_with_mild_magical_seals_desyncs_draft_level_and_command_tokens": {
+      "outcome": "FAILED",
+      "signature": "4fd450a5437b59548b5a",
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_master_of_chaos_acquired_at_level_up_grants_immediate_free_rotate_next_turn": {
+      "outcome": "FAILED",
+      "signature": "2f7271c93d38f63c8f7e",
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_other_player_keep_two_attacks_garrison_first_under_seal_loses_fame": {
+      "outcome": "FAILED",
+      "signature": "2641f87da1cb217577d6",
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "unclassified failure"
+    },
+    "experiment::control_blitz_cascading_single_vs_split_matches": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    },
+    "experiment::control_blitz_own_turn_fame_grants_line_crossing_bonus_before_game_end": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    },
+    "experiment::control_higher_level_start_without_seals_grants_level_3_entitlements": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    },
+    "experiment::control_master_of_chaos_acquired_at_setup_has_no_turn_1_free_rotate": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    },
+    "experiment::control_other_player_keep_single_attack_under_seal_preserves_full_fame": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    },
+    "experiment::control_single_vs_split_multi_threshold_promotions_match": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "39de47bfcc0405c0d9f9293ed1a71f37434bf4242de329892b3e361bc1d136ff",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 5,
+    "passing": 6
+  },
+  "exit": 1
+}

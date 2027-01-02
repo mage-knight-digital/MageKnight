@@ -1,0 +1,52 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T034240Z",
+  "tests": {
+    "experiment::bug_assign_damage_forbids_enemy_order_choice_for_damage_reduction": {
+      "outcome": "FAILED",
+      "signature": "7ebbc89ff84a0570049a",
+      "source": "9d033e5ea240fd8279a8d7ba0d350ff9a033df6a098d0d01e6f40590445a8e6a",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_assign_damage_forbids_enemy_order_choice_for_poison_with_cloak": {
+      "outcome": "FAILED",
+      "signature": "d44cf82f6412708e140a",
+      "source": "9d033e5ea240fd8279a8d7ba0d350ff9a033df6a098d0d01e6f40590445a8e6a",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_assign_damage_forbids_enemy_order_choice_for_rush_and_paralyze": {
+      "outcome": "FAILED",
+      "signature": "6c6aa023b4e507e608a6",
+      "source": "9d033e5ea240fd8279a8d7ba0d350ff9a033df6a098d0d01e6f40590445a8e6a",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_veil_of_mist_pve_ignores_all_wounds_of_multi_wound_attack": {
+      "outcome": "FAILED",
+      "signature": "724b7663c344f8ea3ec8",
+      "source": "9d033e5ea240fd8279a8d7ba0d350ff9a033df6a098d0d01e6f40590445a8e6a",
+      "status": "unclassified failure"
+    },
+    "experiment::control_independent_unit_assignments_are_order_invariant": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "9d033e5ea240fd8279a8d7ba0d350ff9a033df6a098d0d01e6f40590445a8e6a",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": true,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 4,
+    "passing": 1
+  },
+  "exit": 1
+}
