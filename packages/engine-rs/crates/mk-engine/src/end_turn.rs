@@ -1912,17 +1912,10 @@ fn finalize_game_end(state: &mut GameState) {
     let result = crate::scoring::calculate_final_scores(state);
 
     // Determine winning player from rankings.
-    // In solo or cooperative conquest/Volkare/faction-leader scenarios, failing the scenario
-    // objective is a defeat even though the team score is still calculated and multiple players share it.
+    // In solo or cooperative scenarios with a pass/fail objective, failing the objective is a
+    // defeat even though the score is still calculated.
     let objective_failed = (mk_data::scenarios::is_cooperative_scenario(&state.scenario_config)
         || state.players.len() == 1)
-        && matches!(
-            state.scenario_config.end_trigger,
-            ScenarioEndTrigger::CityConquered
-                | ScenarioEndTrigger::VolkareDefeated
-                | ScenarioEndTrigger::FactionLeadersDefeated
-                | ScenarioEndTrigger::GraveyardsSealedAndLeaderDefeated
-        )
         && result.objective_completed == Some(false);
     state.winning_player_id = if result.is_tied || objective_failed {
         None
@@ -4396,6 +4389,11 @@ mod tests {
             Some(state.players[0].id.as_str()),
             "Solo player should be winning player"
         );
+        let score = state
+            .final_score_result
+            .as_ref()
+            .expect("final_score_result should be populated");
+        assert_eq!(score.objective_completed, Some(true));
     }
 
     #[test]
@@ -4438,8 +4436,170 @@ mod tests {
 
         assert!(matches!(result, EndTurnResult::GameEnded));
         assert!(state.game_ended);
-        assert!(state.winning_player_id.is_some(), "Should set winning player");
-        assert!(state.final_score_result.is_some(), "Should set final scores");
+        assert!(
+            state.winning_player_id.is_none(),
+            "Solo First Reconnaissance round-limit defeat must not set winning_player_id"
+        );
+        let score = state
+            .final_score_result
+            .as_ref()
+            .expect("Should set final scores");
+        assert_eq!(score.objective_completed, Some(false));
+        assert_eq!(score.player_results[0].base_score, 12);
+    }
+
+    #[test]
+    fn competitive_first_reconnaissance_round_limit_keeps_winner() {
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        state.round = state.scenario_config.total_rounds;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![p1_id.clone(), p0_id.clone()];
+        state.end_of_round_announced_by = Some(p1_id);
+        state.players_with_final_turn = vec![p0_id.clone()];
+        state.current_player_index = 1;
+        state.players[0].fame = 15;
+        state.players[0].level = mk_data::levels::get_level_from_fame(15);
+        state.players[1].fame = 5;
+        state.players[1].level = mk_data::levels::get_level_from_fame(5);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.players[1].hand.clear();
+        state.players[1].deck.clear();
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        let score = state
+            .final_score_result
+            .as_ref()
+            .expect("Should set final scores");
+        assert_eq!(score.objective_completed, Some(false));
+        assert_eq!(state.winning_player_id.as_ref(), Some(&p0_id));
+    }
+
+    #[test]
+    fn solo_round_limit_trigger_keeps_winner() {
+        let mut cfg = mk_data::scenarios::first_reconnaissance();
+        cfg.end_trigger = ScenarioEndTrigger::RoundLimit;
+        let mut state = crate::setup::create_solo_game_with_scenario(
+            42,
+            Hero::Arythea,
+            cfg,
+            mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        let p0_id = state.players[0].id.clone();
+
+        state.round = state.scenario_config.total_rounds;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.players[0].fame = 12;
+        state.players[0].level = mk_data::levels::get_level_from_fame(12);
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        end_turn(&mut state, 0).unwrap();
+        let result = forfeit_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        let score = state
+            .final_score_result
+            .as_ref()
+            .expect("Should set final scores");
+        assert_eq!(score.objective_completed, None);
+        assert_eq!(state.winning_player_id.as_ref(), Some(&p0_id));
+    }
+
+    #[test]
+    fn portal_return_game_end_resolves_by_portal_occupancy() {
+        let mut state = crate::setup::create_multiplayer_game(
+            42,
+            &[Hero::Arythea, Hero::Tovak],
+            mk_data::scenarios::one_to_return_2p(),
+            mk_data::scenarios::SCENARIO_ONE_TO_RETURN_2P,
+        );
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let portal_coord = find_portal_coord(&state.map).expect("portal coord exists");
+
+        state.portal_closed = true;
+        state.round = state.scenario_config.total_rounds;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![p1_id.clone(), p0_id.clone()];
+        state.end_of_round_announced_by = Some(p1_id);
+        state.players_with_final_turn = vec![p0_id.clone()];
+        state.current_player_index = 1;
+        state.players[0].position = Some(portal_coord);
+        state.players[1].position = Some(mk_types::hex::HexCoord::new(portal_coord.q + 1, portal_coord.r));
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        state.players[1].hand.clear();
+        state.players[1].deck.clear();
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        assert!(state.final_score_result.is_none());
+        assert_eq!(state.winning_player_id.as_ref(), Some(&p0_id));
+    }
+
+    #[test]
+    fn team_game_incomplete_objective_keeps_winner() {
+        use mk_types::enums::Team;
+
+        let mut state = crate::setup::try_create_multiplayer_game_with_teams(
+            42,
+            &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            Some(&[Team::TeamA, Team::TeamA, Team::TeamB, Team::TeamB]),
+            mk_data::scenarios::full_conquest_4p_teams(),
+            mk_data::scenarios::SCENARIO_FULL_CONQUEST_4P_TEAMS,
+        )
+        .expect("valid 2v2 game");
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+        let p2_id = state.players[2].id.clone();
+        let p3_id = state.players[3].id.clone();
+
+        state.round = state.scenario_config.total_rounds;
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_order = vec![p1_id.clone(), p2_id, p3_id, p0_id.clone()];
+        state.end_of_round_announced_by = Some(p1_id);
+        state.players_with_final_turn = vec![p0_id.clone()];
+        state.current_player_index = 3;
+        state.players[0].fame = 18;
+        state.players[0].level = mk_data::levels::get_level_from_fame(18);
+        state.players[1].fame = 14;
+        state.players[1].level = mk_data::levels::get_level_from_fame(14);
+        state.players[2].fame = 4;
+        state.players[2].level = mk_data::levels::get_level_from_fame(4);
+        state.players[3].fame = 2;
+        state.players[3].level = mk_data::levels::get_level_from_fame(2);
+        state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+        state.players[0].deck.clear();
+        for idx in 1..4 {
+            state.players[idx].hand.clear();
+            state.players[idx].deck.clear();
+        }
+
+        play_card(&mut state, 0, 0, false, None).unwrap();
+        let result = end_turn(&mut state, 0).unwrap();
+
+        assert!(matches!(result, EndTurnResult::GameEnded));
+        assert!(state.game_ended);
+        let score = state
+            .final_score_result
+            .as_ref()
+            .expect("Should set final scores");
+        assert_eq!(score.objective_completed, Some(false));
+        assert_eq!(score.winning_team, Some(Team::TeamA));
+        assert_eq!(state.winning_player_id.as_ref(), Some(&p0_id));
     }
 
     #[test]
