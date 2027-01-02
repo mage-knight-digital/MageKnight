@@ -3,12 +3,12 @@ use mk_data::cards::{
     CARD_AMULET_OF_THE_SUN, CARD_ARYTHEA_BATTLE_VERSATILITY, CARD_BANNER_OF_COURAGE,
     CARD_BANNER_OF_FORTITUDE, CARD_CHARM, CARD_CHILL,
     CARD_CHILLING_STARE, CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_DIPLOMACY,
-    CARD_ENDLESS_GEM_POUCH, CARD_EXPOSE, CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS,
-    CARD_HORN_OF_WRATH, CARD_IMPROVISATION, CARD_MAGIC_TALENT, CARD_MARCH, CARD_MYSTERIOUS_BOX,
-    CARD_PROMISE, CARD_RAGE,
-    CARD_RESTORATION, CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA, CARD_SWIFTNESS,
-    CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND, CARD_WINGS_OF_WIND,
-    CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
+    CARD_ENDLESS_GEM_POUCH, CARD_ENERGY_FLOW, CARD_EXPOSE, CARD_FORCE_OF_NATURE,
+    CARD_GOLDYX_CRYSTAL_JOY, CARD_GOLDYX_WILL_FOCUS, CARD_HORN_OF_WRATH, CARD_IMPROVISATION,
+    CARD_MAGIC_TALENT, CARD_MARCH, CARD_MYSTERIOUS_BOX, CARD_PROMISE, CARD_RAGE,
+    CARD_RESTORATION, CARD_RUSH_OF_ADRENALINE, CARD_SHIELD_BASH, CARD_SPACE_BENDING, CARD_STAMINA,
+    CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE, CARD_TRANQUILITY, CARD_TREMOR, CARD_WHIRLWIND,
+    CARD_WINGS_OF_WIND, CARD_WOLFHAWK_SWIFT_REFLEXES, CARD_WOUND,
 };
 use mk_data::enemies::{
     ENEMY_BLOOD_DEMON, ENEMY_DIGGERS, ENEMY_EARTH_ELEMENTAL, ENEMY_GRIM_LEGIONNARIES,
@@ -4390,5 +4390,439 @@ fn ritual_attack_requires_another_matching_action_card() {
             other => panic!("Expected BoostTarget, got {other:?}"),
         },
         other => panic!("Expected pending Choice, got {other:?}"),
+    }
+}
+
+#[test]
+fn combat_neutral_utility_cards_are_enumerated_and_applicable() {
+    use mk_data::units::{UNIT_HERBALIST, UNIT_PEASANTS};
+
+    // Force of Nature Basic is legal and applicable in RangedSiege and Block.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut state, mut undo) = setup_card_combat(CARD_FORCE_OF_NATURE, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.players[0]
+            .units
+            .push(crate::make_unit("u_peasants", UNIT_PEASANTS, 1, false));
+        state.players[0]
+            .units
+            .push(crate::make_unit("u_herbalist", UNIT_HERBALIST, 1, false));
+
+        let play_basic = LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_FORCE_OF_NATURE),
+        };
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.contains(&play_basic),
+            "Force of Nature Basic must be legal in {phase:?}"
+        );
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &play_basic,
+            epoch,
+        )
+        .expect("Force of Nature Basic should apply cleanly");
+        assert!(matches!(
+            &state.players[0].pending.active,
+            Some(ActivePending::Choice(choice))
+                if matches!(
+                    &choice.resolution,
+                    mk_types::pending::ChoiceResolution::SelectUnitModifier { eligible_unit_indices }
+                        if eligible_unit_indices == &[0, 1]
+                )
+        ));
+        let choose_unit = LegalAction::ResolveChoice { choice_index: 1 };
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &choose_unit,
+            epoch,
+        )
+        .expect("selecting Force of Nature target unit should succeed");
+        assert!(state.active_modifiers.iter().any(|m| {
+            m.scope == mk_types::modifier::ModifierScope::OneUnit { unit_index: 1 }
+                && m.duration == mk_types::modifier::ModifierDuration::Combat
+                && matches!(
+                    &m.effect,
+                    mk_types::modifier::ModifierEffect::GrantResistances { resistances }
+                        if resistances == &[ResistanceElement::Physical]
+                )
+        }));
+    }
+
+    // Rush of Adrenaline Basic and Powered are legal in RangedSiege, Block, and Attack.
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        let (mut state, mut undo) = setup_card_combat(CARD_RUSH_OF_ADRENALINE, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Red,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let play_basic = LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        };
+        let play_powered = LegalAction::PlayCardPowered {
+            hand_index: 0,
+            card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+            mana_color: Some(BasicManaColor::Red),
+        };
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.contains(&play_basic),
+            "Rush of Adrenaline Basic must be legal in {phase:?}"
+        );
+        assert!(
+            legal.actions.contains(&play_powered),
+            "Rush of Adrenaline Powered must be legal in {phase:?}"
+        );
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &play_basic,
+            epoch,
+        )
+        .expect("Rush of Adrenaline Basic should apply cleanly");
+        assert!(state.active_modifiers.iter().any(|m| {
+            matches!(
+                &m.effect,
+                mk_types::modifier::ModifierEffect::RushOfAdrenalineActive {
+                    mode: mk_types::modifier::RushOfAdrenalineMode::Basic,
+                    remaining_draws: 3,
+                    thrown_first_wound: false,
+                }
+            )
+        }));
+    }
+
+    // Energy Flow Basic is legal in RangedSiege, Block, and Attack with a spent unit.
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        let (mut state, mut undo) = setup_card_combat(CARD_ENERGY_FLOW, &[ENEMY_PROWLERS]);
+        state.combat.as_mut().unwrap().phase = phase;
+        state.source.dice.clear();
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        let mut spent = crate::make_unit("u_peasants", UNIT_PEASANTS, 1, false);
+        spent.state = UnitState::Spent;
+        state.players[0].units.push(spent);
+
+        let play_basic = LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_ENERGY_FLOW),
+        };
+        let legal = enumerate_legal_actions(&state, 0);
+        assert!(
+            legal.actions.contains(&play_basic),
+            "Energy Flow Basic must be legal in {phase:?} with a spent unit"
+        );
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &play_basic,
+            epoch,
+        )
+        .expect("Energy Flow Basic should apply cleanly");
+        assert_eq!(state.players[0].units[0].state, UnitState::Ready);
+    }
+}
+
+#[test]
+fn force_of_nature_basic_respects_outside_combat_attack_phase_and_no_units() {
+    use mk_data::units::UNIT_PEASANTS;
+
+    // Outside combat: CardCategory::Combat still blocks Force of Nature Basic.
+    let mut normal_state = setup_game(vec![CARD_FORCE_OF_NATURE]);
+    normal_state
+        .players[0]
+        .units
+        .push(crate::make_unit("u_peasants", UNIT_PEASANTS, 1, false));
+    let normal_legal = enumerate_legal_actions(&normal_state, 0);
+    assert!(!normal_legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_FORCE_OF_NATURE)
+    }));
+
+    // Attack phase with units: resistance gives no value after damage assignment.
+    let (mut attack_state, _undo) = setup_card_combat(CARD_FORCE_OF_NATURE, &[ENEMY_PROWLERS]);
+    attack_state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    attack_state
+        .players[0]
+        .units
+        .push(crate::make_unit("u_peasants", UNIT_PEASANTS, 1, false));
+    let attack_legal = enumerate_legal_actions(&attack_state, 0);
+    assert!(!attack_legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_FORCE_OF_NATURE)
+    }));
+
+    // RangedSiege/Block with no units: unresolvable, so still absent.
+    for phase in [CombatPhase::RangedSiege, CombatPhase::Block] {
+        let (mut no_unit_state, _undo) =
+            setup_card_combat(CARD_FORCE_OF_NATURE, &[ENEMY_PROWLERS]);
+        no_unit_state.combat.as_mut().unwrap().phase = phase;
+        let legal = enumerate_legal_actions(&no_unit_state, 0);
+        assert!(!legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_FORCE_OF_NATURE)
+        }));
+    }
+}
+
+#[test]
+fn rush_of_adrenaline_powered_applies_in_combat() {
+    let (mut state, mut undo) = setup_card_combat(CARD_RUSH_OF_ADRENALINE, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Attack;
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let play_powered = LegalAction::PlayCardPowered {
+        hand_index: 0,
+        card_id: CardId::from(CARD_RUSH_OF_ADRENALINE),
+        mana_color: Some(BasicManaColor::Green),
+    };
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(legal.actions.contains(&play_powered));
+    let epoch = state.action_epoch;
+    crate::action_pipeline::apply_checked_action(&mut state, &mut undo, 0, &play_powered, epoch)
+        .expect("Rush of Adrenaline Powered should apply cleanly in Attack phase");
+    assert!(state.active_modifiers.iter().any(|m| {
+        matches!(
+            &m.effect,
+            mk_types::modifier::ModifierEffect::RushOfAdrenalineActive {
+                mode: mk_types::modifier::RushOfAdrenalineMode::Powered,
+                remaining_draws: 3,
+                thrown_first_wound: false,
+            }
+        )
+    }));
+}
+
+#[test]
+fn energy_flow_basic_requires_maze_allowed_spent_unit_in_combat() {
+    use mk_data::units::{UNIT_HERBALIST, UNIT_PEASANTS};
+
+    let (mut state, _undo) = setup_card_combat(CARD_ENERGY_FLOW, &[ENEMY_PROWLERS]);
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.source.dice.clear();
+    state.players[0].pure_mana.push(ManaToken {
+        color: ManaColor::Green,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+    let herbalist = crate::make_unit("herb", UNIT_HERBALIST, 1, false);
+    let mut blocked_spent = crate::make_unit("blocked", UNIT_PEASANTS, 1, false);
+    blocked_spent.state = UnitState::Spent;
+    state.players[0].units.push(herbalist);
+    state.players[0].units.push(blocked_spent);
+    state.players[0].maze_entry = Some(mk_types::state::MazeEntryState {
+        hex_coord: state.players[0].position.unwrap_or_else(|| mk_types::hex::HexCoord::new(0, 0)),
+        site_type: SiteType::Maze,
+        chosen_unit_instance_id: Some(UnitInstanceId::from("herb")),
+        baseline_move_points: 0,
+    });
+
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(
+        !legal.actions.iter().any(|a| {
+            matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_ENERGY_FLOW)
+        }),
+        "Energy Flow Basic must not be offered when only a Maze-blocked unit is spent"
+    );
+
+    // Making the Maze-allowed unit spent unlocks Energy Flow Basic in combat.
+    state.players[0].units[0].state = UnitState::Spent;
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(legal.actions.iter().any(|a| {
+        matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_ENERGY_FLOW)
+    }));
+}
+
+#[test]
+fn pending_ready_unit_and_combat_neutral_leaves_respect_phase_rules() {
+    use crate::legal_actions::cards::{
+        is_pending_option_dominated, CombatPlayabilityContext,
+    };
+    use mk_data::units::UNIT_PEASANTS;
+
+    let (mut state, _undo) = setup_card_combat(CARD_MARCH, &[ENEMY_PROWLERS]);
+    let mut spent = crate::make_unit("u_peasants", UNIT_PEASANTS, 1, false);
+    spent.state = UnitState::Spent;
+    state.players[0].units.push(spent);
+
+    let ready_unit = CardEffect::ReadyUnit { max_level: 2 };
+    let wound_immunity = CardEffect::GrantWoundImmunity;
+    let select_unit_mod = CardEffect::SelectUnitForModifier {
+        modifier: mk_types::modifier::ModifierEffect::GrantResistances {
+            resistances: vec![ResistanceElement::Physical],
+        },
+        duration: mk_types::modifier::ModifierDuration::Combat,
+    };
+    let energy_flow_basic = CardEffect::EnergyFlow { heal: false };
+    let block = CardEffect::GainBlock {
+        amount: 2,
+        element: Element::Physical,
+    };
+
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        let ctx = CombatPlayabilityContext::from_state(&state, 0, phase);
+        assert!(
+            !is_pending_option_dominated(&ready_unit, false, false, Some(&ctx)),
+            "ReadyUnit must remain allowed in {phase:?}"
+        );
+        assert!(
+            !is_pending_option_dominated(&wound_immunity, false, false, Some(&ctx)),
+            "GrantWoundImmunity must remain allowed in {phase:?}"
+        );
+        assert!(
+            !is_pending_option_dominated(&energy_flow_basic, false, false, Some(&ctx)),
+            "EnergyFlow basic must remain allowed in {phase:?}"
+        );
+        assert_eq!(
+            is_pending_option_dominated(&select_unit_mod, false, false, Some(&ctx)),
+            phase == CombatPhase::Attack,
+            "SelectUnitForModifier must be kept in RangedSiege/Block and dropped in Attack"
+        );
+    }
+
+    // With another non-dominated option (GainBlock), the deadlock fallback cannot mask ReadyUnit pruning.
+    state.combat.as_mut().unwrap().phase = CombatPhase::Block;
+    state.players[0].pending.active = Some(ActivePending::Choice(mk_types::pending::PendingChoice {
+        card_id: None,
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![block, ready_unit],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: mk_types::pending::ChoiceResolution::Standard,
+    }));
+    let legal = enumerate_legal_actions(&state, 0);
+    assert!(legal.actions.contains(&LegalAction::ResolveChoice { choice_index: 0 }));
+    assert!(
+        legal.actions.contains(&LegalAction::ResolveChoice { choice_index: 1 }),
+        "ReadyUnit pending choice option must not be dropped in Block phase"
+    );
+}
+
+#[test]
+fn healing_and_non_combat_effects_remain_blocked_in_all_combat_phases() {
+    use crate::legal_actions::cards::{
+        contains_combat_forbidden_effect, is_combat_effect_dominated, is_pending_option_dominated,
+        CombatPlayabilityContext,
+    };
+    use mk_data::units::UNIT_PEASANTS;
+
+    let block = CardEffect::GainBlock {
+        amount: 2,
+        element: Element::Physical,
+    };
+    let forbidden_effects = [
+        CardEffect::EnergyFlow { heal: true },
+        CardEffect::Cure { amount: 2 },
+        CardEffect::HealUnit { max_level: 3 },
+        CardEffect::HealAllUnits,
+        CardEffect::ReadyAllUnits,
+    ];
+    let neutral_non_combat = [
+        CardEffect::ReadyUnitsBudget { total_levels: 3 },
+        CardEffect::RollDieForWound { die_count: 1 },
+    ];
+
+    for phase in [
+        CombatPhase::RangedSiege,
+        CombatPhase::Block,
+        CombatPhase::Attack,
+    ] {
+        // Energy Steal (EnergyFlow powered) remains blocked even with mana and a spent wounded unit.
+        let (mut ef_state, _undo) = setup_card_combat(CARD_ENERGY_FLOW, &[ENEMY_PROWLERS]);
+        ef_state.combat.as_mut().unwrap().phase = phase;
+        give_strong_spell_mana(&mut ef_state, ManaColor::Green);
+        let mut wounded_spent = crate::make_unit("u_peasants", UNIT_PEASANTS, 1, true);
+        wounded_spent.state = UnitState::Spent;
+        ef_state.players[0].units.push(wounded_spent);
+        let ef_legal = enumerate_legal_actions(&ef_state, 0);
+        assert!(
+            !ef_legal.actions.iter().any(|a| {
+                matches!(a, LegalAction::PlayCardPowered { card_id, .. } if card_id.as_str() == CARD_ENERGY_FLOW)
+            }),
+            "Energy Steal (EnergyFlow powered) must remain blocked in {phase:?}"
+        );
+
+        // Cure Basic remains blocked even with Green mana, a wound in hand, and a wounded unit.
+        let (mut cure_state, _undo) = setup_card_combat(CARD_CURE, &[ENEMY_PROWLERS]);
+        cure_state.combat.as_mut().unwrap().phase = phase;
+        cure_state.source.dice.clear();
+        cure_state.players[0].hand.push(CardId::from(CARD_WOUND));
+        cure_state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::Green,
+            source: ManaTokenSource::Effect,
+            cannot_power_spells: false,
+        });
+        cure_state
+            .players[0]
+            .units
+            .push(crate::make_unit("u_peasants", UNIT_PEASANTS, 1, true));
+        let cure_legal = enumerate_legal_actions(&cure_state, 0);
+        assert!(
+            !cure_legal.actions.iter().any(|a| {
+                matches!(a, LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_CURE)
+            }),
+            "Cure Basic must remain blocked in {phase:?}"
+        );
+
+        let ctx = CombatPlayabilityContext::from_state(&ef_state, 0, phase);
+        for effect in &forbidden_effects {
+            assert!(
+                contains_combat_forbidden_effect(effect),
+                "{effect:?} must be classified as combat-forbidden"
+            );
+            assert!(
+                is_combat_effect_dominated(&ef_state, 0, phase, effect),
+                "{effect:?} must be dominated in {phase:?}"
+            );
+            assert!(
+                is_pending_option_dominated(effect, false, false, Some(&ctx)),
+                "{effect:?} pending option must be dominated in {phase:?}"
+            );
+            let compound = CardEffect::Compound {
+                effects: vec![block.clone(), effect.clone()],
+            };
+            assert!(
+                is_combat_effect_dominated(&ef_state, 0, phase, &compound),
+                "Compound with {effect:?} must remain forbidden in {phase:?}"
+            );
+        }
+        for effect in &neutral_non_combat {
+            assert!(
+                is_combat_effect_dominated(&ef_state, 0, phase, effect),
+                "{effect:?} must remain blocked standalone in {phase:?}"
+            );
+        }
     }
 }

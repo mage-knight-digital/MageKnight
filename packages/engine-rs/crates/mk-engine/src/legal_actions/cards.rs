@@ -878,10 +878,15 @@ enum EffectLeafClass {
     ResourceFlow,
     /// Neutral for move/influence gating outside combat, yet tactically useful in all combat phases
     /// (`GainCrystal`, `ConvertManaToCrystal`, `ApplyModifier`, `FamePerEnemyDefeated`,
-    /// `ActivateBannerProtection`).
+    /// `ActivateBannerProtection`, `ReadyUnit`, `GrantWoundImmunity`, `RushOfAdrenaline`,
+    /// `EnergyFlow { heal: false }`).
     NeutralCombatUseful,
+    /// Neutral for move/influence gating; useful in `RangedSiege` and `Block`, not `Attack`
+    /// (`SelectUnitForModifier`).
+    NeutralPreAttack,
     /// Neutral for move/influence gating and not tactically useful on its own in combat
-    /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, unit/banner/hand-limit effects).
+    /// (`ChangeReputation`, `GainFame`, `TakeWound`, `Noop`, `Cure`, `HealUnit`,
+    /// `EnergyFlow { heal: true }`, non-combat unit/hand-limit effects).
     Neutral,
     /// Multi-purpose or complex special effects: never pure-move or pure-influence, and
     /// conservatively kept playable across all combat phases.
@@ -896,7 +901,11 @@ impl EffectLeafClass {
     fn allows_influence_only(self) -> bool {
         matches!(
             self,
-            Self::Influence | Self::Disease | Self::NeutralCombatUseful | Self::Neutral
+            Self::Influence
+                | Self::Disease
+                | Self::NeutralCombatUseful
+                | Self::NeutralPreAttack
+                | Self::Neutral
         )
     }
 
@@ -907,7 +916,11 @@ impl EffectLeafClass {
     fn allows_move_only(self) -> bool {
         matches!(
             self,
-            Self::Move | Self::Disease | Self::NeutralCombatUseful | Self::Neutral
+            Self::Move
+                | Self::Disease
+                | Self::NeutralCombatUseful
+                | Self::NeutralPreAttack
+                | Self::Neutral
         )
     }
 
@@ -960,6 +973,7 @@ impl EffectLeafClass {
                 Self::RangedOrMeleeSpellAttack
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
+                | Self::NeutralPreAttack
                 | Self::SpecialAlwaysPlayable
                 | Self::DodgeAndWeave => true,
                 Self::SkipEnemyAttack | Self::PossessEnemy => !ctx.is_pvp,
@@ -981,6 +995,7 @@ impl EffectLeafClass {
                 | Self::DodgeAndWeave
                 | Self::ResourceFlow
                 | Self::NeutralCombatUseful
+                | Self::NeutralPreAttack
                 | Self::SpecialAlwaysPlayable => true,
                 Self::SelectCombatEnemy { defeat_only, .. } => !defeat_only,
                 Self::StripFortificationOrResistance => ctx.has_non_arcane_immune_enemy,
@@ -1012,6 +1027,7 @@ impl EffectLeafClass {
                 | Self::Block
                 | Self::Healing
                 | Self::SkipEnemyAttack
+                | Self::NeutralPreAttack
                 | Self::Neutral => false,
             },
             CombatPhase::AssignDamage => true,
@@ -1154,8 +1170,15 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::ConvertManaToCrystal
         | CardEffect::ApplyModifier { .. }
         | CardEffect::FamePerEnemyDefeated { .. }
-        | CardEffect::ActivateBannerProtection => {
+        | CardEffect::ActivateBannerProtection
+        | CardEffect::ReadyUnit { .. }
+        | CardEffect::GrantWoundImmunity
+        | CardEffect::RushOfAdrenaline { .. }
+        | CardEffect::EnergyFlow { heal: false } => {
             ClassifiedEffect::Leaf(EffectLeafClass::NeutralCombatUseful)
+        }
+        CardEffect::SelectUnitForModifier { .. } => {
+            ClassifiedEffect::Leaf(EffectLeafClass::NeutralPreAttack)
         }
 
         // === Neutral leaves (no move/influence gating, not tactically useful alone in combat) ===
@@ -1164,15 +1187,11 @@ fn classify_effect(effect: &CardEffect) -> ClassifiedEffect<'_> {
         | CardEffect::TakeWound
         | CardEffect::Noop
         | CardEffect::HandLimitBonus { .. }
-        | CardEffect::ReadyUnit { .. }
         | CardEffect::HealUnit { .. }
         | CardEffect::ReadyAllUnits
         | CardEffect::HealAllUnits
-        | CardEffect::GrantWoundImmunity
-        | CardEffect::RushOfAdrenaline { .. }
-        | CardEffect::EnergyFlow { .. }
+        | CardEffect::EnergyFlow { heal: true }
         | CardEffect::ReadyUnitsBudget { .. }
-        | CardEffect::SelectUnitForModifier { .. }
         | CardEffect::RollDieForWound { .. }
         | CardEffect::Cure { .. } => ClassifiedEffect::Leaf(EffectLeafClass::Neutral),
 
@@ -1380,7 +1399,13 @@ fn is_non_combat_unit_leaf(effect: &CardEffect) -> bool {
 }
 
 fn is_combat_forbidden_leaf(effect: &CardEffect) -> bool {
-    matches!(effect, CardEffect::GainHealing { .. }) || is_non_combat_unit_leaf(effect)
+    matches!(
+        effect,
+        CardEffect::GainHealing { .. }
+            | CardEffect::HealUnit { .. }
+            | CardEffect::Cure { .. }
+            | CardEffect::EnergyFlow { heal: true }
+    ) || is_non_combat_unit_leaf(effect)
 }
 
 fn contains_primary_leaf(effect: &CardEffect, predicate: fn(&CardEffect) -> bool) -> bool {
@@ -1393,7 +1418,8 @@ fn contains_primary_leaf(effect: &CardEffect, predicate: fn(&CardEffect) -> bool
 }
 
 /// Returns true if the effect tree contains a combat-forbidden effect
-/// (`GainHealing`, `HealAllUnits`, or `ReadyAllUnits`) as a primary component.
+/// (`GainHealing`, `HealUnit`, `Cure`, `EnergyFlow { heal: true }`, `HealAllUnits`, or
+/// `ReadyAllUnits`) as a primary component.
 /// Cards/choices with these effects cannot be played face-up in combat (MK rules).
 /// Checks top-level effects and direct Choice/Compound children only — does not flag cards
 /// where the effect is deeply nested in a Conditional/Scaling subtree.
