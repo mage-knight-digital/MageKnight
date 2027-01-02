@@ -1390,7 +1390,10 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         ..CombatState::default()
     }));
     let mut queue = mk_engine::effect_queue::EffectQueue::new();
-    queue.push(mk_types::effect::CardEffect::SongOfWindPowered, None);
+    queue.push(
+        mk_types::effect::CardEffect::SongOfWindPowered { move_boost: 0 },
+        None,
+    );
     assert!(
         matches!(
             queue.drain(&mut dungeon_offer, 0),
@@ -1406,7 +1409,10 @@ fn lake_payment_night_rejection_priority_ordering_and_enhancement_guards() {
         },
     );
     let mut queue_with_override = mk_engine::effect_queue::EffectQueue::new();
-    queue_with_override.push(mk_types::effect::CardEffect::SongOfWindPowered, None);
+    queue_with_override.push(
+        mk_types::effect::CardEffect::SongOfWindPowered { move_boost: 0 },
+        None,
+    );
     assert!(
         matches!(
             queue_with_override.drain(&mut dungeon_offer, 0),

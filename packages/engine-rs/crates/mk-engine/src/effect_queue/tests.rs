@@ -4950,7 +4950,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     fn song_of_wind_powered_grants_move_and_terrain_mods() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         assert_eq!(state.players[0].move_points, 2);
@@ -4966,7 +4966,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         // No blue mana anywhere
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
         // Only 3 terrain mods (no lake)
@@ -4981,7 +4981,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         // Should get NeedsChoice with SongOfWindLake resolution (after move + terrain mods resolve)
         match result {
@@ -5004,7 +5004,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(CARD_SONG_OF_WIND)));
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, Some(CardId::from(CARD_SONG_OF_WIND)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
@@ -5039,7 +5039,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         state.players[0].pure_mana.push(make_mana_token(ManaColor::Blue));
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, Some(CardId::from(CARD_SONG_OF_WIND)));
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, Some(CardId::from(CARD_SONG_OF_WIND)));
         let DrainResult::NeedsChoice { options, continuation, resolution } = queue.drain(&mut state, 0) else {
             panic!("Expected NeedsChoice for lake");
         };
@@ -5074,7 +5074,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         state.players[0].crystals.blue = 1;
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         // Should offer lake choice with SongOfWindLake since blue crystal available
         assert!(matches!(
@@ -5088,7 +5088,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         let mut state = test_state();
         state.source.dice = vec![make_source_die("d0", ManaColor::Blue)];
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(
             result,
@@ -5102,7 +5102,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
         state.source.dice = vec![make_source_die("d0", ManaColor::Red)];
         state.players[0].crystals.red = 2;
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         let result = queue.drain(&mut state, 0);
         assert!(matches!(result, DrainResult::Complete));
     }
@@ -5139,7 +5139,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     fn song_of_wind_powered_terrain_mods_turn_duration() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         queue.drain(&mut state, 0);
         assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {
@@ -5152,7 +5152,7 @@ const TEST_RUINS_TOKEN_ID: &str = "ruins_test_0";
     fn song_of_wind_powered_terrain_mods_are_minus_2() {
         let mut state = test_state();
         let mut queue = EffectQueue::new();
-        queue.push(CardEffect::SongOfWindPowered, None);
+        queue.push(CardEffect::SongOfWindPowered { move_boost: 0 }, None);
         queue.drain(&mut state, 0);
         assert_song_of_wind_terrain_mods(&state);
         for m in &state.active_modifiers {

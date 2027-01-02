@@ -69,7 +69,7 @@ pub(crate) fn public_effect_description(effect: &CardEffect) -> Option<String> {
         | CardEffect::ManaBolt { .. }
         | CardEffect::ManaClaim { .. }
         | CardEffect::SelectUnitForModifier { .. }
-        | CardEffect::SongOfWindPowered
+        | CardEffect::SongOfWindPowered { .. }
         | CardEffect::RushOfAdrenaline { .. }
         | CardEffect::DodgeAndWeave { .. }
         | CardEffect::PowerOfCrystalsBasic
