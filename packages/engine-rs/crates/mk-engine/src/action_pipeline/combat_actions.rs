@@ -831,6 +831,10 @@ impl SummonResolution {
 
             // Chain if the drawn token is itself a summoner (e.g. Shrouded Necromancers,
             // Orc Summoners, or Dragon Summoner). Substitute draws keep scenario allegiance.
+            // If the downstream pile is empty (`resolve_draws` returns false), the unreplaced
+            // summoned summoner intentionally falls through as a 0-attack leaf `SummonedEnemy`
+            // so the root summoner remains hidden during Block/AssignDamage and the drawn
+            // token is returned to discard before Attack.
             if let Some((chained_color, chained_count)) = enemy_summon_spec(summoned_def) {
                 let chained_draw = SummonDraw {
                     color: chained_color,

@@ -7,15 +7,15 @@
 //! summoner must recursively resolve its own summon instead of sitting idle
 //! in Block with 0 attack.
 
-use mk_data::cards::{
-    CARD_KRANG_SAVAGE_HARVESTING, CARD_MARCH, CARD_STAMINA, CARD_SWIFTNESS, CARD_WOUND,
-};
+use mk_data::cards::CARD_WOUND;
 use mk_data::enemies::{
     ENEMY_AIR_ELEMENTAL, ENEMY_BLOOD_DEMON, ENEMY_DEATH_DRAGON, ENEMY_DRAGON_SUMMONER,
     ENEMY_GARGOYLE, ENEMY_GIBBERING_GHOULS, ENEMY_ORC_SUMMONERS, ENEMY_PAIN_WRAITH,
     ENEMY_SHROUDED_NECROMANCERS, ENEMY_SKELETAL_WARRIORS, ENEMY_VAMPIRE,
 };
-use mk_data::enemy_piles::{create_enemy_token_piles_with_options, format_enemy_token_id};
+use mk_data::enemy_piles::{
+    create_enemy_token_piles_with_options, enemy_id_from_token, format_enemy_token_id,
+};
 use mk_data::faction_leaders::ENEMY_DARK_CRUSADER_LEADER;
 use mk_data::scenarios::{
     first_reconnaissance, realm_of_the_dead_solo, SCENARIO_FIRST_RECONNAISSANCE,
@@ -32,8 +32,7 @@ use mk_engine::{
     undo::UndoStack,
 };
 use mk_types::{
-    enums::{BasicManaColor, CombatContext, CombatPhase, Faction, Hero, SidewaysAs},
-    hex::HexCoord,
+    enums::{BasicManaColor, CombatContext, CombatPhase, Faction, Hero},
     ids::EnemyTokenId,
     legal_action::LegalAction as A,
     scoring::ExpansionId,
@@ -146,66 +145,6 @@ fn setup_leader_combat(seed: u32, level: u8) -> (GameState, UndoStack) {
     )
     .expect("enter leader combat");
     (state, undo)
-}
-
-fn move_adjacent(state: &mut GameState, undo: &mut UndoStack, target: HexCoord) {
-    for _ in 0..25 {
-        let pos = state.players[0].position.expect("player position");
-        let dist = pos.distance(target);
-        if dist == 1 {
-            return;
-        }
-        let actions = enumerate_legal_actions_with_undo(state, 0, undo).actions;
-        if let Some(m) = actions
-            .iter()
-            .filter(|a| matches!(a, A::Move { .. }))
-            .min_by_key(|a| match a {
-                A::Move { target: t, .. } => t.distance(target).abs_diff(1) * 10 + t.distance(target),
-                _ => 999,
-            })
-            .cloned()
-        {
-            if let A::Move { target: t, .. } = m {
-                if t.distance(target) < dist || (dist == 0 && t.distance(target) == 1) {
-                    checked(state, undo, &m);
-                    continue;
-                }
-            }
-        }
-        let move_card = actions
-            .iter()
-            .find(|a| {
-                matches!(
-                    a,
-                    A::PlayCardBasic { card_id, .. }
-                        if matches!(
-                            card_id.as_str(),
-                            CARD_MARCH
-                                | CARD_STAMINA
-                                | CARD_SWIFTNESS
-                                | CARD_KRANG_SAVAGE_HARVESTING
-                        )
-                )
-            })
-            .cloned()
-            .or_else(|| {
-                actions
-                    .iter()
-                    .find(|a| {
-                        matches!(
-                            a,
-                            A::PlayCardSideways {
-                                sideways_as: SidewaysAs::Move,
-                                ..
-                            }
-                        )
-                    })
-                    .cloned()
-            })
-            .expect("expected legal Move card to reach target hex");
-        checked(state, undo, &move_card);
-    }
-    panic!("failed to move adjacent to {target:?} within 25 steps");
 }
 
 #[test]
@@ -659,15 +598,14 @@ fn chained_summon_inherits_root_city_bonus_and_cleans_up_on_early_combat_end() {
 }
 
 #[test]
-fn from_setup_realm_of_the_dead_shrouded_necromancers_chains_with_control() {
-    let run_from_setup = |seed: u32, target: HexCoord| {
+fn realm_of_the_dead_challenge_rampaging_shrouded_necromancers_chains_with_control() {
+    let shrouded_2 = EnemyTokenId::from(format_enemy_token_id(ENEMY_SHROUDED_NECROMANCERS, 2));
+    let ghouls_1 = EnemyTokenId::from(format_enemy_token_id(ENEMY_GIBBERING_GHOULS, 1));
+
+    let run_challenge = |dc_green_draw: Vec<EnemyTokenId>| {
         let cfg = realm_of_the_dead_solo();
-        let mut state = create_solo_game_with_scenario(
-            seed,
-            Hero::Tovak,
-            cfg,
-            SCENARIO_REALM_OF_THE_DEAD_SOLO,
-        );
+        let mut state =
+            create_solo_game_with_scenario(2, Hero::Tovak, cfg, SCENARIO_REALM_OF_THE_DEAD_SOLO);
         place_initial_tiles(&mut state);
         let mut undo = UndoStack::new();
         checked(
@@ -677,8 +615,48 @@ fn from_setup_realm_of_the_dead_shrouded_necromancers_chains_with_control() {
                 tactic_id: TACTIC_GREAT_START.into(),
             },
         );
-        move_adjacent(&mut state, &mut undo, target);
+
+        // Locate any rampaging Shrouded Necromancers hex placed by setup (resilient to RNG drift)
+        // and position Tovak on an adjacent non-rampaging hex to enter combat via ChallengeRampaging.
+        let target = state
+            .map
+            .hexes
+            .values()
+            .find(|h| {
+                !h.rampaging_enemies.is_empty()
+                    && h.enemies
+                        .iter()
+                        .any(|e| enemy_id_from_token(&e.token_id) == ENEMY_SHROUDED_NECROMANCERS)
+            })
+            .expect("Realm of the Dead setup places a rampaging Shrouded Necromancers hex")
+            .coord;
+        let adjacent = target
+            .neighbors()
+            .into_iter()
+            .find(|c| {
+                state
+                    .map
+                    .hexes
+                    .get(&c.key())
+                    .is_some_and(|h| h.rampaging_enemies.is_empty())
+            })
+            .expect("adjacent non-rampaging hex next to Shrouded Necromancers");
+        state.players[0].position = Some(adjacent);
+
+        {
+            let dc = state
+                .enemy_tokens
+                .faction_piles
+                .get_mut(&Faction::DarkCrusaders)
+                .unwrap();
+            dc.green_draw = dc_green_draw;
+            dc.green_discard.clear();
+        }
+
         checked(&mut state, &mut undo, &A::ChallengeRampaging { hex: target });
+        if state.players[0].pending.active.is_some() {
+            checked(&mut state, &mut undo, &A::ConfirmRampagingChallenge);
+        }
         assert_eq!(
             state.combat.as_ref().unwrap().enemies[0].enemy_id.as_str(),
             ENEMY_SHROUDED_NECROMANCERS
@@ -698,40 +676,27 @@ fn from_setup_realm_of_the_dead_shrouded_necromancers_chains_with_control() {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let dc_green_discard_len =
-            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_discard.len();
-        (attackers_in_block, wounds, attackers_in_attack, dc_green_discard_len)
+        let dc_green_discard =
+            state.enemy_tokens.faction_piles[&Faction::DarkCrusaders].green_discard.clone();
+        (attackers_in_block, wounds, attackers_in_attack, dc_green_discard)
     };
 
-    // Matched passing control (seed 2 at (1,-2)): draws non-summoner Gibbering Ghouls -> 2 wounds.
+    // Matched control: Dark Crusaders green draw yields non-summoner Gibbering Ghouls -> 2 wounds.
     let (ctrl_block, ctrl_wounds, ctrl_attack, ctrl_dc_discard) =
-        run_from_setup(2, HexCoord::new(1, -2));
+        run_challenge(vec![ghouls_1.clone()]);
     assert_eq!(ctrl_block, vec![ENEMY_GIBBERING_GHOULS.to_string()]);
     assert_eq!(ctrl_wounds, 2);
     assert_eq!(ctrl_attack, vec![ENEMY_SHROUDED_NECROMANCERS.to_string()]);
-    assert_eq!(ctrl_dc_discard, 1);
+    assert_eq!(ctrl_dc_discard, vec![ghouls_1.clone()]);
 
-    // Witness (seed 22 at (3,-2)): first Dark Crusaders Green draw is Shrouded Necromancers #2,
-    // which must recursively chain to a real attacking Dark Crusaders Green monster.
+    // Chained witness: Dark Crusaders green draw yields Shrouded Necromancers #2 -> chains into
+    // Gibbering Ghouls -> 2 wounds, both tokens discarded, only root Shrouded Necromancers returns.
     let (wit_block, wit_wounds, wit_attack, wit_dc_discard) =
-        run_from_setup(22, HexCoord::new(3, -2));
-    assert!(
-        !wit_block
-            .iter()
-            .any(|id| id == ENEMY_SHROUDED_NECROMANCERS || id == ENEMY_ORC_SUMMONERS),
-        "Chained summon must not leave a 0-attack summoner active in Block: {wit_block:?}"
-    );
-    assert!(
-        wit_wounds > 0,
-        "Chained summon must deal non-zero wounds to unblocked Armor 2 Hero (got {wit_wounds})"
-    );
-    assert_eq!(
-        wit_attack,
-        vec![ENEMY_SHROUDED_NECROMANCERS.to_string()],
-        "Only the root Shrouded Necromancers must return in Attack phase"
-    );
-    assert_eq!(
-        wit_dc_discard, 2,
-        "Both intermediate Shrouded Necromancers #2 and leaf Dark Crusaders Green token must be discarded"
-    );
+        run_challenge(vec![shrouded_2.clone(), ghouls_1.clone()]);
+    assert_eq!(wit_block, vec![ENEMY_GIBBERING_GHOULS.to_string()]);
+    assert_eq!(wit_wounds, 2);
+    assert_eq!(wit_attack, vec![ENEMY_SHROUDED_NECROMANCERS.to_string()]);
+    assert_eq!(wit_dc_discard.len(), 2);
+    assert!(wit_dc_discard.contains(&shrouded_2));
+    assert!(wit_dc_discard.contains(&ghouls_1));
 }
