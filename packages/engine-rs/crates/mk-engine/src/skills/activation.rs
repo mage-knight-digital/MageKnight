@@ -180,7 +180,17 @@ fn is_custom_skill_precondition_met(
     }
 }
 
-/// Check phase, motivation cooldown, sideways exclusivity, preconditions, and
+/// Whether `player` is currently locked out of activating or borrowing another
+/// Motivation skill (FAQ S5 per-player lockout; cleared by turn reset or round end).
+pub(crate) fn has_motivation_lockout(player: &PlayerState) -> bool {
+    player
+        .skill_cooldowns
+        .active_until_next_turn
+        .iter()
+        .any(|id| mk_data::skills::is_motivation_skill(id.as_str()))
+}
+
+/// Check phase, motivation lockout, sideways exclusivity, preconditions, and
 /// interaction gating for a skill (ignoring the player's own cooldown/flip state).
 pub(crate) fn is_skill_usable_in_context(
     state: &GameState,
@@ -189,7 +199,6 @@ pub(crate) fn is_skill_usable_in_context(
     def: &mk_data::skills::SkillDefinition,
     excluded_hand_index: Option<usize>,
 ) -> bool {
-    use mk_data::skills::is_motivation_skill;
     use mk_types::modifier::ModifierSource;
 
     let player = &state.players[player_idx];
@@ -207,17 +216,10 @@ pub(crate) fn is_skill_usable_in_context(
         return false;
     }
 
-    // Motivation cross-player cooldown
-    if def.is_motivation {
-        let motivation_used_this_round = crate::end_turn::active_players(state).any(|p| {
-            p.skill_cooldowns
-                .used_this_round
-                .iter()
-                .any(|id| is_motivation_skill(id.as_str()))
-        });
-        if motivation_used_this_round {
-            return false;
-        }
+    // Motivation per-player lockout (FAQ S5): prevents this player from chaining
+    // another Motivation skill before their turn resets, without blocking other players.
+    if def.is_motivation && has_motivation_lockout(player) {
+        return false;
     }
 
     // Phase restriction check
@@ -416,6 +418,20 @@ pub(crate) fn apply_use_skill(
         ));
     }
 
+    if def.is_motivation {
+        let player = &state.players[player_idx];
+        if has_motivation_lockout(player) {
+            return Err(ApplyError::InternalError(
+                "Motivation cannot be used again until the end of your next turn".into(),
+            ));
+        }
+        if player.skill_cooldowns.used_this_round.contains(skill_id) {
+            return Err(ApplyError::InternalError(
+                "Motivation skill has already been used this round".into(),
+            ));
+        }
+    }
+
     let effect = def.effect.ok_or_else(|| {
         ApplyError::InternalError(format!("Skill {} has no effect", skill_id.as_str()))
     })?;
@@ -505,12 +521,13 @@ pub(crate) fn apply_use_skill(
         _ => {}
     }
 
-    // Motivation cross-hero cooldown: mark all motivation skill IDs as used this round
-    // so no other player (or this player) can use any motivation until round end.
+    // Motivation per-player lockout (FAQ S5): prevent this player from activating or
+    // borrowing another Motivation skill until their turn resets (or Round end).
     if def.is_motivation {
-        // The skill itself is already marked above. The cross-player check happens
-        // in enumeration by scanning all players' used_this_round for motivation skills.
-        // No extra action needed here.
+        state.players[player_idx]
+            .skill_cooldowns
+            .active_until_next_turn
+            .push(skill_id.clone());
     }
 
     if let Some(options) = precomputed_invocation_options {
@@ -689,9 +706,10 @@ pub(crate) fn apply_flip_skill_back(
 
 /// Borrow a non-interactive skill via Circlet of Proficiency (basic).
 ///
-/// Dispatches through the skill owner without marking the player's own cooldowns
-/// or flip state. Once-per-turn (non-flipping) skills execute twice; once-per-round
-/// (flipping) skills execute once.
+/// Dispatches through the skill owner without marking the player's own per-turn
+/// or per-round cooldowns or flip state (borrowing a Motivation skill still sets
+/// this player's Motivation lockout until end of turn). Once-per-turn (non-flipping)
+/// skills execute twice; once-per-round (flipping) skills execute once.
 pub(crate) fn apply_borrowed_skill(
     state: &mut GameState,
     player_idx: usize,
@@ -723,6 +741,11 @@ pub(crate) fn apply_borrowed_skill(
     {
         return Err(ApplyError::InternalError(
             "Once-per-turn skills cannot be borrowed in limited combat".into(),
+        ));
+    }
+    if def.is_motivation && has_motivation_lockout(&state.players[player_idx]) {
+        return Err(ApplyError::InternalError(
+            "Motivation cannot be borrowed while Motivation lockout is active".into(),
         ));
     }
 
@@ -857,6 +880,13 @@ pub(crate) fn apply_borrowed_skill(
     } else {
         effect_queue::continuation::PendingChoiceAttribution::skill(skill_id.clone())
     };
+
+    if def.is_motivation {
+        state.players[player_idx]
+            .skill_cooldowns
+            .active_until_next_turn
+            .push(skill_id.clone());
+    }
 
     effect_queue::continuation::run_effects(
         state,
