@@ -129,6 +129,12 @@ fn enumerate_pre_move_common(
     {
         actions.push(LegalAction::BeginPeacefulMomentHealing);
     }
+    if super::turn_options::can_activate_tactic(state, player_idx) {
+        actions.push(LegalAction::ActivateTactic);
+    }
+    if super::turn_options::can_initiate_mana_search(state, player_idx) {
+        actions.push(LegalAction::InitiateManaSearch);
+    }
 }
 
 /// Modal gate for Volkare cooperative Defense `Proposing` and Assault/Defense `AwaitingResponses`.
@@ -211,12 +217,6 @@ pub(super) fn enumerate_volkare_coop_pre_move(
     };
 
     enumerate_pre_move_common(state, player_idx, actions);
-    if super::turn_options::can_activate_tactic(state, player_idx) {
-        actions.push(LegalAction::ActivateTactic);
-    }
-    if super::turn_options::can_initiate_mana_search(state, player_idx) {
-        actions.push(LegalAction::InitiateManaSearch);
-    }
 
     let move_points = state.players[player_idx].move_points;
     let entry_cost = crate::volkare_coop::entry_move_cost(state, player_idx, coop);
