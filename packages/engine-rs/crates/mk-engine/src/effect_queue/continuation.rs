@@ -159,6 +159,19 @@ pub(crate) fn park_continuation(pending: &mut PendingQueue, mut continuation: Ve
     }
 }
 
+/// Delay outer queue entries until an active `PendingManaOverload` finishes,
+/// appending in FIFO order behind any continuation already stored on it.
+pub(crate) fn park_outer_continuation(
+    pending: &mut PendingQueue,
+    mut continuation: Vec<ContinuationEntry>,
+) {
+    if let Some(mo) = pending.mana_overload.as_mut() {
+        mo.outer_continuation.append(&mut continuation);
+    } else {
+        park_continuation(pending, continuation);
+    }
+}
+
 /// Move a completed custom pending's outer sequence behind any nested pending,
 /// or resume it when there is no pending left. A multi-phase pending retains it.
 pub(crate) fn resume_custom_pending(
@@ -376,7 +389,7 @@ fn run_effects_internal(
 mod tests {
     use super::*;
     use mk_data::cards::{CARD_BLOOD_OF_ANCIENTS, CARD_BLOOD_RITUAL, CARD_MARCH};
-    use mk_data::skills::SKILL_KRANG_MASTER_OF_CHAOS;
+    use mk_data::skills::{SKILL_KRANG_MASTER_OF_CHAOS, SKILL_TOVAK_MANA_OVERLOAD};
     use crate::legal_actions::enumerate_legal_actions_with_undo;
     use crate::setup::create_solo_game;
     use mk_types::effect::CardEffect;
@@ -789,5 +802,211 @@ mod tests {
             Some(UNIT_SOURCE)
         );
         assert!(matches!(unit_pending.resolution, ChoiceResolution::Standard));
+    }
+
+    #[test]
+    fn park_outer_continuation_appends_fifo_behind_existing_entries() {
+        let mut pending = PendingQueue::new();
+        pending.mana_overload = Some(mk_types::pending::PendingManaOverload {
+            marked_color: ManaColor::Red,
+            source_card_id: Some(CardId::from(PENDING_SOURCE)),
+            targets: Vec::new(),
+            outer_continuation: vec![ContinuationEntry {
+                effect: CardEffect::GainMove { amount: 1 },
+                source_card_id: Some(CardId::from(PENDING_SOURCE)),
+            }],
+        });
+
+        park_outer_continuation(
+            &mut pending,
+            vec![
+                ContinuationEntry {
+                    effect: CardEffect::GainMove { amount: 2 },
+                    source_card_id: Some(CardId::from(EFFECT_SOURCE)),
+                },
+                ContinuationEntry {
+                    effect: CardEffect::GainMove { amount: 3 },
+                    source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
+                },
+            ],
+        );
+
+        let mo = pending.mana_overload.expect("mana overload kept");
+        let amounts: Vec<u32> = mo
+            .outer_continuation
+            .iter()
+            .map(|entry| match entry.effect {
+                CardEffect::GainMove { amount } => amount,
+                ref other => panic!("expected GainMove, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(amounts, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn inner_continuations_stay_scoped_inside_active_mana_overload() {
+        use mk_types::legal_action::LegalAction;
+        use mk_types::pending::{PendingManaOverload, SelectEnemyTemplate};
+        use mk_types::state::{InteractiveSkillPayload, InteractiveSkillPlacement};
+
+        // 1. Multi-phase Meditation inside an already-open ManaOverload scope keeps
+        //    its trailing GainMove(2) in pending.continuation through every phase so
+        //    it receives the +4 Green Overload bonus when Meditation completes.
+        let mut state = create_solo_game(42, Hero::Tovak);
+        state.round_phase = RoundPhase::PlayerTurns;
+        state.turn_number = 1;
+        state.players[0].discard = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_BLOOD_RITUAL),
+            CardId::from(CARD_BLOOD_OF_ANCIENTS),
+        ];
+        state.interactive_skill_center.push(InteractiveSkillPlacement {
+            skill_id: SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+            owner_id: state.players[0].id.clone(),
+            placement_turn: 0,
+            payload: InteractiveSkillPayload::ManaOverload {
+                marked_color: ManaColor::Green,
+            },
+        });
+        state.players[0].pending.mana_overload = Some(PendingManaOverload {
+            marked_color: ManaColor::Green,
+            source_card_id: Some(CardId::from(PENDING_SOURCE)),
+            targets: Vec::new(),
+            outer_continuation: Vec::new(),
+        });
+
+        let mut undo = UndoStack::new();
+        let mut queue = EffectQueue::new();
+        queue.push(
+            CardEffect::Meditation { powered: true },
+            Some(CardId::from(PENDING_SOURCE)),
+        );
+        queue.push(
+            CardEffect::GainMove { amount: 2 },
+            Some(CardId::from(PENDING_SOURCE)),
+        );
+        assert!(matches!(
+            queue.drain_with_undo(&mut state, 0, Some(&mut undo)),
+            DrainResult::PendingSet
+        ));
+        assert_eq!(state.players[0].pending.continuation.len(), 1);
+        assert!(state.players[0]
+            .pending
+            .mana_overload
+            .as_ref()
+            .unwrap()
+            .outer_continuation
+            .is_empty());
+
+        // Phase 1 & 2 (SelectCards): resume_custom_pending keeps continuation inner.
+        for selection_index in 0..2 {
+            let epoch = state.action_epoch;
+            crate::action_pipeline::apply_legal_action(
+                &mut state,
+                &mut undo,
+                0,
+                &LegalAction::ResolveMeditation {
+                    selection_index,
+                    place_on_top: None,
+                },
+                epoch,
+            )
+            .unwrap();
+            assert_eq!(state.players[0].pending.continuation.len(), 1);
+            assert!(state.players[0]
+                .pending
+                .mana_overload
+                .as_ref()
+                .unwrap()
+                .outer_continuation
+                .is_empty());
+        }
+
+        // Phase 3 (PlaceCards): completes Meditation, runs GainMove(2) inside Overload (+4 = 6).
+        let epoch = state.action_epoch;
+        crate::action_pipeline::apply_legal_action(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveMeditation {
+                selection_index: 0,
+                place_on_top: Some(true),
+            },
+            epoch,
+        )
+        .unwrap();
+        assert_eq!(state.players[0].move_points, 6);
+        assert!(state.interactive_skill_center.is_empty());
+        assert!(state.players[0].pending.mana_overload.is_none());
+
+        // 2. park_continuation keeps Choice and SelectCombatEnemy inner continuations
+        //    attached to the active pending instead of moving them to mo.outer_continuation.
+        let mut choice_pending = PendingQueue::new();
+        choice_pending.mana_overload = Some(PendingManaOverload {
+            marked_color: ManaColor::Red,
+            source_card_id: None,
+            targets: Vec::new(),
+            outer_continuation: Vec::new(),
+        });
+        choice_pending.active = Some(ActivePending::Choice(PendingChoice {
+            card_id: Some(CardId::from(PENDING_SOURCE)),
+            skill_id: None,
+            unit_instance_id: None,
+            options: vec![CardEffect::Noop],
+            continuation: Vec::new(),
+            movement_bonus_applied: false,
+            resolution: ChoiceResolution::Standard,
+        }));
+        park_continuation(
+            &mut choice_pending,
+            vec![ContinuationEntry {
+                effect: CardEffect::GainMove { amount: 2 },
+                source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
+            }],
+        );
+        assert!(choice_pending
+            .mana_overload
+            .as_ref()
+            .unwrap()
+            .outer_continuation
+            .is_empty());
+        let Some(ActivePending::Choice(choice)) = choice_pending.active else {
+            panic!("expected choice pending");
+        };
+        assert_eq!(choice.continuation.len(), 1);
+
+        let mut enemy_pending = PendingQueue::new();
+        enemy_pending.mana_overload = Some(PendingManaOverload {
+            marked_color: ManaColor::Red,
+            source_card_id: None,
+            targets: Vec::new(),
+            outer_continuation: Vec::new(),
+        });
+        enemy_pending.active = Some(ActivePending::SelectCombatEnemy {
+            unit_instance_id: None,
+            card_id: Some(CardId::from(PENDING_SOURCE)),
+            unit_mana_cost: None,
+            eligible_enemy_ids: Vec::new(),
+            template: SelectEnemyTemplate::new(),
+            continuation: Vec::new(),
+        });
+        park_continuation(
+            &mut enemy_pending,
+            vec![ContinuationEntry {
+                effect: CardEffect::GainMove { amount: 2 },
+                source_card_id: Some(CardId::from(CONTINUATION_SOURCE)),
+            }],
+        );
+        assert!(enemy_pending
+            .mana_overload
+            .as_ref()
+            .unwrap()
+            .outer_continuation
+            .is_empty());
+        let Some(ActivePending::SelectCombatEnemy { continuation, .. }) = enemy_pending.active
+        else {
+            panic!("expected select combat enemy pending");
+        };
+        assert_eq!(continuation.len(), 1);
     }
 }
