@@ -16,10 +16,10 @@ use mk_types::pending::{ActivePending, PendingVolkareAttackChoice};
 use mk_types::rng::RngState;
 use mk_types::scoring::ExpansionId;
 use mk_types::state::{
-    GameState, PendingVolkareAttack, PendingVolkareTurn, PlayerFlags, VolkareArmyState,
-    VolkareAttackOutcome, VolkareAttackPhase, VolkareCoopOutcome, VolkareDirectionTable,
-    VolkareFleeConsequence, VolkareMovementMode, VolkareReturnConfig, VolkareState,
-    VolkareTurnStepKind,
+    GameState, PendingVolkareAttack, PendingVolkareTurn, PlayerFlags, PlayerState,
+    VolkareArmyState, VolkareAttackOutcome, VolkareAttackPhase, VolkareCoopOutcome,
+    VolkareDirectionTable, VolkareFleeConsequence, VolkareMovementMode, VolkareReturnConfig,
+    VolkareState, VolkareTurnStepKind,
 };
 
 use crate::action_result::{ApplyError, ApplyResult};
@@ -564,6 +564,22 @@ pub(crate) fn volkare_attack_active_player(state: &GameState) -> Option<usize> {
         .map(|a| a.target_player_idx)
 }
 
+/// Validate whether `player` may choose `FaceVolkareFullTurn` (requires an unflipped
+/// Round Order token and at least one non-Wound card in hand, matching PvP Full Attendance
+/// and Cooperative Volkare Defense).
+pub(crate) fn validate_volkare_full_turn(player: &PlayerState) -> Result<(), &'static str> {
+    if player
+        .flags
+        .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return Err("Round Order token already flipped");
+    }
+    if !crate::pvp::defender_can_fully_attend(player) {
+        return Err("Full Turn requires at least one non-Wound card in hand");
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_resolve_volkare_attack(
     state: &mut GameState,
     player_idx: usize,
@@ -617,14 +633,9 @@ pub(crate) fn apply_resolve_volkare_attack(
     }
 
     let full = decision == VolkareAttackDecision::FaceVolkareFullTurn;
-    if full
-        && player
-            .flags
-            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
-    {
-        return Err(ApplyError::InternalError(
-            "Round Order token already flipped".into(),
-        ));
+    if full {
+        validate_volkare_full_turn(player)
+            .map_err(|msg| ApplyError::InternalError(msg.into()))?;
     }
     let options = crate::combat::VolkareCombatOptions {
         troop_token_ids: attack.troop_token_ids.clone(),
