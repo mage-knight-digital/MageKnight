@@ -325,6 +325,7 @@ impl EffectQueue {
                 _ => item.source_skill_id,
             };
             let overrides_card_attribution = item.overrides_card_attribution;
+            let had_mana_overload = state.players[player_idx].pending.mana_overload.is_some();
             match resolve::resolve_one(
                 state,
                 player_idx,
@@ -410,10 +411,12 @@ impl EffectQueue {
                             source_card_id: entry.queued.source_card_id,
                         })
                         .collect();
-                    continuation::park_continuation(
-                        &mut state.players[player_idx].pending,
-                        continuation,
-                    );
+                    let pending = &mut state.players[player_idx].pending;
+                    if had_mana_overload {
+                        continuation::park_continuation(pending, continuation);
+                    } else {
+                        continuation::park_outer_continuation(pending, continuation);
+                    }
                     return DrainResult::PendingSet;
                 }
                 ResolveResult::NeedsSelectCombatEnemy { card_id, eligible_enemy_ids, template } => {

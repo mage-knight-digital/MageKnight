@@ -34,12 +34,13 @@ use mk_types::{
 use mk_data::cards::{
     CARD_CONCENTRATION, CARD_CURE, CARD_DETERMINATION, CARD_ENERGY_FLOW, CARD_EXPOSE,
     CARD_FIREBALL, CARD_FLAME_WALL, CARD_MAGIC_TALENT, CARD_MANA_BOLT, CARD_MANA_CLAIM, CARD_MARCH,
-    CARD_MIND_READ, CARD_MIST_FORM, CARD_OFFERING, CARD_PROMISE, CARD_RAGE, CARD_RESTORATION,
-    CARD_RUBY_RING, CARD_SNOWSTORM, CARD_SPACE_BENDING, CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING,
-    CARD_UNDERGROUND_TRAVEL, CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOUND,
+    CARD_MAXIMAL_EFFECT, CARD_MEDITATION, CARD_MIND_READ, CARD_MIST_FORM, CARD_OFFERING,
+    CARD_PROMISE, CARD_RAGE, CARD_RESTORATION, CARD_RUBY_RING, CARD_SNOWSTORM, CARD_SPACE_BENDING,
+    CARD_STAMINA, CARD_THREATEN, CARD_TOME_OF_ALL_SPELLS, CARD_TRAINING, CARD_UNDERGROUND_TRAVEL,
+    CARD_WHIRLWIND, CARD_WINGS_OF_WIND, CARD_WOUND,
 };
 use mk_data::enemies::ENEMY_PROWLERS;
-use mk_data::skills::SKILL_KRANG_MANA_ENHANCEMENT;
+use mk_data::skills::{SKILL_KRANG_MANA_ENHANCEMENT, SKILL_TOVAK_MANA_OVERLOAD};
 use mk_data::units::UNIT_PEASANTS;
 
 const UNIT_INST_0: &str = "unit_inst_0";
@@ -1802,6 +1803,360 @@ fn tome_of_all_spells_powered_time_bending_sets_aside_nothing() {
         player.hand,
         vec![CardId::from(CARD_MARCH), CardId::from(CARD_SPACE_BENDING)]
     );
+}
+
+fn apply_action_for(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    action: LegalAction,
+) {
+    let legal = enumerate_legal_actions_with_undo(state, player_idx, undo);
+    assert!(
+        legal.actions.contains(&action),
+        "{action:?} not in {:?}",
+        legal.actions
+    );
+    apply_legal_action(state, undo, player_idx, &action, legal.epoch).unwrap();
+}
+
+fn setup_mana_overload_turn(
+    multiplayer: bool,
+    color_choice_idx: usize,
+) -> (GameState, UndoStack, usize) {
+    let mut state = if multiplayer {
+        create_two_player_game(42, Hero::Tovak, Hero::Arythea)
+    } else {
+        create_solo_game(42, Hero::Tovak)
+    };
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.source.dice.clear();
+    state.players[0]
+        .skills
+        .push(SkillId::from(SKILL_TOVAK_MANA_OVERLOAD));
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[0].deck = vec![CardId::from(CARD_MARCH); 6];
+    let mut undo = UndoStack::new();
+
+    // Activate Mana Overload on Tovak's turn, then end turn so the solo next-turn
+    // or multiplayer rival window opens.
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::UseSkill {
+            skill_id: SkillId::from(SKILL_TOVAK_MANA_OVERLOAD),
+        },
+    );
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::ResolveChoice {
+            choice_index: color_choice_idx,
+        },
+    );
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        0,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MARCH),
+        },
+    );
+    apply_action_for(&mut state, &mut undo, 0, LegalAction::EndTurn);
+
+    let active_idx = if multiplayer { 1 } else { 0 };
+    state.source.dice.clear();
+    state.players[active_idx].crystals = Default::default();
+    state.players[active_idx].pure_mana.clear();
+    state.players[active_idx].discard.clear();
+    if multiplayer {
+        state.players[0].hand.clear();
+    }
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    (state, undo, active_idx)
+}
+
+fn give_token_to(state: &mut GameState, player_idx: usize, color: ManaColor) {
+    state.players[player_idx].pure_mana.push(ManaToken {
+        color,
+        source: ManaTokenSource::Effect,
+        cannot_power_spells: false,
+    });
+}
+
+fn run_offering_then_mist_form_case(
+    multiplayer: bool,
+    extra_red_crystal: bool,
+    extra_red_discard: bool,
+) {
+    let (mut state, mut undo, pidx) = setup_mana_overload_turn(multiplayer, 0); // Red
+    give_token_to(&mut state, pidx, ManaColor::Red);
+    if extra_red_crystal {
+        state.players[pidx].crystals.red = 1;
+    }
+    state.offers.spells = vec![CardId::from(CARD_OFFERING), CardId::from(CARD_MIST_FORM)];
+    let mut hand = vec![CARD_MAXIMAL_EFFECT, CARD_MAGIC_TALENT, CARD_RAGE];
+    if extra_red_discard {
+        hand.push(CARD_THREATEN);
+    }
+    hand.extend([CARD_STAMINA, CARD_DETERMINATION]);
+    state.players[pidx].hand = hand.into_iter().map(CardId::from).collect();
+
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        pidx,
+        LegalAction::PlayCardBasic {
+            hand_index: 0,
+            card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+        },
+    );
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        pidx,
+        LegalAction::ResolveMaximalEffect { hand_index: 0 },
+    );
+
+    if extra_red_discard {
+        assert!(matches!(
+            state.players[pidx].pending.active,
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::MagicTalentDiscardSelect { .. },
+                ..
+            }))
+        ));
+        // Index 0 = Rage (Red).
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveChoice { choice_index: 0 },
+        );
+    }
+
+    if extra_red_crystal {
+        assert!(matches!(
+            state.players[pidx].pending.active,
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::ManaSourceSelect { basic: true, ref payments, .. },
+                ..
+            })) if payments.len() == 2
+        ));
+        // Index 0 = Red token.
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveChoice { choice_index: 0 },
+        );
+    }
+
+    assert!(matches!(
+        state.players[pidx].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::DiscardForCrystalSelect { optional: true, .. },
+            ..
+        }))
+    ));
+
+    if extra_red_discard {
+        // Discard Threaten (index 1) so no Red card remains for copy #2.
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveChoice { choice_index: 1 },
+        );
+    }
+    // Discard Stamina (Blue, index 1; index 0 is Skip) for a Blue crystal.
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        pidx,
+        LegalAction::ResolveChoice { choice_index: 1 },
+    );
+    assert_eq!(state.players[pidx].crystals.blue, 1);
+
+    while matches!(
+        state.players[pidx].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::DiscardForCrystalSelect { optional: true, .. },
+            ..
+        }))
+    ) {
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveChoice { choice_index: 0 },
+        );
+    }
+
+    assert_eq!(
+        state.players[pidx].move_points, 4,
+        "Red Mana Overload from Offering must not apply +4 Move to Blue Mist Form in copy #2"
+    );
+    assert_eq!(
+        state.interactive_skill_center.len(),
+        1,
+        "Red Mana Overload must remain unconsumed in interactive_skill_center"
+    );
+    assert!(state.players[pidx].pending.mana_overload.is_none());
+}
+
+#[test]
+fn maximal_effect_magic_talent_forced_offering_does_not_leak_mana_overload_to_next_copy() {
+    run_offering_then_mist_form_case(false, false, false);
+}
+
+#[test]
+fn maximal_effect_magic_talent_offering_parity_explicit_paths_and_multiplayer() {
+    for multiplayer in [false, true] {
+        run_offering_then_mist_form_case(multiplayer, false, false);
+        run_offering_then_mist_form_case(multiplayer, true, false);
+        run_offering_then_mist_form_case(multiplayer, false, true);
+    }
+}
+
+#[test]
+fn maximal_effect_magic_talent_forced_mind_read_does_not_leak_mana_overload() {
+    for multiplayer in [false, true] {
+        let (mut state, mut undo, pidx) = setup_mana_overload_turn(multiplayer, 3); // White
+        give_token_to(&mut state, pidx, ManaColor::White);
+        state.offers.spells = vec![CardId::from(CARD_MIND_READ), CardId::from(CARD_MIST_FORM)];
+        state.players[pidx].hand = [
+            CARD_MAXIMAL_EFFECT,
+            CARD_MAGIC_TALENT,
+            CARD_PROMISE,
+            CARD_DETERMINATION,
+        ]
+        .into_iter()
+        .map(CardId::from)
+        .collect();
+
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_MAXIMAL_EFFECT),
+            },
+        );
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveMaximalEffect { hand_index: 0 },
+        );
+        assert!(matches!(
+            state.players[pidx].pending.active,
+            Some(ActivePending::Choice(PendingChoice {
+                resolution: ChoiceResolution::MindReadColorSelect { .. },
+                ..
+            }))
+        ));
+
+        // Choose Blue crystal (index 1) so copy #2 casts Mist Form via Determination.
+        apply_action_for(
+            &mut state,
+            &mut undo,
+            pidx,
+            LegalAction::ResolveChoice { choice_index: 1 },
+        );
+
+        assert_eq!(state.players[pidx].move_points, 4);
+        assert_eq!(state.interactive_skill_center.len(), 1);
+        assert!(state.players[pidx].pending.mana_overload.is_none());
+    }
+}
+
+#[test]
+fn maximal_effect_magic_talent_forced_meditation_does_not_leak_mana_overload() {
+    let (mut state, mut undo, pidx) = setup_mana_overload_turn(false, 2); // Green
+    give_token_to(&mut state, pidx, ManaColor::Green);
+    state.players[pidx].discard = vec![CardId::from(CARD_MARCH)];
+    state.offers.spells = vec![CardId::from(CARD_MEDITATION)];
+    state.players[pidx].hand = vec![CardId::from(CARD_MARCH)];
+
+    // Trailing GainMove(2) stands in for copy #2: if Meditation leaked Green
+    // PendingManaOverload through pending.continuation, it would grant 6 instead of 2.
+    let mut queue = EffectQueue::new();
+    queue.push(CardEffect::MagicTalentBasic, Some(CardId::from(CARD_MAGIC_TALENT)));
+    queue.push(CardEffect::GainMove { amount: 2 }, Some(CardId::from(CARD_MARCH)));
+    queue.drain_with_undo(&mut state, pidx, Some(&mut undo));
+
+    assert!(matches!(
+        state.players[pidx].pending.active,
+        Some(ActivePending::Meditation(_))
+    ));
+    assert!(state.players[pidx].pending.continuation.is_empty());
+
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        pidx,
+        LegalAction::ResolveMeditation {
+            selection_index: 0,
+            place_on_top: Some(true),
+        },
+    );
+
+    assert_eq!(state.players[pidx].meditation_hand_limit_bonus, 2);
+    assert_eq!(state.players[pidx].move_points, 2);
+    assert_eq!(state.interactive_skill_center.len(), 1);
+    assert!(state.players[pidx].pending.mana_overload.is_none());
+}
+
+#[test]
+fn maximal_effect_magic_talent_forced_flame_wall_does_not_pollute_mana_overload_bonus_select() {
+    let (mut state, mut undo, pidx) = setup_mana_overload_turn(false, 0); // Red
+    enter_test_combat(&mut state, CombatPhase::Attack, false);
+    give_token_to(&mut state, pidx, ManaColor::Red);
+    state.offers.spells = vec![CardId::from(CARD_FLAME_WALL)];
+    state.players[pidx].hand = vec![CardId::from(CARD_RAGE)];
+
+    // Trailing GainMove(2) stands in for copy #2: if it ran inside Flame Wall's open
+    // PendingManaOverload, it would add a Move target and trigger ManaOverloadBonusSelect.
+    let mut queue = EffectQueue::new();
+    queue.push(CardEffect::MagicTalentBasic, Some(CardId::from(CARD_MAGIC_TALENT)));
+    queue.push(CardEffect::GainMove { amount: 2 }, Some(CardId::from(CARD_MARCH)));
+    queue.drain_with_undo(&mut state, pidx, Some(&mut undo));
+
+    assert!(matches!(
+        state.players[pidx].pending.active,
+        Some(ActivePending::Choice(PendingChoice {
+            resolution: ChoiceResolution::Standard,
+            ..
+        }))
+    ));
+
+    // Choose Attack 5 Fire (index 0); Overload applies only to Flame Wall (5 + 4 = 9)
+    // and finalizes before trailing GainMove(2), with no ManaOverloadBonusSelect.
+    apply_action_for(
+        &mut state,
+        &mut undo,
+        pidx,
+        LegalAction::ResolveChoice { choice_index: 0 },
+    );
+
+    assert!(state.players[pidx].pending.active.is_none());
+    assert_eq!(state.players[pidx].combat_accumulator.attack.normal, 9);
+    assert_eq!(
+        state.players[pidx]
+            .combat_accumulator
+            .attack
+            .normal_elements
+            .fire,
+        9
+    );
+    assert_eq!(state.players[pidx].move_points, 2);
+    assert!(state.interactive_skill_center.is_empty());
+    assert!(state.players[pidx].pending.mana_overload.is_none());
 }
 
 
