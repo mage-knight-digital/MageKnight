@@ -4891,7 +4891,14 @@ mod tests {
 
     #[test]
     fn conquer_and_hold_teams_and_concede_matrix() {
-        for (id, expected_players, expected_rounds, expected_teams, expected_concede, expected_revealed) in [
+        for (
+            id,
+            expected_players,
+            expected_rounds,
+            expected_teams,
+            expected_concede,
+            expected_revealed,
+        ) in [
             (SCENARIO_CONQUER_AND_HOLD_2P, 2, 6, false, true, false),
             (SCENARIO_CONQUER_AND_HOLD_3P, 3, 4, false, false, false),
             (SCENARIO_CONQUER_AND_HOLD_4P, 4, 4, true, true, false),

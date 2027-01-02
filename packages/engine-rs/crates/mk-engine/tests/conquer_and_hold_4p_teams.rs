@@ -13,9 +13,7 @@ use mk_engine::action_pipeline::apply_checked_action;
 use mk_engine::client_state::to_client_state;
 use mk_engine::end_turn::{can_concede, concede_game, resolve_concede_winner, ConcedeError};
 use mk_engine::legal_actions::enumerate_legal_actions;
-use mk_engine::setup::{
-    place_initial_tiles, try_create_multiplayer_game_with_teams, SetupError,
-};
+use mk_engine::setup::{place_initial_tiles, try_create_multiplayer_game_with_teams, SetupError};
 use mk_engine::teams::{are_allies, are_teammates, can_pvp, DEFAULT_2V2_TEAMS};
 use mk_engine::undo::UndoStack;
 use mk_types::enums::{Hero, RoundPhase, SiteType, Team, Terrain, TileId};
@@ -83,8 +81,7 @@ fn complete_tactics_selection_legally(state: &mut GameState, undo: &mut UndoStac
             .find(|a| matches!(a, LegalAction::SelectTactic { .. }))
             .expect("SelectTactic must be legal");
         let epoch = state.action_epoch;
-        apply_checked_action(state, undo, idx, &action, epoch)
-            .expect("SelectTactic must succeed");
+        apply_checked_action(state, undo, idx, &action, epoch).expect("SelectTactic must succeed");
     }
 }
 
@@ -122,7 +119,11 @@ fn finish_multiplayer_game_legally(state: &mut GameState, undo: &mut UndoStack) 
             actions
                 .iter()
                 .find(|a| matches!(a, LegalAction::AnnounceEndOfRound))
-                .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::ForfeitTurn)))
+                .or_else(|| {
+                    actions
+                        .iter()
+                        .find(|a| matches!(a, LegalAction::ForfeitTurn))
+                })
                 .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::EndTurn)))
                 .or_else(|| {
                     actions.iter().find(|a| {
@@ -133,7 +134,11 @@ fn finish_multiplayer_game_legally(state: &mut GameState, undo: &mut UndoStack) 
                         )
                     })
                 })
-                .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::DeclareRest)))
+                .or_else(|| {
+                    actions
+                        .iter()
+                        .find(|a| matches!(a, LegalAction::DeclareRest))
+                })
                 .or_else(|| {
                     actions
                         .iter()
@@ -197,9 +202,24 @@ fn conquer_and_hold_4p_enables_mandatory_2v2_teams_vp_scoring_and_concede() {
         add_owned_site(&mut state, HexCoord::new(12, 50), SiteType::Keep, &ids[1]);
         add_owned_site(&mut state, HexCoord::new(13, 50), SiteType::Keep, &ids[1]);
         add_owned_site(&mut state, HexCoord::new(14, 50), SiteType::Keep, &ids[2]);
-        add_owned_site(&mut state, HexCoord::new(15, 50), SiteType::MageTower, &ids[2]);
-        add_owned_site(&mut state, HexCoord::new(16, 50), SiteType::MageTower, &ids[2]);
-        add_owned_site(&mut state, HexCoord::new(17, 50), SiteType::MageTower, &ids[2]);
+        add_owned_site(
+            &mut state,
+            HexCoord::new(15, 50),
+            SiteType::MageTower,
+            &ids[2],
+        );
+        add_owned_site(
+            &mut state,
+            HexCoord::new(16, 50),
+            SiteType::MageTower,
+            &ids[2],
+        );
+        add_owned_site(
+            &mut state,
+            HexCoord::new(17, 50),
+            SiteType::MageTower,
+            &ids[2],
+        );
 
         state.round = state.scenario_config.total_rounds;
         finish_multiplayer_game_legally(&mut state, &mut undo);
@@ -209,7 +229,10 @@ fn conquer_and_hold_4p_enables_mandatory_2v2_teams_vp_scoring_and_concede() {
             .final_score_result
             .as_ref()
             .expect("final_score_result populated");
-        assert_eq!(final_res.config.base_score_mode, BaseScoreMode::VictoryPoints);
+        assert_eq!(
+            final_res.config.base_score_mode,
+            BaseScoreMode::VictoryPoints
+        );
         let team_results = final_res
             .team_results
             .as_ref()
@@ -259,7 +282,8 @@ fn conquer_and_hold_4p_team_setup_defaults_validation_and_predicates() {
             scenario_id,
         )
         .unwrap_or_else(|err| panic!("{scenario_id} default team setup failed: {err:?}"));
-        let default_teams: Vec<Option<Team>> = default_state.players.iter().map(|p| p.team).collect();
+        let default_teams: Vec<Option<Team>> =
+            default_state.players.iter().map(|p| p.team).collect();
         assert_eq!(
             default_teams,
             DEFAULT_2V2_TEAMS.into_iter().map(Some).collect::<Vec<_>>(),
@@ -316,9 +340,24 @@ fn conquer_and_hold_4p_vp_tie_produces_no_winner() {
         // Team B: P2 2 Keeps (6) + P3 1 Keep (3) = 9 VP.
         let ids: Vec<PlayerId> = state.players.iter().map(|p| p.id.clone()).collect();
         add_owned_site(&mut state, HexCoord::new(10, 50), SiteType::Keep, &ids[0]);
-        add_owned_site(&mut state, HexCoord::new(11, 50), SiteType::MageTower, &ids[1]);
-        add_owned_site(&mut state, HexCoord::new(12, 50), SiteType::MageTower, &ids[1]);
-        add_owned_site(&mut state, HexCoord::new(13, 50), SiteType::MageTower, &ids[1]);
+        add_owned_site(
+            &mut state,
+            HexCoord::new(11, 50),
+            SiteType::MageTower,
+            &ids[1],
+        );
+        add_owned_site(
+            &mut state,
+            HexCoord::new(12, 50),
+            SiteType::MageTower,
+            &ids[1],
+        );
+        add_owned_site(
+            &mut state,
+            HexCoord::new(13, 50),
+            SiteType::MageTower,
+            &ids[1],
+        );
         add_owned_site(&mut state, HexCoord::new(14, 50), SiteType::Keep, &ids[2]);
         add_owned_site(&mut state, HexCoord::new(15, 50), SiteType::Keep, &ids[2]);
         add_owned_site(&mut state, HexCoord::new(16, 50), SiteType::Keep, &ids[3]);
@@ -361,8 +400,18 @@ fn conquer_and_hold_4p_concede_awards_opposing_team_overriding_vp_lead() {
         complete_tactics_selection_legally(&mut state_a, &mut undo_a);
 
         let ids_a: Vec<PlayerId> = state_a.players.iter().map(|p| p.id.clone()).collect();
-        add_owned_site(&mut state_a, HexCoord::new(10, 50), SiteType::Keep, &ids_a[0]);
-        add_owned_site(&mut state_a, HexCoord::new(11, 50), SiteType::Keep, &ids_a[1]);
+        add_owned_site(
+            &mut state_a,
+            HexCoord::new(10, 50),
+            SiteType::Keep,
+            &ids_a[0],
+        );
+        add_owned_site(
+            &mut state_a,
+            HexCoord::new(11, 50),
+            SiteType::Keep,
+            &ids_a[1],
+        );
 
         assert_eq!(resolve_concede_winner(&state_a, 1).unwrap(), ids_a[2]);
         let events = concede_game(&mut state_a, &mut undo_a, 1)
@@ -382,7 +431,10 @@ fn conquer_and_hold_4p_concede_awards_opposing_team_overriding_vp_lead() {
             .expect("final_score_result");
         assert_eq!(res_a.winning_team, Some(Team::TeamB));
         assert!(!res_a.is_tied);
-        assert_eq!(res_a.conceded_by_player_id.as_deref(), Some(ids_a[1].as_str()));
+        assert_eq!(
+            res_a.conceded_by_player_id.as_deref(),
+            Some(ids_a[1].as_str())
+        );
         assert!(!to_client_state(&state_a, &ids_a[0]).concede_allowed);
         assert_eq!(
             concede_game(&mut state_a, &mut undo_a, 2),
@@ -411,7 +463,10 @@ fn conquer_and_hold_4p_concede_awards_opposing_team_overriding_vp_lead() {
             .expect("final_score_result");
         assert_eq!(res_b.winning_team, Some(Team::TeamA));
         assert!(!res_b.is_tied);
-        assert_eq!(res_b.conceded_by_player_id.as_deref(), Some(ids_b[3].as_str()));
+        assert_eq!(
+            res_b.conceded_by_player_id.as_deref(),
+            Some(ids_b[3].as_str())
+        );
     }
 }
 
@@ -468,7 +523,10 @@ fn control_conquer_and_hold_2p_and_3p_remain_non_team_with_expected_concede_rule
         ),
     ] {
         assert!(!config.teams_enabled, "{scenario_id} must not enable teams");
-        assert!(!config.allows_concede, "{scenario_id} must disallow concede");
+        assert!(
+            !config.allows_concede,
+            "{scenario_id} must disallow concede"
+        );
 
         let mut state =
             try_create_multiplayer_game_with_teams(512, &HEROES_3P, None, config, scenario_id)

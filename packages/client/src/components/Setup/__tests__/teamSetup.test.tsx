@@ -316,29 +316,29 @@ describe("Team Game setup helpers", () => {
         }}
       />
     );
-    const clickText = (label: string) => {
-      const btn = Array.from(dom.container.querySelectorAll("button")).find((el) =>
-        el.textContent?.includes(label)
-      );
+    const clickButton = (label: string) => {
+      const btn = dom
+        .queryAll("button")
+        .find((el) => (el.getAttribute("aria-label") ?? el.textContent)?.trim().startsWith(label));
       if (!btn) throw new Error(`Button not found: ${label}`);
       act(() => {
-        btn.click();
+        (btn as HTMLButtonElement).click();
       });
     };
-    const clickAria = (ariaLabel: string) => {
+    const clickTestId = (testId: string) => {
       const btn = dom.container.querySelector(
-        `button[aria-label="${ariaLabel}"]`
+        `[data-testid="${testId}"]`
       ) as HTMLButtonElement | null;
-      if (!btn) throw new Error(`Button not found with aria-label: ${ariaLabel}`);
+      if (!btn) throw new Error(`Element not found with data-testid: ${testId}`);
       act(() => {
         btn.click();
       });
     };
 
     try {
-      clickText("Conquer and Hold");
-      clickAria("4 players");
-      clickText("Choose your hero");
+      clickButton("Conquer and Hold");
+      clickButton("4 players");
+      clickButton("Choose your hero");
 
       const randomizeCheckbox = dom.container.querySelector(
         'input[type="checkbox"]'
@@ -353,17 +353,17 @@ describe("Team Game setup helpers", () => {
       ).toBe(true);
 
       // Go back, switch to 3 players (non-team FFA) -> resets randomizeTeams, then return to 4 players.
-      clickText("Change adventure");
-      clickAria("3 players");
-      clickAria("4 players");
-      clickText("Choose your hero");
+      clickTestId("muster-back-btn");
+      clickButton("3 players");
+      clickButton("4 players");
+      clickButton("Choose your hero");
       expect(
         (dom.container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked
       ).toBe(false);
 
       // Launching 4P Conquer and Hold online room sends SCENARIO_CONQUER_AND_HOLD_4P without stale randomizeTeams.
-      clickText("Arythea");
-      clickText("Create room");
+      clickButton("Arythea");
+      clickButton("Create room");
       expect(created).toHaveLength(1);
       expect(created[0]?.scenarioId).toBe(SCENARIO_CONQUER_AND_HOLD_4P);
       expect(created[0]?.randomizeTeams).toBeUndefined();

@@ -761,7 +761,7 @@ export const SETUP_SCENARIOS: readonly SetupScenarioOption[] = [
     title: "Conquer and Hold",
     tagline: "Control Keeps & Mage Towers for VP",
     premise:
-      "Seize and hold fortified Keeps (3 VP) and ownable Mage Towers (2 VP) across a fixed 10-tile map around a closed White City. Cross-recruit Village units at Keeps and Monastery units at Mage Towers — most Victory Points wins.",
+      "Seize and hold fortified Keeps (3 VP) and ownable Mage Towers (2 VP) across a fixed 10-tile map around a closed White City. Cross-recruit Village units at Keeps and Monastery units at Mage Towers — most Victory Points wins (4 players play in 2v2 teams).",
     launchVariants: {
       2: { scenarioId: SCENARIO_CONQUER_AND_HOLD_2P },
       3: { scenarioId: SCENARIO_CONQUER_AND_HOLD_3P },
