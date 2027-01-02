@@ -13,6 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from checks import compare, digest, parse_tests, parse_walks
+from verification import assess, worksheet
 
 KIT = Path(__file__).resolve().parent
 ASSETS = KIT / 'assets'
@@ -249,20 +250,33 @@ def main():
     runner.add_argument('--mutate', action='store_true', help='Check two rounding mutants in scratch only')
     nxt = sub.add_parser('next', help='Choose a least recently investigated interaction')
     sub.add_parser('record', help='Record an experiment and its next question').add_argument('case', type=Path)
+    verifier = sub.add_parser('verify', help='Check a separate assessment of each suspected defect')
+    verifier.add_argument('review', nargs='?', type=Path, help='Original review.json. Omit to list all findings.')
+    options = verifier.add_mutually_exclusive_group()
+    options.add_argument('--template', action='store_true', help='Print a blank JSON worksheet')
+    options.add_argument('--file', type=Path, help='Read this worksheet instead of the adjacent verification.json')
     sub.add_parser('share', help='Copy a reviewed handoff into repository history').add_argument('review', type=Path)
     status = sub.add_parser('status', help='Render the investigation ledger in coverage.html')
-    for command in (runner, nxt, status):
+    for command in (runner, nxt, status, verifier):
         command.add_argument('--history', type=Path, help='Local runs outside the checkout (default: per-checkout temp folder)')
     a = cli.parse_args()
     if a.action == 'record':
         return record(a.case.resolve())
+    if a.action == 'verify' and a.review:
+        if a.history:
+            cli.error('Use a specific review or --history, not both.')
+        return verify([a.review.resolve()], a.file, a.template)
     if a.action == 'share':
         return share(a.review.resolve())
     a.history = (a.history or local_history()).expanduser().resolve()
     if a.action == 'run':
         require_external(a.history)
         return execute(a)
-    runs, reviews, pick = ledger(a.history)
+    runs, reviews, pick = ledger(a.history, strict=a.action == 'verify')
+    if a.action == 'verify':
+        if a.template or a.file:
+            cli.error('Supply review.json with --template or --file.')
+        return verify([file for _, note, file in reviews if note['disposition'] != 'no mismatch'])
     if a.action == 'status':
         from coverage_view import render
         require_external(a.history)
@@ -271,17 +285,20 @@ def main():
     return recommend(reviews, pick)
 
 
-def read_entry(path):
+def read_entry(path, strict=False):
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        if path.is_relative_to(SHARED):
-            raise ValueError(f'Invalid shared evidence in {path} — {exc}') from exc
+        entry = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(entry, dict):
+            raise ValueError('Expected a JSON object.')
+        return entry
+    except ValueError as exc:
+        if strict or path.is_relative_to(SHARED):
+            raise ValueError(f'Invalid evidence in {path} — {exc}') from exc
         print(f'Skipping unreadable local evidence in {path} — {exc}', file=sys.stderr)
         return None
 
 
-def ledger(history):
+def ledger(history, strict=False):
     # A local run and its shared copy have the same directory name. Prefer the
     # version in Git even if the local review was later edited or removed.
     files = {p.parent.name: p for root in (history, SHARED) for p in root.glob('*/run.json')}
@@ -289,14 +306,16 @@ def ledger(history):
     reviews = []
     for key in sorted(files, reverse=True):
         path = files[key]
-        run = read_entry(path)
+        run = read_entry(path, strict)
         if run is None:
             continue
         runs.append((path.parent, run))
         file = path.with_name('review.json')
         if not file.is_file():
             continue
-        note = read_entry(file)
+        note = read_entry(file, strict)
+        if strict:
+            validate(note, run)
         if note is not None and note['topic'] in TOPICS:
             reviews.append((note['recorded'], note, file))
     reviews.sort(key=lambda item: item[0])
@@ -318,6 +337,8 @@ def recommend(reviews, pick):
     for name, text in TOPICS[pick].items():
         print(name, '—', text)
     print('Recorded investigations:', dict(Counter(note['topic'] for _, note, _ in reviews)))
+    if any(note['disposition'] in ('candidate', 'ambiguous') for _, note, _ in reviews):
+        print('Before filing issues, review the findings independently. List them with audit.py verify.')
     for _, note, file in reviews[:-1]:
         if note['topic'] == pick or note['disposition'] in ('candidate', 'ambiguous'):
             print(file, note['disposition'], note['next_question'])
@@ -335,6 +356,8 @@ def validate(note, run):
     tests = note.get('checks')
     if not isinstance(tests, list) or not tests or any(not isinstance(t, str) or t not in run['tests'] for t in tests):
         raise ValueError('Use exact check names from this run.')
+    if len(tests) != len(set(tests)):
+        raise ValueError('Cite each check only once.')
     outcomes = {run['tests'][t]['outcome'] for t in tests}
     if note['disposition'] == 'no mismatch' and outcomes != {'ok'}:
         raise ValueError('A no-mismatch record cannot cite a failing check.')
@@ -368,22 +391,81 @@ def record(case):
         f.flush()
         os.link(f.name, out / 'review.json')
     print('Recorded', out / 'review.json')
+    if note['disposition'] in ('candidate', 'ambiguous'):
+        print('Discovery only. Check each finding independently before filing an issue.')
     return 0
+
+
+def load_review(review):
+    out = review.parent
+    if review.name != 'review.json':
+        raise ValueError('Pass the review.json produced by record.')
+    note = read_entry(review, strict=True)
+    run = read_entry(out / 'run.json', strict=True)
+    validate(note, run)
+    prefix = run['started'] + '-' + run['commit'][:8] + '-'
+    if not out.name.startswith(prefix) or note['commit'] != run['commit'] or not note['recorded']:
+        raise ValueError('Review does not match the original run.')
+    return note, run
+
+
+def review_findings(review, path, template):
+    note, run = load_review(review)
+    adjacent = review.with_name('verification.json')
+    for key in note['checks']:
+        folder = review.parent if key.startswith('experiment::') else PROBES
+        verify_sources(folder, run, [key])
+    blank = worksheet(note, run)
+    if not blank['findings']:
+        if template or path or adjacent.exists():
+            raise ValueError('This review has no failed checks to verify.')
+        return []
+    if template:
+        print(json.dumps(blank, indent=2))
+        return []
+    if path is None and not adjacent.exists():
+        return assess(blank, note, run)
+    _, results = load_worksheet(path or adjacent, note, run)
+    return results
+
+
+def load_worksheet(path, note, run):
+    form = read_entry(path, strict=True)
+    try:
+        return form, assess(form, note, run)
+    except ValueError as exc:
+        raise ValueError(f'{path} — {exc}') from exc
+
+
+def verify(reviews, path=None, template=False):
+    counts = Counter()
+    for review in reviews:
+        findings = review_findings(review, path, template)
+        if findings:
+            print(review)
+        for label, title in findings:
+            print(' ', label, '—', title)
+            counts[label] += 1
+    if template:
+        return 0
+    if not counts:
+        print('No failing reviews found in this selection.')
+        return 0
+    print('Review groups:', ', '.join(f'{n} {label}' for label, n in counts.items()))
+    print('Evidence check only. No GitHub changes. See references/evidence.md for review requirements.')
+    return int(any(label.startswith(('PENDING', 'AMBIGUOUS', 'HOLD')) for label in counts))
 
 
 def share(review):
     require_external(review)
     out = review.parent
-    if review.name != 'review.json':
-        raise ValueError('Pass the review.json produced by record.')
-    note = json.loads(review.read_text(encoding='utf-8'))
-    run = json.loads((out / 'run.json').read_text(encoding='utf-8'))
-    validate(note, run)
-    prefix = run['started'] + '-' + run['commit'][:8] + '-'
-    if not out.name.startswith(prefix) or note['commit'] != run['commit'] or not note['recorded']:
-        raise ValueError('Review does not match the original run.')
+    note, run = load_review(review)
     verify_sources(out, run, run['tests'])
     verify_sources(PROBES, run, (k for k in run['tests'] if not k.startswith('experiment::')))
+    verification = out / 'verification.json'
+    form = None
+    if verification.exists():
+        form, _ = load_worksheet(verification, note, run)
     destination = SHARED / out.name
     if destination.exists():
         raise ValueError('Already shared ' + str(destination))
@@ -392,6 +474,8 @@ def share(review):
         staged = Path(tmp)
         write(staged / 'run.json', run)
         write(staged / 'review.json', note)
+        if form is not None:
+            write(staged / 'verification.json', form)
         if 'experiment' in run['domains']:
             shutil.copyfile(out / 'audit_experiment.rs', staged / 'audit_experiment.rs')
         staged.rename(destination)

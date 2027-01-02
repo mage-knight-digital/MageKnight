@@ -1,0 +1,74 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "508d4f398adecc89ecaaa6ec94ea2b5cd54dce5d32b6a0af839815744b8c7ba3",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_other_player_keep_two_attacks_garrison_first_under_seal_loses_fame"
+      ],
+      "claim": "Splitting a keep attack changes Fame under Magical Seals",
+      "verdict": "pending",
+      "issue": 1888,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_blitz_partial_pvp_defender_final_turn_loses_line_crossing_bonus_fame"
+      ],
+      "claim": "The Blitz defender misses a final line-crossing bonus",
+      "verdict": "pending",
+      "issue": 1889,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_higher_level_start_with_heavy_magical_seals_strips_all_entitlements",
+        "experiment::bug_higher_level_start_with_mild_magical_seals_desyncs_draft_level_and_command_tokens"
+      ],
+      "claim": "Higher-level starts lose entitlements under Magical Seals",
+      "verdict": "pending",
+      "issue": 1890,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_master_of_chaos_acquired_at_level_up_grants_immediate_free_rotate_next_turn"
+      ],
+      "claim": "Master of Chaos may grant a rotation too early",
+      "verdict": "pending",
+      "issue": 1891,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}

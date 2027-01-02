@@ -1,0 +1,75 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "775261c161b6eceb3de76ff9d137ba987fab453e6c725010db51d230fe873932",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_coop_proposer_blocked_from_move_cards_in_pre_move_while_invitee_allowed"
+      ],
+      "claim": "The proposer loses Move cards during cooperative pre-move",
+      "verdict": "pending",
+      "issue": 1883,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_coop_invitee_misses_turn_start_glade_and_mana_claim_mana",
+        "experiment::bug_coop_invitee_center_skill_wiped_immediately_on_skipped_slot_both_initiatives"
+      ],
+      "claim": "The invitee loses turn-start effects or loses a center skill early",
+      "verdict": "pending",
+      "issue": 1884,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_natures_vengeance_return_offered_to_non_active_seat_in_coop_combat_burns_token",
+        "experiment::bug_natures_vengeance_return_hands_enemy_choice_to_bystander_in_3p_normal_combat"
+      ],
+      "claim": "A nonparticipant can return Nature’s Vengeance",
+      "verdict": "pending",
+      "issue": 1885,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_coop_pre_move_omits_mana_search_and_activate_tactic"
+      ],
+      "claim": "Cooperative pre-move omits Mana Search and Activate Tactic",
+      "verdict": "pending",
+      "issue": 1886,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}

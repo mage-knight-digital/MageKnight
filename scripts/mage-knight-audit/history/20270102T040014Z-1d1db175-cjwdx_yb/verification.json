@@ -1,0 +1,46 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "0072c2168238d5a2c35b45c3f0a876c60b63691cf6ee1edafb2ff3be28ad0735",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_invocation_plus_endless_mana_buy_spell_softlocks_without_consuming_immediate",
+        "experiment::bug_invocation_plus_endless_mana_altar_tribute_softlocks_without_consuming_immediate",
+        "experiment::bug_invocation_plus_endless_mana_crystallize_allows_respend_of_immediate_token",
+        "experiment::bug_invocation_plus_endless_mana_blood_of_ancients_softlocks_without_consuming_immediate"
+      ],
+      "claim": "Endless Mana leaves an immediate Invocation token unspent",
+      "verdict": "pending",
+      "issue": 1881,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_black_as_any_color_card_payment_skips_mana_curse_trigger"
+      ],
+      "claim": "A black substitution can bypass Mana Curse",
+      "verdict": "pending",
+      "issue": 1882,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}

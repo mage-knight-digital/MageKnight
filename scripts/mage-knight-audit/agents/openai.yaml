@@ -1,4 +1,4 @@
 interface:
   display_name: "Mage Knight Engine Audit"
   short_description: "Replay gameplay checks and investigate uncovered rules"
-  default_prompt: "Use $mage-knight-audit to investigate the next untested Mage Knight rule interaction and preserve the reproduction."
+  default_prompt: "Use $mage-knight-audit to resume the audit. Check pending findings first. Independently challenge one claim or investigate a fresh interaction and save the evidence. Leave GitHub unchanged unless asked."

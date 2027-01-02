@@ -34,7 +34,7 @@ python3 "$kit/audit.py" run \
 
 Domains are `combat`, `conservation`, `effects`, `features`, `multiplayer`, `progression` and `experiment`. Features runs in mk-features. Other tests run in mk-engine. Additional files are copied to a fixed test name and must be standalone. Use stable, unique function names. A replay of a custom test uses the same comparison key. Supply the same experiment when comparing custom runs. Without `--against`, the bundled baseline has no history for a new experiment.
 
-## Reading results
+## Reading run results
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -56,10 +56,18 @@ A passing test whose source differs from its reference is marked `changed probe`
 
 Each run creates a unique folder with commit, toolchain, test copies, logs, results and a blank case. Enter check names as a JSON array. Choose one of the keys from [topics.json](../assets/topics.json). Choose `no mismatch`, `candidate`, `existing` or `ambiguous` for disposition. Tracker limitations may be entered explicitly. A recorded case never automatically becomes a new issue. The recorder checks that evidence exists, source digests match and the disposition agrees with the result. It writes one review per run and refuses an overwrite.
 
-The runner merges the [repository history](../history/) with local runs. The default local path lives under the OS temporary directory and depends on the kit path. Use `--history DIR` on `run`, `next` and `status` for persistent local storage outside the worktree. The recorder and handoff commands take exact file paths. They do not need that flag.
+The runner merges the [repository history](../history/) with local runs. The default local path lives under the OS temporary directory and depends on the kit path. Use `--history DIR` on `run`, `next`, `verify` and `status` for persistent local storage outside the worktree. The recorder and handoff commands take exact file paths. They do not need that flag.
 
 `next` prints the newest review, its follow-up and the topic with the fewest reviews. Ties go to the oldest review, then catalog order. Earlier candidates and ambiguous cases stay visible. The rotation measures effort and cannot estimate rule coverage. `status` uses the same rotation to build an offline HTML report with links to the evidence.
 
-`share` rechecks the original probe digests and copies an entire reviewed run into a new history folder, excluding raw logs, scratch files and the case template. It refuses to replace an earlier handoff. A shared run keeps its original directory name so it counts once even when the local copy is still available. Keep the folder name intact. When sharing a new experiment use `--domain experiment` for a compact record. Use a separate run for broad sweeps.
+`verify` lists findings from recorded reviews that cite failures. The shared copy takes precedence. For a specific run, use `verify PATH/review.json`. It reads an adjacent `verification.json`, defaulting to pending for each cited failure. Use `--template` for blank JSON or `--file PATH` to check a working copy. See [independent verification](evidence.md#independent-verification). No files are written and the topic rotation stays unchanged.
+
+| Verification exit | Meaning |
+|---|---|
+| 0 | Template printed, no cited failures, or all selected findings have decisions. Read the individual labels before acting. |
+| 1 | At least one finding is pending, ambiguous or on hold. |
+| 2 | Invalid input or evidence. Check source files, run identity and worksheet fields. |
+
+`share` rechecks the original probe digests and copies an entire reviewed run, including any validated `verification.json`, into a new history folder, excluding raw logs, scratch files and the case template. It refuses to replace an earlier handoff. A shared run keeps its original directory name so it counts once even when the local copy is still available. Keep the folder name intact. When sharing a new experiment use `--domain experiment` for a compact record. Use a separate run for broad sweeps.
 
 To check changes to the harness without Rust or network access, run `python3 -B scripts/mage-knight-audit/test_runner.py` from the repository root.
