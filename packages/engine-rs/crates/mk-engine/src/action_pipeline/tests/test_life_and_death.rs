@@ -480,9 +480,14 @@ fn move_assault_onto_faction_leader_is_unfortified_withdraws_and_triggers_end() 
     assert!(!state.scenario_end_triggered);
 
     // 2. Move in again and defeat the Dark Crusader completely -> liberates Necropolis and triggers final turns.
-    state.players[0]
-        .flags
-        .remove(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN | PlayerFlags::HAS_COMBATTED_THIS_TURN);
+    // Unblocked Level 4 summons (including chained SummonGreen) can knock out the hero in Part 1,
+    // clearing non-wound cards from hand, so reset knockout/hand alongside the turn action flags.
+    state.players[0].flags.remove(
+        PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN
+            | PlayerFlags::HAS_COMBATTED_THIS_TURN
+            | PlayerFlags::KNOCKED_OUT,
+    );
+    state.players[0].hand = vec![CardId::from(CARD_MARCH)];
     state.players[0].move_points = 5;
     apply_enumerated(&mut state, &mut undo, |a| {
         matches!(a, LegalAction::Move { target, .. } if *target == center)

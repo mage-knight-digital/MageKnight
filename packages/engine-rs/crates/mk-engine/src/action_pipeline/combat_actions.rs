@@ -8,7 +8,8 @@ use mk_data::enemy_piles::enemy_id_from_token;
 use mk_data::pile_helpers::TokenPileStore;
 use mk_types::enums::*;
 use mk_types::events::GameEvent;
-use mk_types::ids::{CardId, CombatInstanceId, EnemyId, PlayerId};
+use mk_types::ids::{CardId, CombatInstanceId, EnemyId, EnemyTokenId, PlayerId};
+use mk_types::rng::RngState;
 use mk_types::state::*;
 
 use crate::combat_resolution;
@@ -710,16 +711,168 @@ pub(super) fn apply_spend_move_on_cumbersome(
 }
 
 
+/// Returns `(draw_color, count)` if `def` has `Summon` or `SummonGreen` abilities
+/// (either top-level or per-attack, e.g. Dragon Summoner's 2× Brown Summon).
+fn enemy_summon_spec(def: &mk_data::enemies::EnemyDefinition) -> Option<(EnemyColor, usize)> {
+    let is_summon = combat_resolution::has_ability(def, EnemyAbilityType::Summon);
+    let is_summon_green = combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen);
+
+    if is_summon || is_summon_green {
+        let color = if is_summon_green {
+            EnemyColor::Green
+        } else {
+            EnemyColor::Brown
+        };
+        let count = def
+            .attacks
+            .map(|attacks| {
+                attacks
+                    .iter()
+                    .filter(|a| {
+                        matches!(
+                            a.ability,
+                            Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                        )
+                    })
+                    .count()
+            })
+            .filter(|&n| n > 0)
+            .unwrap_or(1);
+        return Some((color, count));
+    }
+
+    if let Some(attacks) = def.attacks {
+        let per_attack_summons: Vec<_> = attacks
+            .iter()
+            .filter(|a| {
+                matches!(
+                    a.ability,
+                    Some(EnemyAbilityType::Summon | EnemyAbilityType::SummonGreen)
+                )
+            })
+            .collect();
+        if !per_attack_summons.is_empty() {
+            let color = if per_attack_summons
+                .iter()
+                .any(|a| a.ability == Some(EnemyAbilityType::SummonGreen))
+            {
+                EnemyColor::Green
+            } else {
+                EnemyColor::Brown
+            };
+            return Some((color, per_attack_summons.len()));
+        }
+    }
+
+    None
+}
+
+struct SummonDraw {
+    color: EnemyColor,
+    faction: Option<Faction>,
+    count: usize,
+}
+
+struct SummonedEnemy {
+    instance_id: String,
+    enemy_id: String,
+    token_id: EnemyTokenId,
+    color: EnemyColor,
+    num_attacks: usize,
+    summoner_instance_id: String,
+}
+
+struct SummonResolution {
+    summoned_enemies: Vec<SummonedEnemy>,
+    intermediate_tokens_to_discard: Vec<(EnemyTokenId, EnemyColor)>,
+    drew_any_token: bool,
+    next_id: usize,
+}
+
+impl SummonResolution {
+    /// Draw `draw.count` tokens for a summoner linked to `root_summoner_instance_id`,
+    /// recursively resolving any drawn token that is itself a summoner. Intermediate
+    /// summoned summoners are held aside until all Block-phase summons finish so they
+    /// cannot be reshuffled back into the same draw wave.
+    ///
+    /// Returns `true` iff at least one replacement token was drawn for this summoner.
+    fn resolve_draws(
+        &mut self,
+        enemy_tokens: &mut EnemyTokenPiles,
+        rng: &mut RngState,
+        root_summoner_instance_id: &str,
+        draw: SummonDraw,
+    ) -> bool {
+        let mut any_drawn = false;
+
+        for _ in 0..draw.count {
+            let token = match draw.faction {
+                Some(faction) => mk_data::enemy_piles::draw_faction_enemy_or_substitute(
+                    enemy_tokens,
+                    draw.color,
+                    faction,
+                    rng,
+                )
+                .map(|drawn| drawn.token_id),
+                None => enemy_tokens.draw_token(draw.color, rng),
+            };
+
+            let Some(token_id) = token else {
+                continue;
+            };
+            self.drew_any_token = true;
+
+            let enemy_id_str = enemy_id_from_token(&token_id);
+            let Some(summoned_def) = get_enemy(&enemy_id_str) else {
+                continue;
+            };
+
+            any_drawn = true;
+
+            // Chain if the drawn token is itself a summoner (e.g. Shrouded Necromancers,
+            // Orc Summoners, or Dragon Summoner). Substitute draws keep scenario allegiance.
+            if let Some((chained_color, chained_count)) = enemy_summon_spec(summoned_def) {
+                let chained_draw = SummonDraw {
+                    color: chained_color,
+                    faction: summoned_def.faction.or(draw.faction),
+                    count: chained_count,
+                };
+                if self.resolve_draws(enemy_tokens, rng, root_summoner_instance_id, chained_draw) {
+                    self.intermediate_tokens_to_discard
+                        .push((token_id, summoned_def.color));
+                    continue;
+                }
+            }
+
+            let num_attacks = attack_count(summoned_def);
+            let instance_id = format!("summoned_{}_{}", self.next_id, enemy_id_str);
+            self.next_id += 1;
+
+            self.summoned_enemies.push(SummonedEnemy {
+                instance_id,
+                enemy_id: enemy_id_str,
+                token_id,
+                color: summoned_def.color,
+                num_attacks,
+                summoner_instance_id: root_summoner_instance_id.to_string(),
+            });
+        }
+
+        any_drawn
+    }
+}
+
 /// Resolve summon abilities at the start of the Block phase.
 ///
-/// For each undefeated enemy with Summon or SummonGreen:
-/// - Draw from Brown (Summon) or Green (SummonGreen) pile
-/// - Create CombatEnemy with summoned_by_instance_id linking to summoner
-/// - Mark summoner as hidden (doesn't deal damage during Block/AssignDamage)
+/// For each undefeated enemy with Summon, SummonGreen, or Faction Leader summons:
+/// - Draw from the matching pile (recursively chaining if a drawn token is itself a summoner)
+/// - Create CombatEnemy with `summoned_by_instance_id` linking to the original root summoner
+/// - Mark the root summoner as hidden (doesn't deal damage during Block/AssignDamage)
+/// - Return any replaced intermediate summoned summoner tokens to their discard piles
 ///
 /// For enemies with per-attack Summon (like Dragon Summoner), each Summon attack
 /// triggers a separate draw.
-/// Returns `Ok(true)` iff at least one call to `TokenPileStore::draw_token` drew a token
+/// Returns `Ok(true)` iff at least one draw pulled a token from `state.enemy_tokens`
 /// (revealing hidden information / potentially reshuffling the discard pile via RNG).
 pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Result<bool, ApplyError> {
     let player_id = &state.players[player_idx].id;
@@ -732,9 +885,7 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
     struct SummonRequest {
         summoner_idx: usize,
         summoner_instance_id: String,
-        color: EnemyColor,
-        faction: Option<Faction>,
-        count: usize,
+        draw: SummonDraw,
     }
 
     let mut requests: Vec<SummonRequest> = Vec::new();
@@ -760,9 +911,11 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
                     requests.push(SummonRequest {
                         summoner_idx: idx,
                         summoner_instance_id: enemy.instance_id.as_str().to_string(),
-                        color,
-                        faction: def.faction,
-                        count: 1,
+                        draw: SummonDraw {
+                            color,
+                            faction: def.faction,
+                            count: 1,
+                        },
                     });
                 }
                 if !stats.summons.is_empty() {
@@ -771,69 +924,16 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
             }
         }
 
-        // Check for ability-level Summon/SummonGreen
-        let is_summon = combat_resolution::has_ability(def, EnemyAbilityType::Summon);
-        let is_summon_green = combat_resolution::has_ability(def, EnemyAbilityType::SummonGreen);
-
-        if is_summon || is_summon_green {
-            let color = if is_summon_green {
-                EnemyColor::Green
-            } else {
-                EnemyColor::Brown
-            };
-
-            // Count: 1 summon per ability instance, unless multi-attack with per-attack Summon
-            let mut count = 1;
-            if let Some(attacks) = def.attacks {
-                // Count per-attack Summon abilities
-                let per_attack_summons = attacks
-                    .iter()
-                    .filter(|a| a.ability == Some(EnemyAbilityType::Summon))
-                    .count();
-                if per_attack_summons > 0 {
-                    count = per_attack_summons;
-                }
-            }
-
+        if let Some((color, count)) = enemy_summon_spec(def) {
             requests.push(SummonRequest {
                 summoner_idx: idx,
                 summoner_instance_id: enemy.instance_id.as_str().to_string(),
-                color,
-                faction: def.faction,
-                count,
-            });
-            continue;
-        }
-
-        // Also check per-attack Summon for enemies that don't have ability-level Summon
-        // (shouldn't happen in practice, but defensive)
-        if let Some(attacks) = def.attacks {
-            let per_attack_summons: Vec<_> = attacks
-                .iter()
-                .filter(|a| {
-                    a.ability == Some(EnemyAbilityType::Summon)
-                        || a.ability == Some(EnemyAbilityType::SummonGreen)
-                })
-                .collect();
-
-            if !per_attack_summons.is_empty() {
-                let color = if per_attack_summons
-                    .iter()
-                    .any(|a| a.ability == Some(EnemyAbilityType::SummonGreen))
-                {
-                    EnemyColor::Green
-                } else {
-                    EnemyColor::Brown
-                };
-
-                requests.push(SummonRequest {
-                    summoner_idx: idx,
-                    summoner_instance_id: enemy.instance_id.as_str().to_string(),
+                draw: SummonDraw {
                     color,
                     faction: def.faction,
-                    count: per_attack_summons.len(),
-                });
-            }
+                    count,
+                },
+            });
         }
     }
 
@@ -842,77 +942,35 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
     }
 
     // Process summon requests — draw from piles (needs &mut state for rng + enemy_tokens)
-    struct SummonedEnemy {
-        instance_id: String,
-        enemy_id: String,
-        token_id: mk_types::ids::EnemyTokenId,
-        color: EnemyColor,
-        num_attacks: usize,
-        summoner_instance_id: String,
-    }
-
-    let mut summoned_enemies: Vec<SummonedEnemy> = Vec::new();
+    let mut resolution = SummonResolution {
+        summoned_enemies: Vec::new(),
+        intermediate_tokens_to_discard: Vec::new(),
+        drew_any_token: false,
+        next_id: combat_ref(state, "ResolveSummons")?.enemies.len(),
+    };
     let mut summoner_indices_to_hide: Vec<usize> = Vec::new();
-    let mut drew_any_token = false;
-    let mut next_id = combat_ref(state, "ResolveSummons")?.enemies.len();
 
-    for request in &requests {
-        let mut any_summoned = false;
-
-        for _ in 0..request.count {
-            let token = match request.faction {
-                Some(faction) => mk_data::enemy_piles::draw_faction_enemy_or_substitute(
-                    &mut state.enemy_tokens,
-                    request.color,
-                    faction,
-                    &mut state.rng,
-                )
-                .map(|draw| draw.token_id),
-                None => state
-                    .enemy_tokens
-                    .draw_token(request.color, &mut state.rng),
-            };
-
-            let token_id = match token {
-                Some(t) => {
-                    drew_any_token = true;
-                    t
-                }
-                None => continue,
-            };
-
-            let enemy_id_str = enemy_id_from_token(&token_id);
-            let summoned_def = match get_enemy(&enemy_id_str) {
-                Some(d) => d,
-                None => continue,
-            };
-
-            let num_attacks = attack_count(summoned_def);
-            let instance_id = format!("summoned_{}_{}", next_id, enemy_id_str);
-            next_id += 1;
-
-            summoned_enemies.push(SummonedEnemy {
-                instance_id,
-                enemy_id: enemy_id_str,
-                token_id,
-                color: summoned_def.color,
-                num_attacks,
-                summoner_instance_id: request.summoner_instance_id.clone(),
-            });
-
-            any_summoned = true;
-        }
-
-        if any_summoned {
+    for request in requests {
+        if resolution.resolve_draws(
+            &mut state.enemy_tokens,
+            &mut state.rng,
+            &request.summoner_instance_id,
+            request.draw,
+        ) {
             summoner_indices_to_hide.push(request.summoner_idx);
         }
+    }
+
+    // Discard replaced intermediate summoned summoner tokens once all draws finish.
+    for (token_id, color) in &resolution.intermediate_tokens_to_discard {
+        state.enemy_tokens.discard_token(*color, token_id);
     }
 
     // Apply mutations to combat state
     let acting_player_id = state.players[player_idx].id.as_str().to_string();
     let combat = combat_mut(state, "ResolveSummons")?;
 
-    for summoned in summoned_enemies {
+    for summoned in resolution.summoned_enemies {
         let summoned_id = summoned.instance_id.clone();
         combat.enemies.push(crate::combat::build_combat_enemy(
             CombatInstanceId::from(summoned.instance_id),
@@ -937,7 +995,7 @@ pub(super) fn resolve_summons(state: &mut GameState, player_idx: usize) -> Resul
         combat.enemies[idx].is_summoner_hidden = true;
     }
 
-    Ok(drew_any_token)
+    Ok(resolution.drew_any_token)
 }
 
 
