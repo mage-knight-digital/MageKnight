@@ -32,7 +32,7 @@ pub use crate::modifiers::{
     expire_modifiers_round_end, expire_modifiers_turn_end, expire_modifiers_turn_start,
 };
 pub use event_synthesis::initial_events;
-pub use sites::try_negate_wound_with_fortitude;
+pub use sites::{effective_banner_id, try_negate_wound_with_fortitude};
 pub use crate::select_enemy::apply_select_enemy_effects_pub;
 pub use skills::{apply_power_of_pain_pub, push_passive_skill_modifiers};
 pub(crate) use choices::on_skill_acquired;
@@ -46,7 +46,7 @@ pub(crate) use combat_end::{
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use combat_actions::discard_non_wounds_from_hand;
 pub(crate) use sites::{
-    attach_mysterious_box_as_banner, effective_banner_id, is_unit_assigned_banner_artifact,
+    attach_mysterious_box_as_banner, is_unit_assigned_banner_artifact,
     mysterious_box_banner_eligible_units, try_negate_wound_with_fortitude_for_player,
 };
 pub(crate) use tactics::{

@@ -965,7 +965,7 @@ pub(crate) fn is_unit_assigned_banner_artifact(card_id: &str) -> bool {
 ///
 /// Temporary `CARD_MYSTERIOUS_BOX` attachments act as the revealed banner artifact
 /// while `mysterious_box_state` records `MysteriousBoxUsage::Banner`.
-pub(crate) fn effective_banner_id<'a>(
+pub fn effective_banner_id<'a>(
     player: &'a PlayerState,
     banner: &'a BannerAttachment,
 ) -> &'a str {
@@ -980,7 +980,12 @@ pub(crate) fn effective_banner_id<'a>(
 }
 
 /// Return controlled units eligible to receive `CARD_MYSTERIOUS_BOX` as a temporary
-/// banner attachment for `revealed_artifact_id`, following `AssignBanner` unit rules.
+/// banner attachment for `revealed_artifact_id`.
+///
+/// Enforces per-unit banner eligibility (resting, Maze/Labyrinth restriction, duplicate
+/// banner, Banner of Command Command-limit preservation, and banner capacity). Unlike
+/// direct `AssignBanner`, this resolves from `MysteriousBoxUse` and permits attaching
+/// during combat per Rulebook §8 ("at any time during your turn").
 pub(crate) fn mysterious_box_banner_eligible_units(
     state: &GameState,
     player_idx: usize,
@@ -1007,8 +1012,7 @@ pub(crate) fn mysterious_box_banner_eligible_units(
             }
             let already_attached = player.attached_banners.iter().any(|b| {
                 b.unit_instance_id == unit.instance_id
-                    && (b.banner_id.as_str() == CARD_MYSTERIOUS_BOX
-                        || effective_banner_id(player, b) == revealed_artifact_id)
+                    && effective_banner_id(player, b) == revealed_artifact_id
             });
             if already_attached {
                 return false;

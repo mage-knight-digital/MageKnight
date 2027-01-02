@@ -1640,3 +1640,49 @@ fn borrowed_and_owned_entity_index_maps_produce_identical_step_encodings() {
     );
 }
 
+#[test]
+fn v2_unit_entity_encodes_effective_mysterious_box_banner_id() {
+    use crate::CARD_VOCAB;
+    use mk_data::cards::{CARD_BANNER_OF_GLORY, CARD_MYSTERIOUS_BOX};
+    use mk_data::units::UNIT_PEASANTS;
+    use mk_types::state::{MysteriousBoxState, MysteriousBoxUsage};
+
+    let mut state = create_solo_game(42, Hero::Arythea);
+    state.round_phase = RoundPhase::PlayerTurns;
+    let unit_iid = UnitInstanceId::from("unit_box_banner");
+    state.players[0].units.push(PlayerUnit {
+        instance_id: unit_iid.clone(),
+        unit_id: UnitId::from(UNIT_PEASANTS),
+        level: 1,
+        state: UnitState::Ready,
+        wounded: false,
+        poisoned: false,
+        used_resistance_this_combat: false,
+        used_ability_indices: Vec::new(),
+        mana_token: None,
+    });
+    state.players[0].play_area.push(CardId::from(CARD_MYSTERIOUS_BOX));
+    state.players[0].mysterious_box_state = Some(MysteriousBoxState {
+        revealed_artifact_id: CardId::from(CARD_BANNER_OF_GLORY),
+        used_as: MysteriousBoxUsage::Banner,
+        played_card_from_hand_before_play: false,
+    });
+    state.players[0].attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: unit_iid,
+        is_used_this_round: false,
+    });
+
+    let (encoded, _) = encode_state_v2(&state, 0);
+    let unit_entity = encoded
+        .entities
+        .iter()
+        .find(|e| e.entity_type == EntityType::Unit)
+        .expect("unit entity emitted");
+    assert_eq!(
+        unit_entity.vocab_ids[1],
+        CARD_VOCAB.encode(CARD_BANNER_OF_GLORY),
+        "Mysterious Box temporary banner must encode revealed Banner vocab ID, not mysterious_box"
+    );
+}
+
