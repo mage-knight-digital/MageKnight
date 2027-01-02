@@ -3091,6 +3091,24 @@ fn possess_summoned_enemy_retains_deferred_attack_after_summon_cleanup() {
     );
     assert_eq!(possess_pending_count(&state), 0);
     assert_eq!(possess_restriction_count(&state), 1);
+    assert!(
+        state.active_modifiers.iter().any(|m| matches!(
+            &m.effect,
+            ModifierEffect::PossessAttackRestriction {
+                possessed_enemy_id,
+                attack_amount: 4,
+                ..
+            } if possessed_enemy_id == ENEMY_0
+        )),
+        "PossessAttackRestriction must map to the returning Summoner (ENEMY_0), not the removed summon"
+    );
+
+    // Returning Orc Summoners (Armor 4) cannot be targeted by its own possessed summon's 4 Physical attack.
+    declare_targets(&mut state, &mut undo, 0, &[0]);
+    assert!(
+        !has_resolve_attack(&state, 0),
+        "possessed summoned attack must not allow defeating its own returning Summoner"
+    );
 }
 
 #[test]

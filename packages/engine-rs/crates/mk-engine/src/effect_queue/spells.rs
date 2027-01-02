@@ -3,7 +3,7 @@
 use mk_data::cards::{CARD_BANNER_OF_FEAR, CARD_CHARM, CARD_CURE, CARD_WINGS_OF_WIND, CARD_WOUND};
 use mk_types::effect::*;
 use mk_types::enums::*;
-use mk_types::ids::CardId;
+use mk_types::ids::{CardId, CombatInstanceId};
 use mk_types::modifier::*;
 use mk_types::pending::{ActivePending, ChoiceResolution, DeferredPending, PendingChoice};
 use mk_types::state::*;
@@ -1604,6 +1604,30 @@ fn first_non_zero_element(ev: ElementalValues) -> Element {
     }
 }
 
+/// Map a possessed enemy to the instance ID excluded in Attack-phase targeting.
+///
+/// Summoned monsters are removed at `AssignDamage -> Attack` while their parent
+/// Summoner returns; walking `summoned_by_instance_id` to the root Summoner keeps
+/// the restriction bound to the returning Summoner instead of a deleted summon ID.
+fn possess_restriction_enemy_id(combat: Option<&CombatState>, enemy_id: &str) -> String {
+    let Some(combat) = combat else {
+        return enemy_id.to_string();
+    };
+    let mut current_id = enemy_id;
+    for _ in 0..combat.enemies.len() {
+        let Some(parent_id) = combat
+            .enemies
+            .iter()
+            .find(|e| e.instance_id.as_str() == current_id)
+            .and_then(|e| e.summoned_by_instance_id.as_ref().map(CombatInstanceId::as_str))
+        else {
+            break;
+        };
+        current_id = parent_id;
+    }
+    current_id.to_string()
+}
+
 fn grant_possess_attack_now(
     state: &mut GameState,
     player_idx: usize,
@@ -1658,6 +1682,7 @@ fn grant_possess_attack_now(
                 primary_element,
             );
         }
+        let restricted_enemy_id = possess_restriction_enemy_id(state.combat.as_deref(), enemy_id);
         crate::modifiers::push_modifier(
             state,
             player_idx,
@@ -1669,7 +1694,7 @@ fn grant_possess_attack_now(
             ModifierDuration::Combat,
             ModifierScope::SelfScope,
             ModifierEffect::PossessAttackRestriction {
-                possessed_enemy_id: enemy_id.to_string(),
+                possessed_enemy_id: restricted_enemy_id,
                 attack_amount: total,
                 element: primary_element,
                 elements: Some(effective_elements),
