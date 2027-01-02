@@ -2,8 +2,8 @@
 
 use arrayvec::ArrayVec;
 use mk_data::cards::{
-    CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_CLAIM, CARD_MARCH,
-    CARD_RAGE, CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SWIFTNESS, CARD_WOUND,
+    CARD_CRYSTALLIZE, CARD_FIREBALL, CARD_GOLDYX_CRYSTAL_JOY, CARD_MANA_CLAIM, CARD_MANA_STORM,
+    CARD_MARCH, CARD_RAGE, CARD_RUBY_RING, CARD_RUSH_OF_ADRENALINE, CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::scenarios::{full_conquest_4p_teams, SCENARIO_FULL_CONQUEST_4P_TEAMS};
 use mk_data::skills::{SKILL_ARYTHEA_POLARIZATION, SKILL_KRANG_REGENERATE};
@@ -29,17 +29,22 @@ use mk_types::ids::{
 };
 use mk_types::legal_action::{LegalAction, ManaSourceInfo};
 use mk_types::modifier::{
-    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
+    ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource, RuleOverride,
 };
-use mk_types::pending::{ActivePending, ChoiceResolution};
+use mk_types::pending::{ActivePending, CardManaPayment, ChoiceResolution};
 use mk_types::state::{
-    GameState, HexState, LiberationSite, ManaToken, ManaTokenSource, PlayerFlags, PlayerUnit,
-    PvpCombatState, RuinsToken, Site, SourceDie,
+    Crystals, GameState, HexState, LiberationSite, ManaToken, ManaTokenSource, PlayerFlags,
+    PlayerUnit, PvpCombatState, RuinsToken, Site, SourceDie,
 };
 
 const DIE_RED: &str = "die_red_curse";
 const DIE_GOLD: &str = "die_gold_wild";
 const DIE_BLUE: &str = "die_blue_curse";
+const DIE_GREEN: &str = "die_green_curse";
+const DIE_BLACK: &str = "die_black_wild";
+const DIE_BLACK_2: &str = "die_black_wild_2";
+const MOD_BLACK_WILD: &str = "mod_black_wild";
+const MOD_EXTRA_DIE: &str = "mod_extra_die";
 const UNIT_MONKS_ID: &str = "monks_0";
 const ALTAR_RED_TOKEN_ID: &str = "altar_red";
 const CLOAK_MOD_ID: &str = "cloak_test";
@@ -1111,4 +1116,278 @@ fn mana_curse_undo_rolls_back_wound_and_checkpoints_on_knockout_or_rush_draw() {
     );
     assert_eq!(state.players[1].deck.len(), 1);
     assert!(!undo.can_undo());
+}
+
+fn push_rule_override_mod(state: &mut GameState, player_idx: usize, id: &str, rule: RuleOverride) {
+    let player_id = state.players[player_idx].id.clone();
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from(id),
+        source: ModifierSource::Card {
+            card_id: CardId::from(CARD_MANA_STORM),
+            player_id: player_id.clone(),
+        },
+        duration: ModifierDuration::Turn,
+        scope: ModifierScope::SelfScope,
+        effect: ModifierEffect::RuleOverride { rule },
+        created_at_round: state.round,
+        created_by_player_id: player_id,
+    });
+}
+
+fn push_black_wild_mod(state: &mut GameState, player_idx: usize) {
+    push_rule_override_mod(state, player_idx, MOD_BLACK_WILD, RuleOverride::BlackAsAnyColor);
+}
+
+fn is_curse_triggered(state: &GameState, color: BasicManaColor, player_idx: usize) -> bool {
+    let player_id = &state.players[player_idx].id;
+    state.active_modifiers.iter().any(|m| match &m.effect {
+        ModifierEffect::ManaCurse {
+            color: curse_color,
+            wounded_player_ids_this_turn,
+            ..
+        } => *curse_color == color && wounded_player_ids_this_turn.contains(player_id),
+        _ => false,
+    })
+}
+
+fn wound_taken_count(events: &[GameEvent], state: &GameState, player_idx: usize) -> usize {
+    let player_id = &state.players[player_idx].id;
+    events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::WoundTaken { player_id: id } if id == player_id))
+        .count()
+}
+
+#[test]
+fn mana_curse_black_as_any_color_triggers_on_powered_basic_card() {
+    // (a) Night direct play: powered March (Green) with Black Source die.
+    let mut state = setup_2p_day();
+    state.time_of_day = TimeOfDay::Night;
+    let mut undo = UndoStack::new();
+    cast_mana_curse(&mut state, &mut undo, 0, DIE_GREEN, ManaColor::Green, 0);
+    state.current_player_index = 1;
+    state.source.dice = vec![source_die(DIE_BLACK, ManaColor::Black)];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].pure_mana.clear();
+    state.players[1].crystals = Crystals::default();
+    push_black_wild_mod(&mut state, 1);
+
+    let events = apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_MARCH, Some(BasicManaColor::Green)),
+    );
+    assert_eq!(state.players[1].move_points, 4);
+    assert_eq!(
+        state.players[1].used_die_ids,
+        vec![SourceDieId::from(DIE_BLACK)]
+    );
+    assert_eq!(count_wounds_in_hand(&state, 1), 1);
+    assert_eq!(wound_taken_count(&events, &state, 1), 1);
+    assert!(is_curse_triggered(&state, BasicManaColor::Green, 1));
+
+    // (b) Night ManaSourceSelect: choose Black Source die over Green token for powered March.
+    let mut state = setup_2p_day();
+    state.time_of_day = TimeOfDay::Night;
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Green, DIE_GREEN);
+    state.current_player_index = 1;
+    state.source.dice = vec![source_die(DIE_BLACK, ManaColor::Black)];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].pure_mana = vec![mana_token(ManaColor::Green)];
+    state.players[1].crystals = Crystals::default();
+    push_black_wild_mod(&mut state, 1);
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_MARCH, Some(BasicManaColor::Green)),
+    );
+    let black_idx = match &state.players[1].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            ChoiceResolution::ManaSourceSelect { payments, .. } => payments
+                .iter()
+                .position(|p| p.colored_source().color() == ManaColor::Black)
+                .expect("Black die payment must be offered"),
+            other => panic!("expected ManaSourceSelect, got {other:?}"),
+        },
+        other => panic!("expected pending ManaSourceSelect, got {other:?}"),
+    };
+    let events = apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice {
+            choice_index: black_idx,
+        },
+    );
+    assert_eq!(state.players[1].move_points, 4);
+    assert_eq!(
+        state.players[1].used_die_ids,
+        vec![SourceDieId::from(DIE_BLACK)]
+    );
+    assert_eq!(state.players[1].pure_mana.len(), 1);
+    assert_eq!(state.players[1].pure_mana[0].color, ManaColor::Green);
+    assert_eq!(count_wounds_in_hand(&state, 1), 1);
+    assert_eq!(wound_taken_count(&events, &state, 1), 1);
+    assert!(is_curse_triggered(&state, BasicManaColor::Green, 1));
+
+    // (c) Day: depleted Black Source die under BlackAsAnyColor still triggers Green ManaCurse.
+    let mut state = setup_2p_day();
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Green, DIE_GREEN);
+    state.current_player_index = 1;
+    let mut depleted_black = source_die(DIE_BLACK, ManaColor::Black);
+    depleted_black.is_depleted = true;
+    state.source.dice = vec![depleted_black];
+    state.players[1].hand = vec![CardId::from(CARD_MARCH)];
+    state.players[1].pure_mana.clear();
+    state.players[1].crystals = Crystals::default();
+    push_black_wild_mod(&mut state, 1);
+
+    let events = apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_MARCH, Some(BasicManaColor::Green)),
+    );
+    assert_eq!(state.players[1].move_points, 4);
+    assert_eq!(
+        state.players[1].used_die_ids,
+        vec![SourceDieId::from(DIE_BLACK)]
+    );
+    assert_eq!(count_wounds_in_hand(&state, 1), 1);
+    assert_eq!(wound_taken_count(&events, &state, 1), 1);
+    assert!(is_curse_triggered(&state, BasicManaColor::Green, 1));
+
+    // (d) PoweredBy::Either (Rush of Adrenaline) paid as Green with Black Source die
+    // triggers Green curse and NOT Red curse.
+    let mut state = setup_2p_day();
+    state.time_of_day = TimeOfDay::Night;
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Green, DIE_GREEN);
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    state.current_player_index = 1;
+    state.source.dice = vec![source_die(DIE_BLACK, ManaColor::Black)];
+    state.players[1].hand = vec![CardId::from(CARD_RUSH_OF_ADRENALINE)];
+    state.players[1].pure_mana.clear();
+    state.players[1].crystals = Crystals::default();
+    push_black_wild_mod(&mut state, 1);
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_RUSH_OF_ADRENALINE, Some(BasicManaColor::Green)),
+    );
+    assert_eq!(state.players[1].wounds_received_this_turn.hand, 1);
+    assert_eq!(count_wounds_in_hand(&state, 1), 0);
+    assert!(state.players[1]
+        .removed_cards
+        .iter()
+        .any(|c| c.as_str() == CARD_WOUND));
+    assert!(is_curse_triggered(&state, BasicManaColor::Green, 1));
+    assert!(!is_curse_triggered(&state, BasicManaColor::Red, 1));
+}
+
+#[test]
+fn mana_curse_black_as_any_color_strong_spell_only_attributes_colored_slot() {
+    // (a) Fireball powered (Red + Black) paid with two Black Source dice:
+    // slot 0 triggers Red curse once; slot 1 does NOT trigger Green curse.
+    // Firestorm itself adds 1 Wound, so total wounds taken = 2 (1 curse + 1 Firestorm).
+    let mut state = setup_2p_day();
+    state.time_of_day = TimeOfDay::Night;
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    push_curse_mod(&mut state, 0, BasicManaColor::Green, DIE_GREEN);
+    state.current_player_index = 1;
+    state.source.dice = vec![
+        source_die(DIE_BLACK, ManaColor::Black),
+        source_die(DIE_BLACK_2, ManaColor::Black),
+    ];
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    state.players[1].pure_mana.clear();
+    state.players[1].crystals = Crystals::default();
+    push_black_wild_mod(&mut state, 1);
+    push_rule_override_mod(&mut state, 1, MOD_EXTRA_DIE, RuleOverride::ExtraSourceDie);
+    enter_dummy_combat(&mut state, 1);
+    if let Some(combat) = state.combat.as_deref_mut() {
+        combat.phase = CombatPhase::Attack;
+    }
+
+    apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_FIREBALL, Some(BasicManaColor::Red)),
+    );
+    let pair_idx = match &state.players[1].pending.active {
+        Some(ActivePending::Choice(choice)) => match &choice.resolution {
+            ChoiceResolution::ManaSourceSelect { payments, .. } => payments
+                .iter()
+                .position(|p| {
+                    matches!(
+                        p,
+                        CardManaPayment::WithBlack { colored, black }
+                            if colored.color() == ManaColor::Black
+                                && black.color() == ManaColor::Black
+                    )
+                })
+                .expect("two-Black-die WithBlack payment must be offered"),
+            other => panic!("expected ManaSourceSelect, got {other:?}"),
+        },
+        other => panic!("expected pending ManaSourceSelect, got {other:?}"),
+    };
+    let events = apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &LegalAction::ResolveChoice {
+            choice_index: pair_idx,
+        },
+    );
+    assert_eq!(state.players[1].used_die_ids.len(), 2);
+    assert_eq!(count_wounds_in_hand(&state, 1), 2);
+    assert_eq!(wound_taken_count(&events, &state, 1), 2);
+    assert!(is_curse_triggered(&state, BasicManaColor::Red, 1));
+    assert!(!is_curse_triggered(&state, BasicManaColor::Green, 1));
+
+    // (b) Fireball powered (Red + Black) paid with Red crystal + Black Source die
+    // under BlackAsAnyColor: triggers Red curse once and NOT Green curse.
+    let mut state = setup_2p_day();
+    state.time_of_day = TimeOfDay::Night;
+    let mut undo = UndoStack::new();
+    push_curse_mod(&mut state, 0, BasicManaColor::Red, DIE_RED);
+    push_curse_mod(&mut state, 0, BasicManaColor::Green, DIE_GREEN);
+    state.current_player_index = 1;
+    state.source.dice = vec![source_die(DIE_BLACK, ManaColor::Black)];
+    state.players[1].hand = vec![CardId::from(CARD_FIREBALL)];
+    state.players[1].pure_mana.clear();
+    state.players[1].crystals = Crystals {
+        red: 1,
+        ..Crystals::default()
+    };
+    push_black_wild_mod(&mut state, 1);
+    enter_dummy_combat(&mut state, 1);
+    if let Some(combat) = state.combat.as_deref_mut() {
+        combat.phase = CombatPhase::Attack;
+    }
+
+    let events = apply_action(
+        &mut state,
+        &mut undo,
+        1,
+        &play_powered(0, CARD_FIREBALL, Some(BasicManaColor::Red)),
+    );
+    assert_eq!(state.players[1].crystals.red, 0);
+    assert_eq!(
+        state.players[1].used_die_ids,
+        vec![SourceDieId::from(DIE_BLACK)]
+    );
+    assert_eq!(count_wounds_in_hand(&state, 1), 2);
+    assert_eq!(wound_taken_count(&events, &state, 1), 2);
+    assert!(is_curse_triggered(&state, BasicManaColor::Red, 1));
+    assert!(!is_curse_triggered(&state, BasicManaColor::Green, 1));
 }
