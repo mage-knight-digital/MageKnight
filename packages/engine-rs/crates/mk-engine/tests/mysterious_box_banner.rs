@@ -691,6 +691,69 @@ fn mysterious_box_banner_two_units_prompts_unit_selection_defers_fame_and_suppor
     );
 }
 
+#[test]
+fn mysterious_box_banner_two_units_in_combat_enumerates_both_targets_without_domination() {
+    let (mut state, mut undo) = setup_mysterious_box_combat(
+        CARD_BANNER_OF_GLORY,
+        &[ENEMY_PROWLERS],
+        CombatPhase::Block,
+        vec![
+            make_unit(UNIT_INST_0, UNIT_PEASANTS, UnitState::Ready, false),
+            make_unit(UNIT_INST_1, UNIT_FORESTERS, UnitState::Ready, false),
+        ],
+    );
+    let fame_before = state.players[0].fame;
+
+    apply_first(&mut state, &mut undo, 0, |a| {
+        matches!(a, A::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MYSTERIOUS_BOX)
+    });
+    apply_checked(
+        &mut state,
+        &mut undo,
+        0,
+        &A::ResolveChoice { choice_index: 0 },
+    );
+
+    let combat_target_menu = enumerate_legal_actions_with_undo(&state, 0, &undo);
+    assert_eq!(
+        combat_target_menu.actions,
+        vec![
+            A::ResolveChoice { choice_index: 0 },
+            A::ResolveChoice { choice_index: 1 },
+            A::Undo,
+        ],
+        "both unit targets must be enumerated in combat without Noop domination"
+    );
+
+    // Attach to Foresters (index 1) and verify Banner of Glory +1 Block & +1 Fame apply.
+    apply_checked(
+        &mut state,
+        &mut undo,
+        0,
+        &A::ResolveChoice { choice_index: 1 },
+    );
+    assert_eq!(state.players[0].fame, fame_before + 1);
+    assert_eq!(
+        state.players[0].attached_banners[0].unit_instance_id.as_str(),
+        UNIT_INST_1
+    );
+
+    apply_checked(
+        &mut state,
+        &mut undo,
+        0,
+        &A::ActivateUnit {
+            unit_instance_id: UnitInstanceId::from(UNIT_INST_1),
+            ability_index: 0,
+        },
+    );
+    assert_eq!(
+        state.players[0].combat_accumulator.block, 4,
+        "Foresters base Block 3 + Banner of Glory (+1) must be 4"
+    );
+    assert_eq!(state.players[0].fame, fame_before + 2);
+}
+
 // =============================================================================
 // 3. All 5 unit-assigned Banner active/passive effects via Mysterious Box
 // =============================================================================
