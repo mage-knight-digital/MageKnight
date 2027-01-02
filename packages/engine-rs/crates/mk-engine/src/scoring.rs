@@ -3243,4 +3243,414 @@ mod tests {
         assert_eq!(wounds, 4);
         assert_eq!(wounds, count_player_wounds(player));
     }
+
+    #[test]
+    fn first_reconnaissance_multiplayer_populates_standard_achievements_at_legal_game_end() {
+        use crate::action_pipeline::apply_checked_action;
+        use crate::legal_actions::enumerate_legal_actions;
+        use crate::setup::{create_multiplayer_game, place_initial_tiles};
+        use crate::undo::UndoStack;
+        use mk_data::scenarios::{
+            first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P,
+        };
+        use mk_types::enums::RoundPhase;
+        use mk_types::legal_action::LegalAction;
+
+        let mut state = create_multiplayer_game(
+            502,
+            &[Hero::Arythea, Hero::Tovak],
+            first_reconnaissance_2p(),
+            SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        place_initial_tiles(&mut state);
+        let mut undo = UndoStack::new();
+
+        for step in 0..800 {
+            if state.game_ended {
+                break;
+            }
+            let active_idx = if state.round_phase == RoundPhase::TacticsSelection {
+                let sel = state
+                    .current_tactic_selector
+                    .as_ref()
+                    .expect("tactic selector present");
+                state
+                    .players
+                    .iter()
+                    .position(|p| &p.id == sel)
+                    .expect("selector in players")
+            } else {
+                let cur_id = &state.turn_order[state.current_player_index as usize];
+                state
+                    .players
+                    .iter()
+                    .position(|p| &p.id == cur_id)
+                    .expect("current turn_order player")
+            };
+
+            let actions = enumerate_legal_actions(&state, active_idx).actions;
+            let pick = if state.round_phase == RoundPhase::TacticsSelection {
+                actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::SelectTactic { .. }))
+                    .cloned()
+            } else {
+                actions
+                    .iter()
+                    .find(|a| matches!(a, LegalAction::AnnounceEndOfRound))
+                    .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::ForfeitTurn)))
+                    .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::EndTurn)))
+                    .or_else(|| {
+                        actions.iter().find(|a| {
+                            matches!(
+                                a,
+                                LegalAction::PlayCardSideways { .. }
+                                    | LegalAction::PlayCardBasic { .. }
+                            )
+                        })
+                    })
+                    .or_else(|| actions.iter().find(|a| matches!(a, LegalAction::DeclareRest)))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| matches!(a, LegalAction::CompleteRest { .. }))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+            }
+            .unwrap_or_else(|| panic!("no legal action for p{active_idx} at step {step}"));
+
+            let epoch = state.action_epoch;
+            apply_checked_action(&mut state, &mut undo, active_idx, &pick, epoch)
+                .unwrap_or_else(|err| panic!("checked action {pick:?} failed: {err:?}"));
+        }
+
+        assert!(state.game_ended, "2p First Reconnaissance must reach game end");
+        let final_res = state
+            .final_score_result
+            .as_ref()
+            .expect("final_score_result populated");
+        assert_eq!(
+            final_res.config.base_score_mode,
+            BaseScoreMode::IndividualFame
+        );
+        assert!(
+            final_res.config.achievements.enabled,
+            "multiplayer First Reconnaissance must enable Standard Achievements"
+        );
+        assert_eq!(
+            final_res.config.achievements.mode,
+            AchievementMode::Competitive
+        );
+        assert!(final_res.config.modules.is_empty());
+        for pr in &final_res.player_results {
+            let ach = pr
+                .achievements
+                .as_ref()
+                .expect("every player must receive Standard Achievements breakdown");
+            assert_eq!(ach.category_scores.len(), ALL_ACHIEVEMENT_CATEGORIES.len());
+        }
+    }
+
+    #[test]
+    fn first_reconnaissance_multiplayer_awards_all_six_categories_and_titles_across_2p_to_5p() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_INTIMIDATE, CARD_RUBY_RING, CARD_WOUND};
+        use mk_data::scenarios::{
+            first_reconnaissance, first_reconnaissance_2p, first_reconnaissance_3p,
+            first_reconnaissance_4p, first_reconnaissance_5p, SCENARIO_FIRST_RECONNAISSANCE,
+            SCENARIO_FIRST_RECONNAISSANCE_2P, SCENARIO_FIRST_RECONNAISSANCE_3P,
+            SCENARIO_FIRST_RECONNAISSANCE_4P, SCENARIO_FIRST_RECONNAISSANCE_5P,
+        };
+        use mk_data::units::{UNIT_FIRE_MAGES, UNIT_GUARDIAN_GOLEMS, UNIT_PEASANTS};
+        use mk_types::enums::UnitState;
+        use mk_types::ids::{CardId, UnitId, UnitInstanceId};
+        use mk_types::state::{Crystals, PlayerUnit, ScenarioConfig};
+
+        const FIXTURE_UNIT_0: &str = "unit_0";
+        const FIXTURE_UNIT_1: &str = "unit_1";
+
+        let clear_scoring_state = |state: &mut GameState| {
+            state.map.hexes.clear();
+            for p in &mut state.players {
+                p.fame = 0;
+                p.hand.clear();
+                p.deck.clear();
+                p.discard.clear();
+                p.play_area.clear();
+                p.units.clear();
+                p.attached_banners.clear();
+                p.crystals = Crystals::default();
+            }
+        };
+
+        let make_unit = |instance_id: &str, unit_id: &str, level: u8, wounded: bool| PlayerUnit {
+            instance_id: UnitInstanceId::from(instance_id),
+            unit_id: UnitId::from(unit_id),
+            level,
+            state: UnitState::Ready,
+            wounded,
+            poisoned: false,
+            used_resistance_this_combat: false,
+            used_ability_indices: Vec::new(),
+            mana_token: None,
+        };
+
+        let cat = |res: &FinalScoreResult, player_idx: usize, category: AchievementCategory| {
+            let entry = res.player_results[player_idx]
+                .achievements
+                .as_ref()
+                .expect("achievements enabled")
+                .category_scores
+                .iter()
+                .find(|s| s.category == category)
+                .expect("category present");
+            (
+                entry.base_points,
+                entry.title_bonus,
+                entry.total_points,
+                entry.has_title,
+                entry.is_tied,
+            )
+        };
+
+        // 1. 2p First Reconnaissance: full 6-category check with sole titles, tied title,
+        //    0-0 zero-tie exception, and achievements + titles flipping the Fame-only leader.
+        let mut state = crate::setup::create_multiplayer_game(
+            502,
+            &[Hero::Arythea, Hero::Tovak],
+            first_reconnaissance_2p(),
+            SCENARIO_FIRST_RECONNAISSANCE_2P,
+        );
+        clear_scoring_state(&mut state);
+        let p0_id = state.players[0].id.clone();
+        let p1_id = state.players[1].id.clone();
+
+        // P0 leads raw Fame (18 vs 10) but P1 dominates Knowledge, Leader, and Conqueror
+        // and avoids Wounds, flipping the final winner via Standard Achievements + titles.
+        state.players[0].fame = 18;
+        state.players[1].fame = 10;
+
+        // Knowledge: P0 = 1 AA (+1), P1 = 1 Spell + 1 AA (+3) -> P1 wins title (+3)
+        state.players[0].deck.push(CardId::from(CARD_INTIMIDATE));
+        state.players[1].deck.push(CardId::from(CARD_FIREBALL));
+        state.players[1].deck.push(CardId::from(CARD_INTIMIDATE));
+
+        // Loot: P0 = 1 Artifact (+2), P1 = 4 crystals (+2) -> non-zero tie (+1 each)
+        state.players[0].deck.push(CardId::from(CARD_RUBY_RING));
+        state.players[1].crystals = Crystals {
+            red: 2,
+            blue: 2,
+            green: 0,
+            white: 0,
+        };
+
+        // Leader: P0 = wounded level-1 unit (0), P1 = level-2 + wounded level-3 (2 + 1 = 3) -> P1 title (+3)
+        state.players[0]
+            .units
+            .push(make_unit(FIXTURE_UNIT_0, UNIT_PEASANTS, 1, true));
+        state.players[1]
+            .units
+            .push(make_unit(FIXTURE_UNIT_0, UNIT_GUARDIAN_GOLEMS, 2, false));
+        state.players[1]
+            .units
+            .push(make_unit(FIXTURE_UNIT_1, UNIT_FIRE_MAGES, 3, true));
+
+        // Conqueror: P1 owns 1 Keep (+2) -> P1 title (+3)
+        let keep_coord = HexCoord::new(10, 0);
+        state.map.hexes.insert(
+            keep_coord.key(),
+            HexState {
+                coord: keep_coord,
+                terrain: Terrain::Hills,
+                tile_id: TileId::Countryside1,
+                site: Some(Site {
+                    site_type: SiteType::Keep,
+                    owner: Some(p1_id.clone()),
+                    is_conquered: true,
+                    is_burned: false,
+                    is_secret: false,
+                    city_color: None,
+                    mine_color: None,
+                    deep_mine_colors: None,
+                }),
+                rampaging_enemies: ArrayVec::new(),
+                enemies: ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: vec![p1_id.clone()],
+            },
+        );
+
+        // Adventurer: 0-0 tie -> zero-tie exception (no title bonus)
+        // Beating: P0 has 2 Wounds (-4) -> sole Greatest Beating penalty (-3); P1 has 0
+        state.players[0].deck.push(CardId::from(CARD_WOUND));
+        state.players[0].deck.push(CardId::from(CARD_WOUND));
+
+        let res = calculate_final_scores(&state);
+        assert!(res.config.achievements.enabled);
+        assert_eq!(res.config.achievements.mode, AchievementMode::Competitive);
+        assert!(res.config.modules.is_empty());
+
+        // P0: Knowledge (1,0,1), Loot (2,+1,3), Leader (0,0,0), Conqueror (0,0,0),
+        //     Adventurer (0,0,0), Beating (-4,-3,-7) => achievement total = -3, final = 15
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestKnowledge), (1, 0, 1, false, false));
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestLoot), (2, 1, 3, true, true));
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestLeader), (0, 0, 0, false, false));
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestConqueror), (0, 0, 0, false, false));
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestAdventurer), (0, 0, 0, false, false));
+        assert_eq!(cat(&res, 0, AchievementCategory::GreatestBeating), (-4, -3, -7, true, false));
+        assert_eq!(res.player_results[0].total_score, 18 - 3);
+
+        // P1: Knowledge (3,+3,6), Loot (2,+1,3), Leader (3,+3,6), Conqueror (2,+3,5),
+        //     Adventurer (0,0,0), Beating (0,0,0) => achievement total = 20, final = 30
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestKnowledge), (3, 3, 6, true, false));
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestLoot), (2, 1, 3, true, true));
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestLeader), (3, 3, 6, true, false));
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestConqueror), (2, 3, 5, true, false));
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestAdventurer), (0, 0, 0, false, false));
+        assert_eq!(cat(&res, 1, AchievementCategory::GreatestBeating), (0, 0, 0, false, false));
+        assert_eq!(res.player_results[1].total_score, 10 + 20);
+        assert_eq!(res.rankings, vec![p1_id.as_str(), p0_id.as_str()]);
+        assert!(!res.is_tied);
+
+        // Equal final totals share victory (is_tied == true).
+        state.players[0].fame = 33; // 33 - 3 = 30 == P1's 30
+        let tied = calculate_final_scores(&state);
+        assert!(tied.is_tied, "tied First Reconnaissance players share the victory");
+
+        // 2. 3p, 4p, and 5p variants all score all 6 categories with Competitive titles.
+        let multiplayer_variants: &[(&str, ScenarioConfig, &[Hero])] = &[
+            (
+                SCENARIO_FIRST_RECONNAISSANCE_3P,
+                first_reconnaissance_3p(),
+                &[Hero::Arythea, Hero::Tovak, Hero::Goldyx],
+            ),
+            (
+                SCENARIO_FIRST_RECONNAISSANCE_4P,
+                first_reconnaissance_4p(),
+                &[Hero::Arythea, Hero::Tovak, Hero::Goldyx, Hero::Norowas],
+            ),
+            (
+                SCENARIO_FIRST_RECONNAISSANCE_5P,
+                first_reconnaissance_5p(),
+                &[
+                    Hero::Arythea,
+                    Hero::Tovak,
+                    Hero::Goldyx,
+                    Hero::Norowas,
+                    Hero::Wolfhawk,
+                ],
+            ),
+        ];
+
+        for &(scenario_id, ref cfg, heroes) in multiplayer_variants {
+            let mut mp = crate::setup::create_multiplayer_game(503, heroes, cfg.clone(), scenario_id);
+            clear_scoring_state(&mut mp);
+            let p2_id = mp.players[2].id.clone();
+
+            // P0 leads Knowledge (+2 Spell -> +3 title = +5), P1 & P2 tie on Loot (+2 each -> +1 each),
+            // P2 has Adventurer shield (+2 -> +3 title = +5) and 1 Wound (-2 -> -3 title = -5).
+            mp.players[0].deck.push(CardId::from(CARD_FIREBALL));
+            mp.players[1].deck.push(CardId::from(CARD_RUBY_RING));
+            mp.players[2].deck.push(CardId::from(CARD_RUBY_RING));
+            mp.players[2].deck.push(CardId::from(CARD_WOUND));
+            let ruin_coord = HexCoord::new(12, 0);
+            mp.map.hexes.insert(
+                ruin_coord.key(),
+                HexState {
+                    coord: ruin_coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::Countryside2,
+                    site: Some(Site {
+                        site_type: SiteType::AncientRuins,
+                        owner: Some(p2_id.clone()),
+                        is_conquered: true,
+                        is_burned: false,
+                        is_secret: false,
+                        city_color: None,
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: vec![p2_id],
+                },
+            );
+
+            let mp_res = calculate_final_scores(&mp);
+            assert!(mp_res.config.achievements.enabled, "{scenario_id}");
+            assert_eq!(
+                mp_res.config.achievements.mode,
+                AchievementMode::Competitive,
+                "{scenario_id}"
+            );
+            assert_eq!(
+                cat(&mp_res, 0, AchievementCategory::GreatestKnowledge),
+                (2, 3, 5, true, false),
+                "{scenario_id}: P0 Knowledge sole title"
+            );
+            assert_eq!(
+                cat(&mp_res, 1, AchievementCategory::GreatestLoot),
+                (2, 1, 3, true, true),
+                "{scenario_id}: P1 Loot tied title"
+            );
+            assert_eq!(
+                cat(&mp_res, 2, AchievementCategory::GreatestLoot),
+                (2, 1, 3, true, true),
+                "{scenario_id}: P2 Loot tied title"
+            );
+            assert_eq!(
+                cat(&mp_res, 2, AchievementCategory::GreatestAdventurer),
+                (2, 3, 5, true, false),
+                "{scenario_id}: P2 Adventurer sole title"
+            );
+            assert_eq!(
+                cat(&mp_res, 2, AchievementCategory::GreatestBeating),
+                (-2, -3, -5, true, false),
+                "{scenario_id}: P2 Beating sole penalty"
+            );
+        }
+
+        // 3. Matched control: Solo First Reconnaissance scores all 6 categories with NO titles
+        //    and stays in exact parity with calculate_solo_live_score.
+        let mut solo = crate::setup::create_solo_game_with_scenario(
+            504,
+            Hero::Tovak,
+            first_reconnaissance(),
+            SCENARIO_FIRST_RECONNAISSANCE,
+        );
+        clear_scoring_state(&mut solo);
+        solo.players[0].fame = 10;
+        solo.players[0].deck = vec![
+            CardId::from(CARD_FIREBALL),
+            CardId::from(CARD_INTIMIDATE),
+            CardId::from(CARD_RUBY_RING),
+            CardId::from(CARD_WOUND),
+        ];
+        solo.players[0].crystals.red = 3;
+        solo.players[0]
+            .units
+            .push(make_unit(FIXTURE_UNIT_0, UNIT_GUARDIAN_GOLEMS, 2, false));
+
+        let solo_res = calculate_final_scores(&solo);
+        assert_eq!(solo_res.config.achievements.mode, AchievementMode::Solo);
+        let solo_ach = solo_res.player_results[0]
+            .achievements
+            .as_ref()
+            .expect("solo achievements enabled");
+        assert_eq!(solo_ach.category_scores.len(), ALL_ACHIEVEMENT_CATEGORIES.len());
+        assert!(
+            solo_ach
+                .category_scores
+                .iter()
+                .all(|c| c.title_bonus == 0 && !c.has_title && !c.is_tied),
+            "Solo First Reconnaissance must award no titles"
+        );
+        assert_eq!(cat(&solo_res, 0, AchievementCategory::GreatestKnowledge), (3, 0, 3, false, false));
+        assert_eq!(cat(&solo_res, 0, AchievementCategory::GreatestLoot), (3, 0, 3, false, false));
+        assert_eq!(cat(&solo_res, 0, AchievementCategory::GreatestLeader), (2, 0, 2, false, false));
+        assert_eq!(cat(&solo_res, 0, AchievementCategory::GreatestBeating), (-2, 0, -2, false, false));
+        assert_eq!(solo_res.player_results[0].total_score, 10 + 3 + 3 + 2 - 2);
+        assert_solo_live_score_matches_final(&solo, SCENARIO_FIRST_RECONNAISSANCE);
+    }
 }
