@@ -2347,19 +2347,29 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         # preserving exact output shapes, values, gradients, and checkpoint state_dict keys.
         net.enable_bucket_padding(16)
         self.assertEqual(list(net.state_dict().keys()), keys_before)
-        seen_shapes: list[tuple[int, int]] = []
-        orig_core = net._forward_core_dense
+        seen_e: list[int] = []
+        seen_m: list[int] = []
+        orig_enc = net._encode_tokens
+        orig_score = net._score_actions_dense
 
-        def _spy_core(*core_args: Any, **core_kwargs: Any) -> Any:
-            seen_shapes.append((int(core_args[2].shape[1]), int(core_args[6].shape[1])))
-            return orig_core(*core_args, **core_kwargs)
+        def _spy_enc(*enc_args: Any, **enc_kwargs: Any) -> Any:
+            seen_e.append(int(enc_args[2].shape[1]))
+            return orig_enc(*enc_args, **enc_kwargs)
+
+        def _spy_score(*sc_args: Any, **sc_kwargs: Any) -> Any:
+            seen_m.append(int(sc_args[2].shape[1]))
+            return orig_score(*sc_args, **sc_kwargs)
 
         net.zero_grad()
-        with unittest.mock.patch.object(net, "_forward_core_dense", side_effect=_spy_core):
+        with (
+            unittest.mock.patch.object(net, "_encode_tokens", side_effect=_spy_enc),
+            unittest.mock.patch.object(net, "_score_actions_dense", side_effect=_spy_score),
+        ):
             logits_pad, val_pad = net.forward_batch_raw(batch, device)
         expected_e = _bucket_pad_size(int(batch["max_entities"]), 16)
         expected_m = _bucket_pad_size(int(batch["max_actions"]), 16)
-        self.assertEqual(seen_shapes, [(expected_e, expected_m)])
+        self.assertEqual(seen_e, [expected_e])
+        self.assertEqual(seen_m, [expected_m])
         self.assertEqual(logits_pad.shape, logits_ref.shape)
         self.assertEqual(val_pad.shape, val_ref.shape)
         torch.testing.assert_close(logits_pad, logits_ref, atol=1e-5, rtol=1e-5)
@@ -2392,44 +2402,12 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         torch.testing.assert_close(l_zero_pad, l_zero_ref, atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(v_zero_pad, v_zero_ref, atol=1e-5, rtol=1e-5)
 
-        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI),
-        # verify _compiled_dense is installed and invoked, and verify both forward outputs
-        # AND backward gradients match the unpadded eager reference + preserve state_dict keys.
-        self.assertIsNone(net._compiled_dense)
-        net.enable_compile(backend="eager", bucket_multiple=16)
-        self.assertIsNotNone(net._compiled_dense)
-        self.assertEqual(list(net.state_dict().keys()), keys_before)
-        compiled_calls = 0
-        compiled_fn = net._compiled_dense
-        assert compiled_fn is not None
-
-        def _counting_compiled(*c_args: Any, **c_kwargs: Any) -> Any:
-            nonlocal compiled_calls
-            compiled_calls += 1
-            return compiled_fn(*c_args, **c_kwargs)
-
-        net.zero_grad()
-        with unittest.mock.patch.object(net, "_compiled_dense", side_effect=_counting_compiled):
-            logits_compiled, val_compiled = net.forward_batch_raw(batch, device)
-        self.assertEqual(compiled_calls, 1)
-        torch.testing.assert_close(logits_compiled, logits_ref, atol=1e-5, rtol=1e-5)
-        torch.testing.assert_close(val_compiled, val_ref, atol=1e-5, rtol=1e-5)
-        loss_compiled = _bin_sensitive_loss(logits_compiled, val_compiled)
-        loss_compiled.backward()
-        for name, ref_g in grads_ref.items():
-            actual_g = dict(net.named_parameters())[name].grad
-            self.assertIsNotNone(actual_g, f"missing compiled grad for {name}")
-            assert actual_g is not None
-            torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
-
-        # Exercise the multi-target CSR branch (non-empty action_target_ids and
-        # action_target_entity_indices) through forward_batch_raw and verify it strictly
-        # incorporates multi-target pooling rather than falling back to the dense zero path.
+        # Build a multi-target CSR batch (non-empty action_target_ids and
+        # action_target_entity_indices) and capture its unpadded eager reference first.
         b_size = int(batch["action_counts"].shape[0])
         max_m = int(batch["max_actions"])
         v_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
         e_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
-        # Attach 2 enemy vocab targets + 2 entity pointer targets to env 0's action 0.
         v_offs[1 : max_m + 1] = 2
         v_offs[max_m + 1 :] = 2
         e_offs[1 : max_m + 1] = 2
@@ -2441,14 +2419,77 @@ class PerfQuickWinsParityTest(unittest.TestCase):
             "action_target_entity_offsets": e_offs,
             "action_target_entity_indices": np.array([0, 1], dtype=np.int32),
         }
-        with torch.no_grad():
-            logits_csr, val_csr = net.forward_batch_raw(csr_batch, device)
-        self.assertEqual(logits_csr.shape, logits_ref.shape)
-        torch.testing.assert_close(val_csr, val_ref, atol=1e-5, rtol=1e-5)
-        # Env 0 action 0 now pools multi-target embeddings + tokens -> distinct from dense logits,
+        net.enable_bucket_padding(0)
+        net.zero_grad()
+        logits_csr_ref, val_csr_ref = net.forward_batch_raw(csr_batch, device)
+        _bin_sensitive_loss(logits_csr_ref, val_csr_ref).backward()
+        grads_csr_ref = {
+            name: p.grad.detach().clone()
+            for name, p in net.named_parameters()
+            if p.grad is not None
+        }
+        # Env 0 action 0 pools multi-target embeddings + tokens -> distinct from dense logits,
         # while env 1 (no multi-targets) stays bit-exact with logits_ref[1].
-        self.assertFalse(torch.allclose(logits_csr[0, 0], logits_ref[0, 0], atol=1e-5))
-        torch.testing.assert_close(logits_csr[1], logits_ref[1], atol=1e-5, rtol=1e-5)
+        self.assertFalse(torch.allclose(logits_csr_ref[0, 0], logits_ref[0, 0], atol=1e-5))
+        torch.testing.assert_close(logits_csr_ref[1], logits_ref[1], atol=1e-5, rtol=1e-5)
+
+        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI),
+        # verify BOTH _compiled_encode and _compiled_score are installed and invoked on BOTH
+        # dense batches AND multi-target CSR batches (shuffled PPO minibatches almost always
+        # contain multi-target actions), and verify forward + backward gradient parity.
+        self.assertIsNone(net._compiled_encode)
+        self.assertIsNone(net._compiled_score)
+        net.enable_compile(backend="eager", bucket_multiple=16)
+        self.assertIsNotNone(net._compiled_encode)
+        self.assertIsNotNone(net._compiled_score)
+        self.assertEqual(list(net.state_dict().keys()), keys_before)
+        enc_calls = 0
+        score_calls = 0
+        compiled_enc_fn = net._compiled_encode
+        compiled_score_fn = net._compiled_score
+        assert compiled_enc_fn is not None and compiled_score_fn is not None
+
+        def _counting_enc(*c_args: Any, **c_kwargs: Any) -> Any:
+            nonlocal enc_calls
+            enc_calls += 1
+            return compiled_enc_fn(*c_args, **c_kwargs)
+
+        def _counting_score(*c_args: Any, **c_kwargs: Any) -> Any:
+            nonlocal score_calls
+            score_calls += 1
+            return compiled_score_fn(*c_args, **c_kwargs)
+
+        with (
+            unittest.mock.patch.object(net, "_compiled_encode", side_effect=_counting_enc),
+            unittest.mock.patch.object(net, "_compiled_score", side_effect=_counting_score),
+        ):
+            # 1) Dense batch compiled forward + backward
+            net.zero_grad()
+            logits_compiled, val_compiled = net.forward_batch_raw(batch, device)
+            torch.testing.assert_close(logits_compiled, logits_ref, atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(val_compiled, val_ref, atol=1e-5, rtol=1e-5)
+            _bin_sensitive_loss(logits_compiled, val_compiled).backward()
+            for name, ref_g in grads_ref.items():
+                actual_g = dict(net.named_parameters())[name].grad
+                self.assertIsNotNone(actual_g, f"missing compiled grad for {name}")
+                assert actual_g is not None
+                torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+            # 2) Multi-target CSR batch compiled forward + backward (must STILL hit compiled!)
+            net.zero_grad()
+            logits_csr_c, val_csr_c = net.forward_batch_raw(csr_batch, device)
+            self.assertEqual(logits_csr_c.shape, logits_csr_ref.shape)
+            torch.testing.assert_close(logits_csr_c, logits_csr_ref, atol=1e-5, rtol=1e-5)
+            torch.testing.assert_close(val_csr_c, val_csr_ref, atol=1e-5, rtol=1e-5)
+            _bin_sensitive_loss(logits_csr_c, val_csr_c).backward()
+            for name, ref_g in grads_csr_ref.items():
+                actual_g = dict(net.named_parameters())[name].grad
+                self.assertIsNotNone(actual_g, f"missing compiled CSR grad for {name}")
+                assert actual_g is not None
+                torch.testing.assert_close(actual_g, ref_g, atol=1e-5, rtol=1e-5)
+
+        self.assertEqual(enc_calls, 2)
+        self.assertEqual(score_calls, 2)
 
     def test_use_compile_checkpoint_override_roundtrip(self) -> None:
         policy_on = ReinforcePolicy(_small_config(use_compile=True))
