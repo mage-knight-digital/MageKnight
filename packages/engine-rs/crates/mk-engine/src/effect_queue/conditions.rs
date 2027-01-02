@@ -833,7 +833,7 @@ pub(crate) fn evaluate_scaling(state: &GameState, player_idx: usize, factor: &Sc
                             .iter()
                             .filter(|e| {
                                 e.is_blocked
-                                    && e.summoned_by_instance_id.is_none()
+                                    && !e.is_summoned()
                                     && crate::combat_resolution::player_faces_enemy(
                                         c,
                                         player.id.as_str(),

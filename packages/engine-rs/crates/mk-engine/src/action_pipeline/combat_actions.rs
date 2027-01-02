@@ -118,6 +118,7 @@ pub(super) fn apply_declare_block(
             })?;
             *blocked_slot = true;
             enemy.is_blocked = enemy.attacks_blocked.iter().all(|&blocked| blocked);
+            sync_summoner_blocked_status(combat);
         }
 
         apply_burning_shield_on_block(state, player_idx, enemy_instance_id, undo_stack)?;
@@ -1338,6 +1339,7 @@ pub(super) fn apply_end_combat_phase(
             let mut discarded_summons = Vec::new();
             {
                 let combat = combat_mut(state, "EndCombatPhase")?;
+                sync_summoner_blocked_status(combat);
                 combat.enemies.retain_mut(|e| {
                     if e.is_summoned() {
                         if let CombatEnemyOrigin::Summoned {
@@ -1603,7 +1605,42 @@ fn record_zeroed_attacks_as_blocked(
         enemy.is_blocked = !enemy.attacks_blocked.is_empty()
             && enemy.attacks_blocked.iter().all(|&blocked| blocked);
     }
+    sync_summoner_blocked_status(combat);
     Ok(())
+}
+
+/// Propagate full summon-block completion onto each parent Summoner.
+///
+/// A Summoner counts as blocked (`is_blocked = true`) iff it has at least one
+/// attacking summoned monster in combat and every attacking summoned monster
+/// linked to it via `summoned_by_instance_id` is blocked (official Compendium
+/// FAQ S4 & S6). Unreplaced 0-attack summoner leaves from an exhausted
+/// downstream pile have no attack to block and do not count on their own.
+fn sync_summoner_blocked_status(combat: &mut CombatState) {
+    let mut summoner_all_blocked: BTreeMap<CombatInstanceId, bool> = BTreeMap::new();
+    for enemy in &combat.enemies {
+        let Some(ref summoner_id) = enemy.summoned_by_instance_id else {
+            continue;
+        };
+        if combat_resolution::enemy_definition(enemy).is_some_and(combat_resolution::is_summoner) {
+            continue;
+        }
+        if let Some(all_blocked) = summoner_all_blocked.get_mut(summoner_id) {
+            *all_blocked &= enemy.is_blocked;
+        } else {
+            summoner_all_blocked.insert(summoner_id.clone(), enemy.is_blocked);
+        }
+    }
+
+    if summoner_all_blocked.is_empty() {
+        return;
+    }
+
+    for enemy in &mut combat.enemies {
+        if let Some(&all_blocked) = summoner_all_blocked.get(&enemy.instance_id) {
+            enemy.is_blocked = all_blocked;
+        }
+    }
 }
 
 /// Keep the declaration usable after an effect defeats one of its targets.
