@@ -660,13 +660,18 @@ fn process_level_ups(state: &mut GameState, player_idx: usize) {
     let old_level = state.players[player_idx].level;
     let new_level = get_level_from_fame(state.players[player_idx].fame);
     if new_level <= old_level {
+        if state.players[player_idx].blitz_bonus_level <= old_level {
+            state.players[player_idx].blitz_bonus_level = 0;
+        }
         return;
     }
 
     let stats = get_level_stats(new_level);
     let player = &mut state.players[player_idx];
     player.level = new_level;
-    player.blitz_bonus_level = player.blitz_bonus_level.max(new_level);
+    if player.blitz_bonus_level <= new_level {
+        player.blitz_bonus_level = 0;
+    }
     player.armor = stats.armor;
     player.hand_limit = stats.hand_limit;
     player.command_tokens = stats.command_slots;
@@ -3369,7 +3374,7 @@ mod tests {
         state.scenario_config.fame_per_level_crossed = 1;
         state.players[0].fame = 2;
         state.players[0].level = 1;
-        state.players[0].blitz_bonus_level = 1;
+        state.players[0].blitz_bonus_level = 0;
 
         // 2 -> 7 crosses L2 (3); flush cascades +1 -> 8 (crosses L3 at 8) -> +1 -> 9.
         crate::fame::award_fame(&mut state, 0, 5);
@@ -3390,6 +3395,7 @@ mod tests {
 
         process_level_ups_pub(&mut state, 0);
         assert_eq!(state.players[0].level, 3);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
         assert_eq!(state.players[0].armor, 3);
         assert_eq!(state.players[0].hand_limit, 5);
         assert_eq!(state.players[0].command_tokens, 2);
@@ -3423,10 +3429,10 @@ mod tests {
         // pre-sort flush cascades P1 to 7 -> 8 -> 9, so P0 (8) MUST pick Tactics before P1 (9).
         state.players[0].fame = 8;
         state.players[0].level = 3;
-        state.players[0].blitz_bonus_level = 3;
+        state.players[0].blitz_bonus_level = 0;
         state.players[1].fame = 7;
         state.players[1].level = 1;
-        state.players[1].blitz_bonus_level = 1;
+        state.players[1].blitz_bonus_level = 0;
 
         end_round(&mut state);
         assert_eq!(state.round, 2);
@@ -3447,6 +3453,7 @@ mod tests {
         let res = end_turn(&mut state, 1).unwrap();
         assert!(matches!(res, EndTurnResult::AwaitingLevelUpRewards));
         assert_eq!(state.players[1].level, 3);
+        assert_eq!(state.players[1].blitz_bonus_level, 0);
         assert_eq!(state.players[1].armor, 3);
         assert_eq!(state.players[1].command_tokens, 2);
         assert_eq!(state.players[1].fame, 9);
@@ -3469,7 +3476,7 @@ mod tests {
         state.players[0].pending = Default::default();
         state.players[0].fame = 9;
         state.players[0].level = 1;
-        state.players[0].blitz_bonus_level = 1;
+        state.players[0].blitz_bonus_level = 0;
         state.players[0]
             .flags
             .insert(PlayerFlags::IS_OUT_OF_TURN_LIMITED_COMBAT);
@@ -3536,14 +3543,9 @@ mod tests {
         );
         assert_eq!(state.scenario_config.fame_per_level_crossed, 1);
         assert_eq!(state.players[0].level, 3);
-        assert_eq!(state.players[0].blitz_bonus_level, 3);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
         assert_eq!(state.players[0].fame, 9);
 
-        flush_blitz_level_bonus(&mut state, 0);
-        assert_eq!(state.players[0].fame, 9);
-
-        // Legacy deserialized saves default blitz_bonus_level to 0; flooring by player.level prevents double-pay.
-        state.players[0].blitz_bonus_level = 0;
         flush_blitz_level_bonus(&mut state, 0);
         assert_eq!(state.players[0].fame, 9);
         assert_eq!(state.players[0].blitz_bonus_level, 0);
@@ -3560,7 +3562,7 @@ mod tests {
         }];
         state.players[0].fame = 2;
         state.players[0].level = 1;
-        state.players[0].blitz_bonus_level = 1;
+        state.players[0].blitz_bonus_level = 0;
 
         crate::fame::award_fame(&mut state, 0, 3); // 2 -> 5 (crosses L2 at 3)
         flush_blitz_level_bonus(&mut state, 0); // +4 clamped at 7, blitz_bonus_level advances to 2
@@ -3575,6 +3577,7 @@ mod tests {
         process_level_ups_pub(&mut state, 0);
         assert_eq!(state.players[0].fame, 7);
         assert_eq!(state.players[0].level, 2);
+        assert_eq!(state.players[0].blitz_bonus_level, 0);
     }
 
     #[test]
@@ -3597,7 +3600,7 @@ mod tests {
         state.players[1].pending = Default::default();
         state.players[1].fame = 9;
         state.players[1].level = 1;
-        state.players[1].blitz_bonus_level = 1;
+        state.players[1].blitz_bonus_level = 0;
 
         forfeit_turn(&mut state, 1).unwrap();
         assert_eq!(state.players[1].fame, 11);

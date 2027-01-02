@@ -8262,7 +8262,6 @@ pub(crate) mod tests {
         }
         let l1_stats = mk_data::levels::get_level_stats(1);
         state.players[1].level = 1;
-        state.players[1].blitz_bonus_level = 1;
         state.players[1].armor = l1_stats.armor;
         state.players[1].hand_limit = l1_stats.hand_limit;
         state.players[1].command_tokens = l1_stats.command_slots;
@@ -8270,7 +8269,6 @@ pub(crate) mod tests {
 
         let l2_stats = mk_data::levels::get_level_stats(2);
         state.players[0].level = 2;
-        state.players[0].blitz_bonus_level = 2;
         state.players[0].armor = l2_stats.armor;
         state.players[0].hand_limit = l2_stats.hand_limit;
         state.players[0].command_tokens = l2_stats.command_slots;

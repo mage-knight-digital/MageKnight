@@ -167,7 +167,7 @@ fn create_placeholder_player(
         fame,
         relic_pieces: 0,
         level,
-        blitz_bonus_level: level,
+        blitz_bonus_level: 0,
         reputation: effective_starting_reputation(config),
 
         armor: stats.armor,
@@ -266,7 +266,7 @@ pub(crate) fn assign_hero_to_player(
     player.hero = hero;
     player.fame = fame;
     player.level = level;
-    player.blitz_bonus_level = level;
+    player.blitz_bonus_level = 0;
     player.armor = stats.armor;
     player.hand_limit = stats.hand_limit;
     player.command_tokens = stats.command_slots;
