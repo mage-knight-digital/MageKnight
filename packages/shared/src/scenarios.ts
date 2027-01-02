@@ -478,7 +478,9 @@ export function isConquerAndHoldScenario(scenarioId: string | undefined): boolea
 export function isTeamScenario(scenarioId: string | undefined): boolean {
   return (
     scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS ||
-    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
+    scenarioId === SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_4P ||
+    scenarioId === SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
   );
 }
 

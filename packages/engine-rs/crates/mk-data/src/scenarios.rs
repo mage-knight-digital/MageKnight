@@ -2295,6 +2295,7 @@ fn conquer_and_hold_base(
     elite_unlock_round: u32,
     reveal_all_tiles_at_setup: bool,
 ) -> ScenarioConfig {
+    let teams_enabled = player_count == 4;
     ScenarioConfig {
         countryside_tile_count: 5,
         core_tile_count: 3,
@@ -2349,7 +2350,7 @@ fn conquer_and_hold_base(
         pursuit_variant: false,
         rampage_variant: RampageVariant::None,
         control_over_offers: false,
-        allows_concede: player_count == 2,
+        allows_concede: player_count == 2 || teams_enabled,
         preserve_site_tiles: None,
         use_all_available_tiles: false,
         glade_activation_enabled: false,
@@ -2357,7 +2358,7 @@ fn conquer_and_hold_base(
         glade_token_limit: None,
         incantation_enabled: false,
         epic_third_night_pair_incantation: false,
-        teams_enabled: false,
+        teams_enabled,
         initial_overlays: Vec::new(),
         liberation_rules: Vec::new(),
         initial_faction_leader_levels: BTreeMap::new(),
@@ -2408,7 +2409,7 @@ pub fn conquer_and_hold_3p() -> ScenarioConfig {
     conquer_and_hold_base(3, 2, 2, TacticRemovalMode::RemoveOne, 3, false)
 }
 
-/// Conquer and Hold — 4-player competitive scenario (4 rounds, Elite from Round 3).
+/// Conquer and Hold — 4-player 2v2 Team Game scenario (4 rounds, Elite from Round 3).
 pub fn conquer_and_hold_4p() -> ScenarioConfig {
     conquer_and_hold_base(4, 2, 2, TacticRemovalMode::None, 3, false)
 }
@@ -2423,7 +2424,7 @@ pub fn conquer_and_hold_3p_revealed() -> ScenarioConfig {
     conquer_and_hold_base(3, 2, 2, TacticRemovalMode::RemoveOne, 3, true)
 }
 
-/// Conquer and Hold — 4-player Revealed Map variant.
+/// Conquer and Hold — 4-player 2v2 Team Game Revealed Map variant.
 pub fn conquer_and_hold_4p_revealed() -> ScenarioConfig {
     conquer_and_hold_base(4, 2, 2, TacticRemovalMode::None, 3, true)
 }
@@ -4889,6 +4890,50 @@ mod tests {
     }
 
     #[test]
+    fn conquer_and_hold_teams_and_concede_matrix() {
+        for (
+            id,
+            expected_players,
+            expected_rounds,
+            expected_teams,
+            expected_concede,
+            expected_revealed,
+        ) in [
+            (SCENARIO_CONQUER_AND_HOLD_2P, 2, 6, false, true, false),
+            (SCENARIO_CONQUER_AND_HOLD_3P, 3, 4, false, false, false),
+            (SCENARIO_CONQUER_AND_HOLD_4P, 4, 4, true, true, false),
+            (SCENARIO_CONQUER_AND_HOLD_2P_REVEALED, 2, 6, false, true, true),
+            (SCENARIO_CONQUER_AND_HOLD_3P_REVEALED, 3, 4, false, false, true),
+            (SCENARIO_CONQUER_AND_HOLD_4P_REVEALED, 4, 4, true, true, true),
+        ] {
+            let cfg = get_scenario(id).expect("conquer and hold scenario must exist");
+            assert_eq!(cfg.min_players, expected_players, "{id}: min_players");
+            assert_eq!(cfg.max_players, expected_players, "{id}: max_players");
+            assert_eq!(cfg.total_rounds, expected_rounds, "{id}: total_rounds");
+            assert_eq!(cfg.teams_enabled, expected_teams, "{id}: teams_enabled");
+            assert_eq!(cfg.allows_concede, expected_concede, "{id}: allows_concede");
+            assert_eq!(
+                cfg.reveal_all_tiles_at_setup, expected_revealed,
+                "{id}: reveal_all_tiles_at_setup"
+            );
+            assert!(cfg.pvp_enabled, "{id}: pvp_enabled");
+            assert!(!is_cooperative_scenario(&cfg), "{id}: must not be cooperative");
+            let scoring = cfg.scoring_config.expect("VP scoring config");
+            assert_eq!(scoring.base_score_mode, BaseScoreMode::VictoryPoints);
+            assert!(!scoring.achievements.enabled);
+            assert_eq!(
+                scoring.modules,
+                vec![ScoringModuleConfig::VictoryPoints(
+                    VictoryPointsModuleConfig {
+                        keep_points: 3,
+                        mage_tower_points: 2,
+                    }
+                )]
+            );
+        }
+    }
+
+    #[test]
     fn allows_concede_enabled_only_for_two_sided_competitive_scenarios() {
         for &id in ALL_SCENARIO_IDS {
             let cfg = get_scenario(id).expect("scenario must exist");
@@ -4903,7 +4948,9 @@ mod tests {
                     | SCENARIO_REALM_OF_THE_DEAD_COMP_2P
                     | SCENARIO_HIDDEN_VALLEY_COMP_2P
                     | SCENARIO_CONQUER_AND_HOLD_2P
+                    | SCENARIO_CONQUER_AND_HOLD_4P
                     | SCENARIO_CONQUER_AND_HOLD_2P_REVEALED
+                    | SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
                     | SCENARIO_DRUID_NIGHTS_2P
                     | SCENARIO_DRUID_NIGHTS_COMPETITIVE_2P
                     | SCENARIO_DRUID_NIGHTS_EPIC_2P

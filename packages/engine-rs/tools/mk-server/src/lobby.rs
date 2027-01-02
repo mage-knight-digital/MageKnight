@@ -2172,6 +2172,14 @@ mod tests {
                 .unwrap();
             assert_eq!(room.lobby.scenario_id, scenario_id);
             assert_eq!(room.lobby.slots.len(), count);
+            let expected_teams = count == 4;
+            assert!(
+                room.lobby
+                    .slots
+                    .iter()
+                    .all(|slot| slot.team.is_some() == expected_teams),
+                "{scenario_id}: expected team slots = {expected_teams}"
+            );
         }
 
         let mismatch = reg.create_room_with_balanced(

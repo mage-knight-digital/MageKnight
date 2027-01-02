@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  SCENARIO_CONQUER_AND_HOLD_2P,
+  SCENARIO_CONQUER_AND_HOLD_2P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_3P,
+  SCENARIO_CONQUER_AND_HOLD_3P_REVEALED,
+  SCENARIO_CONQUER_AND_HOLD_4P,
+  SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
   SCENARIO_FULL_CONQUEST_4P,
   SCENARIO_FULL_CONQUEST_4P_TEAMS,
   SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES,
@@ -8,39 +15,98 @@ import {
   TEAM_B,
   isTeamScenario,
 } from "@mage-knight/shared";
+import { mountInDom } from "../../../../__tests__/helpers/domTestHarness";
 import type { ClientPlayer, LobbyState } from "../../../rust";
 import { PlayerEntry } from "../../PlayerList/PlayerEntry";
 import { LobbyScreen } from "../LobbyScreen";
 import { MusterStep } from "../MusterStep";
 import {
+  SETUP_MODE_CREATE_ONLINE,
+  SetupScreen,
   createGameConfigForSetup,
   getSetupScenarioLaunchConfig,
+  type CreateOnlineRoomParams,
 } from "../SetupScreen";
 import { onlineSeatRows } from "../seats";
 
 describe("Team Game setup helpers", () => {
-  test("resolves launch configs for both 2v2 Full Conquest variants", () => {
+  test("resolves launch configs for 2v2 Full Conquest and 4P Conquer and Hold variants", () => {
     expect(isTeamScenario(SCENARIO_FULL_CONQUEST_4P_TEAMS)).toBe(true);
     expect(isTeamScenario(SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES)).toBe(true);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_4P)).toBe(true);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_4P_REVEALED)).toBe(true);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_2P)).toBe(false);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_3P)).toBe(false);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_2P_REVEALED)).toBe(false);
+    expect(isTeamScenario(SCENARIO_CONQUER_AND_HOLD_3P_REVEALED)).toBe(false);
     expect(getSetupScenarioLaunchConfig("full_conquest_teams", 4)?.scenarioId).toBe(
       SCENARIO_FULL_CONQUEST_4P_TEAMS
     );
     expect(getSetupScenarioLaunchConfig("full_conquest_teams_2cities", 4)?.scenarioId).toBe(
       SCENARIO_FULL_CONQUEST_4P_TEAMS_2CITIES
     );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P
+    );
+    expect(getSetupScenarioLaunchConfig("conquer_and_hold", 4, true)?.scenarioId).toBe(
+      SCENARIO_CONQUER_AND_HOLD_4P_REVEALED
+    );
   });
 
   test("validates balanced 2v2 teams and defaults when omitted", () => {
     const heroes = ["arythea", "tovak", "goldyx", "norowas"] as const;
-    const launch = { scenarioId: SCENARIO_FULL_CONQUEST_4P_TEAMS };
+    for (const scenarioId of [
+      SCENARIO_FULL_CONQUEST_4P_TEAMS,
+      SCENARIO_CONQUER_AND_HOLD_4P,
+      SCENARIO_CONQUER_AND_HOLD_4P_REVEALED,
+    ]) {
+      const launch = { scenarioId };
 
-    const defaultCfg = createGameConfigForSetup(4, heroes, launch);
-    expect(defaultCfg?.seats.map((s) => s.team)).toEqual([TEAM_A, TEAM_B, TEAM_A, TEAM_B]);
+      const defaultCfg = createGameConfigForSetup(4, heroes, launch);
+      expect(defaultCfg?.seats.map((s) => s.team)).toEqual([TEAM_A, TEAM_B, TEAM_A, TEAM_B]);
 
-    const customCfg = createGameConfigForSetup(
-      4,
-      heroes,
-      launch,
+      const customCfg = createGameConfigForSetup(
+        4,
+        heroes,
+        launch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        [TEAM_A, TEAM_A, TEAM_B, TEAM_B]
+      );
+      expect(customCfg?.seats.map((s) => s.team)).toEqual([TEAM_A, TEAM_A, TEAM_B, TEAM_B]);
+
+      const unbalanced = createGameConfigForSetup(
+        4,
+        heroes,
+        launch,
+        [],
+        undefined,
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        false,
+        false,
+        false,
+        [TEAM_A, TEAM_A, TEAM_A, TEAM_B]
+      );
+      expect(unbalanced).toBeNull();
+    }
+
+    // Control: 2P/3P Conquer and Hold remain non-team scenarios and omit seat teams.
+    const ch2Cfg = createGameConfigForSetup(
+      2,
+      heroes.slice(0, 2),
+      { scenarioId: SCENARIO_CONQUER_AND_HOLD_2P },
       [],
       undefined,
       false,
@@ -53,25 +119,7 @@ describe("Team Game setup helpers", () => {
       false,
       [TEAM_A, TEAM_A, TEAM_B, TEAM_B]
     );
-    expect(customCfg?.seats.map((s) => s.team)).toEqual([TEAM_A, TEAM_A, TEAM_B, TEAM_B]);
-
-    const unbalanced = createGameConfigForSetup(
-      4,
-      heroes,
-      launch,
-      [],
-      undefined,
-      false,
-      false,
-      undefined,
-      false,
-      false,
-      false,
-      false,
-      false,
-      [TEAM_A, TEAM_A, TEAM_A, TEAM_B]
-    );
-    expect(unbalanced).toBeNull();
+    expect(ch2Cfg?.seats.every((s) => s.team === undefined)).toBe(true);
   });
 
   test("onlineSeatRows includes team labels and confirmation state", () => {
@@ -255,5 +303,72 @@ describe("Team Game setup helpers", () => {
     );
     expect(nonTeamHtml).not.toContain("Your team");
     expect(nonTeamHtml).not.toContain("Confirm Team");
+  });
+
+  test("SetupScreen enables team controls for 4P Conquer and Hold and resets team options on switching to 3P", () => {
+    const created: CreateOnlineRoomParams[] = [];
+    const dom = mountInDom(
+      <SetupScreen
+        mode={SETUP_MODE_CREATE_ONLINE}
+        onComplete={() => {}}
+        onCreateOnlineRoom={(params) => {
+          created.push(params);
+        }}
+      />
+    );
+    const clickButton = (label: string) => {
+      const btn = dom
+        .queryAll("button")
+        .find((el) => (el.getAttribute("aria-label") ?? el.textContent)?.trim().startsWith(label));
+      if (!btn) throw new Error(`Button not found: ${label}`);
+      act(() => {
+        (btn as HTMLButtonElement).click();
+      });
+    };
+    const clickTestId = (testId: string) => {
+      const btn = dom.container.querySelector(
+        `[data-testid="${testId}"]`
+      ) as HTMLButtonElement | null;
+      if (!btn) throw new Error(`Element not found with data-testid: ${testId}`);
+      act(() => {
+        btn.click();
+      });
+    };
+
+    try {
+      clickButton("Conquer and Hold");
+      clickButton("4 players");
+      clickButton("Choose your hero");
+
+      const randomizeCheckbox = dom.container.querySelector(
+        'input[type="checkbox"]'
+      ) as HTMLInputElement | null;
+      expect(randomizeCheckbox).not.toBeNull();
+      expect(randomizeCheckbox?.checked).toBe(false);
+      act(() => {
+        randomizeCheckbox!.click();
+      });
+      expect(
+        (dom.container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked
+      ).toBe(true);
+
+      // Go back, switch to 3 players (non-team FFA) -> resets randomizeTeams, then return to 4 players.
+      clickTestId("muster-back-btn");
+      clickButton("3 players");
+      clickButton("4 players");
+      clickButton("Choose your hero");
+      expect(
+        (dom.container.querySelector('input[type="checkbox"]') as HTMLInputElement).checked
+      ).toBe(false);
+
+      // Launching 4P Conquer and Hold online room sends SCENARIO_CONQUER_AND_HOLD_4P without stale randomizeTeams.
+      clickButton("Arythea");
+      clickButton("Create room");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.scenarioId).toBe(SCENARIO_CONQUER_AND_HOLD_4P);
+      expect(created[0]?.randomizeTeams).toBeUndefined();
+    } finally {
+      dom.unmount();
+    }
   });
 });
