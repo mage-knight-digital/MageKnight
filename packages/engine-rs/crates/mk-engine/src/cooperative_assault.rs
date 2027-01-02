@@ -1458,7 +1458,7 @@ mod tests {
     use super::*;
     use mk_data::cards::{
         CARD_BURNING_SHIELD, CARD_CHILL, CARD_ICE_BOLT, CARD_MANA_DRAW, CARD_MANA_STORM,
-        CARD_MARCH, CARD_SHIELD_BASH, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
+        CARD_MARCH, CARD_SHIELD_BASH, CARD_STAMINA, CARD_SWIFTNESS, CARD_SWORD_OF_JUSTICE,
     };
     use mk_data::enemies::{
         ENEMY_CROSSBOWMEN, ENEMY_GUARDSMEN, ENEMY_ICE_MAGES, ENEMY_PROWLERS,
@@ -1469,7 +1469,9 @@ mod tests {
         first_reconnaissance_2p, SCENARIO_FIRST_RECONNAISSANCE_2P,
         SCENARIO_FIRST_RECONNAISSANCE_3P,
     };
-    use mk_data::skills::{SKILL_GOLDYX_SOURCE_OPENING, SKILL_TOVAK_WHO_NEEDS_MAGIC};
+    use mk_data::skills::{
+        SKILL_GOLDYX_FLIGHT, SKILL_GOLDYX_SOURCE_OPENING, SKILL_TOVAK_WHO_NEEDS_MAGIC,
+    };
     use mk_data::tactics::TACTIC_PLANNING;
     use mk_data::units::{UNIT_AMOTEP_FREEZERS, UNIT_PEASANTS};
     use crate::setup::create_multiplayer_game;
@@ -7910,5 +7912,233 @@ mod tests {
             }),
             "Completing MidnightMeditation SubsetSelection must return cleanly to Pre-Move"
         );
+    }
+
+    #[test]
+    fn issue_1883_proposer_and_invitee_can_play_move_cards_in_coop_city_pre_move() {
+        let city_pos = HexCoord::new(2, 0);
+        for (proposer, invitee) in [(0usize, 1usize), (1usize, 0usize)] {
+            let mut state = setup_coop_game(city_pos, 2);
+            place_players_adjacent(&mut state, city_pos);
+            // Provide safe adjacent Plains hexes so Flight is genuinely legal before proposing.
+            for idx in [proposer, invitee] {
+                let origin = state.players[idx].position.unwrap();
+                for neighbor in origin.neighbors() {
+                    if neighbor != city_pos {
+                        state.map.hexes.entry(neighbor.key()).or_insert(HexState {
+                            coord: neighbor,
+                            terrain: Terrain::Plains,
+                            tile_id: TileId::StartingA,
+                            site: None,
+                            rampaging_enemies: arrayvec::ArrayVec::new(),
+                            enemies: arrayvec::ArrayVec::new(),
+                            ruins_token: None,
+                            shield_tokens: Vec::new(),
+                        });
+                    }
+                }
+            }
+            state.current_player_index = proposer as u32;
+            state.source.dice.clear();
+            for idx in [proposer, invitee] {
+                state.players[idx].hand =
+                    vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)];
+                state.players[idx].crystals.green = 1;
+                state.players[idx].crystals.blue = 1;
+                state.players[idx].skills = vec![SkillId::from(SKILL_GOLDYX_FLIGHT)];
+            }
+
+            let before_legal = crate::legal_actions::enumerate_legal_actions(&state, proposer);
+            assert!(
+                before_legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+                )),
+                "Flight must be legal before proposing (initiative {proposer})"
+            );
+
+            let mut undo = UndoStack::new();
+            apply_propose(
+                &mut state,
+                proposer,
+                city_pos,
+                &[invitee],
+                &[(proposer, 1), (invitee, 1)],
+            )
+            .unwrap();
+            apply_respond(&mut state, invitee, true).unwrap();
+            assert!(state.players[proposer]
+                .flags
+                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+            assert!(is_in_cooperative_pre_move(&state, proposer));
+
+            // Proposer: Basic & Powered March/Stamina offered, Flight blocked.
+            let p_legal = crate::legal_actions::enumerate_legal_actions_with_undo(
+                &state, proposer, &undo,
+            );
+            assert!(
+                !p_legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::UseSkill { skill_id } if skill_id.as_str() == SKILL_GOLDYX_FLIGHT
+                )),
+                "Flight must stay blocked in Pre-Move (initiative {proposer})"
+            );
+            let march_basic = p_legal.actions.iter().find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+            )).cloned().expect("Proposer must be offered Basic March in Pre-Move");
+            let march_powered = p_legal.actions.iter().find(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+            )).cloned().expect("Proposer must be offered Powered March in Pre-Move");
+            assert!(
+                p_legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardBasic { hand_index: 1, card_id } if card_id.as_str() == CARD_STAMINA
+                )),
+                "Proposer must be offered Basic Stamina in Pre-Move (initiative {proposer})"
+            );
+            assert!(
+                p_legal.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::PlayCardPowered { hand_index: 1, card_id, .. } if card_id.as_str() == CARD_STAMINA
+                )),
+                "Proposer must be offered Powered Stamina in Pre-Move (initiative {proposer})"
+            );
+
+            // Execute Basic on initiative 0, Powered on initiative 1.
+            let (chosen, expected_move) = if proposer == 0 {
+                (march_basic, 2)
+            } else {
+                (march_powered, 4)
+            };
+            crate::action_pipeline::apply_checked_action(
+                &mut state,
+                &mut undo,
+                proposer,
+                &chosen,
+                p_legal.epoch,
+            )
+            .expect("Executing Move card in Pre-Move must succeed");
+            assert_eq!(state.players[proposer].move_points, expected_move);
+
+            let p_after = crate::legal_actions::enumerate_legal_actions_with_undo(
+                &state, proposer, &undo,
+            );
+            assert!(
+                p_after.actions.iter().any(|a| matches!(
+                    a,
+                    LegalAction::Move { target, cost } if *target == city_pos && *cost == 2
+                )),
+                "Proposer must be able to enter city for 2 Move (initiative {proposer})"
+            );
+
+            // Enter city and advance through proposer's combat leg to reach invitee's Pre-Move.
+            crate::action_pipeline::apply_checked_action(
+                &mut state,
+                &mut undo,
+                proposer,
+                &LegalAction::Move {
+                    target: city_pos,
+                    cost: 2,
+                },
+                p_after.epoch,
+            )
+            .expect("Proposer city entry must succeed");
+            while state.combat.is_some() {
+                let epoch = state.action_epoch;
+                crate::action_pipeline::apply_legal_action(
+                    &mut state,
+                    &mut undo,
+                    proposer,
+                    &LegalAction::EndCombatPhase,
+                    epoch,
+                )
+                .unwrap();
+            }
+            assert!(is_in_cooperative_pre_move(&state, invitee));
+
+            // Invitee: Basic & Powered March/Stamina offered and executable.
+            let i_legal =
+                crate::legal_actions::enumerate_legal_actions_with_undo(&state, invitee, &undo);
+            let i_march_basic = i_legal.actions.iter().find(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+            )).cloned().expect("Invitee must be offered Basic March in Pre-Move");
+            assert!(i_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+            )));
+            assert!(i_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardBasic { hand_index: 1, card_id } if card_id.as_str() == CARD_STAMINA
+            )));
+            assert!(i_legal.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::PlayCardPowered { hand_index: 1, card_id, .. } if card_id.as_str() == CARD_STAMINA
+            )));
+
+            crate::action_pipeline::apply_checked_action(
+                &mut state,
+                &mut undo,
+                invitee,
+                &i_march_basic,
+                i_legal.epoch,
+            )
+            .expect("Invitee executing Basic March in Pre-Move must succeed");
+            assert_eq!(state.players[invitee].move_points, 2);
+            let i_after =
+                crate::legal_actions::enumerate_legal_actions_with_undo(&state, invitee, &undo);
+            assert!(i_after.actions.iter().any(|a| matches!(
+                a,
+                LegalAction::Move { target, cost } if *target == city_pos && *cost == 2
+            )));
+        }
+    }
+
+    #[test]
+    fn issue_1883_coop_city_pre_move_keeps_move_and_sideways_after_pursuit() {
+        let city_pos = HexCoord::new(2, 0);
+        let mut state = setup_coop_game(city_pos, 2);
+        place_players_adjacent(&mut state, city_pos);
+        state.source.dice.clear();
+        state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_SWIFTNESS)];
+        state.players[0].crystals.green = 1;
+        state.players[0]
+            .flags
+            .insert(PlayerFlags::PURSUIT_RESOLVED_THIS_TURN);
+
+        let mut undo = UndoStack::new();
+        apply_propose(&mut state, 0, city_pos, &[1], &[(0, 1), (1, 1)]).unwrap();
+        apply_respond(&mut state, 1, true).unwrap();
+        assert!(is_in_cooperative_pre_move(&state, 0));
+
+        let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&state, 0, &undo);
+        assert!(legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+        )));
+        assert!(legal.actions.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+        )));
+        let sideways_move = legal.actions.iter().find(|a| matches!(
+            a,
+            LegalAction::PlayCardSideways {
+                hand_index: 1,
+                card_id,
+                sideways_as: SidewaysAs::Move,
+            } if card_id.as_str() == CARD_SWIFTNESS
+        )).cloned().expect("Sideways Move must stay legal in Pre-Move after Pursuit resolved");
+
+        crate::action_pipeline::apply_checked_action(
+            &mut state,
+            &mut undo,
+            0,
+            &sideways_move,
+            legal.epoch,
+        )
+        .expect("Sideways Move in Pre-Move after Pursuit must execute");
+        assert_eq!(state.players[0].move_points, 1);
     }
 }

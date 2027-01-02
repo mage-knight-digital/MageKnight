@@ -863,3 +863,73 @@ fn clearing_a_leader_guarded_mage_tower_conquers_it_and_grants_spell_to_initiato
         .iter()
         .any(|a| matches!(a, LegalAction::SelectReward { .. })));
 }
+
+#[test]
+fn issue_1883_proposer_can_play_move_cards_in_coop_faction_leader_pre_move() {
+    use mk_data::cards::{CARD_MARCH, CARD_STAMINA};
+
+    let mut g = game(1, 2, None);
+    g.state.time_of_day = TimeOfDay::Day;
+    g.state.map.hexes.get_mut(&POS.key()).unwrap().terrain = Terrain::Forest;
+    g.state.source.dice.clear();
+    g.state.players[0].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_STAMINA)].into();
+    g.state.players[0].crystals.green = 1;
+    g.state.players[0].crystals.blue = 1;
+
+    agree(&mut g);
+    assert!(g.state.players[0]
+        .flags
+        .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN));
+    assert!(crate::cooperative_assault::is_in_cooperative_pre_move(&g.state, 0));
+
+    let legal = crate::legal_actions::enumerate_legal_actions_with_undo(&g.state, 0, &g.undo);
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { hand_index: 0, card_id } if card_id.as_str() == CARD_MARCH
+    )));
+    let march_powered = legal
+        .actions
+        .iter()
+        .find(|a| matches!(
+            a,
+            LegalAction::PlayCardPowered { hand_index: 0, card_id, .. } if card_id.as_str() == CARD_MARCH
+        ))
+        .cloned()
+        .expect("Proposer must be offered Powered March in Faction Leader Pre-Move");
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardBasic { hand_index: 1, card_id } if card_id.as_str() == CARD_STAMINA
+    )));
+    assert!(legal.actions.iter().any(|a| matches!(
+        a,
+        LegalAction::PlayCardPowered { hand_index: 1, card_id, .. } if card_id.as_str() == CARD_STAMINA
+    )));
+
+    crate::action_pipeline::apply_checked_action(
+        &mut g.state,
+        &mut g.undo,
+        0,
+        &march_powered,
+        legal.epoch,
+    )
+    .expect("Executing Powered March in Faction Leader Pre-Move must succeed");
+    assert_eq!(g.state.players[0].move_points, 4);
+
+    let legal_after = crate::legal_actions::enumerate_legal_actions_with_undo(&g.state, 0, &g.undo);
+    let move_action = legal_after
+        .actions
+        .iter()
+        .find(|a| matches!(a, LegalAction::Move { target, cost } if *target == POS && *cost == 3))
+        .cloned()
+        .expect("Proposer must be able to enter Forest Faction Leader hex for 3 Move");
+    crate::action_pipeline::apply_checked_action(
+        &mut g.state,
+        &mut g.undo,
+        0,
+        &move_action,
+        legal_after.epoch,
+    )
+    .expect("Entering Faction Leader Forest hex must succeed");
+    assert_eq!(g.state.players[0].position, Some(POS));
+    assert!(g.state.combat.is_some());
+}
