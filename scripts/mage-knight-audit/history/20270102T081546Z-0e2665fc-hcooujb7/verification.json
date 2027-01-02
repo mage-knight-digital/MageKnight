@@ -1,0 +1,134 @@
+{
+  "commit": "0e2665fc3d626c68cb9567d3c861ae210adc260e",
+  "evidence_sha256": "c8bbb607ca2d0479d386f276e7bdcd399b1ad502e8877ee51dfbe7c2fd624368",
+  "tracker": {
+    "complete": true,
+    "checked_on": "2027-01-02",
+    "issues_and_comments": "Inspected all 30 live open GitHub issues (#107-#1895) via gh issue list --state open --limit 100, plus full bodies/comments of closed specs #427, #147, #245, #170, #1463, #1508, #1511, #187 and related open/closed issues #1482, #1643, #1644, #1651, #1878, #1879, #1880, plus 7 per-cause state:all issue searches on 2027-01-02 UTC.",
+    "projects_and_subissues": "Coordinator verified live GitHub Projects on 2027-01-02 UTC: Personal Project #1 (299/299 items, 0 drafts) and Org Project #2 (629/629 items, 0 drafts) contain no Rotation 2 combat-order tickets or draft cards covering these 7 root causes.",
+    "pull_requests_and_closed_bugs": "Inspected all 4 live open PRs (#1738, #1910, #1913, #1915), recently merged Rotation 1 fix PRs (#1899-#1903, #1905-#1908, #1911, #1914 — directly inspected full gh pr diff 1899 confirming it only modified ReadyUnit/GrantWoundImmunity/RushOfAdrenaline/EnergyFlow/SelectUnitForModifier/HealUnit/Cure and did not touch SelectCombatEnemy or Ice Shield), closed PR #604 (#427), and 7 per-cause state:all PR searches on 2027-01-02 UTC."
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_c1_from_setup_shrouded_necromancers_does_not_chain_summoned_summoner"
+      ],
+      "claim": "resolve_summons runs a single pass so a SummonGreen draw of Shrouded Necromancers or Orc Summoners sits idle in Block with 0 attack instead of recursively resolving its summon",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/enemy-abilities.md:17,73-81 (Summon replaces the summoner with a drawn monster in Block and Assign Damage); Shades of Tezla rulebook & official Mage Knight Compendium FAQ S2 (also explicitly specified in closed feature ticket #427: if Shrouded Necromancers draws another summoner such as Orc Summoners or Shrouded Necromancers, that summoner must resolve its own summon). In code, action_pipeline/combat_actions.rs:730-942 (resolve_summons) collects SummonRequests once from pre-existing enemies and appends drawn tokens without looping to resolve summoned summoners (affecting both Shrouded Necromancers and Dark Crusader Faction Leader Level 4).",
+      "counterevidence": "Tested strongest defense: arguing that summoning should stop after one level to avoid infinite loops. Refuted because summoner tokens carry no printed numeric attack value (attack == 0 is a sentinel for Summon/SummonGreen), so stopping at one pass hands the player a free 0-damage non-attack; both the official Compendium FAQ S2 and closed #427 explicitly require chaining; and recursion is strictly bounded (<= 3 hops: only 2 Shrouded Necromancers, 2 Orc Summoners, and zero Brown summoners exist, with empty-pile termination already handled).",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Realm of the Dead solo (Hero::Tovak, TACTIC_GREAT_START). Passing control seed 2: Tovak moves adjacent to Shrouded Necromancers at (1,-2), challenges, and enters Block -> draws Gibbering Ghouls (3 Phys) -> AssignDamage inflicts 2 wounds. Failing witness seed 22: Tovak moves adjacent to Shrouded Necromancers at (3,-2), challenges, and enters Block -> draws Shrouded Necromancers #2 from Dark Crusaders Green pile -> fails at audit_experiment.rs:285 with active_attackers=[\"shrouded_necromancers\"], wounds=0 instead of chaining a further summon.",
+      "controls": [
+        "experiment::control_c1_from_setup_shrouded_necromancers_non_summoner_deals_damage"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'SummonGreen OR \"Shrouded Necromancers\" OR resolve_summons OR \"recursive summon\"' (15 issues, 12 PRs). Closed #427 / PR #604 specified the recursive Orc Summoner edge case but never implemented it in resolve_summons; open #1482 is solely Krang Puppet Master expending a kept Summoner token for Attack; closed #1559 / PR #1563 implemented Dark Crusader leader summons on the same single-pass resolve_summons. No open issue or PR tracks recursive summon chaining."
+    },
+    {
+      "checks": [
+        "experiment::bug_c2a_from_setup_ice_shield_powered_legal_and_reduces_armor_in_ranged_siege",
+        "experiment::bug_c2b_from_setup_ice_shield_powered_reduces_whirlwind_skipped_enemy_in_block"
+      ],
+      "claim": "Ice Shield powered models its block-coupled armor reduction as an unconstrained SelectCombatEnemy, making it illegally playable in RangedSiege/Attack and letting it reduce Armor of Whirlwind-skipped enemies in Block",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/advanced-actions.md:21 (Ice Shield powered: 'Ice Block 3. Reduce the Armor of one enemy blocked this way by 3. Armor cannot be reduced below 1.'); docs/rules/rulebook.md:676-705 (Block Phase §§1,3,4,8a: blocks occur only in the Block phase against attacking enemies); official Compendium FAQ S4 (also cited in closed #147: 'Can't block enemies prevented from attacking — No block = no armor reduction'). In code, mk-data/src/cards.rs:2292-2320 defines ice_shield().powered_effect as Compound([GainBlock(3, Ice), SelectCombatEnemy{armor_change: -3, exclude_resistance: Some(Ice)}]), causing legal_actions/cards.rs:943-950,992-997,1004-1015 to treat it as playable in RangedSiege and Attack and select_enemy.rs:51-95 to target non-attacking (EnemySkipAttack) enemies in Block. Note: a unified block-coupled Block-phase fix resolves both checks, whereas fixing only phase gating or only target filtering would leave the other failure intact.",
+      "counterevidence": "Tested strongest defenses: (1) rulebook.md:629 allows unrestricted combat effects in any phase — refuted because Ice Shield powered explicitly restricts armor reduction to 'one enemy blocked this way', and blocks cannot occur in RangedSiege/Attack; (2) Compendium FAQ Q2/A2 allows an unsuccessful block attempt in Block phase to reduce armor — respected by never asserting against partial/unsuccessful blocks and testing only undisputed violations (RangedSiege with no Block phase, and Whirlwind-skipped EnemySkipAttack enemy in Block per FAQ S4); (3) inspected full diff of merged PR #1899 (#1880) on legal_actions/cards.rs — confirmed PR #1899 did not touch SelectCombatEnemy or Ice Shield.",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Solo Conquest + Lost Legion + Higher-Level Start Level 10 (Hero::Tovak, seed 8, Ironclads Armor 3 no Ice Resistance at (1,-4)). From the exact same RangedSiege state: control_c2a passes (PlayCardBasic(Ice Shield) not offered), while bug_c2a fails at audit_experiment.rs:430 (PlayCardPowered(Ice Shield) offered and drops Ironclads Armor 3->1 without blocking). Advancing the exact same state to Block: control_c2b passes (attacking Ironclads Armor drops 3->1), while bug_c2b (casting Whirlwind first) fails at audit_experiment.rs:471 (Whirlwind-skipped Ironclads Armor dropped to 1 instead of staying 3).",
+      "controls": [
+        "experiment::control_c2a_from_setup_ice_shield_basic_not_offered_in_ranged_siege",
+        "experiment::control_c2b_from_setup_ice_shield_powered_reduces_attacking_enemy_in_block"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search '\"Ice Shield\" OR ice_shield OR SelectEnemyForArmorReduction OR \"Ice Shield powered\"' (4 issues, 6 PRs) and full diff of merged PR #1899 (#1880). Closed #147 / PR #791 implemented the uncoupled SelectCombatEnemy shortcut and explicitly listed FAQ S4 as an edge case that was never enforced; closed #1357 only updated resistance-removal filters; open #1651 is solely Shield Bash excess formula vs Swift. No open issue or PR tracks Ice Shield powered phase gating or block-target coupling."
+    },
+    {
+      "checks": [
+        "experiment::bug_c3_from_setup_defend_elven_first_denies_5_attack_on_elven_protectors"
+      ],
+      "claim": "plan_defend zips targets against raw combat.enemies vector order instead of letting the player choose Defend distribution, making combat outcomes depend on enemy array / challenge click order",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "Shades of Tezla Defend rules & official Mage Knight Compendium FAQ S27 (also documented verbatim in closed #245): only one Defend effect applies per enemy token, the active player chooses which Defend enemies apply their Defend bonuses to which attacked targets, and unused Defend abilities are lost when the Defend enemy is defeated. In addition, enemies in combat form an unordered multiset, so outcomes must be invariant to enemy array order. In code, combat_resolution.rs:1238-1273 (plan_defend) iterates combat.enemies in raw slice order and zips unused defenders with target_ids without player choice.",
+      "counterevidence": "Tested strongest defense: arguing that enemies should defend optimally (always applying the larger Defend +2 before Defend +1). Refuted on two independent grounds: (1) Shades of Tezla rules and FAQ S27 (cited in closed #245) explicitly assign Defend distribution choice to the player, and #245's own pseudocode commented '// Player must choose which defender to use (if multiple available) // For now, auto-assign or create pending choice'; (2) even under an enemy-optimal rule, the engine implements neither — swapping only challenge click order on the exact same two enemies flips 5 Attack from legal kill (Armor 5) to denied (Armor 6), violating basic order invariance under every interpretation.",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Conquer and Hold 2P Revealed + Lost Legion + Shades of Tezla + Higher-Level Start Level 6 (Tovak + Goldyx, seed 1968). Tovak steps 1 hex from (0,0) to (1,-1), adjacent to Elven Protectors (Armor 4, Defend 2) at (1,-2) and Corrupted Priests (Armor 5, Defend 1) at (2,-2), holding Rage + Red crystal + sideways card (5 Physical Attack). Control (challenging Corrupted Priests first, then AddRampagingHex Elven Protectors) passes: ResolveAttack on Elven Protectors is legal (Armor 4+1=5). Witness (exact same state, swapping ONLY click order to Elven Protectors first, then AddRampagingHex Corrupted Priests) fails at audit_experiment.rs:622: ResolveAttack is denied because plan_defend assigned Elven Protectors' own Defend +2 (Armor 6).",
+      "controls": [
+        "experiment::control_c3_from_setup_defend_corrupted_first_allows_5_attack_on_elven_protectors"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'plan_defend OR defend_bonuses OR \"Defend\" enemy' (20 issues, 20 PRs) and inspected closed #245. Closed #245 deferred player choice with '// For now, auto-assign' and no follow-up issue or open PR exists for multi-Defend distribution choice or order invariance."
+    },
+    {
+      "checks": [
+        "experiment::bug_c4_from_setup_cumbersome_nv_attack_1_locks_move_to_attack_0"
+      ],
+      "claim": "SpendMoveOnCumbersome lacks an attack_index parameter and next_cumbersome_attack hardcodes the first non-zero attack index, preventing players from reducing later attacks on multi-attack Cumbersome enemies",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/enemy-abilities.md:19,83-86 (Cumbersome lets the player spend Move points in Block phase to reduce an attack by 1 per Move point; reduced to 0 counts as blocked; each attack of a multi-attack enemy is handled separately); docs/reference/skills.md:148 & closed #1463 (Braevalar Nature's Vengeance co-op reduces 1 chosen attack of an enemy by 1 and grants that enemy Cumbersome this turn). In code, LegalAction::SpendMoveOnCumbersome carries only enemy_instance_id and combat_resolution.rs:2601-2622 (next_cumbersome_attack, called by action_pipeline/combat_actions.rs:656-705) hardcodes (0..attack_count(def)).find(...) to attack index 0.",
+      "counterevidence": "Tested strongest defenses: (1) arguing a player can DeclareBlock on Attack 0 first so next_cumbersome_attack advances to Attack 1 — refuted whenever the player intends to take Attack 0 unblocked (e.g. absorbing Attack 0 with Armor 3 Hero or a Fire-resistant unit like Fire Mages while zeroing Attack 1 with Move, since damage assignment occurs after Block phase); (2) arguing Nature's Vengeance might grant Cumbersome only to the targeted attack — refuted both by printed text ('that enemy gains Cumbersome', #1463) and because even under that narrower reading, targeting Attack 1 with Nature's Vengeance STILL forces SpendMoveOnCumbersome onto Attack 0 instead of Attack 1; (3) no native rule forces top-to-bottom order for multi-attack handling (DeclareBlock, UseBannerFear, AssignDamage, and Nature's Vengeance all accept attack_index).",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection First Reconnaissance + Shades of Tezla + Higher-Level Start Level 4 (Hero::Braevalar, Armor 3, seed 21). Braevalar drafts Nature's Vengeance, challenges Elemental Priests ([3 Fire, 3 Ice]) at (1,-4), enters Block, plays March basic (Move 2), and activates Nature's Vengeance + 2x SpendMoveOnCumbersome. Passing control (Nature's Vengeance on Attack 0 -> [2 Fire, 3 Ice], 2 Move -> [0 Fire, 3 Ice]): AssignDamage deals 1 wound (ceil(3/3)=1). Failing witness (exact same state, mirroring ONLY Nature's Vengeance to Attack 1 -> [3 Fire, 2 Ice]): SpendMoveOnCumbersome locks both Move points onto Attack 0 -> [1 Fire, 2 Ice] -> fails at audit_experiment.rs:745 with 2 wounds (ceil(1/3)+ceil(2/3)) instead of 1.",
+      "controls": [
+        "experiment::control_c4_from_setup_cumbersome_nv_attack_0_takes_1_wound"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'SpendMoveOnCumbersome OR next_cumbersome_attack OR Cumbersome multi-attack' (9 issues, 11 PRs). Closed #1463 / PR #1490 added single-attack targeting to Nature's Vengeance (including multi-attack enemies) while leaving SpendMoveOnCumbersome enemy-level with next_cumbersome_attack hardcoded to index 0; open #1885 (now closed by PR #1900) only gated ReturnInteractiveSkill(NaturesVengeance) to active combatants. No open issue or PR tracks SpendMoveOnCumbersome attack-index selection."
+    },
+    {
+      "checks": [
+        "experiment::bug_c5_from_setup_counterattack_ignores_blocked_summoner_attack"
+      ],
+      "claim": "Counterattack (ScalingFactor::PerEnemyBlocked) returns 0 for every Summoner whose summoned attack(s) were fully blocked because PerEnemyBlocked filters out summoned entries and summoner.is_blocked is never updated",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/advanced-actions.md:69 (Counterattack Basic: 'Attack 2. Get an additional Attack 2 for each enemy blocked this turn.'; Powered: '+3 per enemy blocked'); docs/rules/rulebook.md:680 (Block §2a: summoned monster replaces the summoning enemy during Block and Assign Damage); docs/reference/enemy-abilities.md:106 (Faction Leaders: 'A leader counts as one enemy for PerEnemy and, once blocked, for PerEnemyBlocked'); official Mage Knight Compendium FAQ S4 & S6 (also documented verbatim in closed #170: blocking a Summoner's summoned monster(s) — both for Dragon Summoner — counts as 1 blocked enemy). In code, effect_queue/conditions.rs:824-844 filters e.is_blocked && e.summoned_by_instance_id.is_none(), while combat_actions.rs:116-125,1273-1298 never propagates full summon-block completion back to summoner.is_blocked before removing summoned tokens at AssignDamage -> Attack.",
+      "counterevidence": "Tested strongest defense: arguing e.summoned_by_instance_id.is_none() prevents double-counting Dragon Summoner's 2 summoned monsters (or Dark Crusader Leader levels 4/7/10). Refuted because preventing double-counting requires counting a Summoner as 1 blocked enemy once ALL of its summoned monsters are blocked (Compendium FAQ S4 & S6, closed #170, enemy-abilities.md:106); dropping summoned entries without propagating full-summon-blocked status onto the parent summoner instead counts EVERY Summoner as 0 blocked enemies.",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Solo Conquest + Lost Legion + Higher-Level Start Level 6 (Hero::Tovak drafts Counterattack + Blue crystal). Passing control seed 47: Tovak challenges Prowlers at (0,-3), blocks it in Block, advances to Attack, and plays Counterattack basic -> yields 4 Physical Attack. Failing witness seed 160: Tovak challenges Orc Summoners at (1,-4), blocks its summoned Gargoyle in Block (all_damage_blocked_this_phase == true), advances to Attack, and plays Counterattack basic -> fails at audit_experiment.rs:911 returning 2 Attack instead of 4.",
+      "controls": [
+        "experiment::control_c5_from_setup_counterattack_counts_blocked_non_summoner"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'PerEnemyBlocked OR Counterattack summoner' (5 issues, 3 PRs). Closed #170 explicitly listed FAQ S4/S6 (Dragon Summoner / summoned monsters count as 1 blocked enemy when fully blocked) in its acceptance criteria, yet conditions.rs:836 excluded summoned enemies without setting summoner.is_blocked. No open issue or PR tracks PerEnemyBlocked on summoners."
+    },
+    {
+      "checks": [
+        "experiment::bug_c6_from_setup_possess_on_summoned_enemy_kills_own_summoner"
+      ],
+      "claim": "Possess cast on a summoned enemy stores the ephemeral summoned instance ID instead of the parent Summoner's instance ID in PossessAttackRestriction, letting the possessed attack kill its own returning Summoner",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/spells.md:57 (Possess, Charm powered: 'One enemy does not attack. In the Attack phase gain Attack equal to its Attack including elements (if any) but ignore special abilities. You can target only other enemies with that attack.'); docs/rules/rulebook.md:680 (summoned monster replaces the summoning enemy during Block and Assign Damage); official Mage Knight Compendium FAQ (Summoners: 'The summoned Monster (since it is not a separate, targetable entity) cannot be used to attack its own Summoner'). In code, effect_queue/spells.rs:1669,1703-1830 stores the summoned enemy's ephemeral instance_id in PossessPendingAttack and PossessAttackRestriction before combat_actions.rs:1273-1298 deletes the summoned enemy and unhides the parent Summoner; modifiers.rs:372-406 then checks targets against that deleted ID, so the restriction never matches the returning Summoner.",
+      "counterevidence": "Tested strongest defenses: (1) arguing the summoned token is a different token from the Summoner so 'other enemies' permits attacking the Summoner — refuted by rulebook.md:680 (replacement rule), the explicit official Compendium FAQ ruling forbidding attacking a Summoner with its own possessed summon, and internal engine intent (spells.rs:1710 and tests/spell_conditions_and_helpers.rs:3053-3095 intentionally push an Attack-phase PossessAttackRestriction after summon cleanup, which is a dead-ID bug unless mapped to enemy.summoned_by_instance_id); (2) note secondary nuance from Compendium FAQ: strictly, Possess on a Summoner is declared before the summon is drawn, whereas the engine allows casting Possess on the summoned monster in Block — under BOTH interpretations, using the possessed summon's attack to kill its own returning Summoner is illegal.",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Solo Conquest + Lost Legion + Higher-Level Start Level 10 (Hero::Krang drafts Shamanic Ritual + Charm + White/Green crystals, advances Round 1 Day -> Round 2 Night legally, picks Preparation tactic, casts Possess in Block with Shamanic Ritual Black mana). Passing control seed 14: Possess on Orc Stonethrowers (7 Phys, Armor 2; even halved for Physical Resistance 7/2 = 3 >= 2) grants 7 Phys in Attack yet properly denies ResolveAttack on Orc Stonethrowers. Failing witness seed 115: Possess on Orc Summoners' summoned Medusa (6 Phys) at (1,-4) grants 6 Phys in Attack and fails at audit_experiment.rs:1110 by offering ResolveAttack to kill returning Orc Summoners (Armor 4) with 0 other attack.",
+      "controls": [
+        "experiment::control_c6_from_setup_possess_forbids_attacking_possessed_non_summoner"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'PossessAttackRestriction OR \"Possess\" summoner' (8 issues, 8 PRs). Closed #1508 (PR #1510), #1511 (PR #1513), and #1512 (PR #1514) implemented PossessAttackRestriction and deferred summon attack retention (spell_conditions_and_helpers.rs:3053), verifying possess_restriction_count == 1 without checking that the restricted ID matched the returning Summoner rather than the deleted summon. No open issue or PR tracks this bug."
+    },
+    {
+      "checks": [
+        "experiment::bug_c7_from_setup_disease_in_block_phase_misses_cumbersome_zeroed_enemy"
+      ],
+      "claim": "Disease cast during the Block phase misses enemies whose attacks were already reduced to 0 via Cumbersome because record_zeroed_attacks_as_blocked is deferred until EndCombatPhase",
+      "verdict": "confirmed",
+      "issue": null,
+      "independent_reviewer": "Antigravity independent verifier (wave2-combat-order) at 0e2665fc3",
+      "rule": "docs/reference/spells.md:20 (Disease, Cure powered: 'All enemies blocked during the Block phase get their Armor reduced to 1.'); docs/reference/enemy-abilities.md:19 (Cumbersome: 'In the Block phase, you may spend Move points; for each Move point spent, the attack is reduced by 1 for the rest of the turn. An attack reduced to 0 is considered successfully blocked.'); docs/rules/rulebook.md:629 (Combat §5: combat effects without an explicit phase restriction may be played in any combat phase). In code, legal_actions/cards.rs:859,980 intentionally offers Disease in Block phase, yet effect_queue/spells.rs:614-644 (resolve_disease) checks enemy.is_blocked before combat_actions.rs:1056,1498-1536 (record_zeroed_attacks_as_blocked) runs at EndCombatPhase.",
+      "counterevidence": "Tested strongest defense: arguing Disease should only be cast in Attack phase after Block phase completes. Refuted on three independent grounds: (1) unlike Disintegrate/Tornado, Disease has no Attack-phase-only restriction, so rulebook.md:629 permits casting it in Block phase — and players legitimately MUST cast Disease in Block phase before AssignDamage when facing an unblocked Paralyze enemy or Knockout that will discard their hand; (2) the engine explicitly enables Disease in Block phase (legal_actions/cards.rs:859,980) and already applies it in Block phase to DeclareBlock'd enemies (reducing Prowlers 3->1); (3) under enemy-abilities.md:19 a Cumbersome-zeroed attack is already 'considered successfully blocked' for the rest of the turn (no Block-phase effect can raise enemy attack back above 0), so failing to mark or detect it in Block phase is strictly an internal engine deferral bug (and silently consumes Cure + Green + Black mana for ResolveResult::Skipped when only the Cumbersome enemy is present).",
+      "setup": "from_setup",
+      "replay": "Ran paired_verify.rs at HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e (run 20270102T081546Z-0e2665fc-hcooujb7): 100% zero-injection Solo Conquest + Lost Legion + Shades of Tezla + Higher-Level Start Level 6 (Hero::Krang, seed 5183). Krang drafts Shamanic Ritual + Cure + Green/Blue crystals, enters revealed Dungeon at (1,-2) (Night mana rules apply on Round 1 Day), draws Earth Elemental (4 Phys, Cumbersome, Armor 5), enters Block, spends 4 Move via 4x SpendMoveOnCumbersome (attack 4->0), and activates Shamanic Ritual for Black mana. Passing control (exact same state: EndCombatPhase to Attack, then cast Disease): Earth Elemental Armor drops 5->1. Failing witness (exact same state: cast Disease in Block, then EndCombatPhase to Attack): fails at audit_experiment.rs:1274 with Earth Elemental Armor 5 instead of 1.",
+      "controls": [
+        "experiment::control_c7_from_setup_disease_in_attack_phase_reduces_cumbersome_zeroed_enemy"
+      ],
+      "root_cause_search": "Checked live 2027-01-02 UTC: gh issue/pr list --state all --search 'resolve_disease OR record_zeroed_attacks_as_blocked OR Disease Cumbersome' (5 issues, 6 PRs). Closed #187 / PR #799 implemented Disease checking enemy.is_blocked; closed #1783 / PR #1838 introduced record_zeroed_attacks_as_blocked only inside EndCombatPhase (Block -> AssignDamage), leaving Block-phase Disease blind to zeroed attacks (both Cumbersome and Dodge and Weave). No open issue or PR tracks this bug."
+    }
+  ]
+}

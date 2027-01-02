@@ -1,0 +1,118 @@
+{
+  "commit": "0e2665fc3d626c68cb9567d3c861ae210adc260e",
+  "compared_with": "2f4979cc91b56968f6c4f9d69ee388ede2dc8083",
+  "started": "20270102T081546Z",
+  "tests": {
+    "experiment::bug_c1_from_setup_shrouded_necromancers_does_not_chain_summoned_summoner": {
+      "outcome": "FAILED",
+      "signature": "37c93932a61883aedbe6",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c2a_from_setup_ice_shield_powered_legal_and_reduces_armor_in_ranged_siege": {
+      "outcome": "FAILED",
+      "signature": "7e35a6926c5a3d82b78c",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c2b_from_setup_ice_shield_powered_reduces_whirlwind_skipped_enemy_in_block": {
+      "outcome": "FAILED",
+      "signature": "5c087019da47a9772795",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c3_from_setup_defend_elven_first_denies_5_attack_on_elven_protectors": {
+      "outcome": "FAILED",
+      "signature": "395b72952a5de84ec72b",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c4_from_setup_cumbersome_nv_attack_1_locks_move_to_attack_0": {
+      "outcome": "FAILED",
+      "signature": "30302cc246d0eb766fa7",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c5_from_setup_counterattack_ignores_blocked_summoner_attack": {
+      "outcome": "FAILED",
+      "signature": "e605c598fe4612f8a227",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c6_from_setup_possess_on_summoned_enemy_kills_own_summoner": {
+      "outcome": "FAILED",
+      "signature": "f05280206ba9040db36e",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::bug_c7_from_setup_disease_in_block_phase_misses_cumbersome_zeroed_enemy": {
+      "outcome": "FAILED",
+      "signature": "b0c0d2279fccd69726c3",
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "unclassified failure"
+    },
+    "experiment::control_c1_from_setup_shrouded_necromancers_non_summoner_deals_damage": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c2a_from_setup_ice_shield_basic_not_offered_in_ranged_siege": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c2b_from_setup_ice_shield_powered_reduces_attacking_enemy_in_block": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c3_from_setup_defend_corrupted_first_allows_5_attack_on_elven_protectors": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c4_from_setup_cumbersome_nv_attack_0_takes_1_wound": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c5_from_setup_counterattack_counts_blocked_non_summoner": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c6_from_setup_possess_forbids_attacking_possessed_non_summoner": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    },
+    "experiment::control_c7_from_setup_disease_in_attack_phase_reduces_cumbersome_zeroed_enemy": {
+      "outcome": "ok",
+      "signature": null,
+      "source": "5391f73a6911b21e020f341be14930f4c5d2a2f2cee8197f33876f9d9d56b30f",
+      "status": "passing"
+    }
+  },
+  "errors": [],
+  "domains": [
+    "experiment"
+  ],
+  "mutations": {},
+  "dirty_at_start": false,
+  "sweep_requested": null,
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "worktree_status_unchanged": true,
+  "counts": {
+    "unclassified failure": 8,
+    "passing": 8
+  },
+  "exit": 1
+}

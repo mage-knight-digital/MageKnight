@@ -1,0 +1,31 @@
+{
+  "topic": "combat-order",
+  "disposition": "candidate",
+  "checks": [
+    "experiment::control_c1_from_setup_shrouded_necromancers_non_summoner_deals_damage",
+    "experiment::bug_c1_from_setup_shrouded_necromancers_does_not_chain_summoned_summoner",
+    "experiment::control_c2a_from_setup_ice_shield_basic_not_offered_in_ranged_siege",
+    "experiment::bug_c2a_from_setup_ice_shield_powered_legal_and_reduces_armor_in_ranged_siege",
+    "experiment::control_c2b_from_setup_ice_shield_powered_reduces_attacking_enemy_in_block",
+    "experiment::bug_c2b_from_setup_ice_shield_powered_reduces_whirlwind_skipped_enemy_in_block",
+    "experiment::control_c3_from_setup_defend_corrupted_first_allows_5_attack_on_elven_protectors",
+    "experiment::bug_c3_from_setup_defend_elven_first_denies_5_attack_on_elven_protectors",
+    "experiment::control_c4_from_setup_cumbersome_nv_attack_0_takes_1_wound",
+    "experiment::bug_c4_from_setup_cumbersome_nv_attack_1_locks_move_to_attack_0",
+    "experiment::control_c5_from_setup_counterattack_counts_blocked_non_summoner",
+    "experiment::bug_c5_from_setup_counterattack_ignores_blocked_summoner_attack",
+    "experiment::control_c6_from_setup_possess_forbids_attacking_possessed_non_summoner",
+    "experiment::bug_c6_from_setup_possess_on_summoned_enemy_kills_own_summoner",
+    "experiment::control_c7_from_setup_disease_in_attack_phase_reduces_cumbersome_zeroed_enemy",
+    "experiment::bug_c7_from_setup_disease_in_block_phase_misses_cumbersome_zeroed_enemy"
+  ],
+  "rule": "docs/reference/enemy-abilities.md:17,19,83-86,106 (Summon, Cumbersome, Multiple Attacks, Faction Leader PerEnemyBlocked); docs/rules/rulebook.md:629,676-705 (Combat §5, Block Phase §§1-9); docs/reference/advanced-actions.md:21,69 (Ice Shield powered, Counterattack); docs/reference/spells.md:20,57 (Disease, Possess); docs/reference/skills.md:148 (Nature's Vengeance co-op); Shades of Tezla Defend/Summon rules & Mage Knight Compendium FAQ (S2 recursive summons, closed #427; Ice Shield FAQ S4, closed #147; Defend FAQ S27, closed #245; Counterattack FAQ S4/S6, closed #170; Possess on summoned monster cannot target its own Summoner).",
+  "expected": "All 7 combat-order rules hold from ordinary zero-injection setups: (1) Shrouded Necromancers drawing another summoner (Shrouded Necromancers #2 / Orc Summoners) recursively resolves its Summon instead of sitting idle at 0 attack; (2) Ice Shield powered is Block-phase-only and never reduces Armor in RangedSiege or of a Whirlwind-skipped enemy; (3) Defend distribution lets the player choose among unused Defend enemies and is invariant to challenge/enemy array order; (4) SpendMoveOnCumbersome on a multi-attack Cumbersome enemy allows choosing which attack index to reduce instead of hardcoding index 0; (5) Counterattack (PerEnemyBlocked) counts a fully blocked Summoner's summoned attack(s) as 1 blocked enemy; (6) Possess cast on a summoned enemy excludes its returning Summoner in PossessAttackRestriction; (7) Disease cast in Block phase recognizes enemies already reduced to 0 via Cumbersome.",
+  "observed": "At HEAD 0e2665fc3d626c68cb9567d3c861ae210adc260e, all 8 zero-injection from_setup 1-variable passing controls succeeded and all 8 zero-injection from_setup gameplay witnesses failed cleanly in 0.06s: (1) Realm of the Dead solo seed 22: Shrouded Necromancers at (3,-2) drew Shrouded Necromancers #2 and sat idle with 0 wounds (control seed 2 Gibbering Ghouls -> 2 wounds); (2a-b) Solo Conquest + Lost Legion Level 10 seed 8 (Ironclads at (1,-4)): Ice Shield powered was offered in RangedSiege and dropped Armor 3->1 (control: basic not offered), and in Block reduced Whirlwind-skipped Ironclads Armor 3->1 (control: attacking Ironclads -> 1); (3) Conquer and Hold 2P Revealed + LL + SoT Level 6 seed 1968 at (1,-1): challenging [Elven Protectors, Corrupted Priests] denied 5 Attack on Elven Protectors (Armor 6 via index-0 self-Defend +2) whereas swapping only click order to [Corrupted Priests, Elven Protectors] allowed 5 Attack (Armor 5 via Defend +1); (4) First Reconnaissance + SoT Level 4 (Armor 3) Braevalar seed 21 vs Elemental Priests at (1,-4): mirroring Nature's Vengeance to Attack 1 forced 2 Move onto Attack 0 and inflicted 2 wounds vs 1 wound on Attack 0 control; (5) Solo Conquest + LL Level 6 seed 160: blocking Orc Summoners' summoned Gargoyle gave Counterattack Basic 2 Attack vs 4 on seed 47 Prowlers control; (6) Solo Conquest + LL Level 10 Krang Round 2 Night seed 115: Possess on Orc Summoners' summoned Medusa (6 Phys) allowed ResolveAttack to kill returning Orc Summoners (Armor 4) with 0 other attack vs denied on seed 14 Orc Stonethrowers (7 Phys, 7/2=3 >= Armor 2) control; (7) Solo Conquest + LL + SoT Level 6 Krang seed 5183 Dungeon (1,-2) Earth Elemental: 4x SpendMoveOnCumbersome -> 0 then Disease in Block left Armor 5 vs Armor 1 when cast in Attack.",
+  "reachability": "100% pure from_setup across all 16 checks (8 passing controls + 8 failing witnesses): every scenario uses create_solo_game_with_scenario or create_multiplayer_game + place_initial_tiles followed exclusively by apply_checked_action with zero hand/mana/unit/skill/pile/combat injection.",
+  "countercheck": "Dedicated 1:1 passing 1-variable controls accompany every failing witness in the same run (including exact same-state branches for Causes 2a, 2b, 3, 4, and 7, and matched scenario/hero pairs for Causes 1, 5, and 6). Strongest counterarguments tested and refuted for all 7 causes.",
+  "tracker": "Refreshed live GitHub tracker on 2027-01-02 UTC: checked all 30 open issues (#107-#1895), all 4 open PRs (#1738, #1910, #1913, #1915), recently merged Rotation 1 PRs (#1899-#1914 + #1916; confirmed #1899 did not touch SelectCombatEnemy/Ice Shield), Personal Project #1 (299/299, 0 drafts), Org Project #2 (629/629, 0 drafts), and per-cause state:all issue/PR searches. Zero open issues or PRs cover any of the 7 verified root causes.",
+  "next_question": "Does Disease cast in Attack phase also miss returning Summoners whose summoned monster was fully blocked (since summoner.is_blocked stays false), and does Shield Bash powered (NeutralCombatUseful) also leak into RangedSiege/Attack phases?",
+  "commit": "0e2665fc3d626c68cb9567d3c861ae210adc260e",
+  "recorded": "2027-01-02T08:16:28.767737+00:00"
+}
