@@ -2415,9 +2415,15 @@ fn mysterious_box_reveals_from_artifact_deck_checkpoints_undo_and_returns_to_bot
     assert_eq!(state.decks.artifact_deck, vec![CardId::from(CARD_BOOK_OF_WISDOM)]);
     assert!(!undo.can_undo(), "Mysterious Box reveal must checkpoint undo");
 
-    // Skip using the revealed artifact, take a turn action if needed, and end the turn.
+    // Skip using the revealed artifact, play another card to satisfy §5a, and end the turn.
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::ResolveChoice { choice_index: 2 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
     });
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::EndTurn)
@@ -2487,6 +2493,12 @@ fn mysterious_box_lazy_inits_uninitialized_artifact_deck_without_perturbing_lega
 
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::ResolveChoice { choice_index: 2 })
+    });
+    apply_enumerated(&mut state, &mut undo, |action| {
+        matches!(
+            action,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_MARCH
+        )
     });
     apply_enumerated(&mut state, &mut undo, |action| {
         matches!(action, LegalAction::EndTurn)

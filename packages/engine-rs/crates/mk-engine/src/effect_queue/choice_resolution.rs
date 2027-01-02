@@ -821,13 +821,28 @@ pub(crate) fn resolve_pending_choice_with_undo(
             };
             let is_skip = matches!(used_as, MysteriousBoxUsage::Unused);
 
-            // Update mysterious_box_state
-            if let Some(ref mut box_state) = state.players[player_idx].mysterious_box_state {
-                box_state.used_as = used_as;
-            }
+            // Update mysterious_box_state and card-play accounting (Rulebook §5a / UE FAQ S4):
+            // returning Mysterious Box unused does not count as playing a card from hand.
+            let played_before = state.players[player_idx]
+                .mysterious_box_state
+                .as_mut()
+                .map(|box_state| {
+                    box_state.used_as = used_as;
+                    box_state.played_card_from_hand_before_play
+                });
 
             if is_skip {
-                // Don't use: Noop chosen, no fame. Fall through to normal queue drain.
+                if played_before == Some(false) {
+                    state.players[player_idx]
+                        .flags
+                        .remove(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                }
+            } else {
+                let player = &mut state.players[player_idx];
+                player
+                    .flags
+                    .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
+                player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
             }
             // For basic/powered, fall through to normal queue drain which handles
             // the Compound { [effect, GainFame(1)] }.
