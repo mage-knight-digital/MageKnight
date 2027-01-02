@@ -1847,6 +1847,10 @@ export function SetupScreen({
       if (nextCount < 2 || !supportsEnvyAndPityForScenario(nextLaunch?.scenarioId)) {
         setEnvyAndPity(undefined);
       }
+      if (!nextLaunch || !isTeamScenario(nextLaunch.scenarioId)) {
+        setSelectedTeams([...DEFAULT_2V2_TEAMS]);
+        setRandomizeTeams(false);
+      }
       resizeSeats(nextCount, nextExpansions);
       const nextMegapolisCities = getMegapolisCityCount(nextLaunch?.scenarioId);
       if (nextMegapolisCities === null) {
