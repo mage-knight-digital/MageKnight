@@ -800,5 +800,47 @@ fn dungeon_lords_end_trigger_and_scoring_overrides() {
         .unwrap();
     assert_eq!(p0_tied.base_points, 6);
     assert_eq!(p0_tied.title_bonus, 2);
+    assert_eq!(p0_tied.total_points, 8);
+    assert!(p0_tied.has_title);
     assert!(p0_tied.is_tied);
+    let p1_tied = tied.player_results[1]
+        .achievements
+        .as_ref()
+        .unwrap()
+        .category_scores
+        .iter()
+        .find(|c| c.category == AchievementCategory::GreatestAdventurer)
+        .unwrap();
+    assert_eq!(p1_tied.base_points, 6);
+    assert_eq!(p1_tied.title_bonus, 2);
+    assert_eq!(p1_tied.total_points, 8);
+    assert!(p1_tied.has_title);
+    assert!(p1_tied.is_tied);
+}
+
+#[test]
+fn dungeon_lords_zero_tie_awards_no_title_bonus() {
+    let state = create_multiplayer_game(
+        7,
+        &[Hero::Arythea, Hero::Tovak],
+        dungeon_lords_2p(),
+        SCENARIO_DUNGEON_LORDS_2P,
+    );
+    let result = calculate_final_scores(&state);
+    for (idx, pr) in result.player_results.iter().enumerate() {
+        let adv = pr
+            .achievements
+            .as_ref()
+            .unwrap()
+            .category_scores
+            .iter()
+            .find(|c| c.category == AchievementCategory::GreatestAdventurer)
+            .unwrap();
+        assert_eq!(adv.base_points, 0, "p{idx} base");
+        assert_eq!(adv.title_bonus, 0, "p{idx} bonus");
+        assert_eq!(adv.total_points, 0, "p{idx} total");
+        assert!(!adv.has_title, "p{idx} has_title");
+        assert!(!adv.is_tied, "p{idx} is_tied");
+        assert_eq!(adv.title_name.as_deref(), Some("Greatest Dungeon Crawler"));
+    }
 }

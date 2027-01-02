@@ -252,25 +252,25 @@ fn get_title_config(category: AchievementCategory) -> CategoryTitleConfig {
         AchievementCategory::GreatestLoot => CategoryTitleConfig {
             winner_bonus: TITLE_BONUS_WINNER,
             tied_bonus: TITLE_BONUS_TIED,
-            zero_tie_exception: false,
+            zero_tie_exception: true,
             is_negative: false,
         },
         AchievementCategory::GreatestLeader => CategoryTitleConfig {
             winner_bonus: TITLE_BONUS_WINNER,
             tied_bonus: TITLE_BONUS_TIED,
-            zero_tie_exception: false,
+            zero_tie_exception: true,
             is_negative: false,
         },
         AchievementCategory::GreatestConqueror => CategoryTitleConfig {
             winner_bonus: TITLE_BONUS_WINNER,
             tied_bonus: TITLE_BONUS_TIED,
-            zero_tie_exception: false,
+            zero_tie_exception: true,
             is_negative: false,
         },
         AchievementCategory::GreatestAdventurer => CategoryTitleConfig {
             winner_bonus: TITLE_BONUS_WINNER,
             tied_bonus: TITLE_BONUS_TIED,
-            zero_tie_exception: false,
+            zero_tie_exception: true,
             is_negative: false,
         },
         AchievementCategory::GreatestBeating => CategoryTitleConfig {
@@ -2108,11 +2108,118 @@ mod tests {
             mode: AchievementMode::Competitive,
             overrides: std::collections::BTreeMap::new(),
         };
-        // Greatest Knowledge has zero_tie_exception = true
-        let bonuses =
-            determine_title_bonuses(AchievementCategory::GreatestKnowledge, &base_points, &config);
-        assert_eq!(bonuses[0], (0, false, false));
-        assert_eq!(bonuses[1], (0, false, false));
+        for &category in &ALL_ACHIEVEMENT_CATEGORIES {
+            let bonuses = determine_title_bonuses(category, &base_points, &config);
+            assert_eq!(
+                bonuses,
+                vec![(0, false, false), (0, false, false)],
+                "expected no tied title bonus on 0-0 tie for {category:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn full_conquest_zero_tie_awards_no_title_bonus_and_nonzero_tie_awards_one() {
+        use mk_data::cards::{CARD_FIREBALL, CARD_HORN_OF_WRATH};
+        use mk_data::units::UNIT_GUARDIAN_GOLEMS;
+
+        let mut state = crate::setup::create_two_player_game(42, Hero::Arythea, Hero::Tovak);
+        state.scenario_config = mk_data::scenarios::full_conquest_2p();
+        state.map.hexes.clear();
+        for p in &mut state.players {
+            p.hand.clear();
+            p.deck.clear();
+            p.discard.clear();
+            p.play_area.clear();
+            p.units.clear();
+            p.attached_banners.clear();
+            p.crystals = mk_types::state::Crystals::default();
+        }
+
+        // 0-0 tie across all 6 categories: no title bonuses or ties awarded.
+        let zero_res = calculate_final_scores(&state);
+        for (idx, pr) in zero_res.player_results.iter().enumerate() {
+            let ach = pr.achievements.as_ref().unwrap();
+            assert_eq!(ach.total_achievement_points, 0, "player {idx} total");
+            for cat in &ach.category_scores {
+                assert_eq!(cat.base_points, 0, "p{idx} {:?}", cat.category);
+                assert_eq!(cat.title_bonus, 0, "p{idx} {:?}", cat.category);
+                assert_eq!(cat.total_points, 0, "p{idx} {:?}", cat.category);
+                assert!(!cat.has_title, "p{idx} {:?}", cat.category);
+                assert!(!cat.is_tied, "p{idx} {:?}", cat.category);
+            }
+        }
+
+        // Non-zero ties: 2 vs 2 on positive categories -> +1 each; -2 vs -2 on Beating -> -1 each.
+        let p0 = state.players[0].id.clone();
+        let p1 = state.players[1].id.clone();
+        for (idx, p) in state.players.iter_mut().enumerate() {
+            p.deck = vec![
+                mk_types::ids::CardId::from(CARD_FIREBALL),
+                mk_types::ids::CardId::from(CARD_HORN_OF_WRATH),
+                mk_types::ids::CardId::from(CARD_WOUND),
+            ];
+            p.units.push(mk_types::state::PlayerUnit {
+                instance_id: mk_types::ids::UnitInstanceId::from(format!("u{idx}")),
+                unit_id: mk_types::ids::UnitId::from(UNIT_GUARDIAN_GOLEMS),
+                level: 2,
+                state: mk_types::enums::UnitState::Ready,
+                wounded: false,
+                poisoned: false,
+                used_resistance_this_combat: false,
+                used_ability_indices: Vec::new(),
+                mana_token: None,
+            });
+        }
+        for (q, site_type) in [(10, SiteType::Keep), (11, SiteType::AncientRuins)] {
+            let coord = HexCoord::new(q, 0);
+            state.map.hexes.insert(
+                coord.key(),
+                HexState {
+                    coord,
+                    terrain: Terrain::Plains,
+                    tile_id: TileId::Countryside1,
+                    site: Some(Site {
+                        site_type,
+                        owner: Some(p0.clone()),
+                        is_conquered: true,
+                        is_burned: false,
+                        is_secret: false,
+                        city_color: None,
+                        mine_color: None,
+                        deep_mine_colors: None,
+                    }),
+                    rampaging_enemies: ArrayVec::new(),
+                    enemies: ArrayVec::new(),
+                    ruins_token: None,
+                    shield_tokens: vec![p0.clone(), p1.clone()],
+                },
+            );
+        }
+
+        let tied_res = calculate_final_scores(&state);
+        for (idx, pr) in tied_res.player_results.iter().enumerate() {
+            let ach = pr.achievements.as_ref().unwrap();
+            assert_eq!(ach.total_achievement_points, 12, "player {idx} total");
+            for cat in &ach.category_scores {
+                let (exp_base, exp_bonus) = if cat.category == AchievementCategory::GreatestBeating
+                {
+                    (-2, TITLE_PENALTY_MOST_WOUNDS_TIED)
+                } else {
+                    (2, TITLE_BONUS_TIED)
+                };
+                assert_eq!(cat.base_points, exp_base, "p{idx} {:?}", cat.category);
+                assert_eq!(cat.title_bonus, exp_bonus, "p{idx} {:?}", cat.category);
+                assert_eq!(
+                    cat.total_points,
+                    exp_base + exp_bonus,
+                    "p{idx} {:?}",
+                    cat.category
+                );
+                assert!(cat.has_title, "p{idx} {:?}", cat.category);
+                assert!(cat.is_tied, "p{idx} {:?}", cat.category);
+            }
+        }
     }
 
     #[test]
