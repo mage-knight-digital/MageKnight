@@ -3809,13 +3809,14 @@ fn crystal_roll_black_grants_fame() {
 }
 
 #[test]
-fn crystal_roll_gold_all_colors_maxed_grants_fame() {
+fn crystal_roll_gold_all_colors_maxed_grants_nothing() {
     let mut state = setup_playing_game(vec![CARD_MARCH]);
     let max = crate::mana::MAX_CRYSTALS_PER_COLOR;
     state.players[0].crystals.red = max;
     state.players[0].crystals.blue = max;
     state.players[0].crystals.green = max;
     state.players[0].crystals.white = max;
+    let crystals_before = state.players[0].crystals;
     let fame_before = state.players[0].fame;
 
     // Find a seed where the first roll is gold (4)
@@ -3834,7 +3835,9 @@ fn crystal_roll_gold_all_colors_maxed_grants_fame() {
     queue_site_reward(&mut state, 0, SiteReward::CrystalRoll { count: 1 });
 
     assert!(state.players[0].pending.active.is_none(), "Should not create pending when all colors maxed");
-    assert_eq!(state.players[0].fame, fame_before + 1, "Gold with all maxed should grant +1 fame");
+    assert_eq!(state.players[0].fame, fame_before, "Gold with all maxed should grant 0 fame");
+    assert_eq!(state.players[0].crystals, crystals_before, "Crystals should remain unchanged");
+    assert!(state.players[0].pure_mana.is_empty(), "Gold with all maxed should not grant overflow mana tokens");
 }
 
 // --- Step 3: Artifact Reward Draw N+1, Keep N ---
