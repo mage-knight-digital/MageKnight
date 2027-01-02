@@ -1,0 +1,30 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "c1a8bf1dd6e9cfbd6f5746507900369cd2d6a3206752645b2501ff34dba007b6",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_forced_payment_magic_talent_offering_leaks_mana_overload",
+        "experiment::bug_forced_payment_magic_talent_mind_read_leaks_mana_overload",
+        "experiment::bug_two_player_forced_payment_magic_talent_leaks_mana_overload"
+      ],
+      "claim": "Magic Talent leaks the pending Mana Overload continuation",
+      "verdict": "pending",
+      "issue": 1877,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}

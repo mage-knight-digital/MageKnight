@@ -1,22 +1,22 @@
 # First rotation review plan
 
-[PR #1897](https://github.com/mage-knight-digital/MageKnight/pull/1897) records seven experiments at `1d1db1751` after the earlier conservation review. The seven runs contain 52 checks, including 31 failures. They led to 20 tickets. This is a starting plan for [independent review](evidence.md#independent-verification). Check current issue status and target revision before acting.
+[PR #1897](https://github.com/mage-knight-digital/MageKnight/pull/1897) records seven experiments at `1d1db1751` after the earlier conservation review. The seven runs contain 52 checks, including 31 failures. The [worksheets](../history/) group these failures under 18 of the 20 tickets. Run `python3 scripts/mage-knight-audit/audit.py verify` from the repository root to see the current decisions. This is a starting plan for [independent review](evidence.md#independent-verification). Check current issue status and target revision before acting.
 
 ## Scoring first
 
 | Ticket | What would change the decision |
 |---|---|
 | [#1895](https://github.com/mage-knight-digital/MageKnight/issues/1895) · Full Cooperation | **Hold the proposed +5 fix.** With empty hand and deck at turn start, [the general rule](../../../docs/rules/rulebook.md#L380-L388) requires an announcement if none was made. [Scoring](../../../docs/rules/rulebook.md#L1665-L1668) awards +5 only when unannounced. The saved test explicitly announces, then expects 81 instead of 76. Look for an explicit final-turn exception. Compare starting empty with running out of cards during the turn. |
-| [#1893](https://github.com/mage-knight-digital/MageKnight/issues/1893) · Zero ties | **Resolve the rule first.** [Knowledge and Beating](../../../docs/rules/rulebook.md#L1245-L1262) expressly exclude zero ties. Four other categories say “1 if tied.” Seek authority for extending the exception. The saved loop stops at Loot. Split the four categories and Dungeon Lords into separate checks. |
+| [#1893](https://github.com/mage-knight-digital/MageKnight/issues/1893) · Zero ties | **Resolve the rule first.** [Knowledge and Beating](../../../docs/rules/rulebook.md#L1245-L1262) expressly exclude zero ties. Four other categories say “1 if tied.” Check the interpretation used by [PR #1903](https://github.com/mage-knight-digital/MageKnight/pull/1903) against a source extending the exception. The original loop stops at Loot, so review each category and Dungeon Lords separately. |
 | [#1894](https://github.com/mage-knight-digital/MageKnight/issues/1894) · Last turn | [First Reconnaissance](../../../docs/rules/rulebook.md#L1449-L1450) explicitly includes the revealer. Trace a legal reveal in solo and two-player games, count the remaining turns for each seat and test a round ending early. The saved case covers two players. |
 | [#1896](https://github.com/mage-knight-digital/MageKnight/issues/1896) · Solo defeat | Reach the round limit without revealing a city. Compare the winner and outcome fields against a successful reveal and check the solo victory contract. The saved fixture forces the terminal condition. |
 
-## Two tickets need dedicated reproductions
+## Two tickets without dedicated failures in the original runs
 
 The saved failure names for these topics cover other claims. Check the ticket for any newer evidence before writing another test.
 
 - [#1876](https://github.com/mage-knight-digital/MageKnight/issues/1876) · **Nested choice.** Reproduce one missed Krang Mana Enhancement trigger against a known working basic mana spend. Check other spend paths individually before extending the scope.
-- [#1880](https://github.com/mage-knight-digital/MageKnight/issues/1880) · **Combat order.** Test Force of Nature, Rush of Adrenaline and Energy Flow separately. For each, pair a state with a useful legal effect with one where pruning is justified.
+- [#1880](https://github.com/mage-knight-digital/MageKnight/issues/1880) · **Combat order.** Review [PR #1899](https://github.com/mage-knight-digital/MageKnight/pull/1899) for evidence on Force of Nature, Rush of Adrenaline and Energy Flow separately. For each, pair a state with a useful legal effect with one where pruning is justified.
 
 ## Remaining checks by cause
 

@@ -1,0 +1,45 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "5ccd4af9ff5e2dcdc5a82b00ee562ddcf3269a90a69bbb733ff50fddfba97e91",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_assign_damage_forbids_enemy_order_choice_for_damage_reduction",
+        "experiment::bug_assign_damage_forbids_enemy_order_choice_for_poison_with_cloak",
+        "experiment::bug_assign_damage_forbids_enemy_order_choice_for_rush_and_paralyze"
+      ],
+      "claim": "Enemy order can affect wounds during Assign Damage",
+      "verdict": "pending",
+      "issue": 1878,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    },
+    {
+      "checks": [
+        "experiment::bug_veil_of_mist_pve_ignores_all_wounds_of_multi_wound_attack"
+      ],
+      "claim": "Veil of Mist negates too many wounds in PvE",
+      "verdict": "pending",
+      "issue": 1879,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}

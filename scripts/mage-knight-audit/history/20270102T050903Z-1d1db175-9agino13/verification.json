@@ -1,0 +1,31 @@
+{
+  "commit": "1d1db1751a5f683eff05f24e4f982223ba8baad1",
+  "evidence_sha256": "9ce8eab09ca160a51050d3d516b95dbfd072a4070e7c6fc61574ef71bcb29334",
+  "tracker": {
+    "complete": false,
+    "checked_on": "",
+    "issues_and_comments": "",
+    "projects_and_subissues": "",
+    "pull_requests_and_closed_bugs": ""
+  },
+  "findings": [
+    {
+      "checks": [
+        "experiment::bug_interactive_combat_red_die_leaks_to_choice_semantics_and_undo_peek_via_dodge_and_weave",
+        "experiment::bug_interactive_combat_red_die_leaks_via_dodge_and_weave_branching_and_undo",
+        "experiment::bug_interactive_combat_red_die_leaks_via_dodge_and_weave_legal_actions_oracle",
+        "experiment::bug_interactive_combat_red_die_breaks_determinize_state_legal_action_invariance"
+      ],
+      "claim": "The hidden red die affects choices before reveal",
+      "verdict": "pending",
+      "issue": 1892,
+      "independent_reviewer": "",
+      "rule": "",
+      "counterevidence": "",
+      "setup": "unknown",
+      "replay": "",
+      "controls": [],
+      "root_cause_search": ""
+    }
+  ]
+}
