@@ -503,6 +503,22 @@ fn inner_standard_choice_still_prunes_gain_healing_in_combat_block() {
     );
 }
 
+fn install_direct_boost_target(state: &mut GameState, first_card_id: &str, second_card_id: &str) {
+    let first_eff = get_card(first_card_id).unwrap().powered_effect;
+    let second_eff = get_card(second_card_id).unwrap().powered_effect;
+    state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
+        card_id: Some(CardId::from(CARD_CONCENTRATION)),
+        skill_id: None,
+        unit_instance_id: None,
+        options: vec![first_eff, second_eff],
+        continuation: Vec::new(),
+        movement_bonus_applied: false,
+        resolution: ChoiceResolution::BoostTarget {
+            eligible_hand_indices: vec![0, 1],
+        },
+    }));
+}
+
 #[test]
 fn control_healing_only_choice_cards_and_attack_phase_one_with_the_land_stay_pruned() {
     // 1. Gameplay control: Tranquility + Rage in Attack phase excludes Tranquility, auto-selects Rage.
@@ -540,19 +556,7 @@ fn control_healing_only_choice_cards_and_attack_phase_one_with_the_land_stay_pru
             CardId::from(CARD_DETERMINATION),
             CardId::from(CARD_WOUND),
         ];
-        let healing_eff = get_card(healing_card_id).unwrap().powered_effect;
-        let det_eff = get_card(CARD_DETERMINATION).unwrap().powered_effect;
-        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(CARD_CONCENTRATION)),
-            skill_id: None,
-            unit_instance_id: None,
-            options: vec![healing_eff, det_eff],
-            continuation: Vec::new(),
-            movement_bonus_applied: false,
-            resolution: ChoiceResolution::BoostTarget {
-                eligible_hand_indices: vec![0, 1],
-            },
-        }));
+        install_direct_boost_target(&mut state, healing_card_id, CARD_DETERMINATION);
 
         assert_eq!(
             resolve_choice_indices(&state, &undo),
@@ -594,21 +598,7 @@ fn control_healing_only_choice_cards_and_attack_phase_one_with_the_land_stay_pru
             CardId::from(CARD_BRAEVALAR_ONE_WITH_THE_LAND),
             CardId::from(CARD_RAGE),
         ];
-        let owtl_eff = get_card(CARD_BRAEVALAR_ONE_WITH_THE_LAND)
-            .unwrap()
-            .powered_effect;
-        let rage_eff = get_card(CARD_RAGE).unwrap().powered_effect;
-        state.players[0].pending.active = Some(ActivePending::Choice(PendingChoice {
-            card_id: Some(CardId::from(CARD_CONCENTRATION)),
-            skill_id: None,
-            unit_instance_id: None,
-            options: vec![owtl_eff, rage_eff],
-            continuation: Vec::new(),
-            movement_bonus_applied: false,
-            resolution: ChoiceResolution::BoostTarget {
-                eligible_hand_indices: vec![0, 1],
-            },
-        }));
+        install_direct_boost_target(&mut state, CARD_BRAEVALAR_ONE_WITH_THE_LAND, CARD_RAGE);
 
         assert_eq!(
             resolve_choice_indices(&state, &undo),

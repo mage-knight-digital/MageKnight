@@ -1782,6 +1782,44 @@ mod tests {
             Some(&block_ctx),
         ));
 
+        // Delegating to `is_card_effect_dominated` also keeps Attack-phase-only compounds
+        // (e.g. `SelectCombatEnemy { defeat: true }` paired with Block) blocked outside Attack.
+        let attack_phase_only_compound = CardEffect::Compound {
+            effects: vec![
+                CardEffect::GainBlock {
+                    amount: 2,
+                    element: Element::Physical,
+                },
+                CardEffect::SelectCombatEnemy {
+                    template: SelectEnemyTemplate {
+                        defeat: true,
+                        ..SelectEnemyTemplate::new()
+                    },
+                },
+            ],
+        };
+        assert!(is_pending_option_dominated_with_categories(
+            &attack_phase_only_compound,
+            &[CardCategory::Combat],
+            false,
+            false,
+            Some(&block_ctx),
+        ));
+        assert!(is_pending_option_dominated_with_categories(
+            &attack_phase_only_compound,
+            &[CardCategory::Combat],
+            false,
+            false,
+            Some(&ranged_ctx),
+        ));
+        assert!(!is_pending_option_dominated_with_categories(
+            &attack_phase_only_compound,
+            &[CardCategory::Combat],
+            false,
+            false,
+            Some(&attack_ctx),
+        ));
+
         // Outside combat: interaction-state pruning for Move vs Influence still applies.
         let move_opt = CardEffect::GainMove { amount: 6 };
         let inf_opt = CardEffect::GainInfluence { amount: 6 };

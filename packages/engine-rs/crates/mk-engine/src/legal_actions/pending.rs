@@ -98,11 +98,18 @@ pub(super) fn enumerate_pending(
                         match &choice.resolution {
                             mk_types::pending::ChoiceResolution::BoostTarget {
                                 eligible_hand_indices,
-                            } => eligible_hand_indices
-                                .get(i)
-                                .and_then(|&hand_idx| player.hand.get(hand_idx))
-                                .and_then(|card_id| mk_data::cards::get_card(card_id.as_str()))
-                                .map_or(&[], |def| def.powered_categories),
+                            } => {
+                                debug_assert_eq!(
+                                    eligible_hand_indices.len(),
+                                    choice.options.len(),
+                                    "BoostTarget eligible_hand_indices must align 1:1 with choice.options"
+                                );
+                                eligible_hand_indices
+                                    .get(i)
+                                    .and_then(|&hand_idx| player.hand.get(hand_idx))
+                                    .and_then(|card_id| mk_data::cards::get_card(card_id.as_str()))
+                                    .map_or(&[], |def| def.powered_categories)
+                            }
                             _ => &[],
                         };
                     if is_pending_option_dominated_with_categories(
