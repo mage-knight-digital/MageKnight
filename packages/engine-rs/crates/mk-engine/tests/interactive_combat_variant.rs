@@ -1,6 +1,10 @@
-use mk_data::cards::{CARD_RAGE, CARD_SWIFTNESS};
+use mk_data::cards::{
+    CARD_BLOOD_RITUAL, CARD_DODGE_AND_WEAVE, CARD_RAGE, CARD_SWIFTNESS,
+    CARD_WOLFHAWK_SWIFT_REFLEXES,
+};
 use mk_data::enemies::{
-    get_enemy, ENEMY_BLOOD_DEMON, ENEMY_ORC_SKIRMISHERS, ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
+    get_enemy, ENEMY_BLOOD_DEMON, ENEMY_GOLEMS, ENEMY_HYDRA, ENEMY_ORC_SKIRMISHERS,
+    ENEMY_ORC_SUMMONERS, ENEMY_PROWLERS,
 };
 use mk_data::enemy_piles::format_enemy_token_id;
 use mk_data::scenarios::{
@@ -8,18 +12,28 @@ use mk_data::scenarios::{
     SCENARIO_FIRST_RECONNAISSANCE_3P,
 };
 use mk_data::tactics::{TACTIC_EARLY_BIRD, TACTIC_GREAT_START, TACTIC_PLANNING};
-use mk_engine::action_pipeline::{apply_legal_action, ApplyResult};
+use mk_engine::action_pipeline::{apply_checked_action, apply_legal_action, ApplyResult};
+use mk_engine::choice_description::{
+    describe_pending_choice_option_semantics, ChoiceResolutionOptionSemantics,
+    PendingChoiceOptionSemantics,
+};
 use mk_engine::client_state::to_client_state;
 use mk_engine::combat::{
     execute_enter_combat_entries, execute_enter_volkare_combat, resolve_interactive_combat_overseer,
     CombatEnemyEntry, EnterCombatOptions, VolkareCombatOptions,
 };
+use mk_engine::combat_resolution::{effective_enemy_attack, enemy_definition};
+use mk_engine::determinize::determinize_state;
 use mk_engine::dummy_player::DUMMY_PLAYER_ID;
-use mk_engine::legal_actions::{enumerate_legal_actions_with_undo, interactive_player_id};
+use mk_engine::legal_actions::{
+    enumerate_legal_actions, enumerate_legal_actions_with_undo, interactive_player_id,
+};
 use mk_engine::setup::{create_multiplayer_game, place_initial_tiles};
 use mk_engine::undo::UndoStack;
+use mk_types::effect::CardEffect;
 use mk_types::enums::{
-    CombatContext, CombatPhase, EnemyColor, Hero, ManaColor, RoundPhase, SiteType, ALL_MANA_COLORS,
+    BasicManaColor, CombatContext, CombatPhase, EnemyColor, Hero, ManaColor, RoundPhase, SiteType,
+    ALL_MANA_COLORS,
 };
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
@@ -30,9 +44,11 @@ use mk_types::legal_action::LegalAction;
 use mk_types::modifier::{
     ActiveModifier, ModifierDuration, ModifierEffect, ModifierScope, ModifierSource,
 };
+use mk_types::pending::{ActivePending, ChoiceResolution};
+use mk_types::rng::RngState;
 use mk_types::state::{
-    CombatEnemyOrigin, GameState, HexEnemy, InteractiveCombatRevealStatus, Site, VolkareArmyState,
-    VolkareMovementMode, VolkareState, VOLKARE_ACTOR_ID,
+    CombatEnemyOrigin, GameState, HexEnemy, InteractiveCombatRevealStatus, ManaToken, Site,
+    VolkareArmyState, VolkareMovementMode, VolkareState, VOLKARE_ACTOR_ID,
 };
 
 fn apply(
@@ -861,4 +877,400 @@ fn blue_deferred_on_block_defeat_and_rival_keep_garrison_settlement() {
         keep_state.players[0].fame,
         keep_pre_fame + (base_fame + 1).div_ceil(2) as i32
     );
+}
+
+fn apply_checked(
+    state: &mut GameState,
+    undo: &mut UndoStack,
+    player_idx: usize,
+    action: &LegalAction,
+) -> ApplyResult {
+    let epoch = state.action_epoch;
+    apply_checked_action(state, undo, player_idx, action, epoch)
+        .unwrap_or_else(|e| panic!("checked action {action:?} failed: {e:?}"))
+}
+
+#[test]
+fn hidden_red_vs_blue_matches_in_ranged_siege_dodge_and_weave_branch() {
+    let run_branch = |hidden_color: ManaColor| {
+        let mut state = setup_2p_interactive(1515);
+        state.players[0].hero = Hero::Wolfhawk;
+        state.players[0].hand = vec![
+            CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            CardId::from(CARD_DODGE_AND_WEAVE),
+        ];
+        enter_single_enemy_combat(
+            &mut state,
+            0,
+            ENEMY_ORC_SKIRMISHERS,
+            1,
+            CombatContext::Standard,
+        );
+        let mut undo = UndoStack::new();
+        apply_checked(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SelectInteractiveCombatColor {
+                color: hidden_color,
+            },
+        );
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            },
+        );
+        apply_checked(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 1 });
+        if state.players[0].pending.active.is_some() {
+            apply_checked(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+        }
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_DODGE_AND_WEAVE),
+            },
+        );
+        let p0 = state.players[0].id.clone();
+        let combat = state.combat.as_ref().unwrap();
+        let enemy = &combat.enemies[0];
+        let def = enemy_definition(enemy).unwrap();
+        let eff_damages: Vec<u32> = (0..2)
+            .map(|idx| {
+                effective_enemy_attack(combat, enemy, def, idx, &state.active_modifiers, &p0).damage
+            })
+            .collect();
+        let client = to_client_state(&state, &p0);
+        let legal = enumerate_legal_actions_with_undo(&state, 0, &undo).actions;
+        (eff_damages, client, legal, undo.can_undo())
+    };
+
+    let (blue_dmg, blue_client, blue_legal, blue_can_undo) = run_branch(ManaColor::Blue);
+    let (red_dmg, red_client, red_legal, red_can_undo) = run_branch(ManaColor::Red);
+
+    assert_eq!(blue_dmg, vec![0, 0]);
+    assert_eq!(red_dmg, blue_dmg);
+    assert_eq!(
+        blue_client
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutWhite
+    );
+    assert_eq!(
+        red_client
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutWhite
+    );
+    assert!(blue_can_undo);
+    assert_eq!(red_can_undo, blue_can_undo);
+    assert_eq!(blue_client.players[0].pending, None);
+    assert_eq!(red_client.players[0].pending, blue_client.players[0].pending);
+    assert_eq!(red_legal, blue_legal);
+}
+
+#[test]
+fn hidden_red_vs_blue_matches_for_preplay_legality_and_determinize_state() {
+    let setup_golems = |hidden_color: ManaColor| {
+        let mut state = setup_2p_interactive(1616);
+        state.players[0].hero = Hero::Wolfhawk;
+        state.players[0].hand = vec![
+            CardId::from(CARD_BLOOD_RITUAL),
+            CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+            CardId::from(CARD_DODGE_AND_WEAVE),
+        ];
+        state.players[0].pure_mana.push(ManaToken {
+            color: ManaColor::White,
+            source: mk_types::state::ManaTokenSource::Crystal,
+            cannot_power_spells: false,
+        });
+        enter_single_enemy_combat(&mut state, 0, ENEMY_GOLEMS, 1, CombatContext::Standard);
+        let mut undo = UndoStack::new();
+        apply_checked(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SelectInteractiveCombatColor {
+                color: hidden_color,
+            },
+        );
+        // Blood Ritual Basic adds a non-enemy Wound to hand so Dodge and Weave has no attack bonus.
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_BLOOD_RITUAL),
+            },
+        );
+        if state.players[0].pending.active.is_some() {
+            apply_checked(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+        }
+        // Swift Reflexes Powered (-2 attack) reduces Golems (2 Physical) to 0.
+        let sr_idx = state.players[0]
+            .hand
+            .iter()
+            .position(|c| c.as_str() == CARD_WOLFHAWK_SWIFT_REFLEXES)
+            .expect("swift reflexes in hand");
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardPowered {
+                hand_index: sr_idx,
+                card_id: CardId::from(CARD_WOLFHAWK_SWIFT_REFLEXES),
+                mana_color: Some(BasicManaColor::White),
+            },
+        );
+        if matches!(
+            state.players[0].pending.active.as_ref(),
+            Some(ActivePending::Choice(c))
+                if matches!(c.resolution, ChoiceResolution::ManaSourceSelect { .. })
+        ) {
+            apply_checked(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+        }
+        let reduce_idx = match state.players[0].pending.active.as_ref() {
+            Some(ActivePending::Choice(c)) => c
+                .options
+                .iter()
+                .position(|opt| matches!(opt, CardEffect::SelectCombatEnemy { .. }))
+                .expect("Swift Reflexes SelectCombatEnemy option"),
+            other => panic!("expected Swift Reflexes choice, got {other:?}"),
+        };
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::ResolveChoice {
+                choice_index: reduce_idx,
+            },
+        );
+        if state.players[0].pending.active.is_some() {
+            apply_checked(&mut state, &mut undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+        }
+        (state, undo)
+    };
+
+    let (blue_state, blue_undo) = setup_golems(ManaColor::Blue);
+    let (red_state, red_undo) = setup_golems(ManaColor::Red);
+    let (green_state, green_undo) = setup_golems(ManaColor::Green);
+
+    let blue_legal = enumerate_legal_actions_with_undo(&blue_state, 0, &blue_undo).actions;
+    let red_legal = enumerate_legal_actions_with_undo(&red_state, 0, &red_undo).actions;
+    let green_legal = enumerate_legal_actions_with_undo(&green_state, 0, &green_undo).actions;
+
+    let p0 = blue_state.players[0].id.clone();
+    let eff_attack = |s: &GameState| {
+        let combat = s.combat.as_ref().unwrap();
+        let enemy = &combat.enemies[0];
+        let def = enemy_definition(enemy).unwrap();
+        effective_enemy_attack(combat, enemy, def, 0, &s.active_modifiers, &p0).damage
+    };
+    let blue_combat = blue_state.combat.as_ref().unwrap();
+    for (label, s) in [
+        ("Blue", &blue_state),
+        ("Red", &red_state),
+        ("Green", &green_state),
+    ] {
+        assert_eq!(
+            s.combat
+                .as_ref()
+                .unwrap()
+                .interactive_combat
+                .as_ref()
+                .unwrap()
+                .reveal_status,
+            InteractiveCombatRevealStatus::RuledOutWhite,
+            "{label} die must remain RuledOutWhite during RangedSiege"
+        );
+    }
+    assert!(blue_state.players[0].pending.active.is_none());
+    assert!(
+        blue_combat.took_hand_wound_before_attack(&p0),
+        "Blood Ritual Basic must record a pre-attack hand wound"
+    );
+    assert_eq!(
+        eff_attack(&blue_state),
+        0,
+        "Swift Reflexes Powered (-2) must reduce Golems (2) to 0; modifiers={:?}",
+        blue_state.active_modifiers
+    );
+    assert_eq!(eff_attack(&red_state), 0);
+    assert_eq!(eff_attack(&green_state), 0);
+    assert!(
+        !blue_legal.iter().any(|a| matches!(
+            a,
+            LegalAction::PlayCardBasic { card_id, .. } if card_id.as_str() == CARD_DODGE_AND_WEAVE
+        )),
+        "Dodge and Weave must not be playable when Golems attack is reduced to 0"
+    );
+    assert_eq!(red_legal, blue_legal);
+    assert_eq!(green_legal, blue_legal);
+
+    let orig_legal = enumerate_legal_actions(&green_state, 0).actions;
+    let mut saw_red_resample = false;
+    for seed in 1..=80u32 {
+        let mut rng = RngState::new(seed * 313);
+        let det = determinize_state(&green_state, 0, &mut rng);
+        if det
+            .combat
+            .as_ref()
+            .and_then(|c| c.interactive_combat.as_ref())
+            .and_then(|ic| ic.selected_color)
+            == Some(ManaColor::Red)
+        {
+            saw_red_resample = true;
+        }
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, orig_legal);
+    }
+    assert!(saw_red_resample, "expected determinize_state to resample Red");
+}
+
+#[test]
+fn hidden_red_vs_blue_matches_in_hydra_choice_semantics_and_reveals_with_checkpoint() {
+    let run_hydra = |hidden_color: ManaColor| {
+        let mut state = setup_2p_interactive(1717);
+        state.players[0].hand = vec![CardId::from(CARD_DODGE_AND_WEAVE)];
+        enter_single_enemy_combat(&mut state, 0, ENEMY_HYDRA, 1, CombatContext::Standard);
+        let mut undo = UndoStack::new();
+        apply_checked(
+            &mut state,
+            &mut undo,
+            1,
+            &LegalAction::SelectInteractiveCombatColor {
+                color: hidden_color,
+            },
+        );
+        apply_checked(
+            &mut state,
+            &mut undo,
+            0,
+            &LegalAction::PlayCardBasic {
+                hand_index: 0,
+                card_id: CardId::from(CARD_DODGE_AND_WEAVE),
+            },
+        );
+        let active = state.players[0].pending.active.as_ref().expect("hydra target choice");
+        let sem = (0..3)
+            .map(|idx| match describe_pending_choice_option_semantics(active, &state, 0, idx) {
+                Some(PendingChoiceOptionSemantics::ChoiceResolution(
+                    ChoiceResolutionOptionSemantics::DodgeAndWeaveTarget {
+                        target_id,
+                        enemy_id,
+                        attack_index,
+                        damage,
+                        element,
+                    },
+                )) => (target_id, enemy_id, attack_index, damage, element),
+                other => panic!("unexpected semantics for Hydra attack {idx}: {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        (state, undo, sem)
+    };
+
+    let (blue_state, blue_undo, blue_sem) = run_hydra(ManaColor::Blue);
+    let (red_state, red_undo, red_sem) = run_hydra(ManaColor::Red);
+
+    assert!(blue_undo.can_undo());
+    assert!(red_undo.can_undo());
+    assert_eq!(
+        blue_state
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutWhite
+    );
+    assert_eq!(
+        red_state
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutWhite
+    );
+    assert_eq!(red_sem, blue_sem);
+    for (idx, (_, enemy_id, attack_index, damage, _)) in blue_sem.iter().enumerate() {
+        assert_eq!(enemy_id.as_ref().map(|id| id.as_str()), Some(ENEMY_HYDRA));
+        assert_eq!(*attack_index, idx);
+        assert_eq!(*damage, Some(2));
+    }
+
+    // Resolving Dodge and Weave and advancing to Block reveals Red, applies +1 Attack, and checkpoints undo.
+    let mut red_state = red_state;
+    let mut red_undo = red_undo;
+    apply_checked(&mut red_state, &mut red_undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+    assert!(red_undo.can_undo(), "Dodge and Weave target pick stays reversible before Block");
+    apply_checked(&mut red_state, &mut red_undo, 0, &LegalAction::EndCombatPhase);
+    assert!(!red_undo.can_undo(), "revealing Red at Block must checkpoint undo");
+    let combat = red_state.combat.as_ref().unwrap();
+    assert_eq!(
+        combat.interactive_combat.as_ref().unwrap().reveal_status,
+        InteractiveCombatRevealStatus::Revealed
+    );
+    let enemy = &combat.enemies[0];
+    let def = enemy_definition(enemy).unwrap();
+    let p0 = red_state.players[0].id.clone();
+    assert_eq!(
+        effective_enemy_attack(combat, enemy, def, 0, &red_state.active_modifiers, &p0).damage,
+        1,
+        "Red +1 Attack (2 + 1 - 2 = 1) applies once revealed at Block"
+    );
+    assert_eq!(
+        effective_enemy_attack(combat, enemy, def, 1, &red_state.active_modifiers, &p0).damage,
+        3,
+        "Red +1 Attack (2 + 1 = 3) applies to unreduced attacks once revealed at Block"
+    );
+
+    // Blue remains hidden until Attack, then reveals with +1 Armor and checkpoints undo.
+    let mut blue_state = blue_state;
+    let mut blue_undo = blue_undo;
+    apply_checked(&mut blue_state, &mut blue_undo, 0, &LegalAction::ResolveChoice { choice_index: 0 });
+    apply_checked(&mut blue_state, &mut blue_undo, 0, &LegalAction::EndCombatPhase); // -> Block (RuledOutRed)
+    apply_checked(&mut blue_state, &mut blue_undo, 0, &LegalAction::EndCombatPhase); // -> AssignDamage
+    assert_eq!(
+        to_client_state(&blue_state, &p0)
+            .combat
+            .unwrap()
+            .interactive_combat
+            .unwrap()
+            .reveal_status,
+        InteractiveCombatRevealStatus::RuledOutRed
+    );
+    // AssignDamage -> Attack reveals Blue, grants +1 Armor, and sets an undo checkpoint.
+    blue_undo.save(&blue_state);
+    assert!(blue_undo.can_undo());
+    apply_checked(&mut blue_state, &mut blue_undo, 0, &LegalAction::EndCombatPhase);
+    assert!(!blue_undo.can_undo(), "revealing Blue at Attack must checkpoint undo");
+    let blue_view = to_client_state(&blue_state, &p0);
+    let blue_combat_view = blue_view.combat.unwrap();
+    assert_eq!(
+        blue_combat_view.interactive_combat.unwrap().reveal_status,
+        InteractiveCombatRevealStatus::Revealed
+    );
+    let base_armor = get_enemy(ENEMY_HYDRA).unwrap().armor;
+    assert_eq!(blue_combat_view.enemies[0].effective_armor, base_armor + 1);
 }

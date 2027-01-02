@@ -15,8 +15,8 @@ use mk_types::enums::*;
 use mk_types::ids::{CombatInstanceId, ModifierId, PlayerId, UnitInstanceId};
 use mk_types::state::{
     AccumulatedAttack, BannerAttachment, CombatAccumulator, CombatEnemy, CombatEnemyOrigin,
-    CombatState, ElementalValues, FactionLeaderState, GameState, PlayerFlags, PlayerState, PlayerUnit,
-    VOLKARE_COMBAT_INSTANCE_ID,
+    CombatState, ElementalValues, FactionLeaderState, GameState, InteractiveCombatRevealStatus,
+    PlayerFlags, PlayerState, PlayerUnit, VOLKARE_COMBAT_INSTANCE_ID,
 };
 
 /// Resolve the static [`EnemyDefinition`] for any combat participant.
@@ -1159,7 +1159,7 @@ pub(crate) fn effective_enemy_armor_for_phase(
     }
 }
 
-/// Interactive Combat (`#488`): White gives `+1` Armor in RangedSiege; Blue gives `+1` Armor in Attack.
+/// Interactive Combat (`#488`): once revealed, White gives `+1` Armor in RangedSiege; Blue gives `+1` Armor in Attack.
 pub(crate) fn interactive_combat_armor_bonus(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1168,7 +1168,9 @@ pub(crate) fn interactive_combat_armor_bonus(
     let Some(ic) = combat.interactive_combat.as_ref() else {
         return 0;
     };
-    if ic.target_enemy_instance_id != enemy.instance_id {
+    if ic.reveal_status != InteractiveCombatRevealStatus::Revealed
+        || ic.target_enemy_instance_id != enemy.instance_id
+    {
         return 0;
     }
     match (ic.selected_color, phase) {
@@ -1178,7 +1180,7 @@ pub(crate) fn interactive_combat_armor_bonus(
     }
 }
 
-/// Interactive Combat (`#488`): Red gives `+1` Attack to each of the target enemy's attacks.
+/// Interactive Combat (`#488`): once revealed, Red gives `+1` Attack to each of the target enemy's attacks.
 pub(crate) fn interactive_combat_attack_bonus(
     combat: &CombatState,
     enemy: &CombatEnemy,
@@ -1186,7 +1188,8 @@ pub(crate) fn interactive_combat_attack_bonus(
     let Some(ic) = combat.interactive_combat.as_ref() else {
         return 0;
     };
-    if ic.target_enemy_instance_id == enemy.instance_id
+    if ic.reveal_status == InteractiveCombatRevealStatus::Revealed
+        && ic.target_enemy_instance_id == enemy.instance_id
         && ic.selected_color == Some(ManaColor::Red)
     {
         1
@@ -4721,5 +4724,98 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn interactive_combat_armor_lookahead_ignores_unrevealed_blue_and_red() {
+        use mk_data::enemies::ENEMY_PROWLERS;
+        use mk_types::state::InteractiveCombatState;
+
+        let def = get_enemy(ENEMY_PROWLERS).unwrap();
+        let enemy = make_test_enemy(ENEMY_PROWLERS);
+        let enemy_id = enemy.instance_id.clone();
+        let player_id = PlayerId::from("p0");
+        let overseer_id = PlayerId::from("p1");
+
+        let armor_for = |phase, reveal_status, selected_color| {
+            let combat = CombatState {
+                phase,
+                enemies: vec![enemy.clone()],
+                interactive_combat: Some(InteractiveCombatState {
+                    overseer_id: overseer_id.clone(),
+                    target_enemy_instance_id: enemy_id.clone(),
+                    selected_color: Some(selected_color),
+                    reveal_status,
+                    bonus_fame_settled: false,
+                }),
+                ..Default::default()
+            };
+            effective_enemy_armor_for_phase(
+                &combat,
+                &enemy,
+                def,
+                &[],
+                &player_id,
+                0,
+                Some((CombatPhase::Attack, false)),
+            )
+        };
+
+        for (phase, status) in [
+            (
+                CombatPhase::RangedSiege,
+                InteractiveCombatRevealStatus::RuledOutWhite,
+            ),
+            (
+                CombatPhase::Block,
+                InteractiveCombatRevealStatus::RuledOutRed,
+            ),
+        ] {
+            assert_eq!(
+                armor_for(phase, status, ManaColor::Blue),
+                def.armor,
+                "unrevealed Blue must not leak +1 Attack-phase armor during {phase:?}"
+            );
+            assert_eq!(
+                armor_for(phase, status, ManaColor::Blue),
+                armor_for(phase, status, ManaColor::Green),
+                "Blue vs Green armor lookahead must match during {phase:?}"
+            );
+        }
+
+        assert_eq!(
+            armor_for(
+                CombatPhase::Attack,
+                InteractiveCombatRevealStatus::Revealed,
+                ManaColor::Blue,
+            ),
+            def.armor + 1
+        );
+        assert_eq!(
+            armor_for(
+                CombatPhase::Attack,
+                InteractiveCombatRevealStatus::Revealed,
+                ManaColor::Green,
+            ),
+            def.armor
+        );
+        assert_eq!(
+            interactive_combat_attack_bonus(
+                &CombatState {
+                    phase: CombatPhase::RangedSiege,
+                    enemies: vec![enemy.clone()],
+                    interactive_combat: Some(InteractiveCombatState {
+                        overseer_id,
+                        target_enemy_instance_id: enemy_id,
+                        selected_color: Some(ManaColor::Red),
+                        reveal_status: InteractiveCombatRevealStatus::RuledOutWhite,
+                        bonus_fame_settled: false,
+                    }),
+                    ..Default::default()
+                },
+                &enemy,
+            ),
+            0
+        );
     }
 }
