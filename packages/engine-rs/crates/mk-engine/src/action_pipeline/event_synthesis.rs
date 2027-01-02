@@ -66,6 +66,7 @@ pub(super) struct EventContext {
     pre_wound_counts: Vec<usize>,
     pre_crystals: Vec<Crystals>,
     pre_defeated: Vec<CombatInstanceId>,
+    pre_combat_garrison_raw_fame: u32,
     pre_reputations: Vec<i8>,
     pre_eliminated: Vec<bool>,
     pre_units: Vec<RosterEntry>,
@@ -98,6 +99,7 @@ impl EventContext {
                     .collect()
             })
             .unwrap_or_default();
+        let pre_combat_garrison_raw_fame = state.combat_garrison_raw_fame;
         let pre_reputations: Vec<i8> = state.players.iter().map(|p| p.reputation).collect();
         let pre_eliminated: Vec<bool> = state
             .players
@@ -121,6 +123,7 @@ impl EventContext {
             pre_wound_counts,
             pre_crystals,
             pre_defeated,
+            pre_combat_garrison_raw_fame,
             pre_reputations,
             pre_eliminated,
             pre_units,
@@ -308,6 +311,7 @@ impl EventContext {
 
         // Detect enemy defeats
         if let Some(combat) = &state.combat {
+            let mut running_garrison_raw = self.pre_combat_garrison_raw_fame;
             let defeated: Vec<_> = combat
                 .enemies
                 .iter()
@@ -333,7 +337,17 @@ impl EventContext {
                                     fame += 1;
                                 }
                             }
-                            fame
+                            if is_garrison {
+                                let (delta, next_raw) = crate::fame::garrison_fame_delta(
+                                    combat.combat_context,
+                                    running_garrison_raw,
+                                    fame,
+                                );
+                                running_garrison_raw = next_raw;
+                                delta
+                            } else {
+                                fame
+                            }
                         }
                     });
                     (enemy.enemy_id.clone(), is_garrison, nominal)

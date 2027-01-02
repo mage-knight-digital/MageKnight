@@ -730,7 +730,7 @@ fn build_solo_game(
         ghostly_attacks,
         pending_ghostly_attack: None,
         pending_action_upgrades: None,
-        combat_garrison_fame_gained: 0,
+        combat_garrison_raw_fame: 0,
         initial_aa_draft: None,
         hero_auction: None,
 
@@ -1254,7 +1254,7 @@ fn build_multiplayer_game_inner(
         ghostly_attacks,
         pending_ghostly_attack: None,
         pending_action_upgrades: None,
-        combat_garrison_fame_gained: 0,
+        combat_garrison_raw_fame: 0,
         initial_aa_draft: None,
         hero_auction,
 

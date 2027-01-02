@@ -27,8 +27,9 @@ use mk_types::modifier::{
 use mk_types::pending::{ActivePending, ChoiceResolution, PendingChoice};
 use mk_types::rng::RngState;
 use mk_types::state::{
-    CombatEnemy, CombatEnemyOrigin, CombatState, CompetitiveVariantsConfig, GameState, MagicalSeal,
-    ManaToken, ManaTokenSource, PlayerFlags, Site, SourceDie,
+    CombatEnemy, CombatEnemyOrigin, CombatState, CompetitiveVariantsConfig, GameState,
+    InteractiveCombatRevealStatus, InteractiveCombatState, MagicalSeal, ManaToken, ManaTokenSource,
+    PlayerFlags, Site, SourceDie,
 };
 use mk_types::ids::PlayerId;
 
@@ -747,7 +748,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     );
 
     // 2. Keep assault from fame 2 with cap 7 and an even higher-fame garrison:
-    // award clamps 2 -> 7 (+5 gained), so reduction is 5 - high_half.
+    // cumulative halved delta is high_half (3), so fame becomes 2 + 3 = 5 directly.
     let high_enemy_id = mk_data::enemies::ENEMY_ICE_GOLEMS;
     let high_enemy_fame = mk_data::enemies::get_enemy(high_enemy_id).unwrap().fame;
     let high_half = high_enemy_fame.div_ceil(2);
@@ -763,10 +764,10 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
         Some(("g1", CombatType::Melee)),
     ));
     apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
-    assert_eq!(state.players[0].fame, 7);
+    let expected_final = 2 + high_half;
+    assert_eq!(state.players[0].fame, expected_final as i32);
+    assert_eq!(state.combat_garrison_raw_fame, high_enemy_fame);
     apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
-    let expected_awarded: u32 = 7 - 2;
-    let expected_final = 7 - expected_awarded.saturating_sub(high_half);
     assert_eq!(state.players[0].fame, expected_final as i32);
 
     // 3. Provoked rampaging enemy + Keep garrison sequentially under seal cap:
@@ -776,8 +777,9 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     let rampager_id = mk_data::enemies::ENEMY_PROWLERS;
     let rampager_fame = mk_data::enemies::get_enemy(rampager_id).unwrap().fame;
     let garrison_id = mk_data::enemies::ENEMY_IRONCLADS;
+    let garrison_fame = mk_data::enemies::get_enemy(garrison_id).unwrap().fame;
     state.players[0].fame = 7i32 - rampager_fame as i32;
-    state.combat_garrison_fame_gained = 0;
+    state.combat_garrison_raw_fame = 0;
     state.combat = Some(make_combat_state(
         CombatPhase::Attack,
         make_basic_enemy("r0", rampager_id, false),
@@ -796,9 +798,9 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
     apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
     assert_eq!(state.players[0].fame, 7);
-    assert_eq!(state.combat_garrison_fame_gained, 0);
+    assert_eq!(state.combat_garrison_raw_fame, 0);
 
-    // Now kill the required garrison enemy at cap (0 actual Fame gained).
+    // Now kill the required garrison enemy at cap (0 actual Fame gained, raw tracked).
     state.players[0].combat_accumulator = Default::default();
     state.players[0].combat_accumulator.attack.normal = 20;
     state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
@@ -807,7 +809,7 @@ fn other_player_keep_half_fame_and_blitz_bonus_respect_seal_cap() {
     state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
     apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
     assert_eq!(state.players[0].fame, 7);
-    assert_eq!(state.combat_garrison_fame_gained, 0);
+    assert_eq!(state.combat_garrison_raw_fame, garrison_fame);
     apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
     assert_eq!(
         state.players[0].fame, 7,
@@ -863,7 +865,7 @@ fn enemy_defeated_events_allocate_non_garrison_first_under_seal_cap() {
     assert_eq!(mk_data::enemies::get_enemy(rampager_id).unwrap().fame, 2);
 
     state.players[0].fame = 5;
-    state.combat_garrison_fame_gained = 0;
+    state.combat_garrison_raw_fame = 0;
     let mut combat = make_combat_state(
         CombatPhase::Attack,
         make_basic_enemy("g_first", garrison_id, true),
@@ -886,7 +888,7 @@ fn enemy_defeated_events_allocate_non_garrison_first_under_seal_cap() {
     let mut undo = UndoStack::new();
     let result = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
     assert_eq!(state.players[0].fame, 7);
-    assert_eq!(state.combat_garrison_fame_gained, 0);
+    assert_eq!(state.combat_garrison_raw_fame, 4);
     assert!(result.events.iter().any(|ev| matches!(
         ev,
         GameEvent::EnemyDefeated {
@@ -904,3 +906,482 @@ fn enemy_defeated_events_allocate_non_garrison_first_under_seal_cap() {
         } if enemy_id.as_str() == rampager_id
     )));
 }
+
+#[test]
+fn other_player_keep_two_attacks_garrison_first_under_seal_preserves_fame() {
+    let mut state = setup_mp_with_seals(88, MagicalSealsVariant::Mild);
+    state.magical_seals = vec![MagicalSeal {
+        row: 3,
+        threshold: LEVEL_THRESHOLDS[2], // 8 -> cap 7
+        color: ManaColor::Red,
+    }];
+    let keep_coord = HexCoord::new(0, 0);
+    if let Some(hex) = state.map.hexes.get_mut(&keep_coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(PlayerId::from("player_1")),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.players[0].position = Some(keep_coord);
+    state.players[0].fame = 2;
+
+    let garrison_id = mk_data::enemies::ENEMY_HEROES;
+    let rampager_id = mk_data::enemies::ENEMY_DIGGERS;
+    assert_eq!(mk_data::enemies::get_enemy(garrison_id).unwrap().fame, 5);
+    assert_eq!(mk_data::enemies::get_enemy(rampager_id).unwrap().fame, 2);
+
+    let mut combat = make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("g_heroes", garrison_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        Some(("g_heroes", CombatType::Melee)),
+    );
+    combat
+        .enemies
+        .push(make_basic_enemy("r_diggers", rampager_id, false));
+    state.combat = Some(combat);
+
+    let mut undo = UndoStack::new();
+    // Attack 1: defeat garrison (raw 5 -> halved 3, 2 -> 5).
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let r1 = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 5);
+    assert_eq!(state.combat_garrison_raw_fame, 5);
+    assert!(r1.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(3),
+            ..
+        } if enemy_id.as_str() == garrison_id
+    )));
+
+    // Attack 2: defeat provoked rampager (5 -> 7).
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("r_diggers")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    let r2 = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert!(r2.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(2),
+            ..
+        } if enemy_id.as_str() == rampager_id
+    )));
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(
+        state.players[0].fame, 7,
+        "defeating garrison then rampager under cap 7 must yield 2 + ceil(5/2) + 2 = 7"
+    );
+
+    // Control: single combined attack on the same enemies yields identical final Fame and events.
+    state.players[0].fame = 2;
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+    let mut combined = make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("g_heroes_c", garrison_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        Some(("g_heroes_c", CombatType::Melee)),
+    );
+    combined
+        .enemies
+        .push(make_basic_enemy("r_diggers_c", rampager_id, false));
+    combined.declared_attack_targets = Some(vec![
+        CombatInstanceId::from("g_heroes_c"),
+        CombatInstanceId::from("r_diggers_c"),
+    ]);
+    state.combat = Some(combined);
+    let rc = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert!(rc.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(3),
+            ..
+        } if enemy_id.as_str() == garrison_id
+    )));
+    assert!(rc.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(2),
+            ..
+        } if enemy_id.as_str() == rampager_id
+    )));
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+}
+
+#[test]
+fn other_player_fortified_multi_token_garrison_uses_cumulative_halving_and_event_parity() {
+    let mut state = setup_mp_with_seals(89, MagicalSealsVariant::Mild);
+    state.magical_seals.clear();
+    let tower_coord = HexCoord::new(0, 0);
+    if let Some(hex) = state.map.hexes.get_mut(&tower_coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::MageTower,
+            owner: Some(PlayerId::from("player_1")),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.players[0].position = Some(tower_coord);
+    state.players[0].fame = 0;
+
+    let first_id = mk_data::enemies::ENEMY_ICE_MAGES;
+    let second_id = mk_data::enemies::ENEMY_FIRE_MAGES;
+    assert_eq!(mk_data::enemies::get_enemy(first_id).unwrap().fame, 5);
+    assert_eq!(mk_data::enemies::get_enemy(second_id).unwrap().fame, 5);
+
+    let mut combat = make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("v0", first_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        tower_coord,
+        Some(("v0", CombatType::Melee)),
+    );
+    combat
+        .enemies
+        .push(make_basic_enemy("v1", second_id, true));
+    state.combat = Some(combat);
+
+    let mut undo = UndoStack::new();
+    // Attack 1: 0 -> 5 raw awards ceil(5/2) = 3.
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    let r1 = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat_garrison_raw_fame, 5);
+    assert!(r1.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(3),
+            ..
+        } if enemy_id.as_str() == first_id
+    )));
+
+    // Attack 2: 5 -> 10 raw awards ceil(10/2) - ceil(5/2) = 2 (total 5, not 3 + 3 = 6).
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("v1")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    let r2 = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 5);
+    assert_eq!(state.combat_garrison_raw_fame, 10);
+    assert!(r2.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(2),
+            ..
+        } if enemy_id.as_str() == second_id
+    )));
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.players[0].fame, 5);
+    assert_eq!(state.combat_garrison_raw_fame, 0);
+}
+
+#[test]
+fn other_player_fortified_empty_pile_does_not_halve_non_garrison_fame() {
+    let mut state = setup_mp_with_seals(90, MagicalSealsVariant::Mild);
+    state.magical_seals.clear();
+    let keep_coord = HexCoord::new(0, 0);
+    if let Some(hex) = state.map.hexes.get_mut(&keep_coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(PlayerId::from("player_1")),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.players[0].position = Some(keep_coord);
+    state.players[0].fame = 0;
+    state.active_modifiers.push(ActiveModifier {
+        id: ModifierId::from("bonus_fame_1"),
+        source: ModifierSource::Skill {
+            skill_id: SkillId::from(mk_data::skills::SKILL_ARYTHEA_RITUAL_OF_PAIN),
+            player_id: state.players[0].id.clone(),
+        },
+        scope: ModifierScope::SelfScope,
+        duration: ModifierDuration::Combat,
+        effect: ModifierEffect::FamePerEnemyDefeated {
+            fame_per_enemy: 1,
+            exclude_summoned: true,
+        },
+        created_at_round: state.round,
+        created_by_player_id: state.players[0].id.clone(),
+    });
+
+    // Empty garrison pile: only a provoked rampager (required == false).
+    let rampager_id = ENEMY_PROWLERS;
+    assert_eq!(mk_data::enemies::get_enemy(rampager_id).unwrap().fame, 2);
+    state.combat = Some(make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("r_only", rampager_id, false),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        Some(("r_only", CombatType::Melee)),
+    ));
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
+
+    let mut undo = UndoStack::new();
+    apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat_garrison_raw_fame, 0);
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(
+        state.players[0].fame, 3,
+        "empty-pile OtherPlayerFortifiedSite must never halve rampager or bonus Fame"
+    );
+}
+
+#[test]
+fn other_player_fortified_interactive_combat_bonus_uses_cumulative_delta() {
+    let mut state = setup_mp_with_seals(91, MagicalSealsVariant::Mild);
+    state.magical_seals.clear();
+    let keep_coord = HexCoord::new(0, 0);
+    if let Some(hex) = state.map.hexes.get_mut(&keep_coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::Keep,
+            owner: Some(PlayerId::from("player_1")),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.players[0].position = Some(keep_coord);
+    state.players[0].fame = 0;
+
+    let first_id = mk_data::enemies::ENEMY_HEROES;
+    let second_id = mk_data::enemies::ENEMY_FIRE_MAGES;
+    assert_eq!(mk_data::enemies::get_enemy(first_id).unwrap().fame, 5);
+    assert_eq!(mk_data::enemies::get_enemy(second_id).unwrap().fame, 5);
+
+    let mut combat = make_combat_state(
+        CombatPhase::AssignDamage,
+        make_basic_enemy("g0", first_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        None,
+    );
+    let mut second = make_basic_enemy("g1", second_id, true);
+    second.is_blocked = true;
+    second.attacks_blocked = vec![true];
+    combat.enemies.push(second);
+    combat.enemies[0].is_defeated = true;
+    combat.fame_gained = 3;
+    combat.interactive_combat = Some(InteractiveCombatState {
+        overseer_id: state.players[1].id.clone(),
+        target_enemy_instance_id: CombatInstanceId::from("g0"),
+        selected_color: Some(ManaColor::Blue),
+        reveal_status: InteractiveCombatRevealStatus::RuledOutRed,
+        bonus_fame_settled: false,
+    });
+    state.combat_garrison_raw_fame = 5;
+    state.players[0].fame = 3;
+    state.combat = Some(combat);
+
+    let mut undo = UndoStack::new();
+    // Transition AssignDamage -> Attack reveals Blue on defeated 5-Fame garrison:
+    // 5 -> 6 raw adds ceil(6/2) - ceil(5/2) = 0, while recording raw = 6.
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.combat.as_ref().unwrap().phase, CombatPhase::Attack);
+    assert_eq!(state.players[0].fame, 3);
+    assert_eq!(state.combat_garrison_raw_fame, 6);
+    assert!(
+        state
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .bonus_fame_settled
+    );
+
+    // Defeating second 5-Fame garrison advances raw 6 -> 11: ceil(11/2) - ceil(6/2) = 6 - 3 = 3.
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("g1")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    let r2 = apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 6);
+    assert_eq!(state.combat_garrison_raw_fame, 11);
+    assert!(r2.events.iter().any(|ev| matches!(
+        ev,
+        GameEvent::EnemyDefeated {
+            enemy_id,
+            fame_gained: Some(3),
+            ..
+        } if enemy_id.as_str() == second_id
+    )));
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.players[0].fame, 6);
+
+    // Under a seal cap, a +1 Interactive Combat bonus that brings raw 2 -> 3 clamps to 0 while
+    // still advancing combat_garrison_raw_fame and marking bonus_fame_settled.
+    state.magical_seals = vec![MagicalSeal {
+        row: 3,
+        threshold: LEVEL_THRESHOLDS[2], // 8 -> cap 7
+        color: ManaColor::Red,
+    }];
+    let mut cap_combat = make_combat_state(
+        CombatPhase::AssignDamage,
+        make_basic_enemy("g_cap", ENEMY_PROWLERS, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        keep_coord,
+        None,
+    );
+    let mut cap_second = make_basic_enemy("g_cap_2", ENEMY_PROWLERS, true);
+    cap_second.is_blocked = true;
+    cap_second.attacks_blocked = vec![true];
+    cap_combat.enemies.push(cap_second);
+    cap_combat.enemies[0].is_defeated = true;
+    cap_combat.fame_gained = 1;
+    cap_combat.interactive_combat = Some(InteractiveCombatState {
+        overseer_id: state.players[1].id.clone(),
+        target_enemy_instance_id: CombatInstanceId::from("g_cap"),
+        selected_color: Some(ManaColor::Blue),
+        reveal_status: InteractiveCombatRevealStatus::RuledOutRed,
+        bonus_fame_settled: false,
+    });
+    state.combat_garrison_raw_fame = 2;
+    state.players[0].fame = 7;
+    state.combat = Some(cap_combat);
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat_garrison_raw_fame, 3);
+    assert!(
+        state
+            .combat
+            .as_ref()
+            .unwrap()
+            .interactive_combat
+            .as_ref()
+            .unwrap()
+            .bonus_fame_settled
+    );
+}
+
+#[test]
+fn other_player_fortified_mid_combat_seal_removal_does_not_refund_clamped_garrison_fame() {
+    let mut state = setup_mp_with_seals(92, MagicalSealsVariant::Mild);
+    enter_player_turns(&mut state);
+    state.magical_seals = vec![MagicalSeal {
+        row: 3,
+        threshold: LEVEL_THRESHOLDS[2], // 8 -> cap 7
+        color: ManaColor::Red,
+    }];
+    let tower_coord = HexCoord::new(0, 0);
+    if let Some(hex) = state.map.hexes.get_mut(&tower_coord.key()) {
+        hex.site = Some(Site {
+            site_type: SiteType::MageTower,
+            owner: Some(PlayerId::from("player_1")),
+            is_conquered: true,
+            is_burned: false,
+            is_secret: false,
+            city_color: None,
+            mine_color: None,
+            deep_mine_colors: None,
+        });
+    }
+    state.players[0].position = Some(tower_coord);
+    state.players[0].fame = 6;
+    state.players[0].pure_mana.push(make_token(ManaColor::Red));
+
+    let first_id = mk_data::enemies::ENEMY_ICE_MAGES;
+    let second_id = mk_data::enemies::ENEMY_FIRE_MAGES;
+    let mut combat = make_combat_state(
+        CombatPhase::Attack,
+        make_basic_enemy("v0", first_id, true),
+        CombatContext::OtherPlayerFortifiedSite,
+        false,
+        tower_coord,
+        Some(("v0", CombatType::Melee)),
+    );
+    combat
+        .enemies
+        .push(make_basic_enemy("v1", second_id, true));
+    state.combat = Some(combat);
+
+    let mut undo = UndoStack::new();
+    // Attack 1: 0 -> 5 raw wants ceil(5/2) = 3, clamped to +1 (6 -> 7, 2 discarded).
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 7);
+    assert_eq!(state.combat_garrison_raw_fame, 5);
+
+    // Remove the seal mid-combat; discarded excess must not be refunded.
+    apply_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::RemoveMagicalSeal {
+            row: 3,
+            mana_color: ManaColor::Red,
+        },
+    )
+    .unwrap();
+    assert!(state.magical_seals.is_empty());
+    assert_eq!(state.players[0].fame, 7);
+
+    // Attack 2: 5 -> 10 raw adds ceil(10/2) - ceil(5/2) = 2 (7 -> 9, not 11).
+    state.players[0].combat_accumulator = Default::default();
+    state.players[0].combat_accumulator.attack.normal = 30;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 30;
+    state.combat.as_mut().unwrap().declared_attack_targets =
+        Some(vec![CombatInstanceId::from("v1")]);
+    state.combat.as_mut().unwrap().declared_attack_type = Some(CombatType::Melee);
+    apply_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack).unwrap();
+    assert_eq!(state.players[0].fame, 9);
+    assert_eq!(state.combat_garrison_raw_fame, 10);
+
+    apply_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase).unwrap();
+    assert_eq!(state.players[0].fame, 9);
+}
+

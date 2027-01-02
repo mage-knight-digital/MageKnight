@@ -610,13 +610,21 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
             // Full victory on rival-owned Mage Tower: halves fame rounded up, transfers ownership,
             // replaces shield token, and queues no Spell reward.
             let eid = s.combat.as_ref().unwrap().enemies[0].enemy_id.clone();
+            let target_id = s.combat.as_ref().unwrap().enemies[0].instance_id.clone();
             let full_fame = get_enemy(eid.as_str()).unwrap().fame;
-            s.combat.as_mut().unwrap().enemies[0].is_defeated = true;
-            s.combat.as_mut().unwrap().fame_gained = full_fame;
-            s.combat_garrison_fame_gained = full_fame;
-            s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-            s.players[0].fame = full_fame as i32;
+            s.players[0].fame = 0;
+            s.players[0].combat_accumulator.attack.normal = 40;
+            s.players[0].combat_accumulator.attack.normal_elements.physical = 40;
+            {
+                let combat = s.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                combat.declared_attack_targets = Some(vec![target_id]);
+                combat.declared_attack_type = Some(CombatType::Melee);
+            }
             let mut u = UndoStack::new();
+            let l = enumerate_legal_actions_with_undo(&s, 0, &u);
+            apply_legal_action(&mut s, &mut u, 0, &LegalAction::ResolveAttack, l.epoch).unwrap();
+            assert_eq!(s.players[0].fame, full_fame.div_ceil(2) as i32);
             let l = enumerate_legal_actions_with_undo(&s, 0, &u);
             apply_legal_action(&mut s, &mut u, 0, &LegalAction::EndCombatPhase, l.epoch).unwrap();
             assert_eq!(s.players[0].fame, full_fame.div_ceil(2) as i32);
@@ -627,13 +635,25 @@ fn conquer_and_hold_no_rep_loss_no_spell_cross_recruit_and_scaled_assault_fame()
         } else if round == 3 {
             // Partial defeat: defeat 1 of 2 garrison tokens, leave 1 alive, then end combat (retreat).
             let defeated_eid = s.combat.as_ref().unwrap().enemies[0].enemy_id.clone();
+            let target_id = s.combat.as_ref().unwrap().enemies[0].instance_id.clone();
             let defeated_fame = get_enemy(defeated_eid.as_str()).unwrap().fame;
-            s.combat.as_mut().unwrap().enemies[0].is_defeated = true;
-            s.combat.as_mut().unwrap().fame_gained = defeated_fame;
-            s.combat_garrison_fame_gained = defeated_fame;
-            s.combat.as_mut().unwrap().phase = CombatPhase::Attack;
-            s.players[0].fame = defeated_fame as i32;
+            s.players[0].fame = 0;
+            s.players[0].combat_accumulator.attack.normal = 40;
+            s.players[0].combat_accumulator.attack.normal_elements.physical = 40;
+            {
+                let combat = s.combat.as_mut().unwrap();
+                combat.phase = CombatPhase::Attack;
+                combat.declared_attack_targets = Some(vec![target_id]);
+                combat.declared_attack_type = Some(CombatType::Melee);
+            }
             let mut u = UndoStack::new();
+            let l = enumerate_legal_actions_with_undo(&s, 0, &u);
+            apply_legal_action(&mut s, &mut u, 0, &LegalAction::ResolveAttack, l.epoch).unwrap();
+            assert_eq!(
+                s.players[0].fame,
+                defeated_fame.div_ceil(2) as i32,
+                "partial defeat must award halved garrison fame rounded up"
+            );
             let l = enumerate_legal_actions_with_undo(&s, 0, &u);
             apply_legal_action(&mut s, &mut u, 0, &LegalAction::EndCombatPhase, l.epoch).unwrap();
             assert_eq!(

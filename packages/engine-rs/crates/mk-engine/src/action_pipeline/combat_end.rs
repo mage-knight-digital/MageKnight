@@ -55,8 +55,6 @@ struct CombatEndSummary {
     combat_hex_coord: Option<HexCoord>,
     maze_path: Option<MazePath>,
     combat_context: CombatContext,
-    fame_gained: u32,
-    defeated_garrison_fame: u32,
     has_any_required: bool,
     is_at_fortified_site: bool,
     assault_origin: Option<HexCoord>,
@@ -119,7 +117,7 @@ fn completed_combat(
     }
 }
 
-fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) -> CombatEndSummary {
+fn summarize_combat_end(combat: &CombatState) -> CombatEndSummary {
     let has_any_required = combat.enemies.iter().any(|e| e.is_required_for_conquest);
     let all_required_defeated = combat
         .enemies
@@ -264,30 +262,6 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         }
     }
 
-    let defeated_garrison_fame: u32 = combat
-        .enemies
-        .iter()
-        .filter(|e| e.is_required_for_conquest && e.is_defeated && !e.is_summoned() && !e.is_volkare())
-        .filter_map(|enemy| {
-            let def = crate::combat_resolution::enemy_definition(enemy)?;
-            let mut fame = crate::combat::combat_enemy_defeat_fame(
-                enemy,
-                def,
-                scenario_config,
-                combat.fame_multiplier,
-            );
-            if let Some(ic) = combat.interactive_combat.as_ref() {
-                if enemy.instance_id == ic.target_enemy_instance_id
-                    && ic.reveal_status == InteractiveCombatRevealStatus::Revealed
-                    && ic.grants_fame_bonus()
-                    && ic.bonus_fame_settled
-                {
-                    fame += 1;
-                }
-            }
-            Some(fame)
-        })
-        .sum();
 
     let participant_player_ids = combat
         .enemy_assignments
@@ -317,8 +291,6 @@ fn summarize_combat_end(combat: &CombatState, scenario_config: &ScenarioConfig) 
         combat_hex_coord: combat.combat_hex_coord,
         maze_path: combat.maze_path,
         combat_context: combat.combat_context,
-        fame_gained: combat.fame_gained,
-        defeated_garrison_fame,
         has_any_required,
         is_at_fortified_site: combat.is_at_fortified_site
             && !matches!(
@@ -795,23 +767,6 @@ fn resolve_site_conquest(
             } else {
                 summary.all_non_summoned_defeated
             };
-            // Half fame (rounded up) for the Keep/Mage Tower garrison only: subtract any
-            // excess above `defeated_garrison_fame.div_ceil(2)` from the actual post-cap
-            // Fame attributed specifically to garrison defeats so provoked rampaging
-            // enemy Fame is never reduced under a Magical Seal cap.
-            // Applies on BOTH full victory AND partial-defeat retreat (Conquer & Hold).
-            let (garrison_awarded, target_half_fame) = if summary.has_any_required {
-                (
-                    state.combat_garrison_fame_gained,
-                    summary.defeated_garrison_fame.div_ceil(2),
-                )
-            } else {
-                (summary.fame_gained, summary.fame_gained.div_ceil(2))
-            };
-            let reduction = garrison_awarded.saturating_sub(target_half_fame);
-            if reduction > 0 {
-                state.players[player_idx].fame -= reduction as i32;
-            }
             if site_conquered {
                 if let Some(hex_coord) = summary.combat_hex_coord {
                     if let Some(hex) = state.map.hexes.get_mut(&hex_coord.key()) {
@@ -1116,7 +1071,7 @@ pub(super) fn end_combat(
     let summary = state
         .combat
         .as_deref()
-        .map(|combat| summarize_combat_end(combat, &state.scenario_config));
+        .map(summarize_combat_end);
 
     let defer_coop_city_resolution = summary.as_ref().is_some_and(|s| {
         s.combat_context == CombatContext::CooperativeAssault
@@ -1229,7 +1184,7 @@ pub(super) fn end_combat(
 
     // Clear combat state
     state.combat = None;
-    state.combat_garrison_fame_gained = 0;
+    state.combat_garrison_raw_fame = 0;
 
     for (idx, player) in state.players.iter_mut().enumerate() {
         let is_active_player = idx == player_idx;

@@ -21,7 +21,9 @@ use mk_engine::setup::{
     try_create_multiplayer_auction_game,
 };
 use mk_engine::undo::UndoStack;
-use mk_types::enums::{CombatContext, CombatPhase, GamePhase, Hero, RoundPhase, SiteType, Terrain, TileId};
+use mk_types::enums::{
+    CombatContext, CombatPhase, CombatType, GamePhase, Hero, RoundPhase, SiteType, Terrain, TileId,
+};
 use mk_types::events::GameEvent;
 use mk_types::hex::HexCoord;
 use mk_types::ids::{CombatInstanceId, EnemyId, EnemyTokenId, PlayerId};
@@ -378,7 +380,7 @@ fn keep_half_fame_subtraction_goes_below_zero_and_scoring_uses_signed_fame() {
             instance_id: CombatInstanceId::from("e0"),
             enemy_id: EnemyId::from(ENEMY_CURSED_HAGS),
             is_blocked: false,
-            is_defeated: true,
+            is_defeated: false,
             damage_assigned: false,
             attacks_blocked: vec![false],
             attacks_damage_assigned: vec![false],
@@ -396,18 +398,26 @@ fn keep_half_fame_subtraction_goes_below_zero_and_scoring_uses_signed_fame() {
         combat_hex_coord: Some(keep_coord),
         assault_origin: None,
         wounds_this_combat: 0,
-        fame_gained: 3,
+        fame_gained: 0,
+        declared_attack_targets: Some(vec![CombatInstanceId::from("e0")]),
+        declared_attack_type: Some(CombatType::Melee),
         ..CombatState::default()
     }));
-    // Simulate full 3 Fame already awarded on defeat (-5 + 3 = -2; half of 3 rounded up is 2, reduce by 1 -> -3!)
-    state.players[0].fame = -2;
-    state.combat_garrison_fame_gained = 3;
+    // Starting at -5, defeating a 3-Fame garrison awards 3.div_ceil(2) = 2 -> -3.
+    state.players[0].fame = -5;
+    state.players[0].combat_accumulator.attack.normal = 20;
+    state.players[0].combat_accumulator.attack.normal_elements.physical = 20;
 
     let mut undo = UndoStack::new();
     let epoch = state.action_epoch;
+    let _ = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::ResolveAttack, epoch)
+        .expect("resolve attack must succeed");
+    assert_eq!(state.players[0].fame, -3, "Keep half-fame delta must stay signed below zero");
+
+    let epoch = state.action_epoch;
     let _ = apply_legal_action(&mut state, &mut undo, 0, &LegalAction::EndCombatPhase, epoch)
         .expect("end combat must succeed");
-    assert_eq!(state.players[0].fame, -3, "Keep half-fame reduction must stay signed below zero");
+    assert_eq!(state.players[0].fame, -3, "Keep half-fame settlement must stay signed below zero");
 
     state.scenario_config.scoring_config = Some(ScenarioScoringConfig {
         base_score_mode: BaseScoreMode::IndividualFame,

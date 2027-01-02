@@ -2408,7 +2408,7 @@ fn encode_game_state(
         pending_source_opening_returns,
         magical_seals,
         pending_ghostly_attack,
-        combat_garrison_fame_gained,
+        combat_garrison_raw_fame,
     } = state;
 
     enc.write_if_changed(
@@ -2437,7 +2437,7 @@ fn encode_game_state(
     enc.write_if_changed(
         root.is_some_and(|r| {
             magical_seals == &r.magical_seals
-                && *combat_garrison_fame_gained == r.combat_garrison_fame_gained
+                && *combat_garrison_raw_fame == r.combat_garrison_raw_fame
                 && (mode == KeyMode::Turn
                     || pending_ghostly_attack
                         .as_ref()
@@ -2457,7 +2457,7 @@ fn encode_game_state(
                 e.write_u32(threshold);
                 e.write_mana_color(color);
             });
-            e.write_u32(*combat_garrison_fame_gained);
+            e.write_u32(*combat_garrison_raw_fame);
             if mode == KeyMode::Combat {
                 e.write_bool(pending_ghostly_attack.is_some());
                 if let Some(pending) = pending_ghostly_attack {
