@@ -1080,11 +1080,22 @@ class ReinforcePolicy:
         )
         policy._network.load_state_dict(payload["model_state_dict"])
         if "optimizer_state_dict" in payload:
-            policy._optimizer.load_state_dict(payload["optimizer_state_dict"])
+            # Reconcile Adam's `fused` flag BEFORE load_state_dict so PyTorch migrates
+            # initialized `step` tensors to the target device (CUDA for fused=True, CPU
+            # for fused=False) rather than leaving them mismatched on cross-device resume.
+            raw_opt_state = payload["optimizer_state_dict"]
             use_fused = policy._device.type == "cuda"
-            for group in policy._optimizer.param_groups:
-                if "fused" in group:
-                    group["fused"] = use_fused
+            if isinstance(raw_opt_state, dict) and isinstance(raw_opt_state.get("param_groups"), list):
+                opt_state = {
+                    **raw_opt_state,
+                    "param_groups": [
+                        {**group, "fused": use_fused}
+                        for group in raw_opt_state["param_groups"]
+                    ],
+                }
+            else:
+                opt_state = raw_opt_state
+            policy._optimizer.load_state_dict(opt_state)
         raw_meta = payload.get("metadata")
         metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
         reward_normalizer = payload.get("reward_normalizer")

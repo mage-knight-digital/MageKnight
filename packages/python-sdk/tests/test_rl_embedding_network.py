@@ -2135,8 +2135,12 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         )
         torch.testing.assert_close(pooled_fast, pooled_ref)
         torch.testing.assert_close(cnt_fast, cnt_ref)
-        self.assertTrue(bool((pooled_fast[0] == 0.0).all().item()))
-        self.assertTrue(bool((pooled_fast[3] == 0.0).all().item()))
+        # Independently verify expected pooled values & counts (row 1 slot 0 = flat slot 2
+        # averages payload[2:4] = [3.0, 4.0] -> 3.5; masked/empty slots 0, 1, 3 are exact 0.0).
+        expected_pooled = torch.zeros((4, 4), dtype=torch.float32)
+        expected_pooled[2].fill_(3.5)
+        torch.testing.assert_close(pooled_fast, expected_pooled, atol=1e-6, rtol=0.0)
+        torch.testing.assert_close(cnt_fast, torch.tensor([0, 0, 2, 0], dtype=torch.long))
 
     def test_effective_entropy_coef_tensor_matches_expected_values(self) -> None:
         from mage_knight_sdk.sim.rl.policy_gradient import (
@@ -2200,6 +2204,11 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         self.assertEqual(priors.shape, (3, 3))
         self.assertEqual(vals.shape, (3,))
         np.testing.assert_allclose(priors[0], np.zeros(3, dtype=np.float32), atol=1e-7)
+        np.testing.assert_allclose(
+            priors[1],
+            np.array([0.24472847, 0.66524096, 0.09003057], dtype=np.float32),
+            atol=1e-6,
+        )
         self.assertAlmostEqual(float(priors[1].sum()), 1.0, places=6)
         self.assertAlmostEqual(float(priors[2, 0]), 1.0, places=6)
         np.testing.assert_allclose(priors[2, 1:], np.zeros(2, dtype=np.float32), atol=1e-7)
@@ -2245,21 +2254,47 @@ class PerfQuickWinsParityTest(unittest.TestCase):
 
     def test_load_checkpoint_resets_optimizer_fused_flag_to_target_device(self) -> None:
         policy = ReinforcePolicy(_small_config())
+        # Perform an optimizer step before saving so Adam's state dict contains initialized
+        # `step`, `exp_avg`, and `exp_avg_sq` tensors.
+        for p in policy._network.parameters():
+            p.grad = torch.ones_like(p) * 0.01
+        policy._optimizer.step()
+        policy._optimizer.zero_grad()
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt = Path(tmpdir) / "cuda_fused.pt"
-            policy.save_checkpoint(ckpt)
-            payload = torch.load(ckpt, map_location="cpu", weights_only=False)
+            # 1. CUDA fused checkpoint resumed on CPU -> fused reset to False before load_state_dict.
+            ckpt_fused = Path(tmpdir) / "cuda_fused.pt"
+            policy.save_checkpoint(ckpt_fused)
+            payload = torch.load(ckpt_fused, map_location="cpu", weights_only=False)
             for group in payload["optimizer_state_dict"]["param_groups"]:
                 group["fused"] = True
-            torch.save(payload, ckpt)
+            torch.save(payload, ckpt_fused)
 
-            loaded, _ = ReinforcePolicy.load_checkpoint(ckpt, device_override="cpu")
-            for group in loaded._optimizer.param_groups:
+            loaded_cpu, _ = ReinforcePolicy.load_checkpoint(ckpt_fused, device_override="cpu")
+            for group in loaded_cpu._optimizer.param_groups:
                 self.assertFalse(group.get("fused", False))
-            # Optimizer step must succeed cleanly on CPU after cross-device load.
-            for p in loaded._network.parameters():
+            for p in loaded_cpu._network.parameters():
                 p.grad = torch.zeros_like(p)
-            loaded._optimizer.step()
+            loaded_cpu._optimizer.step()
+
+            # 2. Pre-fused (non-fused) initialized checkpoint resumed on CUDA -> fused=True set
+            #    before load_state_dict so Adam migrates `step` tensors onto CUDA cleanly.
+            if torch.cuda.is_available():
+                ckpt_nonfused = Path(tmpdir) / "cpu_nonfused.pt"
+                policy.save_checkpoint(ckpt_nonfused)
+                payload_nf = torch.load(ckpt_nonfused, map_location="cpu", weights_only=False)
+                for group in payload_nf["optimizer_state_dict"]["param_groups"]:
+                    group["fused"] = False
+                torch.save(payload_nf, ckpt_nonfused)
+
+                loaded_cuda, _ = ReinforcePolicy.load_checkpoint(
+                    ckpt_nonfused, device_override="cuda",
+                )
+                for group in loaded_cuda._optimizer.param_groups:
+                    self.assertTrue(group.get("fused", False))
+                for p in loaded_cuda._network.parameters():
+                    p.grad = torch.zeros_like(p)
+                loaded_cuda._optimizer.step()
 
 
 if __name__ == "__main__":

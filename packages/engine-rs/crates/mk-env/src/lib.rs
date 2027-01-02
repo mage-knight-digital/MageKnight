@@ -381,7 +381,10 @@ impl SingleEnv {
         let last_live_score = calculate_solo_live_score(&result.state);
         Ok(Self {
             state: result.state,
-            undo_stack: result.undo_stack,
+            // RL strips LegalAction::Undo; use checkpoint-only tracking to avoid full
+            // GameState::clone() snapshots on every reversible step while leaving
+            // `training_scenario` helpers snapshot-backed for interactive mk-server drills.
+            undo_stack: UndoStack::new_checkpoint_tracker(),
             action_set: result.action_set,
             step_count: 0,
             seed,
@@ -415,7 +418,7 @@ impl SingleEnv {
         )
         .expect("previously validated scenario must remain valid on reset");
         self.state = result.state;
-        self.undo_stack = result.undo_stack;
+        self.undo_stack = UndoStack::new_checkpoint_tracker();
         self.action_set = result.action_set;
         self.step_count = 0;
         self.visited_hexes.clear();

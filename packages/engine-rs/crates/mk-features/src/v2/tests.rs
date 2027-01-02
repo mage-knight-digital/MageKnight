@@ -1472,19 +1472,22 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
     place_initial_tiles(&mut state);
 
     // Place an unconquered AncientRuins site with both an unrevealed enemy and unrevealed ruins
-    // token on a hex adjacent to the player (a legal move target with sufficient move points)
-    // so both site/entity encoding and move-step evaluation paths are exercised.
+    // token on a passable hex adjacent to the player in PlayerTurns (so Move action encoding is
+    // actually exercised alongside site/entity encoding).
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone()];
     let player_pos = state.players[0].position.expect("player must have position");
     state.players[0].move_points = 10;
-    let target_key = state
+    let (target_key, target_coord) = state
         .map
         .hexes
         .iter()
         .find(|(_, h)| h.rampaging_enemies.is_empty() && h.coord.distance(player_pos) == 1)
-        .map(|(k, _)| k.clone())
+        .map(|(k, h)| (k.clone(), h.coord))
         .expect("map must contain an adjacent non-rampaging hex");
     {
         let hex = state.map.hexes.get_mut(&target_key).unwrap();
+        hex.terrain = Terrain::Plains;
         hex.site = Some(Site {
             site_type: SiteType::AncientRuins,
             owner: None,
@@ -1515,6 +1518,13 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
     // are swapped to completely different concrete tokens (guarding against any future unguarded
     // encoder read leaking hidden info without a redaction clone).
     let actions = enumerate_legal_actions(&state, 0);
+    assert!(
+        actions
+            .actions
+            .iter()
+            .any(|a| matches!(a, LegalAction::Move { target, .. } if *target == target_coord)),
+        "test fixture must exercise Move action encoding onto the modified hex"
+    );
     let enc_before = encode_step_v2(&state, 0, &actions.actions);
     {
         let hex = state.map.hexes.get_mut(&target_key).unwrap();

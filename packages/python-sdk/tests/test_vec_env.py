@@ -1825,18 +1825,34 @@ class RolloutPerfHelpersTest(unittest.TestCase):
         from mage_knight_sdk.sim.rl.rewards import RewardConfig
         from mage_knight_sdk.sim.rl.vec_env_runner import collect_fixed_horizon_rollout
 
+        from unittest.mock import patch
+
         env = PyVecEnv(num_envs=2, base_seed=42, hero="arythea", max_steps=40, encoder_version=2)
         policy = ReinforcePolicy(PolicyGradientConfig(d_model=32, n_heads=2, n_layers=1, embedding_dim=8))
-        res = collect_fixed_horizon_rollout(
-            env, policy, RewardConfig(), rollout_steps=4,
-        )
+
+        # Controlled monotonic clock (+1.0s per perf_counter call) proves every exercised
+        # phase accumulator actually records elapsed time rather than staying at default 0.0.
+        clock_ticks = {"t": 0.0}
+
+        def fake_perf_counter() -> float:
+            val = clock_ticks["t"]
+            clock_ticks["t"] += 1.0
+            return val
+
+        with patch("mage_knight_sdk.sim.rl.vec_env_runner.time.perf_counter", side_effect=fake_perf_counter):
+            res = collect_fixed_horizon_rollout(
+                env, policy, RewardConfig(), rollout_steps=4,
+            )
         self.assertIsNotNone(res.phase_timings)
         assert res.phase_timings is not None
-        self.assertGreaterEqual(res.phase_timings.encode_s, 0.0)
-        self.assertGreaterEqual(res.phase_timings.choose_actions_s, 0.0)
-        self.assertGreaterEqual(res.phase_timings.step_s, 0.0)
-        self.assertGreaterEqual(res.phase_timings.record_step_s, 0.0)
-        self.assertGreater(res.phase_timings.total_s, 0.0)
+        self.assertAlmostEqual(res.phase_timings.encode_s, 5.0, places=6)       # 4 steps + final_batch
+        self.assertAlmostEqual(res.phase_timings.choose_actions_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.step_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.bootstrap_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.reward_loop_s, 4.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.record_step_s, 5.0, places=6)  # 4 steps + build()
+        self.assertAlmostEqual(res.phase_timings.final_value_s, 1.0, places=6)
+        self.assertAlmostEqual(res.phase_timings.total_s, 55.0, places=6)
 
         # Verify CPU path matches staged-payload path bit-for-bit across all minibatch keys.
         # Always test the staged path via force=True on CPU (so CPU-only CI covers it) AND
