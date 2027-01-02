@@ -783,46 +783,118 @@ pub(super) fn apply_activate_tactic(
     state: &mut GameState,
     player_idx: usize,
 ) -> Result<ApplyResult, ApplyError> {
-    let tactic_id = state.players[player_idx]
+    let player = &state.players[player_idx];
+    let tactic_id = player
         .selected_tactic
         .as_ref()
         .cloned()
         .ok_or_else(|| ApplyError::InternalError("ActivateTactic: no selected tactic".into()))?;
 
-    if tactic_id.as_str() == TACTIC_THE_RIGHT_MOMENT
-        && crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
-    {
+    if player.flags.contains(PlayerFlags::TACTIC_FLIPPED) {
         return Err(ApplyError::InternalError(
-            "ActivateTactic: The Right Moment is forbidden with flipped token or during Step 8"
-                .into(),
+            "ActivateTactic: tactic is already flipped".into(),
         ));
     }
 
-    state.players[player_idx].flags.insert(PlayerFlags::TACTIC_FLIPPED);
+    if player.pending.has_active() {
+        return Err(ApplyError::InternalError(
+            "ActivateTactic: cannot activate tactic while a pending choice is active".into(),
+        ));
+    }
+
+    if let Some(ref pvp) = state.pvp_combat {
+        match pvp.phase {
+            PvpCombatPhase::DefenderAttendance => {
+                if player_idx != pvp.defender_idx {
+                    return Err(ApplyError::InternalError(
+                        "ActivateTactic: only the PvP defender may activate a tactic during DefenderAttendance"
+                            .into(),
+                    ));
+                }
+                if pvp.defender_attendance.is_some() {
+                    return Err(ApplyError::InternalError(
+                        "ActivateTactic: cannot activate tactic after choosing PvP attendance"
+                            .into(),
+                    ));
+                }
+                if tactic_id.as_str() != TACTIC_MIDNIGHT_MEDITATION {
+                    return Err(ApplyError::InternalError(
+                        "ActivateTactic: only Midnight Meditation may be activated during DefenderAttendance"
+                            .into(),
+                    ));
+                }
+            }
+            PvpCombatPhase::RangedSiege | PvpCombatPhase::Melee => {
+                if pvp.sub_phase == PvpSubPhase::AssignDamage
+                    || !crate::pvp::is_pvp_active_player(state, player_idx)
+                    || tactic_id.as_str() != TACTIC_THE_RIGHT_MOMENT
+                {
+                    return Err(ApplyError::InternalError(
+                        "ActivateTactic: only the active PvP actor may activate The Right Moment outside AssignDamage"
+                            .into(),
+                    ));
+                }
+            }
+        }
+    } else if let Some(ref combat) = state.combat {
+        if combat.phase == CombatPhase::AssignDamage
+            || tactic_id.as_str() != TACTIC_THE_RIGHT_MOMENT
+        {
+            return Err(ApplyError::InternalError(
+                "ActivateTactic: only The Right Moment may be activated during combat outside AssignDamage"
+                    .into(),
+            ));
+        }
+    }
 
     match tactic_id.as_str() {
         TACTIC_THE_RIGHT_MOMENT => {
+            if state.end_of_round_announced_by.is_some()
+                || crate::cooperative_assault::is_extra_turn_forbidden(state, player_idx)
+            {
+                return Err(ApplyError::InternalError(
+                    "ActivateTactic: The Right Moment is forbidden after end-of-round announcement, with flipped token, or during Step 8"
+                        .into(),
+                ));
+            }
+            state.players[player_idx]
+                .flags
+                .insert(PlayerFlags::TACTIC_FLIPPED);
             state.players[player_idx].tactic_state.extra_turn_pending = true;
         }
         TACTIC_LONG_NIGHT => {
+            if !end_turn::can_activate_long_night(&state.players[player_idx]) {
+                return Err(ApplyError::InternalError(
+                    "ActivateTactic: Long Night requires an empty Deed deck and non-empty discard pile"
+                        .into(),
+                ));
+            }
             end_turn::execute_long_night(state, player_idx);
         }
         TACTIC_MIDNIGHT_MEDITATION => {
-            let hand_len = state.players[player_idx].hand.len();
-            if hand_len > 0 {
-                state.players[player_idx].pending.active =
-                    Some(ActivePending::SubsetSelection(SubsetSelectionState {
-                        kind: SubsetSelectionKind::MidnightMeditation,
-                        pool_size: hand_len,
-                        max_selections: 5.min(hand_len),
-                        min_selections: 0,
-                        selected: Vec::new(),
-                    }));
+            if !crate::legal_actions::can_activate_midnight_meditation(&state.players[player_idx]) {
+                return Err(ApplyError::InternalError(
+                    "ActivateTactic: Midnight Meditation requires a non-empty hand before moving or acting"
+                        .into(),
+                ));
             }
+            let hand_len = state.players[player_idx].hand.len();
+            state.players[player_idx]
+                .flags
+                .insert(PlayerFlags::TACTIC_FLIPPED);
+            state.players[player_idx].pending.active =
+                Some(ActivePending::SubsetSelection(SubsetSelectionState {
+                    kind: SubsetSelectionKind::MidnightMeditation,
+                    pool_size: hand_len,
+                    max_selections: 5.min(hand_len),
+                    min_selections: 0,
+                    selected: Vec::new(),
+                }));
         }
         other => {
             return Err(ApplyError::InternalError(format!(
-                "ActivateTactic: unhandled tactic '{}'", other
+                "ActivateTactic: unhandled tactic '{}'",
+                other
             )));
         }
     }

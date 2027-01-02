@@ -44,7 +44,9 @@ use mk_types::state::*;
 use crate::undo::UndoStack;
 
 pub(crate) use self::immediate_mana::is_action_allowed_during_immediate_spend;
-pub(crate) use self::turn_options::validate_announce_end_of_round;
+pub(crate) use self::turn_options::{
+    can_activate_midnight_meditation, validate_announce_end_of_round,
+};
 
 use self::cards::{enumerate_combat_cards, enumerate_normal_cards};
 use self::combat::{
@@ -196,6 +198,11 @@ pub fn enumerate_legal_actions_with_undo(
                             &mut actions,
                         );
                         skills::enumerate_motivation_skills(state, player_idx, &mut actions);
+                        if pvp.defender_attendance.is_none()
+                            && turn_options::can_activate_midnight_meditation(defender)
+                        {
+                            actions.push(LegalAction::ActivateTactic);
+                        }
                         if turn_options::can_initiate_mana_search(state, player_idx) {
                             actions.push(LegalAction::InitiateManaSearch);
                         }

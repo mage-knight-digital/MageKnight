@@ -4,7 +4,7 @@ use mk_data::cards::{
 use mk_data::tactics::TACTIC_MANA_SEARCH;
 use mk_types::enums::{GamePhase, RoundPhase, UnitState};
 use mk_types::legal_action::LegalAction;
-use mk_types::state::{GameState, PlayerFlags};
+use mk_types::state::{GameState, PlayerFlags, PlayerState};
 
 use crate::undo::UndoStack;
 
@@ -261,6 +261,19 @@ pub(crate) fn can_rotate_master_of_chaos_free(state: &GameState, player_idx: usi
         && player.skill_cooldowns.used_this_turn.is_empty()
 }
 
+/// Returns true when the player holds unflipped `Midnight Meditation`, has not
+/// moved or taken an action this turn, and has at least one card in hand.
+pub(crate) fn can_activate_midnight_meditation(player: &PlayerState) -> bool {
+    !player.flags.contains(PlayerFlags::TACTIC_FLIPPED)
+        && player.selected_tactic.as_ref().map(|t| t.as_str())
+            == Some(mk_data::tactics::TACTIC_MIDNIGHT_MEDITATION)
+        && !player
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        && !player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN)
+        && !player.hand.is_empty()
+}
+
 pub(super) fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool {
     let player = &state.players[player_idx];
     if player.flags.contains(PlayerFlags::TACTIC_FLIPPED) {
@@ -273,11 +286,7 @@ pub(super) fn can_activate_tactic(state: &GameState, player_idx: usize) -> bool 
         }
         Some(mk_data::tactics::TACTIC_LONG_NIGHT) => crate::end_turn::can_activate_long_night(player),
         Some(mk_data::tactics::TACTIC_MIDNIGHT_MEDITATION) => {
-            !player
-                .flags
-                .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
-                && !player.flags.contains(PlayerFlags::HAS_MOVED_THIS_TURN)
-                && !player.hand.is_empty()
+            can_activate_midnight_meditation(player)
         }
         _ => false,
     }
