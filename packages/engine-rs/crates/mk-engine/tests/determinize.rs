@@ -7,8 +7,8 @@ use mk_data::cards::{
     CARD_SWIFTNESS, CARD_WOUND,
 };
 use mk_data::enemies::{
-    get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_PROWLERS,
-    ENEMY_SKELETAL_WARRIORS,
+    get_enemy, ENEMY_CENTAUR_OUTRIDERS, ENEMY_DIGGERS, ENEMY_FIRE_MAGES, ENEMY_GUARDSMEN,
+    ENEMY_PROWLERS, ENEMY_SKELETAL_WARRIORS,
 };
 use mk_data::enemy_piles::{
     enemy_id_from_token, format_enemy_token_id, get_draw_pile, SUBSTITUTE_BROWN_TOKEN_ID,
@@ -2398,4 +2398,653 @@ fn determinize_state_is_pointwise_invariant_to_hidden_input_order() {
     let det_cb = determinize_state(&final_b, 0, &mut RngState::new(88));
     assert_eq!(det_ca.map.tile_deck.core, det_cb.map.tile_deck.core);
     assert_eq!(det_ca.map.tile_deck.core.last(), Some(&TileId::CoreVolkare));
+}
+
+fn make_coop_city_adjacency_state(
+    p1_hand: Vec<CardId>,
+    p1_deck: Vec<CardId>,
+    p1_token_flipped: bool,
+) -> GameState {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Tovak, Hero::Arythea],
+        get_scenario(SCENARIO_FULL_CONQUEST_2P).unwrap(),
+        SCENARIO_FULL_CONQUEST_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    let city_coord = HexCoord::new(1, 0);
+    let p0_coord = HexCoord::new(0, 0);
+    let p1_coord = HexCoord::new(1, -1);
+
+    let mut defenders = arrayvec::ArrayVec::new();
+    defenders.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
+        color: EnemyColor::Gray,
+        is_revealed: true,
+    });
+    defenders.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_MAGES, 1)),
+        color: EnemyColor::Violet,
+        is_revealed: true,
+    });
+
+    for (coord, site, enemies) in [
+        (
+            city_coord,
+            Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            defenders,
+        ),
+        (p0_coord, None, arrayvec::ArrayVec::new()),
+        (p1_coord, None, arrayvec::ArrayVec::new()),
+    ] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core6BlueCity,
+                site,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    state.cities.insert(
+        city_coord.key(),
+        mk_types::state::CityState {
+            color: BasicManaColor::Blue,
+            garrison: Vec::new(),
+            level: 5,
+            secondary_color: None,
+            partner_coord: None,
+        },
+    );
+
+    state.players[0].position = Some(p0_coord);
+    state.players[1].position = Some(p1_coord);
+    state.players[1].hand = p1_hand;
+    state.players[1].deck = p1_deck;
+    state.players[1].discard.clear();
+    if p1_token_flipped {
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    } else {
+        state.players[1]
+            .flags
+            .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    }
+    state
+}
+
+#[test]
+fn coop_city_assault_all_wounds_opponent_does_not_inject_proposal() {
+    let mut all_wounds_state = make_coop_city_adjacency_state(
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+        ],
+        false,
+    );
+    all_wounds_state.players[1].tactic_state.sparing_power_stored =
+        vec![CardId::from(CARD_SWIFTNESS)];
+
+    let p0_id = all_wounds_state.players[0].id.clone();
+    let base_client = to_client_state(&all_wounds_state, &p0_id);
+    let base_legal = enumerate_legal_actions(&all_wounds_state, 0).actions;
+    assert!(
+        !base_legal
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. })),
+        "precondition: all-Wounds ally omits ProposeCooperativeAssault"
+    );
+
+    // Pointwise-invariant twin with scrambled deck + sparing_power_stored order.
+    let mut scrambled_state = all_wounds_state.clone();
+    scrambled_state.players[1].deck = vec![
+        CardId::from(CARD_SWIFTNESS),
+        CardId::from(CARD_STAMINA),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_MARCH),
+    ];
+    scrambled_state.players[1].tactic_state.sparing_power_stored = vec![CardId::from(CARD_WOUND)];
+    assert_eq!(to_client_state(&scrambled_state, &p0_id), base_client);
+
+    let mut seen_decks = BTreeSet::new();
+    let mut seen_sparing = BTreeSet::new();
+    for seed in 1u32..=32 {
+        let det = determinize_state(&all_wounds_state, 0, &mut RngState::new(seed));
+        let det_scrambled = determinize_state(&scrambled_state, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), base_client, "seed {seed}");
+        assert_eq!(
+            enumerate_legal_actions(&det, 0).actions,
+            base_legal,
+            "all-Wounds direction seed {seed}: must not inject ProposeCooperativeAssault"
+        );
+        assert_component_conservation(&all_wounds_state, &det, 0, "all-Wounds direction");
+        assert_eq!(
+            serde_json::to_value(&det).unwrap(),
+            serde_json::to_value(&det_scrambled).unwrap(),
+            "all-Wounds direction seed {seed}: must be pointwise invariant to deck/sparing order"
+        );
+        seen_decks.insert(det.players[1].deck.clone());
+        seen_sparing.insert(det.players[1].tactic_state.sparing_power_stored.clone());
+    }
+    assert!(
+        seen_decks.len() > 1,
+        "opponent deck must still shuffle while all-Wounds hand stays Wound-only"
+    );
+    assert!(
+        seen_sparing.len() > 1,
+        "opponent sparing_power_stored must still resample with deck"
+    );
+}
+
+#[test]
+fn coop_city_assault_non_wound_opponent_does_not_drop_proposal() {
+    let mut non_wound_state = make_coop_city_adjacency_state(
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_RAGE),
+        ],
+        false,
+    );
+    non_wound_state.players[1].tactic_state.sparing_power_stored = vec![CardId::from(CARD_WOUND)];
+
+    let p0_id = non_wound_state.players[0].id.clone();
+    let base_client = to_client_state(&non_wound_state, &p0_id);
+    let base_legal = enumerate_legal_actions(&non_wound_state, 0).actions;
+    let proposal_action = base_legal
+        .iter()
+        .find(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. }))
+        .expect("precondition: ally with non-Wound enables ProposeCooperativeAssault")
+        .clone();
+
+    // Pointwise-invariant twin: identical hidden multiset and has_non_wound == true,
+    // but completely different initial split across hand / deck / sparing_power_stored.
+    let mut reordered_state = non_wound_state.clone();
+    reordered_state.players[1].hand = vec![CardId::from(CARD_RAGE), CardId::from(CARD_MARCH)];
+    reordered_state.players[1].deck = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+    ];
+    reordered_state.players[1].tactic_state.sparing_power_stored = vec![CardId::from(CARD_WOUND)];
+    assert_eq!(to_client_state(&reordered_state, &p0_id), base_client);
+    assert_eq!(enumerate_legal_actions(&reordered_state, 0).actions, base_legal);
+
+    let mut seen_hands = BTreeSet::new();
+    let mut seen_decks = BTreeSet::new();
+    let mut seen_sparing = BTreeSet::new();
+    let mut saw_two_non_wounds_in_hand = false;
+    let mut saw_rage_in_hand = false;
+    for seed in 1u32..=96 {
+        let mut det = determinize_state(&non_wound_state, 0, &mut RngState::new(seed));
+        let det_reordered = determinize_state(&reordered_state, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), base_client, "seed {seed}");
+        let det_legal = enumerate_legal_actions(&det, 0);
+        assert_eq!(
+            det_legal.actions, base_legal,
+            "non-Wound direction seed {seed}: must not drop ProposeCooperativeAssault"
+        );
+        assert_component_conservation(&non_wound_state, &det, 0, "non-Wound direction");
+        assert_eq!(
+            serde_json::to_value(&det).unwrap(),
+            serde_json::to_value(&det_reordered).unwrap(),
+            "non-Wound direction seed {seed}: must be pointwise invariant to hidden card partition"
+        );
+
+        let non_wound_in_hand = det.players[1]
+            .hand
+            .iter()
+            .filter(|c| c.as_str() != CARD_WOUND)
+            .count();
+        assert!(non_wound_in_hand >= 1, "seed {seed}: hand must keep >= 1 non-Wound");
+        if non_wound_in_hand == 2 {
+            saw_two_non_wounds_in_hand = true;
+        }
+        if det.players[1].hand.iter().any(|c| c.as_str() == CARD_RAGE) {
+            saw_rage_in_hand = true;
+        }
+        seen_hands.insert(det.players[1].hand.clone());
+        seen_decks.insert(det.players[1].deck.clone());
+        seen_sparing.insert(det.players[1].tactic_state.sparing_power_stored.clone());
+
+        // Root ProposeCooperativeAssault action must execute cleanly on the determinized world.
+        let mut undo = UndoStack::new();
+        apply_legal_action(&mut det, &mut undo, 0, &proposal_action, det_legal.epoch)
+            .unwrap_or_else(|e| {
+                panic!("seed {seed}: ProposeCooperativeAssault failed on determinized world: {e:?}")
+            });
+        assert!(det.pending_cooperative_assault.is_some());
+    }
+    assert!(
+        seen_hands.len() > 2,
+        "opponent hand must still resample across multiple valid non-Wound hands"
+    );
+    assert!(saw_rage_in_hand, "deck non-Wounds must be able to resample into hand");
+    assert!(
+        saw_two_non_wounds_in_hand,
+        "conditioned hypergeometric sampling should still sample 0-Wound hands when possible"
+    );
+    assert!(seen_decks.len() > 1, "opponent deck must still resample");
+    assert!(seen_sparing.len() > 1, "opponent sparing_power_stored must still resample");
+}
+
+fn make_volkare_coop_adjacency_state(
+    p1_hand: Vec<CardId>,
+    p1_deck: Vec<CardId>,
+    p1_token_flipped: bool,
+) -> GameState {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Tovak, Hero::Arythea],
+        get_scenario(SCENARIO_VOLKARES_RETURN_2P).unwrap(),
+        SCENARIO_VOLKARES_RETURN_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    let volkare_coord = state.volkare.as_ref().unwrap().position.unwrap();
+    let neighbors = volkare_coord.neighbors();
+    let p0_coord = neighbors[0];
+    let p1_coord = neighbors[1];
+    for coord in [p0_coord, p1_coord] {
+        state.map.hexes.entry(coord.key()).or_insert(HexState {
+            coord,
+            terrain: Terrain::Plains,
+            tile_id: TileId::Countryside1,
+            site: None,
+            rampaging_enemies: arrayvec::ArrayVec::new(),
+            enemies: arrayvec::ArrayVec::new(),
+            ruins_token: None,
+            shield_tokens: Vec::new(),
+        });
+    }
+
+    state.players[0].position = Some(p0_coord);
+    state.players[1].position = Some(p1_coord);
+    state.players[1].hand = p1_hand;
+    state.players[1].deck = p1_deck;
+    state.players[1].discard.clear();
+    if p1_token_flipped {
+        state.players[1]
+            .flags
+            .insert(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    } else {
+        state.players[1]
+            .flags
+            .remove(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED);
+    }
+    state
+}
+
+#[test]
+fn coop_volkare_assault_preserves_opponent_has_non_wound_both_directions() {
+    let all_wounds_state = make_volkare_coop_adjacency_state(
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ],
+        false,
+    );
+    let p0_id = all_wounds_state.players[0].id.clone();
+    let base_client_wounds = to_client_state(&all_wounds_state, &p0_id);
+    let base_legal_wounds = enumerate_legal_actions(&all_wounds_state, 0).actions;
+    assert!(
+        !base_legal_wounds
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. })),
+        "precondition: all-Wounds ally omits ProposeVolkareCoop"
+    );
+
+    let mut wounds_decks = BTreeSet::new();
+    for seed in 1u32..=32 {
+        let det = determinize_state(&all_wounds_state, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), base_client_wounds, "seed {seed}");
+        assert_eq!(
+            enumerate_legal_actions(&det, 0).actions,
+            base_legal_wounds,
+            "Volkare all-Wounds seed {seed}: must not inject ProposeVolkareCoop"
+        );
+        assert_component_conservation(&all_wounds_state, &det, 0, "Volkare all-Wounds");
+        wounds_decks.insert(det.players[1].deck.clone());
+    }
+    assert!(wounds_decks.len() > 1, "Volkare all-Wounds opponent deck must still shuffle");
+
+    let non_wound_state = make_volkare_coop_adjacency_state(
+        vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_WOUND),
+            CardId::from(CARD_RAGE),
+        ],
+        false,
+    );
+    let base_client_non_wound = to_client_state(&non_wound_state, &p0_id);
+    let base_legal_non_wound = enumerate_legal_actions(&non_wound_state, 0).actions;
+    assert!(
+        base_legal_non_wound
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeVolkareCoop { .. })),
+        "precondition: ally with non-Wound enables ProposeVolkareCoop"
+    );
+
+    let mut non_wound_hands = BTreeSet::new();
+    for seed in 1u32..=32 {
+        let det = determinize_state(&non_wound_state, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), base_client_non_wound, "seed {seed}");
+        assert_eq!(
+            enumerate_legal_actions(&det, 0).actions,
+            base_legal_non_wound,
+            "Volkare non-Wound seed {seed}: must not drop ProposeVolkareCoop"
+        );
+        assert_component_conservation(&non_wound_state, &det, 0, "Volkare non-Wound");
+        non_wound_hands.insert(det.players[1].hand.clone());
+    }
+    assert!(non_wound_hands.len() > 1, "Volkare non-Wound opponent hand must still resample");
+}
+
+#[test]
+fn coop_faction_leader_assault_preserves_opponent_has_non_wound_with_zero_escorts() {
+    let mut state = create_multiplayer_game(
+        42,
+        &[Hero::Tovak, Hero::Arythea],
+        get_scenario(SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P).unwrap(),
+        SCENARIO_LIFE_AND_DEATH_COMPETITIVE_2P,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone(), state.players[1].id.clone()];
+    state.current_player_index = 0;
+
+    let leader_coord = HexCoord::new(1, 0);
+    let p0_coord = HexCoord::new(0, 0);
+    let p1_coord = HexCoord::new(1, -1);
+    for coord in [leader_coord, p0_coord, p1_coord] {
+        state.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Countryside1,
+                site: None,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies: arrayvec::ArrayVec::new(),
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    // Active Faction Leader on a hex with zero escort enemy tokens (min_share == 0).
+    state.faction_leaders.insert(
+        Faction::DarkCrusaders,
+        mk_types::state::FactionLeaderState {
+            faction: Faction::DarkCrusaders,
+            initial_level: 3,
+            current_level: 3,
+            marked_levels: BTreeMap::new(),
+            position: Some(leader_coord),
+            defeated: false,
+        },
+    );
+    state.players[0].position = Some(p0_coord);
+    state.players[1].position = Some(p1_coord);
+    state.players[1].discard.clear();
+    let p0_id = state.players[0].id.clone();
+
+    // Direction 1: all-Wounds ally omits ProposeCooperativeAssault on 0-escort Faction Leader.
+    let mut all_wounds = state.clone();
+    all_wounds.players[1].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+    all_wounds.players[1].deck = vec![
+        CardId::from(CARD_MARCH),
+        CardId::from(CARD_RAGE),
+        CardId::from(CARD_STAMINA),
+    ];
+    let base_wounds_legal = enumerate_legal_actions(&all_wounds, 0).actions;
+    assert!(!base_wounds_legal
+        .iter()
+        .any(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. })));
+
+    for seed in 1u32..=24 {
+        let det = determinize_state(&all_wounds, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), to_client_state(&all_wounds, &p0_id));
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, base_wounds_legal);
+    }
+
+    // Direction 2: non-Wound ally retains ProposeCooperativeAssault on 0-escort Faction Leader.
+    let mut non_wound = state;
+    non_wound.players[1].hand = vec![CardId::from(CARD_MARCH), CardId::from(CARD_WOUND)];
+    non_wound.players[1].deck = vec![
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_WOUND),
+        CardId::from(CARD_RAGE),
+    ];
+    let base_non_wound_legal = enumerate_legal_actions(&non_wound, 0).actions;
+    assert!(base_non_wound_legal
+        .iter()
+        .any(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. })));
+
+    for seed in 1u32..=24 {
+        let det = determinize_state(&non_wound, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), to_client_state(&non_wound, &p0_id));
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, base_non_wound_legal);
+    }
+}
+
+#[test]
+fn control_coop_determinize_resamples_freely_when_ally_token_flipped() {
+    let state = make_coop_city_adjacency_state(
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ],
+        true, // ONE variable changed: public Round Order token is flipped
+    );
+    let p0_id = state.players[0].id.clone();
+    let base_client = to_client_state(&state, &p0_id);
+    let base_legal = enumerate_legal_actions(&state, 0).actions;
+    assert!(
+        !base_legal
+            .iter()
+            .any(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. })),
+        "flipped ally should not be eligible"
+    );
+
+    let mut sampled_non_wound_hand = false;
+    for seed in 1u32..=32 {
+        let det = determinize_state(&state, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), base_client, "seed {seed}");
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, base_legal, "seed {seed}");
+        assert_component_conservation(&state, &det, 0, "flipped control");
+        if det.players[1].hand.iter().any(|c| c.as_str() != CARD_WOUND) {
+            sampled_non_wound_hand = true;
+        }
+    }
+    assert!(
+        sampled_non_wound_hand,
+        "flipped ally's hidden has_non_wound is unobservable and must NOT be over-constrained"
+    );
+}
+
+#[test]
+fn control_coop_determinize_does_not_over_constrain_unrelated_or_single_defender_city() {
+    // 1. 3P Full Cooperation: P1 is adjacent (all Wounds -> constrained),
+    //    P2 is not adjacent (all Wounds -> NOT constrained).
+    let mut state_3p = create_multiplayer_game(
+        42,
+        &[Hero::Tovak, Hero::Arythea, Hero::Goldyx],
+        get_scenario(SCENARIO_FULL_COOPERATION_3P).unwrap(),
+        SCENARIO_FULL_COOPERATION_3P,
+    );
+    place_initial_tiles(&mut state_3p);
+    state_3p.round_phase = RoundPhase::PlayerTurns;
+    state_3p.turn_order = vec![
+        state_3p.players[0].id.clone(),
+        state_3p.players[1].id.clone(),
+        state_3p.players[2].id.clone(),
+    ];
+    state_3p.current_player_index = 0;
+
+    let city_coord = HexCoord::new(1, 0);
+    let p0_coord = HexCoord::new(0, 0);
+    let p1_coord = HexCoord::new(1, -1);
+    let p2_far_coord = HexCoord::new(-2, 0);
+
+    let mut defenders = arrayvec::ArrayVec::new();
+    defenders.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_GUARDSMEN, 1)),
+        color: EnemyColor::Gray,
+        is_revealed: true,
+    });
+    defenders.push(HexEnemy {
+        token_id: EnemyTokenId::from(format_enemy_token_id(ENEMY_FIRE_MAGES, 1)),
+        color: EnemyColor::Violet,
+        is_revealed: true,
+    });
+    for (coord, site, enemies) in [
+        (
+            city_coord,
+            Some(Site {
+                site_type: SiteType::City,
+                owner: None,
+                is_conquered: false,
+                is_burned: false,
+                is_secret: false,
+                city_color: Some(BasicManaColor::Blue),
+                mine_color: None,
+                deep_mine_colors: None,
+            }),
+            defenders,
+        ),
+        (p0_coord, None, arrayvec::ArrayVec::new()),
+        (p1_coord, None, arrayvec::ArrayVec::new()),
+        (p2_far_coord, None, arrayvec::ArrayVec::new()),
+    ] {
+        state_3p.map.hexes.insert(
+            coord.key(),
+            HexState {
+                coord,
+                terrain: Terrain::Plains,
+                tile_id: TileId::Core6BlueCity,
+                site,
+                rampaging_enemies: arrayvec::ArrayVec::new(),
+                enemies,
+                ruins_token: None,
+                shield_tokens: Vec::new(),
+            },
+        );
+    }
+    state_3p.cities.insert(
+        city_coord.key(),
+        mk_types::state::CityState {
+            color: BasicManaColor::Blue,
+            garrison: Vec::new(),
+            level: 5,
+            secondary_color: None,
+            partner_coord: None,
+        },
+    );
+    state_3p.players[0].position = Some(p0_coord);
+    state_3p.players[1].position = Some(p1_coord);
+    state_3p.players[2].position = Some(p2_far_coord);
+    for idx in [1, 2] {
+        state_3p.players[idx].hand = vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)];
+        state_3p.players[idx].deck = vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ];
+        state_3p.players[idx].discard.clear();
+    }
+
+    let p0_id = state_3p.players[0].id.clone();
+    let base_legal_3p = enumerate_legal_actions(&state_3p, 0).actions;
+    let mut p2_sampled_non_wound = false;
+    for seed in 1u32..=32 {
+        let det = determinize_state(&state_3p, 0, &mut RngState::new(seed));
+        assert_eq!(to_client_state(&det, &p0_id), to_client_state(&state_3p, &p0_id));
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, base_legal_3p);
+        assert!(
+            det.players[1].hand.iter().all(|c| c.as_str() == CARD_WOUND),
+            "adjacent P1 must remain all-Wounds"
+        );
+        if det.players[2].hand.iter().any(|c| c.as_str() != CARD_WOUND) {
+            p2_sampled_non_wound = true;
+        }
+    }
+    assert!(
+        p2_sampled_non_wound,
+        "non-adjacent P2 must resample freely without leaking has_non_wound"
+    );
+
+    // 2. Single-defender City: cannot be cooperatively assaulted (min_share = 1, garrison = 1 < 2),
+    //    so adjacent unflipped P1's has_non_wound is unobservable and must resample freely.
+    let mut single_defender = make_coop_city_adjacency_state(
+        vec![CardId::from(CARD_WOUND), CardId::from(CARD_WOUND)],
+        vec![
+            CardId::from(CARD_MARCH),
+            CardId::from(CARD_RAGE),
+            CardId::from(CARD_STAMINA),
+            CardId::from(CARD_SWIFTNESS),
+        ],
+        false,
+    );
+    single_defender
+        .map
+        .hexes
+        .get_mut(&city_coord.key())
+        .unwrap()
+        .enemies
+        .truncate(1);
+    let base_single_legal = enumerate_legal_actions(&single_defender, 0).actions;
+    assert!(!base_single_legal
+        .iter()
+        .any(|a| matches!(a, LegalAction::ProposeCooperativeAssault { .. })));
+
+    let mut single_sampled_non_wound = false;
+    for seed in 1u32..=32 {
+        let det = determinize_state(&single_defender, 0, &mut RngState::new(seed));
+        assert_eq!(enumerate_legal_actions(&det, 0).actions, base_single_legal);
+        if det.players[1].hand.iter().any(|c| c.as_str() != CARD_WOUND) {
+            single_sampled_non_wound = true;
+        }
+    }
+    assert!(
+        single_sampled_non_wound,
+        "single-defender City cannot be cooperatively assaulted; ally hand must resample freely"
+    );
 }

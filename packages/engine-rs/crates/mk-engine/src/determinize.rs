@@ -6,12 +6,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mk_data::cards::CARD_WOUND;
 use mk_data::enemies::get_enemy;
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::pile_helpers::TokenPileStore;
 use mk_data::tiles::is_city_tile;
 use mk_types::enums::{
-    EnemyColor, Faction, ManaColor, TileId, VolkareCampTileMode, ALL_ENEMY_COLORS,
+    EnemyColor, Faction, GamePhase, ManaColor, RoundPhase, TileId, VolkareCampTileMode,
+    ALL_ENEMY_COLORS,
 };
 use mk_types::ids::{CardId, EnemyTokenId, PlayerId, RuinsTokenId};
 use mk_types::modifier::ModifierEffect;
@@ -21,7 +23,8 @@ use mk_types::pending::{
 };
 use mk_types::rng::RngState;
 use mk_types::state::{
-    FactionEnemyPiles, GameState, InteractiveCombatRevealStatus, PlayerState,
+    FactionEnemyPiles, GameState, InteractiveCombatRevealStatus, PlayerFlags, PlayerState,
+    VolkareCoopPhase,
 };
 
 /// Sort before Fisher-Yates shuffling so `determinize_state` is pointwise
@@ -178,8 +181,8 @@ fn shuffle_deck_and_sparing_power(
 }
 
 fn determinize_opponents(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
-    let player_count = det.players.len();
-    for j in 0..player_count {
+    let coop_constrained = coop_suitability_constrained_opponents(det, observer_idx);
+    for (j, &preserve_non_wound) in coop_constrained.iter().enumerate() {
         if j == observer_idx {
             continue;
         }
@@ -202,6 +205,13 @@ fn determinize_opponents(det: &mut GameState, observer_idx: usize, rng: &mut Rng
 
         if keep_hand_fixed {
             shuffle_deck_and_sparing_power(
+                &mut opponent.deck,
+                &mut opponent.tactic_state.sparing_power_stored,
+                rng,
+            );
+        } else if preserve_non_wound {
+            shuffle_hand_deck_and_sparing_power_preserving_non_wound(
+                &mut opponent.hand,
                 &mut opponent.deck,
                 &mut opponent.tactic_state.sparing_power_stored,
                 rng,
@@ -426,6 +436,233 @@ fn shuffle_hand_deck_and_sparing_power(
     *sparing_power_stored = rest.split_off(deck_len);
     *deck = rest;
     *hand = pool;
+}
+
+/// Opponents whose `hand` non-Wound suitability predicate currently affects
+/// `observer_idx`'s enumerated `ProposeCooperativeAssault` or `ProposeVolkareCoop`
+/// legal actions.
+///
+/// WHY: `cooperative_assault::find_eligible_invitees` (also used by `volkare_coop`)
+/// filters adjacent unflipped allies by whether they hold at least one non-Wound card.
+/// Conditioning only these opponents preserves exact observer legal-action invariance
+/// without leaking hidden hand composition for unrelated opponents or phases.
+fn coop_suitability_constrained_opponents(state: &GameState, observer_idx: usize) -> Vec<bool> {
+    let mut constrained = vec![false; state.players.len()];
+
+    if state.game_ended
+        || state.phase != GamePhase::Round
+        || state.round_phase != RoundPhase::PlayerTurns
+        || crate::legal_actions::immediate_blocking_pending_player_idx(state).is_some()
+        || state.pending_cooperative_assault.is_some()
+        || state.pending_volkare_coop.as_ref().is_some_and(|c| {
+            matches!(
+                c.phase,
+                VolkareCoopPhase::Proposing | VolkareCoopPhase::AwaitingResponses
+            )
+        })
+        || state.combat.is_some()
+        || state.pvp_combat.is_some()
+        || !crate::legal_actions::is_active_player(state, observer_idx)
+    {
+        return constrained;
+    }
+
+    let observer = &state.players[observer_idx];
+    if observer.pending.active.is_some()
+        || crate::cooperative_assault::is_in_cooperative_pre_move(state, observer_idx)
+        || crate::volkare_coop::is_in_pre_move(state, observer_idx)
+        || crate::legal_actions::utils::must_forfeit_or_announce(state, observer)
+        || crate::legal_actions::utils::all_wounds_blocks_turn(state, observer)
+        || observer.maze_entry.is_some()
+        || observer.has_immediate_spend_mana()
+        || state.end_of_round_announced_by.is_some()
+        || state.scenario_end_triggered
+        || observer
+            .flags
+            .contains(PlayerFlags::HAS_TAKEN_ACTION_THIS_TURN)
+        || observer
+            .flags
+            .contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+    {
+        return constrained;
+    }
+
+    let Some(observer_pos) = observer.position else {
+        return constrained;
+    };
+    if !crate::pvp::other_players_on_hex(state, observer_idx, observer_pos).is_empty() {
+        return constrained;
+    }
+
+    let mut mark_adjacent_unflipped = |target_hex| {
+        for (j, opp) in state.players.iter().enumerate() {
+            if j == observer_idx
+                || constrained[j]
+                || opp.flags.contains(PlayerFlags::ROUND_ORDER_TOKEN_FLIPPED)
+            {
+                continue;
+            }
+            if let Some(pos) = opp.position {
+                if crate::movement::is_adjacent_to_city_or_megapolis(state, pos, target_hex) {
+                    constrained[j] = true;
+                }
+            }
+        }
+    };
+
+    // Adjacent unconquered Cities and active Faction Leaders (`ProposeCooperativeAssault`).
+    let mut visited_anchors = BTreeSet::new();
+    for neighbor in observer_pos.neighbors() {
+        let anchor = crate::movement::city_anchor_coord(state, neighbor);
+        if !visited_anchors.insert((anchor.q, anchor.r)) {
+            continue;
+        }
+        let Ok((target, garrison_size)) =
+            crate::cooperative_assault::resolve_cooperative_target(state, anchor)
+        else {
+            continue;
+        };
+        let min_share =
+            crate::cooperative_assault::distribution_min_share(target, 2, garrison_size);
+        if garrison_size >= min_share.saturating_mul(2) {
+            mark_adjacent_unflipped(anchor);
+        }
+    }
+
+    // Adjacent active General Volkare (`ProposeVolkareCoop`).
+    if state.pending_volkare_coop.is_none()
+        && state.cooperative_assault.is_none()
+        && state.pending_volkare_attack.is_none()
+    {
+        if let Some(volkare_coord) = state
+            .volkare
+            .as_ref()
+            .and_then(|v| v.position)
+            .filter(|&coord| crate::volkare::is_volkare_at(state, coord))
+        {
+            if crate::cooperative_assault::is_adjacent(observer_pos, volkare_coord) {
+                if let Ok((elite_total, common_total)) =
+                    crate::volkare_coop::volkare_army_group_totals(state)
+                {
+                    if elite_total.saturating_add(common_total) >= 2 {
+                        mark_adjacent_unflipped(volkare_coord);
+                    }
+                }
+            }
+        }
+    }
+
+    constrained
+}
+
+/// Shuffle `hand`, `deck`, and `sparing_power_stored` while preserving the observable
+/// `hand.iter().any(|c| c.as_str() != CARD_WOUND)` predicate under its exact conditional
+/// uniform distribution and pointwise invariance to hidden input order.
+fn shuffle_hand_deck_and_sparing_power_preserving_non_wound(
+    hand: &mut Vec<CardId>,
+    deck: &mut Vec<CardId>,
+    sparing_power_stored: &mut Vec<CardId>,
+    rng: &mut RngState,
+) {
+    let hand_len = hand.len();
+    let deck_len = deck.len();
+    let sparing_len = sparing_power_stored.len();
+    let total = hand_len + deck_len + sparing_len;
+    if total <= 1 {
+        return;
+    }
+
+    let had_non_wound = hand.iter().any(|c| c.as_str() != CARD_WOUND);
+    if !had_non_wound {
+        // Every card currently in `hand` is `CARD_WOUND` (or `hand` is empty), and all
+        // Wounds are indistinguishable, so keeping `hand` fixed and shuffling the remaining
+        // `deck + sparing_power_stored` pool is the exact conditional distribution.
+        shuffle_deck_and_sparing_power(deck, sparing_power_stored, rng);
+        return;
+    }
+
+    let total_wounds = hand
+        .iter()
+        .chain(deck.iter())
+        .chain(sparing_power_stored.iter())
+        .filter(|c| c.as_str() == CARD_WOUND)
+        .count();
+    if total_wounds < hand_len {
+        shuffle_hand_deck_and_sparing_power(hand, deck, sparing_power_stored, rng);
+        return;
+    }
+
+    let mut non_wounds = Vec::with_capacity(total - total_wounds);
+    let mut wounds = Vec::with_capacity(total_wounds);
+    for card in hand
+        .drain(..)
+        .chain(deck.drain(..))
+        .chain(sparing_power_stored.drain(..))
+    {
+        if card.as_str() == CARD_WOUND {
+            wounds.push(card);
+        } else {
+            non_wounds.push(card);
+        }
+    }
+
+    let non_wound_count = non_wounds.len();
+    let wound_count = wounds.len();
+    // Sample `hand_wounds` from the hypergeometric distribution conditioned on
+    // `hand_wounds <= hand_len - 1` (at least one non-Wound in hand).
+    let min_w = hand_len.saturating_sub(non_wound_count);
+    let max_w = hand_len - 1;
+    let hand_wounds = if min_w == max_w {
+        min_w
+    } else {
+        let mut log_weights = Vec::with_capacity(max_w - min_w + 1);
+        let mut acc = 0.0_f64;
+        let mut max_log = 0.0_f64;
+        log_weights.push(acc);
+        for w in min_w..max_w {
+            let num = ((wound_count - w) as f64) * ((hand_len - w) as f64);
+            let den = ((w + 1) as f64) * ((non_wound_count + w + 1 - hand_len) as f64);
+            acc += (num / den).ln();
+            if acc > max_log {
+                max_log = acc;
+            }
+            log_weights.push(acc);
+        }
+        let weights: Vec<f64> = log_weights
+            .into_iter()
+            .map(|lw| (lw - max_log).exp())
+            .collect();
+        let total_weight: f64 = weights.iter().sum();
+        let mut draw = rng.next_f64() * total_weight;
+        let mut chosen = max_w;
+        for (offset, &weight) in weights.iter().enumerate() {
+            if draw < weight {
+                chosen = min_w + offset;
+                break;
+            }
+            draw -= weight;
+        }
+        chosen
+    };
+
+    let hand_non_wounds = hand_len - hand_wounds;
+    canonical_shuffle(&mut non_wounds, rng);
+    let rest_non_wounds = non_wounds.split_off(hand_non_wounds);
+    let rest_wounds = wounds.split_off(hand_wounds);
+
+    let mut new_hand = Vec::with_capacity(hand_len);
+    new_hand.append(&mut non_wounds);
+    new_hand.append(&mut wounds);
+    rng.shuffle(&mut new_hand);
+
+    let mut rest = Vec::with_capacity(deck_len + sparing_len);
+    rest.extend(rest_non_wounds);
+    rest.extend(rest_wounds);
+    rng.shuffle(&mut rest);
+
+    *sparing_power_stored = rest.split_off(deck_len);
+    *deck = rest;
+    *hand = new_hand;
 }
 
 fn determinize_shared_decks(det: &mut GameState, observer_idx: usize, rng: &mut RngState) {
