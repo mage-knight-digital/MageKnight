@@ -1422,7 +1422,9 @@ fn emit_unit_entities<'a>(
             .attached_banners
             .iter()
             .find(|b| b.unit_instance_id == unit.instance_id);
-        let banner_vocab_id = banner.map_or(0, |b| CARD_VOCAB.encode(b.banner_id.as_str()));
+        let banner_vocab_id = banner.map_or(0, |b| {
+            CARD_VOCAB.encode(mk_engine::action_pipeline::effective_banner_id(player, b))
+        });
 
         let mut s = [0.0f32; ENTITY_SCALAR_DIM_V2];
         write_unit_static_stats(&mut s[0..31], unit.unit_id.as_str());

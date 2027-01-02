@@ -1306,7 +1306,10 @@ fn attached_banner_count(
     player
         .attached_banners
         .iter()
-        .filter(|b| b.unit_instance_id == *unit_instance_id && b.banner_id.as_str() == banner_id)
+        .filter(|b| {
+            b.unit_instance_id == *unit_instance_id
+                && crate::action_pipeline::effective_banner_id(player, b) == banner_id
+        })
         .count() as u32
 }
 
@@ -1328,10 +1331,11 @@ fn attached_banner_of_protection_count(
 
 /// Returns true if `banner` is an unused Banner of Fortitude attached to `unit_instance_id`.
 pub(crate) fn is_ready_banner_of_fortitude(
+    player: &PlayerState,
     banner: &BannerAttachment,
     unit_instance_id: &UnitInstanceId,
 ) -> bool {
-    banner.banner_id.as_str() == CARD_BANNER_OF_FORTITUDE
+    crate::action_pipeline::effective_banner_id(player, banner) == CARD_BANNER_OF_FORTITUDE
         && banner.unit_instance_id == *unit_instance_id
         && !banner.is_used_this_round
 }
@@ -1397,7 +1401,7 @@ pub(crate) fn evaluate_unit_damage(
         && player
             .attached_banners
             .iter()
-            .any(|b| is_ready_banner_of_fortitude(b, &unit.instance_id));
+            .any(|b| is_ready_banner_of_fortitude(player, b, &unit.instance_id));
 
     let unit_destroyed = raw.unit_destroyed && !fortitude_negated;
     let unit_wounded = raw.unit_wounded && !fortitude_negated;

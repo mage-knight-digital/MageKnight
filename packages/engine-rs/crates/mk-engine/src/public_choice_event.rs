@@ -195,7 +195,15 @@ pub(crate) fn public_choice_description(
             let effect = choice.options.get(index)?;
             let safe_effect = || public_effect_description(effect);
             match &choice.resolution {
-                ChoiceResolution::MysteriousBoxUse { .. } => Some(match index {
+                ChoiceResolution::MysteriousBoxUse {
+                    revealed_artifact_id,
+                } => Some(match index {
+                    0 if crate::action_pipeline::is_unit_assigned_banner_artifact(
+                        revealed_artifact_id.as_str(),
+                    ) =>
+                    {
+                        "Attach revealed artifact as banner → Gain 1 Fame".to_string()
+                    }
                     0 | 1 => {
                         let mode = if index == 0 { "basic" } else { "powered" };
                         let label = format!("Use artifact ({mode})");
@@ -351,6 +359,7 @@ pub(crate) fn public_choice_description(
                 | ChoiceResolution::FreeRecruitTarget { .. }
                 | ChoiceResolution::FreeRecruitDisband { .. }
                 | ChoiceResolution::BannerOfCommandAssign { .. }
+                | ChoiceResolution::MysteriousBoxBannerTarget { .. }
                 | ChoiceResolution::WingsOfNightTarget { .. }
                 | ChoiceResolution::BannerOfFearTarget { .. }
                 | ChoiceResolution::PossessEnemyTarget { .. }

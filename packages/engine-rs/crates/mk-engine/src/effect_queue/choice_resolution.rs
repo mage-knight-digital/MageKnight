@@ -812,23 +812,59 @@ pub(crate) fn resolve_pending_choice_with_undo(
                 Some(unhandled) => choice = unhandled,
             }
         }
-        ChoiceResolution::MysteriousBoxUse { .. } => {
-            // 3 options: 0 = basic, 1 = powered, 2 = skip
-            let used_as = match choice_index {
-                0 => MysteriousBoxUsage::Basic,
-                1 => MysteriousBoxUsage::Powered,
-                _ => MysteriousBoxUsage::Unused,
+        ChoiceResolution::MysteriousBoxUse {
+            revealed_artifact_id,
+        } => {
+            // 3 options: 0 = basic (or attach unit-assigned banner), 1 = powered, 2 = skip
+            let (used_as, deferred_banner_targets) = if choice_index == 0
+                && crate::action_pipeline::is_unit_assigned_banner_artifact(
+                    revealed_artifact_id.as_str(),
+                ) {
+                let eligible_unit_ids = crate::action_pipeline::mysterious_box_banner_eligible_units(
+                    state,
+                    player_idx,
+                    revealed_artifact_id.as_str(),
+                );
+                if eligible_unit_ids.is_empty() {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InvalidChoiceIndex);
+                }
+                if state.players[player_idx].mysterious_box_state.is_none() {
+                    state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                    return Err(ResolveChoiceError::InternalError(
+                        "MysteriousBoxBanner: no mysterious_box_state active".into(),
+                    ));
+                }
+                if eligible_unit_ids.len() == 1 {
+                    if let Err(msg) = crate::action_pipeline::attach_mysterious_box_as_banner(
+                        state,
+                        player_idx,
+                        &eligible_unit_ids[0],
+                    ) {
+                        state.players[player_idx].pending.active =
+                            Some(ActivePending::Choice(choice));
+                        return Err(ResolveChoiceError::InternalError(msg));
+                    }
+                    (MysteriousBoxUsage::Banner, None)
+                } else {
+                    (MysteriousBoxUsage::Banner, Some(eligible_unit_ids))
+                }
+            } else {
+                let usage = match choice_index {
+                    0 => MysteriousBoxUsage::Basic,
+                    1 => MysteriousBoxUsage::Powered,
+                    _ => MysteriousBoxUsage::Unused,
+                };
+                (usage, None)
             };
-            let is_skip = matches!(used_as, MysteriousBoxUsage::Unused);
 
-            // Update mysterious_box_state
             if let Some(ref mut box_state) = state.players[player_idx].mysterious_box_state {
                 box_state.used_as = used_as;
             }
 
-            if !is_skip {
+            if !matches!(used_as, MysteriousBoxUsage::Unused) {
                 // Rulebook §5a / UE FAQ S4: Mysterious Box only satisfies the one-card
-                // minimum turn requirement when actually used (Basic/Powered), not when
+                // minimum turn requirement when actually used (Basic/Powered/Banner), not when
                 // returned unused (`card_play.rs` defers this accounting until here).
                 let player = &mut state.players[player_idx];
                 player
@@ -836,8 +872,50 @@ pub(crate) fn resolve_pending_choice_with_undo(
                     .insert(PlayerFlags::PLAYED_CARD_FROM_HAND_THIS_TURN);
                 player.cards_played_this_turn = player.cards_played_this_turn.saturating_add(1);
             }
-            // For basic/powered, fall through to normal queue drain which handles
+
+            if let Some(eligible_unit_ids) = deferred_banner_targets {
+                let mut continuation =
+                    Vec::with_capacity(choice.continuation.len().saturating_add(1));
+                continuation.push(mk_types::pending::ContinuationEntry {
+                    effect: CardEffect::GainFame { amount: 1 },
+                    source_card_id: source_card_id.clone(),
+                });
+                continuation.extend(choice.continuation);
+
+                let options = vec![CardEffect::Noop; eligible_unit_ids.len()];
+                state.players[player_idx].pending.active =
+                    Some(ActivePending::Choice(PendingChoice {
+                        card_id: choice.card_id,
+                        skill_id: choice.skill_id,
+                        unit_instance_id: choice.unit_instance_id,
+                        options,
+                        continuation,
+                        movement_bonus_applied: choice.movement_bonus_applied,
+                        resolution: ChoiceResolution::MysteriousBoxBannerTarget {
+                            eligible_unit_instance_ids: eligible_unit_ids,
+                        },
+                    }));
+                return Ok(());
+            }
+            // For basic/powered/1-unit banner, fall through to normal queue drain which handles
             // the Compound { [effect, GainFame(1)] }.
+        }
+        ChoiceResolution::MysteriousBoxBannerTarget {
+            eligible_unit_instance_ids,
+        } => {
+            let Some(target_id) = eligible_unit_instance_ids.get(choice_index).cloned() else {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InvalidChoiceIndex);
+            };
+            if let Err(msg) =
+                crate::action_pipeline::attach_mysterious_box_as_banner(state, player_idx, &target_id)
+            {
+                state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
+                return Err(ResolveChoiceError::InternalError(msg));
+            }
+            resume_continuation(state, player_idx, source_card_id, choice.continuation, undo);
+            restore_choice_interrupted_turn_start_pending(state, player_idx);
+            return Ok(());
         }
         ChoiceResolution::OrbOfTwilightColor { colors } => {
             if let Some(&color) = colors.get(choice_index) {

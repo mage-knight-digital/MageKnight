@@ -20,6 +20,7 @@ pub enum ChoiceUnitAction {
     Heal,
     Select,
     Disband,
+    AssignBanner,
     AssignBannerOfCommand,
     ReadyWithBudget { remaining_levels: u32 },
     ReadyForInfluence { cost: u32 },
@@ -1759,6 +1760,15 @@ pub fn describe_choice_resolution_semantics(
                 },
             },
         }),
+        ChoiceResolution::MysteriousBoxBannerTarget {
+            eligible_unit_instance_ids,
+        } => eligible_unit_instance_ids
+            .get(choice_index)
+            .and_then(|iid| player.units.iter().find(|u| u.instance_id == *iid))
+            .map(|u| Sem::UnitTarget {
+                unit_id: u.unit_id.clone(),
+                action: ChoiceUnitAction::AssignBanner,
+            }),
         ChoiceResolution::PvpBlockEffectTarget {
             eligible_unit_ids, ..
         } => eligible_unit_ids
@@ -1833,6 +1843,9 @@ pub(crate) fn describe_choice_resolution(
                 format!("Select {}", unit_id)
             }
             ChoiceUnitAction::Disband => format!("Disband {}", unit_id),
+            ChoiceUnitAction::AssignBanner => {
+                format!("Attach banner to {}", unit_id)
+            }
             ChoiceUnitAction::AssignBannerOfCommand => {
                 format!("Assign Banner of Command to {}", unit_id)
             }
@@ -1913,7 +1926,13 @@ pub(crate) fn describe_choice_resolution(
                 Some(format!("Gain {} (spend {:?})", card_id, color))
             }
             ChoiceCardTargetKind::MysteriousBox { mode } => Some(match mode {
-                MysteriousBoxOptionMode::Basic => format!("Use {} (basic)", card_id),
+                MysteriousBoxOptionMode::Basic => {
+                    if crate::action_pipeline::is_unit_assigned_banner_artifact(card_id.as_str()) {
+                        format!("Attach {} as banner", card_id)
+                    } else {
+                        format!("Use {} (basic)", card_id)
+                    }
+                }
                 MysteriousBoxOptionMode::Powered => format!("Use {} (powered)", card_id),
                 MysteriousBoxOptionMode::Skip => format!("Skip {}", card_id),
             }),

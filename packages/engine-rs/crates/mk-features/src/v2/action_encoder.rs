@@ -1154,6 +1154,9 @@ fn resolve_choice_resolution_pointers<L: EntityLookup>(
         )),
         ChoiceResolution::BannerOfCommandAssign {
             eligible_unit_instance_ids,
+        }
+        | ChoiceResolution::MysteriousBoxBannerTarget {
+            eligible_unit_instance_ids,
         } => ActionEntityPointers::primary_only(
             eligible_unit_instance_ids
                 .get(choice_index)

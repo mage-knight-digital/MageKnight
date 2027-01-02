@@ -50,22 +50,37 @@ pub(super) fn enumerate_pending(
                 .map(|phase| CombatPlayabilityContext::from_state(state, player_idx, phase));
             let pre_filter_len = actions.len();
 
-            let is_mysterious_box = matches!(
-                choice.resolution,
-                mk_types::pending::ChoiceResolution::MysteriousBoxUse { .. }
-            );
+            let mysterious_box_revealed_id = match &choice.resolution {
+                mk_types::pending::ChoiceResolution::MysteriousBoxUse {
+                    revealed_artifact_id,
+                } => Some(revealed_artifact_id.as_str()),
+                _ => None,
+            };
             let skip_domination = matches!(
                 choice.resolution,
                 mk_types::pending::ChoiceResolution::ManaOverloadBonusSelect { .. }
+                    | mk_types::pending::ChoiceResolution::MysteriousBoxBannerTarget { .. }
             );
             let allow_inf_explore =
                 crate::faction_scenarios::can_use_influence_for_explore(state, player_idx)
                     || crate::commerce::has_active_learning_discount(state, player_idx);
             for (i, option) in choice.options.iter().enumerate() {
-                if is_mysterious_box {
-                    // Positional contract: 0 = basic, 1 = powered, 2 = skip (never dominated).
+                if let Some(revealed_id) = mysterious_box_revealed_id {
+                    // Positional contract: 0 = basic (or banner attach), 1 = powered, 2 = skip.
                     if i == 2 {
                         actions.push(LegalAction::ResolveChoice { choice_index: i });
+                        continue;
+                    }
+                    if i == 0 && crate::action_pipeline::is_unit_assigned_banner_artifact(revealed_id) {
+                        if !crate::action_pipeline::mysterious_box_banner_eligible_units(
+                            state,
+                            player_idx,
+                            revealed_id,
+                        )
+                        .is_empty()
+                        {
+                            actions.push(LegalAction::ResolveChoice { choice_index: i });
+                        }
                         continue;
                     }
                     if is_mysterious_box_option_blocked(

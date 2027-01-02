@@ -387,7 +387,9 @@ pub(super) fn enumerate_banner_courage(
 ) {
     let player = &state.players[player_idx];
     for banner in &player.attached_banners {
-        if banner.banner_id.as_str() != CARD_BANNER_OF_COURAGE || banner.is_used_this_round {
+        if crate::action_pipeline::effective_banner_id(player, banner) != CARD_BANNER_OF_COURAGE
+            || banner.is_used_this_round
+        {
             continue;
         }
         if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(

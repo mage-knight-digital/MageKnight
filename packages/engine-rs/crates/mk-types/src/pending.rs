@@ -665,6 +665,10 @@ pub enum ChoiceResolution {
     MysteriousBoxUse {
         revealed_artifact_id: CardId,
     },
+    /// Mysterious Box: select which eligible unit receives the revealed unit-assigned Banner.
+    MysteriousBoxBannerTarget {
+        eligible_unit_instance_ids: Vec<UnitInstanceId>,
+    },
 
     // === Faction Token ChoiceResolutions ===
 
