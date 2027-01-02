@@ -216,15 +216,17 @@ pub(crate) fn spend(
 ) {
     let strong_spell = matches!(payment, CardManaPayment::WithBlack { .. });
     let mut effective_colors = Vec::with_capacity(2);
-    for source in payment.sources() {
+    for (slot_idx, source) in payment.sources().enumerate() {
         let spent_color = match source {
             CardManaSource::Spend(info) => consume_specific_mana_source_with(state, player_idx, info, |token| {
                 !strong_spell || !token.cannot_power_spells
             }),
             CardManaSource::Endless { endless } => *endless,
         };
+        // Only slot 0 (`colored_source()`) substitutes for `target_color`;
+        // `CardManaPayment::WithBlack` slot 1 is untyped Black.
         let effective = match spent_color {
-            ManaColor::Gold => target_color,
+            ManaColor::Gold | ManaColor::Black if slot_idx == 0 => target_color,
             other => other.to_basic(),
         };
         if let Some(basic) = effective {
