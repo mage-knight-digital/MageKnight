@@ -1428,6 +1428,7 @@ pub(crate) fn execute_regenerate(
         }
     }
 
+    crate::card_play::check_mana_enhancement_trigger(state, player_idx, mana_color);
     // Regenerate's mana cost is untyped: basic colors trigger matching Mana Curse,
     // while Gold/Black do not substitute for a specific basic color.
     if let Some(basic) = mana_color.to_basic() {

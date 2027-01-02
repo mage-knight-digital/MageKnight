@@ -645,8 +645,10 @@ pub(super) fn apply_buy_spell(
     state.players[player_idx].influence_points -= plan.influence_cost;
 
     // Consume matching-color mana (token -> usable Source die -> crystal)
-    mana::consume_mana_cost(state, player_idx, ManaColor::from(plan.mana_color))
-        .ok_or_else(|| ApplyError::InternalError("BuySpell: cannot afford mana cost".into()))?;
+    let consumed_color =
+        mana::consume_mana_cost(state, player_idx, ManaColor::from(plan.mana_color))
+            .ok_or_else(|| ApplyError::InternalError("BuySpell: cannot afford mana cost".into()))?;
+    crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
 
     // Insert card at top of deed deck
     state.players[player_idx].deck.insert(0, card_id.clone());
@@ -836,8 +838,12 @@ pub(super) fn apply_altar_tribute(
     let plan = mana::validate_mana_sources_for_costs(state, player_idx, &costs, mana_sources)
         .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
 
-    mana::consume_mana_payment_plan_for_costs(state, player_idx, &plan, &costs)
-        .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
+    let consumed_colors =
+        mana::consume_mana_payment_plan_for_costs(state, player_idx, &plan, &costs)
+            .map_err(|msg| ApplyError::InternalError(format!("AltarTribute: {msg}")))?;
+    for color in consumed_colors {
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, color);
+    }
 
     // Grant fame
     crate::fame::award_fame(state, player_idx, altar.fame);
@@ -918,8 +924,11 @@ pub(super) fn apply_seal_graveyard(
     let plan = mana::validate_any_color_mana_source(state, player_idx, mana_source)
         .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
 
-    mana::consume_mana_payment_plan(state, player_idx, &plan)
+    let consumed_colors = mana::consume_mana_payment_plan(state, player_idx, &plan)
         .map_err(|msg| ApplyError::InternalError(format!("SealGraveyard: {msg}")))?;
+    for color in consumed_colors {
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, color);
+    }
 
     let player_id = state.players[player_idx].id.clone();
     if let Some(lib) = state.map.liberation_sites.get_mut(&hex_key) {

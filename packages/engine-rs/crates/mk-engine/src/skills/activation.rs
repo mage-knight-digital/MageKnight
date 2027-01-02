@@ -1286,11 +1286,12 @@ pub(crate) fn apply_universal_power(
     if available_colors.len() == 1 {
         // Auto-consume the single option
         let color = available_colors[0];
-        if crate::mana::consume_mana_cost(state, player_idx, color).is_none() {
+        let Some(consumed_color) = crate::mana::consume_mana_cost(state, player_idx, color) else {
             return Err(ApplyError::InternalError(
                 "Universal Power: mana is no longer available".into(),
             ));
-        }
+        };
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
         push_universal_power_modifiers(state, player_idx, skill_id, color);
     } else {
         // Multiple options: set pending choice

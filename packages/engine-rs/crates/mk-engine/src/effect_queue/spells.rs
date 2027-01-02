@@ -208,7 +208,9 @@ pub(super) fn apply_mana_bolt(state: &mut GameState, player_idx: usize, base_val
         token_opts,
         options,
         |(color, _, _, _), effect| match crate::mana::consume_mana_cost(state, player_idx, color) {
-            Some(_) => ResolveResult::Decomposed(vec![effect]),
+            Some(consumed_color) => {
+                ResolveResult::DecomposedWithManaSpent(vec![effect], consumed_color)
+            }
             None => ResolveResult::Skipped,
         },
         |token_options| ChoiceResolution::ManaBoltTokenSelect { token_options },

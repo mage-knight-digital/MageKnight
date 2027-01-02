@@ -195,7 +195,9 @@ pub(super) fn apply_pure_magic(
         paid_colors,
         options,
         |color, effect| match crate::mana::consume_mana_cost(state, player_idx, color) {
-            Some(_) => ResolveResult::Decomposed(vec![effect]),
+            Some(consumed_color) => {
+                ResolveResult::DecomposedWithManaSpent(vec![effect], consumed_color)
+            }
             None => ResolveResult::Skipped,
         },
         |token_colors| ChoiceResolution::PureMagicConsume { token_colors },
@@ -264,17 +266,22 @@ pub(super) fn can_crystallize(state: &GameState, player_idx: usize) -> bool {
         .any(|color| crystallize_payment(state, player_idx, color).is_some())
 }
 
-/// Pay Crystallize's mana for `color`.
-pub(super) fn consume_crystallize_source(state: &mut GameState, player_idx: usize, color: BasicManaColor) -> bool {
-    crystallize_payment(state, player_idx, color).is_some_and(|source| {
-        crate::mana::consume_mana_payment_plan_for_costs(
-            state,
-            player_idx,
-            &[source],
-            &[ManaColor::from(color)],
-        )
-        .is_ok()
-    })
+/// Pay Crystallize's mana for `color`, returning the actual color consumed.
+pub(super) fn consume_crystallize_source(
+    state: &mut GameState,
+    player_idx: usize,
+    color: BasicManaColor,
+) -> Option<ManaColor> {
+    let source = crystallize_payment(state, player_idx, color)?;
+    crate::mana::consume_mana_payment_plan_for_costs(
+        state,
+        player_idx,
+        &[source],
+        &[ManaColor::from(color)],
+    )
+    .ok()?
+    .into_iter()
+    .next()
 }
 
 /// Convert one mana (token or usable Source die, Gold as any basic color when allowed)
@@ -295,9 +302,11 @@ pub(super) fn apply_convert_mana_to_crystal(state: &mut GameState, player_idx: u
         options,
         |color, _effect| {
             // Auto-crystallize the only color (prefer token over die).
-            consume_crystallize_source(state, player_idx, color);
+            let Some(consumed_color) = consume_crystallize_source(state, player_idx, color) else {
+                return ResolveResult::Skipped;
+            };
             gain_crystal_color(state, player_idx, color);
-            ResolveResult::Applied
+            ResolveResult::AppliedWithManaSpent(consumed_color)
         },
         |_| ChoiceResolution::CrystallizeConsume,
     )

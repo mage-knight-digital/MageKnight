@@ -251,8 +251,12 @@ pub(crate) fn apply_remove_magical_seal(
         })?
     };
 
-    mana::consume_mana_payment_plan_for_costs(state, player_idx, &[payment], &[mana_color])
-        .map_err(|msg| ApplyError::InternalError(format!("RemoveMagicalSeal: {msg}")))?;
+    let consumed_colors =
+        mana::consume_mana_payment_plan_for_costs(state, player_idx, &[payment], &[mana_color])
+            .map_err(|msg| ApplyError::InternalError(format!("RemoveMagicalSeal: {msg}")))?;
+    for color in consumed_colors {
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, color);
+    }
 
     let removed = state.magical_seals.remove(0);
     debug_assert_eq!(removed.row, row);

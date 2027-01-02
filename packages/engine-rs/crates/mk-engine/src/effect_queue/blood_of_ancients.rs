@@ -79,28 +79,30 @@ pub(super) fn is_basic_resolvable(state: &GameState, player_idx: usize) -> bool 
     })
 }
 
-/// Pay `source` as one mana of `color`, validating it is still spendable.
+/// Pay `source` as one mana of `color`, validating it is still spendable,
+/// and return the actual color consumed.
 fn pay_basic_mana(
     state: &mut GameState,
     player_idx: usize,
     source: &ManaSourceInfo,
     color: BasicManaColor,
-) -> bool {
-    crate::mana::validate_mana_sources_for_costs(
+) -> Option<ManaColor> {
+    let plan = crate::mana::validate_mana_sources_for_costs(
         state,
         player_idx,
         &[ManaColor::from(color)],
         std::slice::from_ref(source),
     )
-    .and_then(|plan| {
-        crate::mana::consume_mana_payment_plan_for_costs(
-            state,
-            player_idx,
-            &plan,
-            &[ManaColor::from(color)],
-        )
-    })
-    .is_ok()
+    .ok()?;
+    crate::mana::consume_mana_payment_plan_for_costs(
+        state,
+        player_idx,
+        &plan,
+        &[ManaColor::from(color)],
+    )
+    .ok()?
+    .into_iter()
+    .next()
 }
 
 pub(super) fn apply_blood_of_ancients_basic(
@@ -128,9 +130,10 @@ pub(super) fn apply_blood_of_ancients_basic(
     if mana_options.len() == 1 {
         // Auto-select the single mana option
         let (ref mana_source, aa_color) = mana_options[0];
-        if !pay_basic_mana(state, player_idx, mana_source, aa_color) {
+        let Some(consumed_color) = pay_basic_mana(state, player_idx, mana_source, aa_color) else {
             return ResolveResult::Applied;
-        }
+        };
+        crate::card_play::check_mana_enhancement_trigger(state, player_idx, consumed_color);
         // Find matching AAs (dual-color AAs match either printed color)
         let matching = offer_entries_matching_color(&state.offers.advanced_actions, aa_color);
         if matching.len() == 1 {
@@ -192,12 +195,18 @@ pub(super) fn resolve_choice(
         ChoiceResolution::BloodBasicManaSelect { mana_options } => {
             if choice_index < mana_options.len() {
                 let (ref mana_source, aa_color) = mana_options[choice_index];
-                if !pay_basic_mana(state, player_idx, mana_source, aa_color) {
+                let Some(consumed_color) = pay_basic_mana(state, player_idx, mana_source, aa_color)
+                else {
                     state.players[player_idx].pending.active = Some(ActivePending::Choice(choice));
                     return Err(ResolveChoiceError::InternalError(
                         "Blood of Ancients mana source is no longer available".into(),
                     ));
-                }
+                };
+                crate::card_play::check_mana_enhancement_trigger(
+                    state,
+                    player_idx,
+                    consumed_color,
+                );
                 // Find matching AAs in offer (dual-color AAs match either printed color)
                 let matching_aas =
                     offer_entries_matching_color(&state.offers.advanced_actions, aa_color);
