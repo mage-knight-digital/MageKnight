@@ -2498,6 +2498,24 @@ fn banner_of_glory_basic_assigned_grants_armor_attack_block_and_repeatable_fame_
         mk_types::events::GameEvent::DamageAssigned { damage: 3, .. }
     )));
 
+    // Finish remaining 1 carryover damage from enemy 1 before moving to enemy 2.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 1,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.combat.as_ref().unwrap().enemies[1].attacks_damage_assigned[0],
+        "Prowlers (enemy 1) attack 0 must be complete after assigning carryover to the hero"
+    );
+
     // Heal unit_0 to test upper boundary: Gargoyle (5 dmg > 4 effective armor) leaves 1 carryover.
     state.players[0].units[0].wounded = false;
     let epoch = state.action_epoch;
@@ -3000,6 +3018,27 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
         epoch,
     )
     .unwrap();
+    assert!(
+        !state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Unit 0 (armor 3, outside OneUnit(1) scope) must leave 1 carryover from Prowlers (4 dmg)"
+    );
+    // Finish remaining 1 carryover damage from enemy 0 before moving to enemy 1.
+    let epoch = state.action_epoch;
+    apply_legal_action(
+        &mut state,
+        &mut undo,
+        0,
+        &LegalAction::AssignDamageToHero {
+            enemy_index: 0,
+            attack_index: 0,
+        },
+        epoch,
+    )
+    .unwrap();
+    assert!(
+        state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
+        "Prowlers (enemy 0) attack 0 must be complete after assigning carryover to the hero"
+    );
     let epoch = state.action_epoch;
     apply_legal_action(
         &mut state,
@@ -3013,10 +3052,6 @@ fn banner_of_glory_unit_armor_bonus_respects_boundary_stacking_and_scope() {
         epoch,
     )
     .unwrap();
-    assert!(
-        !state.combat.as_ref().unwrap().enemies[0].attacks_damage_assigned[0],
-        "Unit 0 (armor 3, outside OneUnit(1) scope) must leave 1 carryover from Prowlers (4 dmg)"
-    );
     assert!(
         state.combat.as_ref().unwrap().enemies[1].attacks_damage_assigned[0],
         "Unit 1 (armor 4, inside OneUnit(1) scope) must absorb all 4 damage with 0 carryover"
