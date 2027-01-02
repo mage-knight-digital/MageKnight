@@ -2365,6 +2365,43 @@ class PerfQuickWinsParityTest(unittest.TestCase):
         torch.testing.assert_close(l_zero_pad, l_zero_ref, atol=1e-5, rtol=1e-5)
         torch.testing.assert_close(v_zero_pad, v_zero_ref, atol=1e-5, rtol=1e-5)
 
+        # Exercise enable_compile (with eager backend so Dynamo tracing runs fast on CPU CI)
+        # and verify compiled dense path matches unpadded eager output + preserves state_dict keys.
+        net.enable_compile(backend="eager", bucket_multiple=16)
+        self.assertEqual(list(net.state_dict().keys()), keys_before)
+        with torch.no_grad():
+            logits_compiled, val_compiled = net.forward_batch_raw(batch, device)
+        torch.testing.assert_close(logits_compiled, logits_ref, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(val_compiled, val_ref, atol=1e-5, rtol=1e-5)
+
+        # Exercise the multi-target CSR branch (non-empty action_target_ids and
+        # action_target_entity_indices) through forward_batch_raw and verify it strictly
+        # incorporates multi-target pooling rather than falling back to the dense zero path.
+        b_size = int(batch["action_counts"].shape[0])
+        max_m = int(batch["max_actions"])
+        v_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
+        e_offs = np.zeros(b_size * (max_m + 1), dtype=np.int32)
+        # Attach 2 enemy vocab targets + 2 entity pointer targets to env 0's action 0.
+        v_offs[1 : max_m + 1] = 2
+        v_offs[max_m + 1 :] = 2
+        e_offs[1 : max_m + 1] = 2
+        e_offs[max_m + 1 :] = 2
+        csr_batch = {
+            **batch,
+            "action_target_offsets": v_offs,
+            "action_target_ids": np.array([1, 2], dtype=np.int32),
+            "action_target_entity_offsets": e_offs,
+            "action_target_entity_indices": np.array([0, 1], dtype=np.int32),
+        }
+        with torch.no_grad():
+            logits_csr, val_csr = net.forward_batch_raw(csr_batch, device)
+        self.assertEqual(logits_csr.shape, logits_ref.shape)
+        torch.testing.assert_close(val_csr, val_ref, atol=1e-5, rtol=1e-5)
+        # Env 0 action 0 now pools multi-target embeddings + tokens -> distinct from dense logits,
+        # while env 1 (no multi-targets) stays bit-exact with logits_ref[1].
+        self.assertFalse(torch.allclose(logits_csr[0, 0], logits_ref[0, 0], atol=1e-5))
+        torch.testing.assert_close(logits_csr[1], logits_ref[1], atol=1e-5, rtol=1e-5)
+
     def test_use_compile_checkpoint_override_roundtrip(self) -> None:
         policy = ReinforcePolicy(_small_config(use_compile=True))
         self.assertFalse(policy._use_compile)  # CPU disables CUDA compile cleanly

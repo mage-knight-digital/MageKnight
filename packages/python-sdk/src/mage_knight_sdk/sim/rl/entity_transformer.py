@@ -615,12 +615,14 @@ class EntityTransformerNetwork(nn.Module):
         *,
         mode: str = "default",
         bucket_multiple: int = 16,
+        backend: str = "inductor",
     ) -> None:
         """Compile the pure-tensor dense core with ``torch.compile(dynamic=True)``."""
         self.enable_bucket_padding(bucket_multiple)
         self._compiled_dense = torch.compile(
             self._forward_core_dense,
             mode=mode,
+            backend=backend,
             dynamic=True,
         )
 

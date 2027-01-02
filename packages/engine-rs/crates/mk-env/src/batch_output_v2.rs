@@ -66,6 +66,14 @@ pub struct BatchOutputV2 {
 impl BatchOutputV2 {
     /// Pack N `EncodedStepV2`s into a tail-padded `BatchOutputV2`.
     pub fn pack(steps: &[EncodedStepV2], fames: &[i32]) -> Self {
+        Self::pack_with_threshold(steps, fames, PARALLEL_PACK_THRESHOLD)
+    }
+
+    pub(crate) fn pack_with_threshold(
+        steps: &[EncodedStepV2],
+        fames: &[i32],
+        parallel_threshold: usize,
+    ) -> Self {
         assert_eq!(steps.len(), fames.len(), "steps and fames length mismatch");
         let n = steps.len();
 
@@ -180,7 +188,7 @@ impl BatchOutputV2 {
         };
 
         if max_entities > 0 {
-            if n >= PARALLEL_PACK_THRESHOLD {
+            if n >= parallel_threshold {
                 steps
                     .par_iter()
                     .zip(entity_types.par_chunks_exact_mut(max_entities))
@@ -239,7 +247,7 @@ impl BatchOutputV2 {
         };
 
         if max_actions > 0 {
-            if n >= PARALLEL_PACK_THRESHOLD {
+            if n >= parallel_threshold {
                 steps
                     .par_iter()
                     .enumerate()

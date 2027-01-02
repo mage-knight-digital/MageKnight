@@ -9,6 +9,7 @@ computing vectorized horizon-bootstrapped GAE.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 import logging
 import time
 from typing import Any
@@ -1147,6 +1148,26 @@ class CollectionResult:
     phase_timings: RolloutPhaseTimings | None = None
 
 
+def _supports_include_eval_stats(vec_env: Any) -> bool:
+    """Return True if ``vec_env.step_batch`` accepts ``include_eval_stats`` kwarg."""
+    step_fn = getattr(vec_env, "step_batch", None)
+    if step_fn is None:
+        return False
+    if type(vec_env).__name__ == "PyVecEnv":
+        return True
+    try:
+        sig = inspect.signature(step_fn)
+    except (TypeError, ValueError):
+        return False
+    return (
+        "include_eval_stats" in sig.parameters
+        or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in sig.parameters.values()
+        )
+    )
+
+
 def collect_fixed_horizon_rollout(
     vec_env: Any,
     policy: ReinforcePolicy,
@@ -1185,7 +1206,7 @@ def collect_fixed_horizon_rollout(
     bootstrap_s = 0.0
     reward_loop_s = 0.0
     record_step_s = 0.0
-    use_compact_step = True
+    use_compact_step = _supports_include_eval_stats(vec_env)
 
     for t in range(rollout_steps):
         if t == 0 and tracker.cached_batch is not None:
@@ -1217,14 +1238,11 @@ def collect_fixed_horizon_rollout(
         choose_actions_s += time.perf_counter() - t_act
 
         t_step = time.perf_counter()
-        if use_compact_step:
-            try:
-                step_result = vec_env.step_batch(actions, include_eval_stats=False)
-            except TypeError:
-                use_compact_step = False
-                step_result = vec_env.step_batch(actions)
-        else:
-            step_result = vec_env.step_batch(actions)
+        step_result = (
+            vec_env.step_batch(actions, include_eval_stats=False)
+            if use_compact_step
+            else vec_env.step_batch(actions)
+        )
         step_s += time.perf_counter() - t_step
 
         dones = step_result["dones"]
@@ -1271,6 +1289,8 @@ def collect_fixed_horizon_rollout(
         rested_turns_step = step_result["rested_turns"]
         achievement_deltas = step_result["achievement_deltas"]
         game_scores = step_result["game_scores"]
+        # Under include_eval_stats=False, achievement_categories is None when no env
+        # terminated on this step and is only indexed inside the `if dones[i]:` branch.
         achievement_categories = step_result["achievement_categories"]
         applied_actions = step_result["applied_actions"]
         is_turn_boundary = step_result.get("is_turn_boundary")

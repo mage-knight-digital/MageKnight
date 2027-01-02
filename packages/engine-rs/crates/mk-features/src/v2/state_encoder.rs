@@ -243,6 +243,21 @@ pub(crate) fn encode_state_v2_from_view<'a>(
 
     pool_offsets[NUM_POOLS_V2] = entities.len() as u32;
 
+    debug_assert!(
+        index_map
+            .hex_by_coord
+            .windows(2)
+            .all(|w| (w[0].0.q, w[0].0.r) < (w[1].0.q, w[1].0.r)),
+        "BorrowedEntityIndexMap::hex_by_coord must be strictly sorted by (q, r) for binary search"
+    );
+    debug_assert!(
+        index_map
+            .frontier_by_coord
+            .windows(2)
+            .all(|w| (w[0].0.q, w[0].0.r) < (w[1].0.q, w[1].0.r)),
+        "BorrowedEntityIndexMap::frontier_by_coord must be strictly sorted by (q, r) for binary search"
+    );
+
     let ids = build_state_ids(state, player_idx, player, pos_opt);
     let scalars = build_state_scalars(state, player_idx, player, &neighbor_scalars);
 

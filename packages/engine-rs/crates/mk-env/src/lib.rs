@@ -3428,9 +3428,30 @@ mod tests {
         }
 
         let batch = BatchOutputV2::pack(&steps, &fames);
+        let batch_serial = BatchOutputV2::pack_with_threshold(&steps, &fames, usize::MAX);
+        assert_eq!(
+            batch, batch_serial,
+            "parallel BatchOutputV2::pack must be bit-identical to serial pack across all fields"
+        );
         assert_eq!(batch.num_envs, n);
         assert_eq!(batch.max_entities, 5);
         assert_eq!(batch.max_actions, 4);
+
+        // Also cover max_actions == 0 (all-empty action lists) at N = 16 parallel vs serial.
+        let zero_action_steps: Vec<EncodedStepV2> = steps
+            .iter()
+            .map(|s| EncodedStepV2 {
+                state: s.state.clone(),
+                actions: ActionFeaturesV2::default(),
+            })
+            .collect();
+        let batch_zero_par = BatchOutputV2::pack(&zero_action_steps, &fames);
+        let batch_zero_ser =
+            BatchOutputV2::pack_with_threshold(&zero_action_steps, &fames, usize::MAX);
+        assert_eq!(batch_zero_par, batch_zero_ser);
+        assert_eq!(batch_zero_par.max_actions, 0);
+        assert_eq!(batch_zero_par.action_target_offsets, vec![0; n]);
+        assert_eq!(batch_zero_par.action_target_entity_offsets, vec![0; n]);
 
         let mut expected_v_base = 0i32;
         let mut expected_e_base = 0i32;

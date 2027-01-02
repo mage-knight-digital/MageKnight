@@ -216,7 +216,9 @@ impl<'a> BorrowedEntityIndexMap<'a> {
     }
 }
 
-/// Read-only entity index lookup shared by owned `EntityIndexMap` and zero-alloc `BorrowedEntityIndexMap`.
+/// Read-only entity index lookup shared by the public owned `EntityIndexMap` API
+/// (`encode_state_v2` / `resolve_action_entity_pointers`) and the zero-allocation
+/// `BorrowedEntityIndexMap` hot path (`encode_step_v2`).
 pub(crate) trait EntityLookup {
     fn hex(&self, coord: &HexCoord) -> Option<usize>;
     fn frontier(&self, coord: &HexCoord) -> Option<usize>;

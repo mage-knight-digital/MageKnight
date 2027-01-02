@@ -1553,3 +1553,30 @@ fn redact_hidden_info_borrows_without_clone_for_unrevealed_non_rampaging_hex_tok
     );
 }
 
+#[test]
+fn borrowed_and_owned_entity_index_maps_produce_identical_step_encodings() {
+    use mk_data::scenarios::SCENARIO_FIRST_RECONNAISSANCE;
+    use mk_engine::setup::create_solo_game_with_scenario;
+
+    let mut state = create_solo_game_with_scenario(
+        19,
+        Hero::Arythea,
+        get_scenario(SCENARIO_FIRST_RECONNAISSANCE).unwrap(),
+        SCENARIO_FIRST_RECONNAISSANCE,
+    );
+    place_initial_tiles(&mut state);
+    state.round_phase = RoundPhase::PlayerTurns;
+    state.turn_order = vec![state.players[0].id.clone()];
+    state.players[0].move_points = 6;
+
+    let actions = enumerate_legal_actions(&state, 0);
+    // Hot path: uses BorrowedEntityIndexMap<'_>
+    let fast_step = encode_step_v2(&state, 0, &actions.actions);
+    // Public API path: converts to owned EntityIndexMap
+    let (owned_state, owned_map) = encode_state_v2(&state, 0);
+    let owned_actions = encode_actions_v2(&state, 0, &actions.actions, &owned_map);
+
+    assert_eq!(fast_step.state, owned_state);
+    assert_eq!(fast_step.actions, owned_actions);
+}
+
