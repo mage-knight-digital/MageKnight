@@ -2,7 +2,7 @@
 
 use mk_data::cards::{
     BANNER_CARD_IDS, CARD_BANNER_OF_COMMAND, CARD_BANNER_OF_COURAGE, CARD_BANNER_OF_FEAR,
-    CARD_WOUND,
+    CARD_MYSTERIOUS_BOX, CARD_WOUND,
 };
 use mk_data::enemy_piles::{enemy_id_from_token, SUBSTITUTE_BROWN_TOKEN_ID};
 use mk_data::offers::{take_from_offer, take_from_offer_at};
@@ -955,6 +955,128 @@ pub(super) fn apply_seal_graveyard(
 // Banner assignment handlers
 // =============================================================================
 
+/// Whether `card_id` is one of the 5 unit-assigned Banner artifacts whose basic
+/// effect attaches the card to a controlled Unit (all banners except Banner of Command).
+pub(crate) fn is_unit_assigned_banner_artifact(card_id: &str) -> bool {
+    BANNER_CARD_IDS.contains(&card_id) && card_id != CARD_BANNER_OF_COMMAND
+}
+
+/// Resolve the effective banner card ID for a unit attachment.
+///
+/// Temporary `CARD_MYSTERIOUS_BOX` attachments act as the revealed banner artifact
+/// while `mysterious_box_state` records `MysteriousBoxUsage::Banner`.
+pub(crate) fn effective_banner_id<'a>(
+    player: &'a PlayerState,
+    banner: &'a BannerAttachment,
+) -> &'a str {
+    if banner.banner_id.as_str() == CARD_MYSTERIOUS_BOX {
+        if let Some(ref box_state) = player.mysterious_box_state {
+            if box_state.used_as == MysteriousBoxUsage::Banner {
+                return box_state.revealed_artifact_id.as_str();
+            }
+        }
+    }
+    banner.banner_id.as_str()
+}
+
+/// Return controlled units eligible to receive `CARD_MYSTERIOUS_BOX` as a temporary
+/// banner attachment for `revealed_artifact_id`, following `AssignBanner` unit rules.
+pub(crate) fn mysterious_box_banner_eligible_units(
+    state: &GameState,
+    player_idx: usize,
+    revealed_artifact_id: &str,
+) -> Vec<mk_types::ids::UnitInstanceId> {
+    if !is_unit_assigned_banner_artifact(revealed_artifact_id) {
+        return Vec::new();
+    }
+    let player = &state.players[player_idx];
+    if player.flags.contains(PlayerFlags::IS_RESTING) || player.units.is_empty() {
+        return Vec::new();
+    }
+    let banners_full = player.attached_banners.is_full();
+    player
+        .units
+        .iter()
+        .filter(|unit| {
+            if !crate::unit_eligibility::is_unit_allowed_by_maze_restriction(
+                state,
+                player_idx,
+                unit.instance_id.as_str(),
+            ) {
+                return false;
+            }
+            let already_attached = player.attached_banners.iter().any(|b| {
+                b.unit_instance_id == unit.instance_id
+                    && (b.banner_id.as_str() == CARD_MYSTERIOUS_BOX
+                        || effective_banner_id(player, b) == revealed_artifact_id)
+            });
+            if already_attached {
+                return false;
+            }
+            let replaces_existing = player
+                .attached_banners
+                .iter()
+                .any(|b| b.unit_instance_id == unit.instance_id);
+            if replaces_existing
+                && !commerce::banner_replacement_keeps_command_limit(player, &unit.instance_id)
+            {
+                return false;
+            }
+            replaces_existing || !banners_full
+        })
+        .map(|unit| unit.instance_id.clone())
+        .collect()
+}
+
+/// Attach `CARD_MYSTERIOUS_BOX` to `unit_instance_id` as a temporary banner
+/// (leaving the physical card in `play_area` for end-of-turn discard cleanup).
+pub(crate) fn attach_mysterious_box_as_banner(
+    state: &mut GameState,
+    player_idx: usize,
+    unit_instance_id: &mk_types::ids::UnitInstanceId,
+) -> Result<(), String> {
+    let revealed_artifact_id = state.players[player_idx]
+        .mysterious_box_state
+        .as_ref()
+        .map(|b| b.revealed_artifact_id.clone())
+        .ok_or_else(|| "MysteriousBoxBanner: no mysterious_box_state active".to_string())?;
+    if !is_unit_assigned_banner_artifact(revealed_artifact_id.as_str()) {
+        return Err(format!(
+            "MysteriousBoxBanner: revealed artifact '{}' is not a unit-assigned banner",
+            revealed_artifact_id.as_str()
+        ));
+    }
+    let eligible =
+        mysterious_box_banner_eligible_units(state, player_idx, revealed_artifact_id.as_str());
+    if !eligible.contains(unit_instance_id) {
+        return Err(format!(
+            "MysteriousBoxBanner: unit '{}' is not eligible for banner attachment",
+            unit_instance_id.as_str()
+        ));
+    }
+
+    let replaced_banner_of_command = state.players[player_idx]
+        .attached_banners
+        .iter()
+        .any(|b| {
+            b.unit_instance_id == *unit_instance_id
+                && b.banner_id.as_str() == CARD_BANNER_OF_COMMAND
+        });
+
+    let player = &mut state.players[player_idx];
+    // Rulebook 8a: assigning another Banner to the same Unit sends the previous Banner to discard.
+    super::units::detach_banners_for_unit(player, unit_instance_id);
+    if replaced_banner_of_command {
+        commerce::maybe_bind_overflow_to_bonds_slot(player, unit_instance_id.clone());
+    }
+    player.attached_banners.push(BannerAttachment {
+        banner_id: CardId::from(CARD_MYSTERIOUS_BOX),
+        unit_instance_id: unit_instance_id.clone(),
+        is_used_this_round: false,
+    });
+    Ok(())
+}
+
 pub(super) fn apply_assign_banner(
     state: &mut GameState,
     player_idx: usize,
@@ -1103,7 +1225,7 @@ pub(super) fn apply_use_banner_courage(
         .attached_banners
         .iter()
         .position(|b| {
-            b.banner_id.as_str() == CARD_BANNER_OF_COURAGE
+            effective_banner_id(player, b) == CARD_BANNER_OF_COURAGE
                 && b.unit_instance_id == *unit_instance_id
                 && !b.is_used_this_round
         })
@@ -1152,7 +1274,7 @@ pub(super) fn apply_use_banner_fear(
             .attached_banners
             .iter()
             .position(|b| {
-                b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+                effective_banner_id(player, b) == CARD_BANNER_OF_FEAR
                     && b.unit_instance_id == *unit_instance_id
             })
             .ok_or_else(|| {
@@ -1213,7 +1335,7 @@ pub(super) fn apply_use_banner_fear(
     let unit_idx = {
         let player = &state.players[player_idx];
         let has_banner = player.attached_banners.iter().any(|b| {
-            b.banner_id.as_str() == CARD_BANNER_OF_FEAR
+            effective_banner_id(player, b) == CARD_BANNER_OF_FEAR
                 && b.unit_instance_id == *unit_instance_id
         });
         if !has_banner {
@@ -1342,13 +1464,13 @@ pub(crate) fn try_negate_wound_with_fortitude_for_player(
     player: &mut PlayerState,
     unit_instance_id: &mk_types::ids::UnitInstanceId,
 ) -> bool {
-    if let Some(attachment) = player.attached_banners.iter_mut().find(|b| {
-        crate::combat_resolution::is_ready_banner_of_fortitude(b, unit_instance_id)
-    }) {
-        attachment.is_used_this_round = true;
-        return true; // wound negated
-    }
-    false
+    let Some(idx) = player.attached_banners.iter().position(|b| {
+        crate::combat_resolution::is_ready_banner_of_fortitude(player, b, unit_instance_id)
+    }) else {
+        return false;
+    };
+    player.attached_banners[idx].is_used_this_round = true;
+    true // wound negated
 }
 
 /// Check if a unit's wound can be negated by Banner of Fortitude.

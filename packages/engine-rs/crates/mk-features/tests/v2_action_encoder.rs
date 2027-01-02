@@ -647,7 +647,8 @@ fn assert_step_v2_valid(
                             ChoiceResolution::ReadyUnitsBudgetSelect { .. }
                             | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
                             | ChoiceResolution::PeacefulMomentConversion { .. }
-                            | ChoiceResolution::BannerOfCommandAssign { .. } => {
+                            | ChoiceResolution::BannerOfCommandAssign { .. }
+                            | ChoiceResolution::MysteriousBoxBannerTarget { .. } => {
                                 assert_primary_if_present(EntityType::Unit);
                             }
                             ChoiceResolution::CallToArmsUnitSelect { .. }

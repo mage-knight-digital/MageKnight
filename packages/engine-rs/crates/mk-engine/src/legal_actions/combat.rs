@@ -530,7 +530,7 @@ pub(super) fn enumerate_banner_fear(
         for banner in player
             .attached_banners
             .iter()
-            .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR)
+            .filter(|b| crate::action_pipeline::effective_banner_id(player, b) == CARD_BANNER_OF_FEAR)
             .filter(|b| {
                 player.units.iter().any(|u| {
                     u.instance_id == b.unit_instance_id
@@ -565,7 +565,7 @@ pub(super) fn enumerate_banner_fear(
     let eligible_units: Vec<_> = player
         .attached_banners
         .iter()
-        .filter(|b| b.banner_id.as_str() == CARD_BANNER_OF_FEAR)
+        .filter(|b| crate::action_pipeline::effective_banner_id(player, b) == CARD_BANNER_OF_FEAR)
         .filter(|b| {
             combat_resolution::is_unit_allowed_in_combat(
                 combat,

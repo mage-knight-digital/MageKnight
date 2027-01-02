@@ -404,6 +404,7 @@ fn is_hand_constrained_choice(resolution: &ChoiceResolution) -> bool {
         | ChoiceResolution::ReadyUnitsBudgetSelect { .. }
         | ChoiceResolution::ReadyUnitsForInfluenceSelect { .. }
         | ChoiceResolution::MysteriousBoxUse { .. }
+        | ChoiceResolution::MysteriousBoxBannerTarget { .. }
         | ChoiceResolution::OrbOfTwilightColor { .. }
         | ChoiceResolution::MysticalMapSlot { .. }
         | ChoiceResolution::TomeOfRelearningGiveSkill { .. }

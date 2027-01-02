@@ -45,7 +45,10 @@ pub(crate) use combat_end::{
 };
 pub(crate) use conversions::can_disband_in_unit_maintenance;
 pub(crate) use combat_actions::discard_non_wounds_from_hand;
-pub(crate) use sites::try_negate_wound_with_fortitude_for_player;
+pub(crate) use sites::{
+    attach_mysterious_box_as_banner, effective_banner_id, is_unit_assigned_banner_artifact,
+    mysterious_box_banner_eligible_units, try_negate_wound_with_fortitude_for_player,
+};
 pub(crate) use tactics::{
     assign_dummy_tactic, build_turn_start_tactic_pending, eligible_removable_tactics,
 };
